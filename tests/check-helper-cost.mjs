@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
+import {readFileSync} from 'node:fs'
 import {pythonWithInput} from './python-input.mjs'
 import {byteLimit, uploadLimit, socketLiveLimit} from '../cloud/protocol.mjs'
 
@@ -51,8 +52,13 @@ console.log({bytes, dailyBytes: byteLimit({}), dailyRequests: uploadLimit({})})
 // whole recipes dictionary, even when the addon only emitted gear advice once. Bank names and equipped
 // item quality add at most 3 KiB to each full snapshot of this worst case.
 // The daily totals from Journalator have a budget of their own, so the older limits below keep their meaning.
-const journalator = captured
-const full = journalator.map(lines => lines.filter(line => !carrier.get(line.split(' ')[2])?.startsWith('!FLK2:ledgerDays')))
+// So do the panels that addon 0.4.66 added.
+const kindOf = line => carrier.get(line.split(' ')[2])?.slice(6).replace(/_+$/, '')
+const panels = new Set(['skills', 'talents', 'statsSheet', 'rep', 'currencies', 'spellbook', 'barExtras', 'hiddenNow', 'stable', 'gearSets', 'titles',
+  'legacyTrack', 'weaponEnchants', 'petCare', 'completedQuests', 'completedQuestsNew', 'questDetail', 'mountList', 'petList', 'toyList', 'appearances',
+  'flightMap', 'lockoutDetail', 'auctionBids'])
+const journalator = captured.map(lines => lines.filter(line => !panels.has(kindOf(line))))
+const full = journalator.map(lines => lines.filter(line => kindOf(line) !== 'ledgerDays'))
 assert.ok(sizes.ledgerDays.bytes < 3 * 1024, 'thirty full days with twelve kinds each')
 const withoutGear = full.map(lines => lines.filter(line => !carrier.get(line.split(' ')[2])?.startsWith('!FLK2:gearAdvice')))
 // Add only the last complete addon carrier to the heavy login. A single log
@@ -73,6 +79,11 @@ function withTimers(mode, scenario, minBytes) {
 }
 const ordinary = withTimers('capture', 'craft-cooldowns', 780)
 const near = withTimers('near', 'craft-scale', 16000)
+// Even with every kind at its own limit at once, one upload stays far below the size at which a released helper stops sending.
+const limits = readFileSync('addon/ForeverLink/ForeverLink.lua', 'utf8').match(/local supplementKiB = \{([^}]*)\}/)[1]
+const allLimits = [...limits.matchAll(/= (\d+)/g)].reduce((sum, [, kib]) => sum + Number(kib) * 1024, 0)
+console.log({allLimits, socketLiveLimit})
+assert.ok(allLimits < socketLiveLimit / 2, 'all records at their limits')
 for (const tag of ['v0.4.25', 'v0.4.31']) {
   const cost = JSON.parse(pythonWithInput(['tests/helper_cost.py', tag], {native, withoutGear, full, journalator, ordinary, near}))
   console.log(tag, JSON.stringify(cost))
@@ -98,7 +109,8 @@ for (const tag of ['v0.4.25', 'v0.4.31']) {
     }
   }
 }
-assert.ok(bytes - sizes.ledgerDays.bytes < 32 * 1024, 'avoid repeating large compatibility copies')
+const newer = Object.entries(sizes).reduce((sum, [kind, row]) => kind === 'ledgerDays' || panels.has(kind) ? sum + row.bytes : sum, 0)
+assert.ok(bytes - newer < 32 * 1024, 'avoid repeating large compatibility copies')
 // Eight criteria per challenge exceed the 16 KiB allowance. The native list stays intact.
 const overflow = capture('overflow').split('\n')
 const chunks = overflow.filter(line => line.includes(' legacyChallenges '))

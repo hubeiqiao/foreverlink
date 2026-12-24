@@ -4,7 +4,7 @@ import {mkdtempSync, readFileSync, rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {test} from 'node:test'
-import {assembleState, callTool, cleanLive} from '../server/mcp-core.mjs'
+import {assembleState, callTool, cleanLive, keepRecipes} from '../server/mcp-core.mjs'
 import {normalizeUpload, dispatchMcp} from '../server/worker.mjs'
 import {resolveTool} from '../server/tool-query.mjs'
 
@@ -289,9 +289,9 @@ test('Recipe answers name each missing profession, the one step that records it 
     // The captured list answers. The gaps are still named.
     const some = read(state(tailoring, ...all), tool, {view})
     assert.match(some.recipeCapture, /^No recipe list yet for Alchemy, First Aid, Cooking\. Open each window once in game/)
-    assert.match(some.recipeCapture, /stays recorded.*still work/)
+    assert.match(some.recipeCapture, /stays recorded: click its own tab, not only the Professions overview.*still work/)
     assert.doesNotMatch(some.recipeCapture, /Tailoring|Fishing/)
-    assert.ok(some.recipeCapture.length < 260)
+    assert.ok(some.recipeCapture.length < 300)
     // Nothing captured: the reason itself is the step, never "no supporting observation".
     const none = read(state({}, ...all), tool, {view})
     const row = tool === 'professions' ? none.recipes : none
@@ -329,6 +329,44 @@ test('Income separates a ledger that is missing, empty, another character’s, o
   const row = {t: at - 60, kind: 'Vendoring', gold_copper: 25}
   const known = income({...empty, entries: [row]})
   assert.deepEqual([known.status, known.net_copper, known.ledger], ['known', 25, undefined])
+})
+
+test('Recipe lists survive a restarted helper until the character drops the profession', () => {
+  const line = {Leatherworking: 165, 'First Aid': 129, Cooking: 185, Engineering: 202, Mining: 186}
+  const list = (name, {max = 300, eventTime = at - 9000, label = name} = {}) => ({eventTime, source: 'general.log', data: {profession: label, rank: max, max,
+    skillLine: line[name], count: 1, recipes: [{id: 9900001, name: 'Fixture ' + name, item: 9900002, min: 1, max: 1, mats: [[9900003, 2]]}]}})
+  const doc = (recipes, skills, eventTime = at - 50) => ({currentCharacter: id, heartbeat: {at}, characters: {[id]: {recipes,
+    sections: skills ? {skills: {eventTime, source: 'general.log', data: {skills}}} : {}}}})
+  const skill = (name, max = 300) => ({name, rank: max, max, bonus: 0, skillLine: line[name], kind: 'profession'})
+  const before = doc({Leatherworking: list('Leatherworking'), 'First Aid': list('First Aid'), Cooking: list('Cooking')})
+  const kept = (next, previous = before) => Object.keys(keepRecipes(next, previous).characters[id].recipes ?? {}).sort()
+  const all = ['Leatherworking', 'First Aid', 'Cooking'].map(name => skill(name))
+  // The new log holds one window. The others were read before the game was launched again.
+  const next = keepRecipes(doc({Cooking: list('Cooking', {eventTime: at - 20})}, all), before)
+  assert.deepEqual(kept(next), ['Cooking', 'First Aid', 'Leatherworking'])
+  assert.deepEqual([next.characters[id].recipes.Cooking.eventTime, next.characters[id].recipes.Leatherworking.eventTime], [at - 20, at - 9000])
+  assert.equal(read(assembleState(snapshot, next), 'professions', {view: 'recipes'}).recipeCapture, undefined)
+  // No skills yet, or only the first ones to load, prove nothing.
+  assert.equal(kept(doc(undefined)).length, 3)
+  assert.equal(kept(doc({}, [skill('Engineering')])).length, 3)
+  // Two other primary professions, or a lower cap, do.
+  assert.deepEqual(kept(doc({}, [skill('Engineering'), skill('Mining')])), ['Cooking', 'First Aid'])
+  assert.deepEqual(kept(doc({}, [skill('Leatherworking', 75), skill('Cooking'), skill('First Aid')])), ['Cooking', 'First Aid'])
+  assert.equal(kept(doc({}, [skill('Engineering'), skill('Mining')], at - 9999)).length, 3) // older than the list
+  // The same profession under another client language is one list.
+  assert.deepEqual(kept(doc({'制皮': list('Leatherworking', {eventTime: at - 20, label: '制皮'})}, all)), ['Cooking', 'First Aid', '制皮'].sort())
+})
+
+test('A captured profession outside this page points to its recipes instead of showing none', () => {
+  const list = (profession, skillLine, count, base) => ({eventTime: at - 40, source: 'general.log', data: {profession, rank: 300, max: 300, skillLine, count,
+    recipes: Array.from({length: count}, (_, i) => ({id: base + i, name: profession + ' ' + i, item: base + i, min: 1, max: 1, mats: [[4304, 8], [4291, 2]]}))}})
+  const state = assembleState(snapshot, {currentCharacter: id, heartbeat: {at}, characters: {[id]: {sections: {}, recipes: {
+    Engineering: list('Engineering', 202, 150, 9910000), Leatherworking: list('Leatherworking', 165, 200, 9920000), 'First Aid': list('First Aid', 129, 18, 9930000)}}}})
+  const first = read(state, 'professions', {view: 'recipes'}).recipes
+  assert.ok(first.Engineering.recipes.length)
+  assert.deepEqual([first['First Aid'].count, first['First Aid'].recipes], [18, undefined])
+  assert.equal(first['First Aid'].notOnThisPage, 'Captured. Pass offset 350 to read these recipes.')
+  assert.equal(read(state, 'professions', {view: 'recipes', offset: 350}).recipes['First Aid'].recipes[0].recipeId, 9930000)
 })
 
 test('A recipe capture with an empty profession name is ignored', () => {

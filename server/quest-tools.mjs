@@ -1,3 +1,4 @@
+import {completedQuests, journalNeeds} from './journals.mjs'
 import {blockedQuest, blockedInstance, classicOrigin, unavailableInstance} from './forever-content.mjs'
 // quest_chain: where the character stands in a quest chain, using QuestieDB data decoded locally
 // (questdb.py), the Questie completed-quest history (snapshot) and the live quest log (ForeverLink).
@@ -222,8 +223,9 @@ export function questChain(db, snapshot, live, args, now = Date.now() / 1000, de
   if (targetExcluded) return unavailableInstance(targetExcluded)
   if (!target || !Q[target]) return {character: id, status: 'not_found', reason: 'No quest for this character matched. Use the English quest name.'}
 
-  const doneIds = new Set(snapChar?.questieCompleted || [])
-  const completionObserved = Array.isArray(snapChar?.questieCompleted)
+  const history = completedQuests(snapChar, liveChar, snapshot, db)
+  const doneIds = new Set(history?.ids)
+  const completionObserved = Boolean(history)
   const isDone = q => doneIds.has(q)
 
   const chain = new Set()
@@ -376,19 +378,20 @@ export function questChain(db, snapshot, live, args, now = Date.now() / 1000, de
     ...(weeklyRotation ? {weeklyRotation} : {}),
     next: focus, steps,
     sources: {
-      completed: !completionObserved ? {status: 'unknown', from: 'Questie completed-quest history', savedAt: null}
+      completed: !completionObserved ? {...journalNeeds(liveChar, 'completedQuests'), from: 'ForeverLink completed quests or Questie', savedAt: null}
+        : history.as_of ? {from: history.from, eventTime: history.as_of}
         : {from: 'Questie completed-quest history', savedAt: questieSaved, note: 'Updates at /reload, logout or exit; quests turned in since then show as not done.'},
       questLog: logSec ? {from: 'ForeverLink live quest log', eventTime: logSec.eventTime ? new Date(logSec.eventTime * 1000).toISOString() : null}
-        : {status: 'unknown', note: 'No live quest log yet, so in-log quests show as available or locked.'},
+        : {status: 'unknown', why: 'No live quest log yet, so in-log quests show as available or locked.'},
       chain: logOnly ? {from: 'ForeverLink live quest log', note: hasQuestDb
         ? 'QuestieDB has no entry for this quest. Prerequisites, follow-ups and coordinates are unavailable.'
         : 'QuestieDB chain data is unavailable. This is progress for the active quest.'}
         : {from: db.source, build: db.build, note: 'Coordinates are map percentages (x, y); null inside dungeons. distance is in the same map units, straight line, ignoring height and terrain; check access for NPCs above or below the spot.'},
       offers: offerSec ? {from: 'ForeverLink: quests NPCs offered when you opened their dialog', npcs: offers.size, eventTime: when(offerSec.eventTime),
         note: 'not_offered means the quest giver did not list it at your current level; quest data may miss a prerequisite. For rotating weeklies, not_offered_this_week and offer_unknown mean the quest cannot be suggested this week.'}
-        : {status: 'unknown', note: 'No NPC dialogs recorded yet (needs the ForeverLink version that records offered quests).'},
+        : {status: 'unknown', why: 'No NPC dialogs recorded yet (needs the ForeverLink version that records offered quests).'},
       position: posSec ? {...posSec.data, eventTime: posSec.eventTime ? new Date(posSec.eventTime * 1000).toISOString() : null}
-        : {status: 'unknown', note: 'No live position yet (needs the ForeverLink version with position reporting).'},
+        : {status: 'unknown', why: 'No live position yet (needs the ForeverLink version with position reporting).'},
     },
   }
 }

@@ -19,7 +19,8 @@ const loginB = (t, stale, more = {}) => capture({since: t, at: t + 60, level: 30
   sections: {...storesA(stale), skills: section(t + 3, {skills: [{name: 'Tailoring', rank: 50, max: 75, kind: 'profession', skillLine: 197}]})},
   recipes: {Alchemy: recipe(stale, 'Alchemy', 9006), Tailoring: recipe(t + 20, 'Tailoring', 8006), [craftKey]: cooldown(stale, A1, 9007)},
   farm: [death('farmA' + stale, stale + 10), death('farmB' + t, t + 30)], combat: [fight('fightA' + stale, stale + 20), fight('fightB' + t, t + 40)], ...more})
-const leaksA = /900\d|Guild Willow|"100\d\b|Alchemy/
+// Whole numbers only: a timestamp such as 1798069003 also contains "9003".
+const leaksA = /(?<!\d)900\d(?!\d)|Guild Willow|"100\d\b|Alchemy/
 const text = value => JSON.stringify(value) ?? ''
 const reason = result => result?.rejected
 
@@ -407,7 +408,7 @@ test('an unknown token beside two known characters gets its own record', async (
   const {current, rows} = await f.read(T0 + 561)
   assert.equal(current, X + '-n3')
   assert.equal(rows[X].live.sections.player.eventTime, T0)
-  assert.doesNotMatch(text(rows[current]), /900\d/)
+  assert.doesNotMatch(text(rows[current]), /(?<!\d)900\d(?!\d)/)
 })
 
 test('a third character in between uses the ordinary switch, and each namesake returns to its own record', async () => {

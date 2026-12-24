@@ -328,11 +328,7 @@ if scenario == "basic" then
 end
 local criteriaTimers, timed = 0, {}
 C_Timer = { After = function(delay, fn)
-  if scenario == "achievement-events" then
-    timed[#timed + 1] = { at = now + delay, run = fn }
-  else
-    timers[#timers + 1] = fn
-  end
+  timers[#timers + 1] = fn
   if delay == 30 then criteriaTimers = criteriaTimers + 1 end
 end, NewTicker = function() end }
 
@@ -510,52 +506,6 @@ if scenario == "basic" or scenario == "legacy-state-apis" then
     if index == 2 then return "Private criterion", 0, true, 1, 1 end
     if index == 3 then error("Criterion unavailable") end
     if index == 4 then return "Private criterion", 0, false, "bad quantity", 3 end
-  end
-end
-local achievementScans, achievementEarned, achievementHave, highestCriterion = 0, false, 0, 0
-if scenario == "achievement-events" or scenario == "achievement-size" then
-  local large = scenario == "achievement-size"
-  function GetTime() return now - 1796400000 end
-  if large then
-    ForeverLinkDB = { sinks = { whisper = true } }
-    function SendChatMessage() error("a record was sent as chat") end
-  end
-  function GetCategoryList()
-    achievementScans = achievementScans + 1
-    return {1, 2, "bad category"}
-  end
-  function GetCategoryInfo(cat)
-    if cat == 1 then return "Eastern Kingdoms" end
-    return ("x"):rep(513)
-  end
-  function GetCategoryNumAchievements(cat)
-    if cat == 1 then return large and 100 or 3 end
-    if cat == 2 then return large and 0 or 1 end
-    error("Invalid category")
-  end
-  function GetAchievementInfo(cat, i)
-    if cat == 2 then return 901, ("x"):rep(513), 0, false end
-    if cat ~= 1 then return end
-    if large then return 70000 + i, "Fixture Achievement " .. i, 0, false end
-    if i == 1 then return 781, "Explore Stranglethorn Vale", 0, achievementEarned end
-    if i == 2 then return 902, "Fixture Earned", 0, true end
-    return 903, "Fixture No Criteria", 0, false
-  end
-  function GetAchievementNumCriteria(id)
-    if large then return 100 end
-    if id == 903 then error("Fixture criteria API error") end
-    return id == 781 and 3 or 0
-  end
-  function GetAchievementCriteriaInfo(id, i)
-    highestCriterion = math.max(highestCriterion, i)
-    if large then
-      local complete = i <= (id == 70001 and 30 or 36)
-      return ("荆"):rep(id == 70002 and 5 or 155) .. i, 0, complete, complete and 1 or 0, 1
-    end
-    assert(id == 781)
-    if i == 1 then return "Zul'Gurub", 0, false, achievementHave, 2 end
-    if i == 2 then return "Fixture Complete", 0, true, 1, 1 end
-    error("Fixture unreadable criterion")
   end
 end
 C_Container = {
@@ -1039,11 +989,7 @@ if scenario == "heavy" then
     for file in pairs(addon.explorationMaps[id].textures) do tiles[#tiles + 1] = {fileDataIDs = {file}} end
     return tiles
   end}
-  function GetCategoryList() return {1} end
-  function GetCategoryInfo() return "Eastern Kingdoms" end
-  function GetCategoryNumAchievements() return 40 end
-  function GetAchievementInfo(id, i)
-    if i then return 70000 + i, "Fixture Achievement " .. i, 0, false end
+  function GetAchievementInfo(id)
     return id, "Fixture Challenge", 0, false
   end
   function GetAchievementNumCriteria(id) return arg[3] == "overflow" and id < 70000 and 8 or 3 end
@@ -2434,6 +2380,257 @@ if scenario == "guide-step" then
   login(); assert(#sent() == 0, "repeated that RestedXP is off")
   return
 end
+if scenario == "journals" then
+  -- Journals and logs behind the game's own panels. arg[3] picks one case; tests/check-journals.mjs reads the records.
+  local mode, SECRET = arg[3] or "capture", 987654321
+  local combat, ticks, clock, offset = false, {}, time, 0
+  time = function() return clock() + offset end
+  function GetTime() return 1000 + offset end
+  function InCombatLockdown() return combat end
+  function issecretvalue(v) return v == SECRET end
+  C_Timer.NewTicker = function(delay, fn) if delay == 15 then ticks[#ticks + 1] = fn end end
+  local touched = {}
+  local function forbidden(name) return function() touched[#touched + 1] = name; error("forbidden call " .. name) end end
+  local function mark(name) lines[#lines + 1] = "MARK " .. name end
+  -- Broken replaces every function of a table: gone, raising, or returning a secret.
+  local function broken(api, kind)
+    for name, fn in pairs(api) do
+      if type(fn) == "function" then
+        api[name] = kind ~= "absent" and function() if kind == "error" then error("fixture failure") end; return SECRET, SECRET, SECRET end or nil
+      end
+    end
+  end
+  local bad = (mode == "absent" or mode == "secret" or mode == "error") and mode
+  local lists = mode ~= "counts" and mode ~= "timers" and mode ~= "achievements"
+  local mounts = { [10] = { 9001, false, true }, [11] = { 9002, false, false }, [12] = { 9003, true, true }, [13] = { 9004, false, true } }
+  C_MountJournal = {
+    GetMountIDs = function() return { 10, 11, 12, 13 } end,
+    GetMountInfoByID = function(id)
+      local row = mounts[id]
+      return "Fixture Mount " .. id, row[1], 0, false, true, 1, false, false, nil, row[2], row[3], id
+    end,
+  }
+  if mode == "zero" or mode == "late" then for _, row in pairs(mounts) do row[3] = false end end
+  if mode == "unreadable" then mounts[11][3] = nil end
+  C_PetJournal = { GetNumPets = function() return 100, 2 end }
+  C_ToyBox = { GetNumLearnedDisplayedToys = function() return (mode == "zero" or mode == "late") and 0 or 2 end, GetNumTotalDisplayedToys = function() return 3 end }
+  local done, apis = { 900, 5, 3, 1000 }, { C_MountJournal, C_PetJournal, C_ToyBox }
+  local questLog, logged, watched, loaded = {}, 3, { [201] = 0 }, { [201] = true, [302] = true }
+  local pets, pageCalls, mostCalls = {}, 0, 0
+  if lists then
+    -- Two quests are listed and a third sits under a collapsed header.
+    questLog = { { title = "Fixture Vale", isHeader = true, isCollapsed = false },
+      { title = "Fixture Hunt", questID = 201, level = 20, frequency = 1, suggestedGroup = 3 },
+      { title = "Fixture Errand", questID = 194, level = 21, frequency = 0, suggestedGroup = 0 },
+      { title = "Fixture Coast", isHeader = true, isCollapsed = true } }
+    if mode == "big" then
+      done = {}
+      for i = 1, 3000 do done[i] = i * 3 end
+      questLog, logged = {}, 40
+      for i = 1, 40 do questLog[i] = { title = "Fixture " .. i, questID = 9000 + i, level = 20 }; loaded[9000 + i] = true end
+      for i = 1, 600 do pets[i] = { i, "Fixture Species With A Long Name " .. i, 1 } end
+    else
+      pets = { { 40, "Fixture Cat", 5 }, { 40, "Fixture Cat", 5 }, { 39, "Fixture Toad", 1 } }
+    end
+    C_QuestLog = {
+      GetAllCompletedQuestIDs = function() return { unpack(done) } end,
+      GetNumQuestLogEntries = function() return #questLog, logged end,
+      GetInfo = function(i) return questLog[i] end,
+      GetQuestTagInfo = function(id) if id == 201 then return { tagID = 81, tagName = "Dungeon" } end end,
+      GetQuestWatchType = function(id) return watched[id] end,
+      IsPushableQuest = function(id) return id == 201 end,
+      GetQuestObjectives = function() return {} end,
+    }
+    local function per(count) return function(id) assert(id, "rewards need a quest ID"); return mode == "big" and 6 or count[id] or 0 end end
+    local rewards = {
+      HaveQuestRewardData = function(id) return loaded[id] == true end,
+      GetQuestLogRewardXP = function(id) return id == 201 and 1250 or 0 end,
+      GetQuestLogRewardMoney = function(id) return id == 201 and 1500 or 0 end,
+      GetNumQuestLogRewards = per({ [201] = 1 }), GetNumQuestLogChoices = per({ [201] = 2 }),
+      GetQuestLogRewardInfo = function(i, id) assert(id); return "Fixture Potion", 0, 5, 1, true, 118 end,
+      GetQuestLogChoiceInfo = function(i, id) assert(id); return "Fixture Blade With A Long Name " .. i, 0, 1, 2, true, 2000 + i end,
+    }
+    C_PetJournal.GetOwnedPetIDs = function() local out = {}; for i in ipairs(pets) do out[i] = "BattlePet-0-PrivatePlayer" .. i end; return out end
+    C_PetJournal.GetPetInfoTableByPetID = function(guid)
+      pageCalls = pageCalls + 1
+      local row = pets[tonumber(guid:match("%d+$"))]
+      return { speciesID = row[1], name = row[2], petLevel = row[3], customName = "PrivatePlayer pet" }
+    end
+    C_ToyBox.GetNumFilteredToys = function() return mode == "filtered" and 1 or 3 end
+    C_ToyBox.GetToyFromIndex = function(i) return 5000 + i end
+    C_ToyBox.GetToyInfo = function(id) return id, "Fixture Toy " .. id end
+    local toys = { PlayerHasToy = function(id) return id ~= 5002 end }
+    Enum = Enum or {}
+    Enum.TransmogCollectionType = { Head = 1, Shoulder = 2, Paired = 29 }
+    C_TransmogCollection = {
+      GetCategoryInfo = function(kind) return ({ "Head", "Shoulders" })[kind] end,
+      GetCategoryCollectedCount = function(kind) return kind == 1 and (mode == "zero" and 0 or 12) or 0 end,
+      GetCategoryTotal = function(kind) return kind * 100 end,
+    }
+    C_TaxiMap = {
+      ShouldMapShowTaxiNodes = function(map) return map == 1414 or map == 1413 end,
+      GetTaxiNodesForMap = function(map)
+        assert(map == 1414 or map == 1413)
+        return { { nodeID = 23, name = "Fixture Harbor", faction = 2, isUndiscovered = false }, { nodeID = 22, name = "Fixture Camp", faction = 1, isUndiscovered = true },
+          { nodeID = 80, name = "Fixture Port", faction = 0, isUndiscovered = true } }
+      end,
+    }
+    function UnitFactionGroup() return "Alliance", "Alliance" end
+    local extra = { rewards = rewards, toys = toys }
+    for _, group in pairs(extra) do
+      if bad then broken(group, bad) end
+      for name in pairs({ HaveQuestRewardData = 1, GetQuestLogRewardXP = 1, GetQuestLogRewardMoney = 1, GetNumQuestLogRewards = 1, GetNumQuestLogChoices = 1,
+        GetQuestLogRewardInfo = 1, GetQuestLogChoiceInfo = 1, PlayerHasToy = 1 }) do
+        if (group == toys) == (name == "PlayerHasToy") then _G[name] = group[name] end
+      end
+    end
+    for _, api in ipairs({ C_QuestLog, C_TransmogCollection, C_TaxiMap }) do apis[#apis + 1] = api end
+    local saved = {
+      GetNumSavedInstances = function() return 2 end,
+      GetSavedInstanceInfo = function(i)
+        if i == 1 then return "Fixture Hold", 501, 5000, 1, true, false, 0, true, 40, "40 Player", 2, 1 end
+        return "Fixture Crypt", 502, 0, 1, false, true, 0, true, 20, "20 Player", 1, 0
+      end,
+      GetSavedInstanceEncounterInfo = function(i, j) if i == 1 then return "Fixture Boss " .. j, 0, j == 1 end; return "Fixture Lich", 0, false end,
+      GetNumSavedWorldBosses = function() return 1 end,
+      GetSavedWorldBossInfo = function() return "Fixture Dragon", 77, 86400 - offset + offset % 2 end,
+    }
+    for name, fn in pairs(saved) do _G[name] = fn end
+    if bad then broken(saved, bad); for _, name in ipairs({ "GetNumSavedInstances", "GetSavedInstanceInfo", "GetSavedInstanceEncounterInfo", "GetNumSavedWorldBosses", "GetSavedWorldBossInfo" }) do _G[name] = saved[name] end end
+    if mode == "no-encounters" then GetSavedInstanceEncounterInfo, GetNumSavedWorldBosses = nil, nil end
+  end
+  local house = { owned = { { auctionID = 1, itemKey = { itemID = 2589 }, status = 0, quantity = 1, buyoutAmount = 900, bidAmount = 450, bidder = "Player-1-PrivateBidder", timeLeftSeconds = 5000 },
+      { auctionID = 2, itemKey = { itemID = 2592 }, status = 0, quantity = 1, buyoutAmount = 700, timeLeftSeconds = 5000 } },
+    bids = { { auctionID = 3, itemKey = { itemID = 2770 }, timeLeft = 2, minBid = 210, bidAmount = 200, buyoutAmount = 500, bidder = "Player-1-Me" },
+      { auctionID = 4, itemKey = { itemID = 2771 }, timeLeft = 0, minBid = 310, bidAmount = 300, bidder = "Player-1-PrivateBidder" } } }
+  function GetNumCompanions() return 0 end
+  local hearth, bind = { 0, 0 }, "Fixture Inn"
+  C_Container.GetContainerNumSlots = function(bag) return bag == 0 and 1 or 0 end
+  C_Container.GetContainerItemInfo = function(bag, slot) if bag == 0 and slot == 1 then return { itemID = 6948, stackCount = 1 } end end
+  C_Container.GetItemCooldown = function() return hearth[1], hearth[2], 1 end
+  function GetBindLocation() return bind end
+  if bad then for _, api in ipairs(apis) do broken(api, bad) end end
+  -- Filters, selections, expanded headers and requests to the server belong to the player.
+  for api, names in pairs({ [C_ToyBox] = { "SetFilterString", "ForceToyRefilter", "SetCollectedShown", "SetUncollectedShown", "SetAllSourceTypeFilters", "SetUnusableShown" },
+    [C_PetJournal] = { "SetSearchFilter", "ClearSearchFilter", "SetFilterChecked", "SetAllPetSourcesChecked", "SetAllPetTypesChecked", "SetPetSortParameter" },
+    [C_MountJournal] = { "SetSearch", "SetCollectedFilterSetting", "SetAllSourceFilters", "SetDefaultFilters" },
+    [C_QuestLog] = { "SetSelectedQuest", "ExpandQuestHeader", "CollapseQuestHeader", "RequestLoadQuestByID" } }) do
+    for _, name in ipairs(names) do api[name] = forbidden(name) end
+  end
+  ExpandQuestHeader, SelectQuestLogEntry, SetSavedInstanceExtend = forbidden("ExpandQuestHeader"), forbidden("SelectQuestLogEntry"), forbidden("SetSavedInstanceExtend")
+  if bad then GetNumCompanions = nil end
+  local challenge, panel, earned = 62031, {}, false
+  if mode == "achievements" then
+    GetCategoryList, GetCategoryInfo, GetNumCompletedAchievements, GetTotalAchievementPoints = forbidden("GetCategoryList"),
+      forbidden("GetCategoryInfo"), forbidden("GetNumCompletedAchievements"), forbidden("GetTotalAchievementPoints")
+    panel.legacyChallengeIDs = { { challenge } }
+    function GetAchievementInfo(id)
+      assert(id == challenge)
+      return id, "Fixture", 0, earned, 12, 13, 2026, "", 0, 0, "", false, earned
+    end
+  end
+  ForeverLinkDB, ForeverLinkCharDB = { last = { achievements = { t = 1, body = "{}" } } }, {}
+  for i = #handlers, 1, -1 do handlers[i] = nil end
+  timers, lines = {}, {}
+  assert(loadfile(path))("ForeverLink", panel)
+  fire("ADDON_LOADED", "ForeverLink"); fire("PLAYER_ENTERING_WORLD", true, false); drain()
+  assert(not ForeverLinkDB.last.achievements, "an old achievements record stays saved")
+  local function mostPerFrame() return mostCalls end
+  local function tick(seconds)
+    offset = offset + (seconds or 15)
+    for _, fn in ipairs(ticks) do fn() end
+    while #timers > 0 do
+      local before = pageCalls
+      table.remove(timers, 1)()
+      mostCalls = math.max(mostCalls, pageCalls - before)
+    end
+  end
+  if mode == "timers" then
+    local function cooldown(event) fire(event or "BAG_UPDATE_COOLDOWN"); drain() end
+    mark("gcd"); hearth = { GetTime(), 1.5 }; cooldown()
+    mark("used"); hearth = { GetTime(), 3600 }; cooldown()
+    mark("countdown"); for _ = 1, 20 do offset = offset + 30; cooldown() end
+    mark("moved"); bind = "Fixture Harbor"; cooldown("HEARTHSTONE_BOUND")
+    mark("reset"); hearth = { 0, 0 }; cooldown()
+  end
+  if lists then
+    local function settle(count) for _ = 1, count do tick() end end
+    -- The list of completed quests can be partly loaded at login, and shrink for a moment later.
+    if mode == "partial" then
+      local all, some = {}, {}
+      for i = 1, 2500 do all[i] = i * 3 end
+      for i = 1, 700 do some[i] = all[i] end
+      done = some; mark("first"); settle(2)
+      done = all; mark("loaded"); settle(20)
+      mark("unchanged"); settle(140)
+      done[#done + 1] = 9998; mark("slow"); settle(140)
+      done = some; mark("shrunk"); fire("QUEST_TURNED_IN", 3); settle(2); done = all; settle(8)
+      io.write(table.concat(lines, "\n"), "\n"); return
+    end
+    if mode == "late" then
+      mark("zero"); settle(2)
+      for _, row in pairs(mounts) do row[3] = true end
+      C_ToyBox.GetNumLearnedDisplayedToys = function() return 2 end
+      mark("late"); fire("TOYS_UPDATED"); fire("PET_JOURNAL_LIST_UPDATE"); settle(8)
+      io.write(table.concat(lines, "\n"), "\n"); return
+    end
+    -- A turn-in goes out at once, also in combat or before this session's first read.
+    if mode == "turnin" then
+      mark("early"); fire("QUEST_TURNED_IN", 77)
+      done[#done + 1] = 77; mark("full"); settle(4)
+      mark("reload"); combat = true; done[#done + 1] = 88; fire("QUEST_TURNED_IN", 88)
+      for i = #handlers, 1, -1 do handlers[i] = nil end
+      timers, ticks, combat = {}, {}, false
+      mark("next")
+      assert(loadfile(path))("ForeverLink", panel or {})
+      fire("ADDON_LOADED", "ForeverLink"); fire("PLAYER_ENTERING_WORLD", false, true)
+      fire("QUEST_TURNED_IN", 99)
+      done[#done + 1] = 99; mark("repeat"); settle(4)
+      -- A quest that never counts as completed is taken back once and not announced again.
+      fire("QUEST_TURNED_IN", 55); settle(4); mark("again"); fire("QUEST_TURNED_IN", 55); settle(4)
+      io.write(table.concat(lines, "\n"), "\n"); return
+    end
+    mark("lists"); fire("UPDATE_INSTANCE_INFO"); settle(24)
+    if not bad then
+      mark("again"); for event in pairs({ QUEST_LOG_UPDATE = 1, UPDATE_INSTANCE_INFO = 1, TOYS_UPDATED = 1, PET_JOURNAL_LIST_UPDATE = 1, TAXI_NODE_STATUS_CHANGED = 1 }) do fire(event) end; settle(3)
+      mark("combat"); combat = true; done[#done + 1] = 9999; fire("QUEST_TURNED_IN", 9999); watched[201] = nil; fire("QUEST_WATCH_LIST_CHANGED", 201); settle(3)
+      mark("turnin"); combat = false; settle(3)
+      mark("more"); done[#done + 1] = 201; fire("QUEST_TURNED_IN", 201); settle(3)
+      mark("reset"); table.remove(done, 1); fire("QUEST_TURNED_IN", 201); settle(3)
+    end
+    mark("bids")
+    Enum = Enum or {}; Enum.AuctionStatus = { Active = 0, Sold = 1 }
+    C_AuctionHouse = { GetNumOwnedAuctions = function() return #house.owned end, GetOwnedAuctionInfo = function(i) return house.owned[i] end,
+      GetNumBids = function() return #house.bids end, GetBidInfo = function(i) return house.bids[i] end, HasFullBidResults = function() return true end,
+      QueryBids = forbidden("QueryBids"), QueryOwnedAuctions = function() end, PlaceBid = forbidden("PlaceBid"), CancelAuction = forbidden("CancelAuction") }
+    local guid = UnitGUID
+    function UnitGUID(unit) if unit == "player" then return "Player-1-Me" end; return guid(unit) end
+    if bad == "absent" then C_AuctionHouse.GetNumBids = nil
+    elseif bad == "secret" then house.owned[1].bidAmount = SECRET; C_AuctionHouse.GetNumBids = function() return SECRET end
+    elseif bad == "error" then C_AuctionHouse.GetBidInfo = function() error("fixture failure") end end
+    if mode == "big" then
+      for i = 1, 100 do
+        local name = i -- distinct rows with full-length numbers
+        house.owned[i] = { auctionID = i, itemKey = { itemID = 200000 + name }, status = 0, quantity = 20, buyoutAmount = 123456789, bidAmount = 98765432, timeLeftSeconds = 5000 }
+        house.bids[i] = { auctionID = 500 + i, itemKey = { itemID = 210000 + name }, timeLeft = 2, minBid = 110000000 + i, bidAmount = 100000000, buyoutAmount = 123456789, bidder = "Player-1-Me" }
+      end
+      GetItemInfo = function(id) return "Fixture Item With A Rather Long Name " .. id end
+      C_Item = C_Item or {}; C_Item.GetItemNameByID = GetItemInfo
+    end
+    fire("BIDS_UPDATED") -- the auction house is closed
+    mark("house"); fire("AUCTION_HOUSE_SHOW"); fire("OWNED_AUCTIONS_UPDATED"); fire("BIDS_UPDATED"); fire("BIDS_UPDATED"); drain()
+    mark("outbid"); house.bids[1].bidder = "Player-1-PrivateBidder"; house.bids[1].bidAmount = 260; fire("BIDS_UPDATED"); drain()
+    fire("AUCTION_HOUSE_CLOSED"); drain()
+    lines[#lines + 1] = "CALLS " .. mostPerFrame()
+  end
+  assert(#touched == 0, "forbidden call " .. tostring(touched[1]))
+  if mode == "achievements" then
+    mark("earned"); earned = true
+    fire("ACHIEVEMENT_EARNED", challenge); fire("MAP_EXPLORATION_UPDATED"); drain()
+  end
+  io.write(table.concat(lines, "\n"), "\n")
+  return
+end
 if scenario == "statistics" then
   local combat, ticks, secret = false, {}, "77"
   function InCombatLockdown() return combat end
@@ -2491,6 +2688,444 @@ if scenario == "statistics" then
   GetStatistic = nil
   time = function() return clock() + 4000 end
   assert(#tick() == 0)
+  return
+end
+if scenario == "character-panels" or scenario == "hidden-reads" then
+  -- Every number of the character panels, with invented names. "absent" removes the client functions, "error" makes
+  -- them raise and "secret" makes them return a value the game hides.
+  local mode, combat = scenario == "hidden-reads" and "hidden" or arg[3], false
+  -- Like the client's hidden values: they have a type, but arithmetic, comparison and joining text raise an error.
+  local SECRET, SECRET_TEXT, plainType, ticks = {}, {}, type, {}
+  function type(v) return rawequal(v, SECRET) and "number" or rawequal(v, SECRET_TEXT) and "string" or plainType(v) end
+  function InCombatLockdown() return combat end
+  function issecretvalue(v) return rawequal(v, SECRET) or rawequal(v, SECRET_TEXT) end
+  C_Timer.NewTicker = function(delay, fn) if delay == 15 then ticks[#ticks + 1] = fn end end
+  local function value(...)
+    local list = { ... }
+    return function() if mode == "error" then error("restricted") end; if mode == "secret" then return SECRET, SECRET, SECRET, SECRET end; return unpack(list) end
+  end
+  GetNumSkillLines, GetSkillLineInfo, GetNumTalentTabs, UnitCharacterPoints, GetFactionInfoByID, UnitBuff = nil, nil, nil, nil, nil, nil
+  local readProfessions, professionReads = GetProfessions, 0
+  if mode == "no-professions" or mode == "none" then function GetProfessions() end end
+  if mode == "late-professions" then
+    function GetProfessions() professionReads = professionReads + 1; if professionReads > 1 then return readProfessions() end end
+  end
+  UnitDefenseSkill = value(300, 12)
+  local function skill(id, name, rank, more)
+    local row = { skillID = id, name = name, rank = rank, maxRank = 300, tempPoints = 0, modifier = 0, parentSkillLineID = 0, skillLineCategoryID = 6 }
+    for k, v in pairs(more or {}) do row[k] = v end
+    return row
+  end
+  local skillRows = { skill(0, "Weapon Skills", 0, { isHeader = true }), skill(43, "Swords", 291, { modifier = 5 }), skill(173, "Daggers", 1),
+    skill(95, "Defense", 300, { modifier = 99 }), skill(163, "Marksmanship", 300, { skillLineCategoryID = 7 }), skill(171, "Alchemy", 150),
+    skill(2485, "Classic Alchemy", 150, { parentSkillLineID = 171 }), skill(762, "Riding", 75), skill(0, "Languages", 0, { isHeader = true, isCollapsed = true }) }
+  if mode == "none" or mode == "late-professions" then table.remove(skillRows, 7); table.remove(skillRows, 6) end
+  C_SkillInfo = { GetNumSkillLines = value(#skillRows), GetSkillLineInfo = function(i) return skillRows[i] end }
+  -- Two specs. Group IDs name the trees.
+  local groupsOf = { [11] = { 501 }, [12] = { 501 }, [13] = { 502 }, [14] = { 503 } }
+  local ranks = { [88] = { [11] = 5, [12] = 1, [13] = 5, [14] = 0 }, [89] = { [11] = 0, [12] = 0, [13] = 2, [14] = 3 } }
+  if mode == "unloaded-spec" then ranks[89] = { [11] = 0, [12] = 0, [13] = 0, [14] = 0 } end
+  C_ClassTalents = { GetActiveConfigID = function() return 88 end }
+  GetNumSpecGroups = value(mode == "one-spec" and 1 or 2)
+  C_SpecializationInfo = { GetActiveSpecGroup = value(mode == "one-spec" and 1 or 2), GetCombatConfigIDForSpecGroup = function(g) return g == 1 and 89 or 88 end }
+  local info, node = C_Traits.GetConfigInfo, C_Traits.GetNodeInfo
+  C_Traits.GetConfigInfo = function(cid) return cid == 89 and { treeIDs = { 950 } } or info(cid) end
+  C_Traits.GetNodeInfo = function(cid, nid)
+    if not ranks[cid] then return node(cid, nid) end
+    local row = node(88, nid)
+    row.ranksPurchased, row.groupIDs = ranks[cid][nid], groupsOf[nid]
+    return row
+  end
+  local currency = C_Traits.GetTreeCurrencyInfo
+  C_Traits.GetTreeCurrencyInfo = function(cid, ...)
+    if cid == 89 then return { { quantity = mode == "unloaded-spec" and 0 or 6 } } end
+    return currency(cid, ...)
+  end
+  C_Traits.GetGroupDisplayInfoByTreeID = function(tree)
+    assert(tree == 950)
+    return { { groupID = 501, displayName = "Beast Mastery" }, { groupID = 502, displayName = "Marksmanship" }, { groupID = 503, displayName = "Survival" } }
+  end
+  CR_HIT_MELEE, CR_HIT_RANGED, CR_HIT_SPELL = 6, 7, 8
+  GetCombatRatingBonus = value(1.5)
+  GetCritChance, GetHitModifier, GetRangedHitModifier, GetOffhandHitModifier, GetSpellHitModifier = value(18.25), value(4), value(5), value(2), value(3)
+  GetDodgeChance, GetParryChance, GetBlockChance, GetShieldBlock = value(17.456), value(5), value(0), value(0)
+  GetSpellBonusDamage, GetSpellBonusHealing, GetSpellCritChance = value(41), value(66), value(3.6)
+  GetMeleeHaste, GetRangedHaste, UnitSpellHaste = value(1), value(2, 15), value(0)
+  GetExpertise, GetArmorPenetration, GetSpellPenetration = value(2.5, 1, 0), value(120), value(10)
+  UnitDamage, GetAverageItemLevel = value(120.4, 180.2, 60.7, 90.1), value(63.5, 61.25)
+  UnitStat = value(140, 150, 15, -5)
+  local readArmor = UnitArmor
+  UnitArmor = function(...) if mode == "secret" or mode == "one-hidden" then return SECRET, SECRET end; return readArmor(...) end
+  C_MajorFactions = {
+    GetCurrentRenownLevel = value(5),
+    GetMajorFactionData = function() return { renownLevel = 5, renownReputationEarned = 700, renownLevelThreshold = 2500 } end,
+    GetMajorFactionProgressionInfo = value({ renownLevel = 5, renownReputationEarned = 700, renownLevelThreshold = 2500, currentWeekProgressiveMaxLevel = 8,
+      previousWeekProgressiveMaxLevel = 7, maxLevel = 14, weekNumber = 3 }),
+    GetTotalReputationForRenownLevel = function(_, level) return level * 2000 end,
+    GetRenownRewardsForLevel = function(_, level) return level == 7 and { { description = "|cffffffffFixture Cloak|r and |T1:0|tTabard" } } or {} end }
+  C_SeasonInfo = { GetTimeUntilCurrentPVPSeasonEnd = value(86400 * 10 + 7) }
+  GetCurrentArenaSeason = value(1)
+  Enum = Enum or {}
+  Enum.PvPRanks = { Rank_1 = 5 }
+  function UnitFactionGroup() return "Horde" end
+  function UnitSex() return 2 end
+  function GetText(key) return _G[key] end
+  PVP_RANK_9_0 = "Fixture Senior Sergeant"
+  function GetPVPYesterdayStats() return 9, 320 end
+  local currencies = { { name = "Player vs. Player", isHeader = true, isHeaderExpanded = true },
+    { currencyID = 1792, name = "Honor", quantity = 500, maxQuantity = 75000 },
+    { currencyID = 7001, name = "Fixture Marks", quantity = 4, maxQuantity = 0, canEarnPerWeek = true, maxWeeklyQuantity = 20, quantityEarnedThisWeek = 3, isAccountWide = true },
+    { currencyID = 7002, name = "Fixture Shards", quantity = 9, maxQuantity = 0, canEarnPerWeek = false },
+    { name = "Fixture Hidden", isHeader = true, isHeaderExpanded = false } }
+  C_CurrencyInfo = { GetCurrencyListSize = function() return #currencies end, GetCurrencyListInfo = function(i) return currencies[i] end, GetCurrencyInfo = function() end }
+  local open = true
+  local function faction(id, name, more)
+    local row = { factionID = id, name = name, reaction = 5, currentReactionThreshold = 3000, nextReactionThreshold = 9000, currentStanding = 4000 + id }
+    for k, v in pairs(more or {}) do row[k] = v end
+    return row
+  end
+  local rows = { faction(980, "Fixture Group", { isHeader = true }), faction(21, "Oak Harbor", { atWarWith = true }), faction(22, "Elm Harbor", { isAccountWide = true, isWatched = true }) }
+  C_Reputation = { GetNumFactions = function() return open and 3 or 1 end,
+    GetFactionDataByIndex = function(i) rows[1].isCollapsed = not open; return rows[i] end,
+    IsFactionActive = function(i) return i ~= 2 end,
+    GetFactionDataByID = function(id) if mode == "error" then error("restricted") end; return id == 21 and rows[2] or id == 22 and rows[3] or nil end }
+  Enum.SpellBookSpellBank, Enum.SpellBookItemType = { Player = 0, Pet = 1 }, { Spell = 1, FutureSpell = 2, Flyout = 4 }
+  local spells = { { 1, 6673, "Fixture Shout", "Rank 1", low = true }, { 1, 5242, "Fixture Shout", "Rank 2" }, { 1, 3127, "Fixture Parry", "Passive", passive = true },
+    { 2, 6192, "Fixture Shout", "Rank 3", level = 22 } }
+  -- 150 spells to learn, the highest level first, as a book sorted by name can have them.
+  if mode == "large" then for i = 150, 1, -1 do spells[#spells + 1] = { 2, 700000 + i, "测试法术名称很长" .. i, "等级 2", level = 10 + math.floor(i / 3) } end end
+  C_SpellBook = { GetNumSpellBookSkillLines = function() return 1 end,
+    GetSpellBookSkillLineInfo = function() return { name = "Arms", itemIndexOffset = 0, numSpellBookItems = #spells } end,
+    GetSpellBookItemInfo = function(i) local s = spells[i]; return { itemType = s[1], spellID = s[2], actionID = s[2], name = s[3], subName = s[4], isPassive = s.passive or false, isOffSpec = false } end,
+    IsSpellBookItemLowRank = function(i) return spells[i].low or false end,
+    GetSpellBookItemLevelLearned = function(i) return spells[i].level or 0 end }
+  local bars = { [1] = { "spell", 75 }, [2] = { "flyout", 9 }, [3] = { "equipmentset", "Private set name" }, [130] = { "spell", 75 }, [145] = { "spell", 75 }, [180] = { "item", 6948 } }
+  if mode == "large" then for i = 1, 180 do bars[i] = { "spell", 75 } end end
+  GetActionInfo = function(slot) if bars[slot] then return unpack(bars[slot]) end end
+  GetNumShapeshiftForms = value(2)
+  GetShapeshiftFormInfo = function(i) return 1, i == 1, true, 2456 + i end
+  local bindings = { { "MULTIACTIONBAR5BUTTON1", "x", "F5" }, { "SHAPESHIFTBUTTON2", "x", "CTRL-2" } }
+  if mode == "large" then
+    for i = 1, 12 do bindings[#bindings + 1] = { "ACTIONBUTTON" .. i, "x", "CTRL-SHIFT-" .. i } end
+    for bar = 1, 7 do for i = 1, 12 do bindings[#bindings + 1] = { "MULTIACTIONBAR" .. bar .. "BUTTON" .. i, "x", "ALT-F" .. bar .. i } end end
+    for i = 1, 110 do bindings[#bindings + 1] = { "FIXTURECOMMAND" .. i, "x", "CTRL-F" .. i } end
+    function GetSpellInfo() return "测试技能名称" end
+  end
+  function GetNumBindings() return #bindings end
+  function GetBinding(i) return unpack(bindings[i]) end
+  local buffs = { { name = "Fixture Blessing", spellId = 20217, expirationTime = 0 } }
+  C_UnitAuras = { GetAuraDataByIndex = function(_, i)
+    if mode == "error" then error("no aura access") end
+    if mode == "secret" then return { name = SECRET_TEXT, spellId = SECRET, expirationTime = SECRET } end
+    return buffs[i]
+  end }
+  if mode == "absent" then
+    C_SkillInfo, GetNumSpecGroups, C_SpecializationInfo, UnitDefenseSkill, GetDodgeChance, GetParryChance, GetBlockChance, GetShieldBlock = nil
+    GetSpellBonusDamage, GetSpellBonusHealing, GetSpellCritChance, GetSpellHitModifier, GetOffhandHitModifier, GetMeleeHaste, GetRangedHaste = nil
+    UnitSpellHaste, GetExpertise, GetArmorPenetration, GetSpellPenetration, UnitDamage, GetAverageItemLevel, GetNumShapeshiftForms, C_SeasonInfo = nil
+    C_Traits.GetGroupDisplayInfoByTreeID, C_MajorFactions.GetMajorFactionProgressionInfo, C_Reputation.IsFactionActive, C_Reputation.GetFactionDataByID = nil
+    C_SpellBook.IsSpellBookItemLowRank, C_SpellBook.GetSpellBookItemLevelLearned, UnitStat, GetCombatRatingBonus = nil
+  end
+  ForeverLinkDB, ForeverLinkCharDB = {}, {}
+  for i = #handlers, 1, -1 do handlers[i] = nil end
+  timers, lines = {}, {}
+  assert(loadfile(path))("ForeverLink", {})
+  if mode == "combat" then combat = true end
+  fire("ADDON_LOADED", "ForeverLink"); fire("PLAYER_ENTERING_WORLD", true, false); drain()
+  if mode == "combat" then
+    -- Nothing from these panels leaves during combat. All of it follows once combat ends.
+    for _, kind in ipairs({ "skills", "talents", "stats", "rep", "meta", "pvp", "spellbook", "actionbars", "auras" }) do
+      assert(not table.concat(lines, "\n"):find("^FLK1 %S+ %d+ " .. kind .. " ") and not table.concat(lines, "\n"):find("\nFLK1 %S+ %d+ " .. kind .. " "), kind .. " read in combat")
+    end
+    combat = false
+    fire("PLAYER_REGEN_ENABLED"); drain()
+  elseif mode == "collapse" then
+    open, rows[2].currentStanding, lines = false, 5500, {}
+    fire("UPDATE_FACTION"); drain()
+  elseif mode == "repeat" then
+    lines = {}
+    for _, event in ipairs({ "SKILL_LINES_CHANGED", "UPDATE_FACTION", "CURRENCY_DISPLAY_UPDATE", "SPELLS_CHANGED", "UPDATE_SHAPESHIFT_FORMS", "ACTIVE_TALENT_GROUP_CHANGED" }) do fire(event); drain() end
+  elseif mode == "hidden" or mode == "readable" then
+    -- A PvP match: out of combat, and the game hides the numbers read a moment ago.
+    local back = mode == "readable"
+    local function count(kind) return select(2, table.concat(lines, "\n"):gsub("FLK1 %S+ %d+ " .. kind .. " 1/", "")) end
+    assert(count("stats") == 1 and count("auras") == 1, "no good read to keep")
+    mode, now = "secret", now + 60
+    fire("UNIT_AURA", "player"); fire("PLAYER_EQUIPMENT_CHANGED", 1); drain()
+    fire("ZONE_CHANGED_NEW_AREA"); drain()
+    for _ = 1, 3 do for _, tick in ipairs(ticks) do tick() end; drain() end
+    assert(count("stats") == 1, "a hidden read replaced the last good one")
+    assert(count("auras%.unavailable") == 0, "a hidden read made the helper delete the buffs")
+    if back then
+      -- No event says that the numbers can be read again.
+      mode, now, lines = nil, now + 60, {}
+      GetCritChance = value(19.5)
+      for _, tick in ipairs(ticks) do tick() end; drain()
+      assert(count("stats") == 1 and count("auras") == 1, "not read again once readable")
+      lines = {}
+      for _, tick in ipairs(ticks) do tick() end; drain()
+      assert(count("stats") == 0 and count("auras") == 0, "still reading after everything was read")
+      mode, lines = "secret", {}
+      fire("UNIT_AURA", "player"); drain()
+      mode, now = nil, now + 60
+      fire("ZONE_CHANGED_NEW_AREA"); drain()
+      assert(count("auras") == 1, "a zone change did not read the buffs again")
+    end
+  elseif mode == "error" then
+    mode, lines = nil, {}
+    fire("UNIT_AURA", "player"); drain()
+    mode = "error"; fire("UNIT_AURA", "player"); drain()
+    mode = nil; fire("UNIT_AURA", "player"); drain()
+    local last
+    for _, line in ipairs(lines) do last = line:match("^FLK1 %S+ %d+ (auras%S*) ") or last end
+    assert(last == "auras", "the same buffs were not sent again after a refused read: " .. tostring(last))
+    mode, lines = "error", {}
+    for i = #handlers, 1, -1 do handlers[i] = nil end
+    assert(loadfile(path))("ForeverLink", {})
+    fire("ADDON_LOADED", "ForeverLink"); fire("PLAYER_ENTERING_WORLD", true, false); drain()
+  end
+  io.write(table.concat(lines, "\n"), "\n")
+  return
+end
+if scenario == "panels" then
+  -- Synthetic stable, gear sets, titles, reward track, weapon enchants and pet. The reads share the 15-second ticker.
+  local SECRET, SECRET_NUMBER, combat, ticks, clock = "secret name", 990077, false, {}, now
+  function issecretvalue(v) return v == SECRET or v == SECRET_NUMBER end
+  function InCombatLockdown() return combat end
+  function time() return clock end
+  C_Timer.NewTicker = function(delay, fn) if delay == 15 then ticks[#ticks + 1] = fn end end
+  local function sent(kind)
+    local records, parts = {}, {}
+    for _, line in ipairs(lines) do
+      local seq, part, total, chunk = line:match("^FLK1 %S+ (%d+) recipes (%d+)/(%d+) %d+ (.*)$")
+      if seq then
+        parts[seq] = (parts[seq] or "") .. chunk
+        if part == total and parts[seq]:find("!FLK2:" .. kind .. "_", 1, true) then
+          records[#records + 1] = parts[seq]:gsub('"},{"name":"', ""):gsub('\\"', '"')
+        end
+      end
+    end
+    return records
+  end
+  local function tick(seconds, keep)
+    clock = clock + (seconds or 15)
+    if not keep then lines = {} end
+    for _, fn in ipairs(ticks) do fn() end
+    drain()
+  end
+  local function has(kind, text)
+    local records = sent(kind)
+    assert(#records == 1, kind .. ": expected one record, got " .. #records)
+    assert(records[1]:find(text, 1, true), kind .. " lacks " .. text .. " in " .. records[1])
+  end
+  local function none(...) for _, kind in ipairs({ ... }) do assert(#sent(kind) == 0, kind .. " was sent: " .. tostring(sent(kind)[1])) end end
+  local all = { "stable", "gearSets", "titles", "legacyTrack", "weaponEnchants", "petCare" }
+
+  local pets, foods, slots, cost, sets, known, current, level, enchants, xp, activeFoods, petGUID
+  local function world()
+    pets = {
+      { name = "Fixture Owl", level = 58, familyName = "Owl", loyaltyName = "Best Friend", loyaltyLevel = 6, happinessLevel = 3,
+        experience = 1200, experienceNeeded = 9000, petAbilities = { 17253, 23099 } },
+      { name = "Fixture Cat", level = 60, familyName = "Cat", loyaltyName = "Rebellious", loyaltyLevel = 1, happinessLevel = 1,
+        experience = 0, experienceNeeded = 0, petAbilities = {} },
+    }
+    foods, slots, cost = { { "Meat" }, { "Meat", "Fish" } }, 1, 50000
+    sets = { [0] = { "Fixture Raid", true, 0, { [1] = 16465, [16] = 19334 }, { [4] = true, [19] = true, [1] = false } },
+      [3] = { "Fixture Fire", false, 1, { [1] = 16465, [15] = 18510 }, {} } }
+    known, current = { [2] = "Corporal ", [5] = " the Fixture" }, 5
+    level = 4
+    enchants = { [16] = { enchantID = 2630, remainingTimeMs = 1740000, chargesRemaining = 105, hasExpirationTime = true },
+      [17] = { enchantID = 603, remainingTimeMs = 0, chargesRemaining = 0, hasExpirationTime = false } }
+    xp, activeFoods = { 1200, 9000 }, { "Meat", "Fish" }
+    Constants = { LegacyConsts = { LEGACY_REWARD_TRACK_FACTION_ID = 2802 }, PetConsts = { MAX_STABLE_SLOTS = 2 } }
+    C_StableInfo = { GetNumStableSlots = function() return slots end, GetNextStableSlotCost = function() return cost end,
+      GetStablePetInfo = function(slot) return pets[slot] end, GetStablePetFoodTypes = function(slot) return foods[slot] end }
+    C_EquipmentSet = { CanUseEquipmentSets = function() return true end,
+      GetEquipmentSetIDs = function() local ids = {}; for id in pairs(sets) do ids[#ids + 1] = id end; table.sort(ids); return ids end,
+      GetEquipmentSetInfo = function(id) local s = sets[id]; if s then return s[1], 1, id, s[2], 2, s[2] and 2 or 0, 0, s[3], 2 end end,
+      GetItemIDs = function(id) return sets[id][4] end, GetIgnoredSlots = function(id) return sets[id][5] end }
+    GetNumTitles = function() return 6 end
+    IsTitleKnown = function(i) return known[i] ~= nil end
+    GetTitleName = function(i) return known[i], true end
+    GetCurrentTitle = function() return current end
+    local rewards = { [2] = { { itemID = 9902453, name = "Fixture Tabard", isCollected = true } },
+      [6] = { { titleMaskID = 5, isCollected = false }, { spellID = 990201 } }, [10] = {} }
+    C_MajorFactions = { GetCurrentRenownLevel = function(id) assert(id == 2802); return level end,
+      GetRenownLevels = function(id) assert(id == 2802); return { { level = 2 }, { level = 6 }, { level = 10 } } end,
+      GetRenownRewardsForLevel = function(id, at) assert(id == 2802); return rewards[at] end }
+    C_PaperDollInfo = { GetTemporaryEnchantmentInfo = function(slot) return enchants[slot] end }
+    C_PetInfo = { GetPetFoodTypes = function() return activeFoods end }
+    GetPetExperience = function() return unpack(xp) end
+    UnitExists = function(unit) return unit == "pet" end
+    petGUID = "Pet-0-1-1-1-100-0000000001"
+    UnitGUID = function(unit) if unit == "pet" then return petGUID end end
+    C_Spell = { GetSpellInfo = function(id) return { name = "Fixture Spell " .. id } end }
+    GetSpellInfo = nil
+  end
+  local function boot(saved)
+    ForeverLinkDB, ForeverLinkCharDB = {}, saved or {}
+    for i = #handlers, 1, -1 do handlers[i] = nil end
+    timers, lines, ticks, combat = {}, {}, {}, false
+    assert(loadfile(path))("ForeverLink", {})
+    fire("ADDON_LOADED", "ForeverLink"); fire("PLAYER_ENTERING_WORLD", true, false); drain()
+    assert(#ticks == 1, "only one 15-second ticker")
+  end
+
+  world(); boot()
+  if arg[3] == "capture" then
+    clock = now
+    fire("PET_STABLE_SHOW"); tick(0, true); tick(60, true)
+    io.write(table.concat(lines, "\n"), "\n")
+    return
+  end
+  -- Nothing during combat. Then one read each, except the stable, which was never opened.
+  combat = true; tick(); none(unpack(all)); combat = false
+  tick()
+  none("stable")
+  has("gearSets", '{"sets":[{"ignored":[4,19],"items":[[1,16465],[16,19334]],"lost":0,"name":"Fixture Raid","worn":true},'
+    .. '{"ignored":[],"items":[[1,16465],[15,18510]],"lost":1,"name":"Fixture Fire","worn":false}],"usable":true}')
+  has("titles", '{"current":5,"known":[[2,"Corporal"],[5,"the Fixture"]]}')
+  local expires = clock + 1740
+  has("weaponEnchants", '{"readAt":' .. clock .. ',"rows":[{"charges":105,"expiresAt":' .. expires .. ',"id":2630,"slot":16},{"id":603,"slot":17}]}')
+  has("petCare", '"foods":["Meat","Fish"]'); has("petCare", '"xp":1200,"xpNeeded":9000')
+  assert(not table.concat(lines, "\n"):find("Pet-0-", 1, true), "the pet's GUID was sent")
+  -- Level 10 lists no reward. That can be true or still loading, so a second read a minute later must agree.
+  none("legacyTrack"); tick(30); none("legacyTrack"); tick(30)
+  has("legacyTrack", '{"level":4,"levels":[{"level":2,"rewards":[{"collected":true,"id":9902453,"kind":"item","name":"Fixture Tabard"}]},'
+    .. '{"level":6,"rewards":[{"collected":false,"id":5,"kind":"title","name":"the Fixture"},{"id":990201,"kind":"spell","name":"Fixture Spell 990201"}]},{"level":10}]}')
+  -- Unchanged data stays silent, even when an event asks for another read. A running timer is not a change.
+  local function events()
+    for _, e in ipairs({ "EQUIPMENT_SETS_CHANGED", "KNOWN_TITLES_UPDATE", "WEAPON_ENCHANT_CHANGED" }) do fire(e) end
+    fire("MAJOR_FACTION_RENOWN_LEVEL_CHANGED", 2802, 5, 4); fire("UNIT_PET_EXPERIENCE", "player"); drain()
+  end
+  events()
+  enchants[16].remainingTimeMs = 1650000
+  tick(30); none(unpack(all))
+  -- Changes travel after their event. Charges and pet XP change all the time, so they wait.
+  current, sets[3], level = 0, nil, 6
+  xp[1], enchants[16].chargesRemaining, enchants[16].remainingTimeMs = 1300, 99, 1635000
+  events(); tick()
+  has("titles", '"current":0'); has("gearSets", '"name":"Fixture Raid"');
+  none("weaponEnchants", "petCare", "legacyTrack")
+  enchants[16].remainingTimeMs = enchants[16].remainingTimeMs - 120000
+  tick(120); has("petCare", '"xp":1300'); has("legacyTrack", '{"level":6,'); none("weaponEnchants")
+  enchants[16].remainingTimeMs = enchants[16].remainingTimeMs - 240000
+  tick(240); has("weaponEnchants", '"charges":99')
+  -- A new coat is a change at once.
+  enchants[16].remainingTimeMs = 1800000
+  fire("WEAPON_ENCHANT_CHANGED"); tick(); has("weaponEnchants", '"expiresAt":' .. clock + 1800)
+  -- None left is confirmed by a second read.
+  enchants = {}
+  fire("WEAPON_ENCHANT_CHANGED"); tick(); none("weaponEnchants")
+  tick(); has("weaponEnchants", '"rows":[]}')
+
+  -- The stable is read while it is open, and once more after the next login with its original date.
+  lines = {}; fire("PET_STABLE_UPDATE"); none("stable")
+  fire("PET_STABLE_SHOW")
+  local opened = clock
+  has("stable", '"maxSlots":2,"nextCost":50000,"pets":[{"abilities":[{"name":"Fixture Spell 17253","spell":17253},{"name":"Fixture Spell 23099","spell":23099}],'
+    .. '"family":"Owl","foods":["Meat"],"happiness":3,"level":58,"loyalty":"Best Friend","loyaltyLevel":6,"name":"Fixture Owl","slot":1,"xp":1200,"xpNeeded":9000}')
+  has("stable", '"family":"Cat","foods":["Meat","Fish"],"happiness":1,"level":60,"loyalty":"Rebellious","loyaltyLevel":1,"name":"Fixture Cat","slot":2}],"readAt":' .. opened .. ',"slots":1}')
+  lines = {}; fire("PET_STABLE_UPDATE"); none("stable")
+  pets[2] = nil; fire("PET_STABLE_UPDATE")
+  assert(sent("stable")[1] and not sent("stable")[1]:find("Fixture Cat", 1, true))
+  fire("PET_STABLE_CLOSED")
+  local saved = ForeverLinkCharDB
+  clock = clock + 86400
+  world(); boot(saved); tick()
+  has("stable", '"readAt":' .. opened)
+  -- A stable without any pet is also confirmed by a second read while it is open.
+  pets = {}; lines = {}
+  fire("PET_STABLE_SHOW"); none("stable"); tick(); has("stable", '"pets":[]')
+
+  -- An empty title or set list is confirmed too. A list the client has not loaded is never sent.
+  world(); known, sets, current = {}, {}, 0; boot()
+  tick(); none("titles", "gearSets"); tick(); has("titles", '{"current":0,"known":[]}'); has("gearSets", '{"sets":[],"usable":true}')
+  world(); GetNumTitles = function() return 0 end; C_MajorFactions.GetRenownLevels = function() return {} end; boot()
+  for _ = 1, 3 do tick(400); none("titles", "legacyTrack") end
+  world(); C_EquipmentSet.CanUseEquipmentSets = function() return false end; boot()
+  tick(); tick(); has("gearSets", '{"usable":false}')
+
+  -- Without the APIs nothing is sent.
+  world(); C_StableInfo, C_EquipmentSet, GetNumTitles, C_MajorFactions, C_PaperDollInfo, C_PetInfo, GetPetExperience = nil; boot()
+  fire("PET_STABLE_SHOW"); for _ = 1, 3 do tick(400, true) end
+  none(unpack(all))
+  -- An error or a secret value anywhere in a list drops that whole record, not only the row.
+  local function broken() error("synthetic failure") end
+  for _, break_ in ipairs({
+    function()
+      C_StableInfo.GetStablePetInfo, C_EquipmentSet.GetItemIDs, IsTitleKnown = broken, broken, broken
+      C_MajorFactions.GetRenownRewardsForLevel, C_PaperDollInfo.GetTemporaryEnchantmentInfo = broken, broken
+      GetPetExperience, C_PetInfo.GetPetFoodTypes = broken, broken
+    end,
+    function()
+      pets[2].name, sets[3][1], known[5], enchants[17].enchantID = SECRET, SECRET, SECRET, SECRET_NUMBER
+      level, xp[1], activeFoods[2] = SECRET_NUMBER, SECRET_NUMBER, SECRET
+    end,
+  }) do
+    world(); break_(); boot()
+    fire("PET_STABLE_SHOW"); for _ = 1, 3 do tick(400, true) end
+    none(unpack(all))
+  end
+  -- A failed read keeps the last good record and is tried again.
+  world(); boot(); tick(); has("titles", "Corporal")
+  IsTitleKnown = broken; fire("KNOWN_TITLES_UPDATE"); tick(); none("titles")
+  known[3] = "Fixture Sergeant"; IsTitleKnown = function(i) return known[i] ~= nil end
+  tick(300); has("titles", "Fixture Sergeant")
+  -- Another pet with the same name, level and food is a new pet, not an XP change. The old pet's XP is withdrawn before
+  -- the new pet's own record, even during combat, and the new XP follows at the next read.
+  local function gone() has("petCare", '{"changed":true}') end
+  local function swap(guid) petGUID = guid; lines = {}; fire("UNIT_PET", "player"); drain() end
+  world(); boot(); none("petCare"); tick(); has("petCare", '"xp":1200')
+  xp[1] = 40; combat = true; swap("Pet-0-1-1-1-200-0000000002"); gone(); tick(); none("petCare")
+  combat = false; tick(); has("petCare", '"xp":40')
+  swap("Pet-0-1-1-1-300-0000000003"); gone(); tick(); has("petCare", '"xp":40') -- even with the same XP
+  swap(petGUID); none("petCare"); tick(); none("petCare")
+  -- The client can withhold the GUID for a while. That alone is not a swap, but a pet event then is.
+  petGUID = SECRET; lines = {}; fire("UNIT_HAPPINESS", "pet"); drain(); none("petCare")
+  petGUID = "Pet-0-1-1-1-300-0000000003"; fire("UNIT_HAPPINESS", "pet"); drain(); none("petCare"); tick(); none("petCare")
+  swap(SECRET); gone(); tick(); has("petCare", '"xp":40')
+  -- XP sent in an earlier session can belong to another pet.
+  local charsave = ForeverLinkCharDB
+  world(); boot(charsave); gone(); tick(); has("petCare", '"xp":1200')
+
+  -- A renamed pet refreshes the pet, and only the player's own name change refreshes the titles.
+  world(); boot(); tick()
+  UnitName = function() return "Fixture Renamed" end
+  current = 0; fire("UNIT_NAME_UPDATE", "pet"); tick(); has("petCare", '"name":"Fixture Renamed"'); none("titles")
+  fire("UNIT_NAME_UPDATE", "player"); tick(); has("titles", '"current":0')
+
+  -- A reward track that is still loading is not sent. A fully loaded one needs no second read.
+  world()
+  local levels = { { level = 2 } }
+  local rewardOf = { [2] = { { itemID = 9902453, name = "Fixture Tabard" } }, [6] = {} }
+  C_MajorFactions.GetRenownLevels = function() return levels end
+  C_MajorFactions.GetRenownRewardsForLevel = function(_, at) return rewardOf[at] end
+  levels = { { level = 2 }, { level = 6 } }; boot(); tick(); none("legacyTrack")
+  rewardOf[6] = { { mountID = 990401 } }; tick(60); none("legacyTrack") -- the second read differs
+  rewardOf[6] = { { itemID = 16465, name = "Fixture Helm" } }; tick(60); has("legacyTrack", '"name":"Fixture Helm"')
+  -- Level 0 beside earned Legacy points is not loaded yet.
+  level = 0; boot(); tick(); none("legacyTrack"); tick(60); none("legacyTrack")
+  level = 4; tick(60); has("legacyTrack", '{"level":4,')
+
+  -- The PC's clock can be set back. That must not silence a panel until the clock catches up.
+  world(); boot(); tick()
+  clock = clock - 7200; xp[1] = 1400; enchants[16].chargesRemaining = 80
+  fire("UNIT_PET_EXPERIENCE", "player"); fire("WEAPON_ENCHANT_CHANGED"); tick(); has("petCare", '"xp":1400'); has("weaponEnchants", '"charges":80')
+  world(); IsTitleKnown = broken; boot(); tick(); none("titles")
+  IsTitleKnown = function(i) return known[i] ~= nil end
+  clock = clock - 7200; tick(); has("titles", "Corporal")
+  -- A loading screen sends the coats again, so the server knows they were read after it.
+  world(); boot(); tick(); has("weaponEnchants", '"id":2630')
+  fire("PLAYER_ENTERING_WORLD", false, false); tick(); has("weaponEnchants", '"id":2630')
+
+  -- Only a hunter has a stable and a pet to feed.
+  world(); UnitClass = function() return "Warlock", "WARLOCK" end; boot()
+  fire("PET_STABLE_SHOW"); tick(15, true); none("stable", "petCare")
+  -- A list above its size limit is withdrawn, never cut.
+  world(); GetNumTitles = function() return 900 end
+  for i = 1, 900 do known[i] = "Fixture Title Number " .. i end
+  boot(); tick(); has("titles", '"recipes":[{"name":"false"}]')
   return
 end
 if scenario == "deaths" then
@@ -2829,110 +3464,6 @@ if scenario == "replicate" or scenario == "replicate-size" or scenario == "repli
   io.write(table.concat(lines, "\n"), "\n")
   return
 end
-if scenario == "achievement-size" then
-  local body = assert(ForeverLinkDB.last.achievements).body
-  assert(#body <= 30 * 1024 and highestCriterion == 100)
-  local parts = 0
-  for _, line in ipairs(lines) do
-    if line:find(" achievements ", 1, true) then parts = parts + 1 end
-  end
-  assert(parts > 1 and parts <= 160)
-  assert(not body:find('"have":', 1, true) and not body:find('"need":', 1, true))
-  io.stderr:write("100 open achievements record: " .. #body .. " bytes\n")
-  io.write(table.concat(lines, "\n"), "\n")
-  return
-end
-if scenario == "achievement-events" then
-  local function advance(seconds)
-    now = now + seconds
-    while true do
-      table.sort(timed, function(a, b) return a.at < b.at end)
-      if not timed[1] or timed[1].at > now then return end
-      table.remove(timed, 1).run()
-    end
-  end
-  local function body() return assert(ForeverLinkDB.last.achievements).body end
-  advance(3)
-  assert(achievementScans == 1)
-  assert(body():find([[{"category":"Eastern Kingdoms","criteria":[{"have":0,"name":"Zul'Gurub","need":2}],"criteriaTruncated":true,"done":1,"id":781,"name":"Explore Stranglethorn Vale","total":3}]], 1, true))
-  assert(body():find([["id":903,"name":"Fixture No Criteria"]], 1, true))
-  assert(body():find([["criteria":[],"done":0,"id":901,"total":0]], 1, true))
-  assert(not body():find('Fixture Earned', 1, true) and not body():find('Fixture Complete', 1, true))
-  for _ = 1, 20 do
-    fire("CRITERIA_UPDATE")
-    fire("MAP_EXPLORATION_UPDATED")
-  end
-  achievementHave = 1
-  advance(29)
-  assert(achievementScans == 1)
-  advance(1)
-  assert(achievementScans == 2 and body():find('"have":1', 1, true))
-  if arg[3] == "capture" then io.write(table.concat(lines, "\n"), "\n"); return end
-  achievementEarned = true
-  fire("ACHIEVEMENT_EARNED", 781)
-  advance(29)
-  assert(achievementScans == 2)
-  advance(1)
-  assert(achievementScans == 3 and not body():find('"id":781', 1, true))
-  fire("MAP_EXPLORATION_UPDATED")
-  SlashCmdList.FOREVERLINK("sync")
-  assert(achievementScans == 4)
-  advance(30)
-  assert(achievementScans == 4, "manual sync must satisfy pending refresh")
-  fire("PLAYER_ENTERING_WORLD", false, false)
-  advance(3)
-  assert(achievementScans == 4, "world transitions must not rescan the category list")
-  fire("PLAYER_ENTERING_WORLD", false, true)
-  advance(3)
-  assert(achievementScans == 5, "reload must refresh achievements")
-  local unchanged = ForeverLinkDB.last.achievements
-  fire("CRITERIA_UPDATE")
-  advance(30)
-  assert(achievementScans == 6 and ForeverLinkDB.last.achievements == unchanged,
-    "unchanged timer reads must not emit or replace the saved record")
-  fire("MAP_EXPLORATION_UPDATED")
-  fire("PLAYER_REGEN_DISABLED")
-  achievementEarned = false
-  achievementHave = 2
-  for _ = 1, 50 do fire("CRITERIA_UPDATE") end
-  advance(60)
-  SlashCmdList.FOREVERLINK("sync")
-  assert(achievementScans == 6 and ForeverLinkDB.last.achievements == unchanged)
-  fire("PLAYER_REGEN_ENABLED")
-  advance(1)
-  assert(achievementScans == 7 and body():find('"have":2', 1, true), "post-combat scans: " .. achievementScans .. " " .. body())
-  InCombatLockdown = function() return true end
-  fire("CRITERIA_UPDATE")
-  advance(60)
-  assert(achievementScans == 7)
-  InCombatLockdown = function() return false end
-  fire("PLAYER_REGEN_ENABLED")
-  advance(1)
-  assert(achievementScans == 8)
-
-  unchanged = ForeverLinkDB.last.achievements
-  handlers, timed = {}, {}
-  chunk("ForeverLink", addon)
-  fire("ADDON_LOADED", "ForeverLink")
-  fire("PLAYER_ENTERING_WORLD", false, true)
-  advance(3)
-  assert(achievementScans == 9 and ForeverLinkDB.last.achievements == unchanged,
-    "same-character reload must not republish an identical saved achievements record")
-  -- A capture saved by an older addon has never reached a strict old helper in full.
-  unchanged.supplemented = nil
-  handlers, timed = {}, {}
-  local before = #lines
-  chunk("ForeverLink", addon)
-  fire("ADDON_LOADED", "ForeverLink")
-  fire("PLAYER_ENTERING_WORLD", false, true)
-  advance(3)
-  assert(table.concat(lines, "\n", before + 1):find("!FLK1:achievements", 1, true), "upgrade lost unchanged criteria")
-  GetCategoryList = nil
-  SlashCmdList.FOREVERLINK("sync")
-  assert(body() == '{"completed":20,"points":100,"total":500}')
-  assert(not table.concat(lines, "\n"):find(" error 1/", 1, true))
-  return
-end
 if scenario == "recipes-empty" then
   local ids, info = C_TradeSkillUI.GetAllRecipeIDs, C_TradeSkillUI.GetRecipeInfo
   local function count(text) return select(2, table.concat(lines, "\n"):gsub(text, "")) end
@@ -3177,7 +3708,7 @@ if scenario == "basic" then
   assert(explorationReads == 1)
   assert(exploration() == '{"zones":[{"artID":2169,"explored":[],"mapID":1411},{"artID":1200,"explored":[],"mapID":1412},{"artID":2170,"explored":[5375],"mapID":1444}]}')
   local legacyBody = ForeverLinkDB.last.legacy.body
-  assert(legacyBody:find('"available":6,"earned":8,"max":16,"spent":2,"total":8', 1, true))
+  assert(legacyBody:find('"available":6,"earned":8,"max":8,"spent":2,"total":8', 1, true))
   local function challenges() return ForeverLinkDB.last.legacyChallenges.body end
   assert(challengeReads == 1)
   assert(challenges():find('{"accountWide":true,"completed":true,"date":20261202,"id":64030,"wasEarnedByMe":false}', 1, true))
@@ -3213,13 +3744,14 @@ if scenario == "basic" then
   assert(explorationReads == 3 and ForeverLinkDB.last.exploration == before, "coalesce events and omit unchanged exploration")
 elseif scenario == "legacy-state-apis" then
   local body = ForeverLinkDB.last.legacy.body
-  assert(body:find('"available":4,"earned":9,"max":16,"spent":5,"total":10', 1, true))
+  assert(body:find('"available":4,"earned":9,"max":10,"spent":5,"total":10', 1, true))
   assert(body:find('"id":3,"max":3,"rank":1', 1, true), "node rank lost when spell info throws")
   assert(createdFrames[1].events.TRAIT_TREE_CURRENCY_INFO_UPDATED, "currency events must refresh Legacy")
   C_Traits.GetTreeCurrencyInfo = function() return {{traitCurrencyID = 4225, quantity = 5, spent = 5}} end
   fire("TRAIT_TREE_CURRENCY_INFO_UPDATED")
   drain()
   assert(ForeverLinkDB.last.legacy.body:find('"available":5,"earned":10', 1, true), "currency update was missed")
+  assert(not ForeverLinkDB.last.legacy.body:find('"max":10', 1, true) and not ForeverLinkDB.last.legacy.body:find('"max":16', 1, true), "a maximum the client did not give")
   assert(challengeReads == 2, "running Legacy must schedule the challenge collector")
 elseif scenario == "no-state-apis" then
   assert(ForeverLinkDB.last["exploration.unavailable"] and ForeverLinkDB.last["legacy.unavailable"])
@@ -3872,7 +4404,7 @@ if scenario == "basic" then
     "missing key bindings")
   assert(output:find("!FLK2:actionbars", 1, true), "bindings must use the carrier 0.4.35+ helpers keep")
 end
-for _, kind in ipairs({"stats", "pet", "auras", "repair", "actionbars", "macros", "spellbook", "pvp", "achievements", "collections"}) do
+for _, kind in ipairs({"stats", "pet", "auras", "repair", "actionbars", "macros", "spellbook", "pvp", "collections"}) do
   local expected = scenario == "no-state-apis" and kind .. ".unavailable" or kind
   assert(output:find(" " .. expected .. " 1/", 1, true), "missing " .. expected)
 end

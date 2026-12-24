@@ -1,14 +1,17 @@
+import {panelNeeds, unread} from './character-panels.mjs'
 import {byKey, english, placeName, spellName} from './name-catalog.mjs'
 import {blockedInstance, classicOrigin, foreverRaids, gateBeforeOpen, instanceInfo, raidSummary, unavailableInstance} from './forever-content.mjs'
 import { characterCashObservation, characterLevelObservation, characterExperience, characterState, defaultCharacter, feedStatus, fullScanSources, itemNames, loadedAddonVersion, observedCharacterName, placedFight, profName, sectionFreshness } from './live-tools.mjs'
-import {equipmentLoadout, IN_GAME_GEAR} from './gear-tools.mjs'
+import {enchantGaps, equipmentLoadout, IN_GAME_GEAR, shootsAmmo} from './gear-tools.mjs'
 import {ENCHANT_RULE} from './enchant-effects.mjs'
 import {activeGearAdvice, closestEncounter} from './live-schema.mjs'
 import {statCaptures} from './compact-reads.mjs'
 import {ownCounts} from './context-tools.mjs'
 import {falseStart, reviewFight, reviewGroup, uncountedPetDeath} from './combat-review.mjs'
 import {lifetimeBossKills} from './statistics.mjs'
+import {raidSupplies} from './raid-supplies.mjs'
 import {placeMatches, textMatches} from './instance-names.mjs'
+import {attacksOf, classHit, hitNeeds, unknownHit, WEAPON_SKILL_NOTE as HIT_BOSS_NOTE} from './class-hit.mjs'
 
 const tool = (name, title, description, properties = {}) => ({
   name, title, description,
@@ -297,8 +300,6 @@ function observedDurability(data) {
     low: tracked.filter(i => i.percent < 50)} : null
 }
 
-const HIT_BOSS_NOTE = 'Apply the weapon skill penalty on raid bosses.'
-
 function hitComponents(data) {
   const hitModifier = Number.isFinite(data?.hitModifier) ? data.hitModifier : null
   const rangedHitModifier = Number.isFinite(data?.rangedHitModifier) ? data.rangedHitModifier : null
@@ -325,18 +326,22 @@ function observedHit(data, ratingOnly = false) {
   return hit
 }
 
+const shoots = attacks => attacks.length === 1 && attacks[0] === 'ranged'
+
 function hitOnly(current, saved, confirmedAt) {
   const captures = statCaptures(current, saved, confirmedAt)
+  const attacks = attacksOf(current, saved), needs = hitNeeds(current)
   for (const capture of captures) {
-    const measured = hitComponents(capture.data)
+    const measured = shoots(attacks) ? hitComponents(capture.data) : classHit(capture.data, attacks, needs)
     if (!measured) continue
     return {status: measured.partial ? 'partial' : 'known', ...measured.hit, src: capture.src, as_of: capture.as_of, ...capture.freshness}
   }
+  if (!shoots(attacks)) return {status: 'unknown', ...unknownHit(attacks, needs), src: captures[0]?.src ?? null, as_of: captures[0]?.as_of ?? null}
   return {status: 'unknown', totalPercent: null, hitModifier: null, rangedHitRatingBonus: null, itemHitPercent: null,
     src: captures[0]?.src ?? null, as_of: captures[0]?.as_of ?? null, note: HIT_BOSS_NOTE}
 }
 
-function raidReady({snapshot, live, c, char, id, args, now, base, names, db}) {
+function raidReady({snapshot, live, c, char, id, args, now, base, names, db, gear}) {
   const date = iso(now).slice(0, 10)
   const goalDates = snapshot?.goals?.raid_dates ?? []
   const lockouts = c?.sections?.lockouts
@@ -366,8 +371,11 @@ function raidReady({snapshot, live, c, char, id, args, now, base, names, db}) {
     source: 'snapshot', asOf: snapshot?.savedUTC?.[id.split('-')[0] + '-BagBrother'] ?? null, src: 'SavedVariables:BagBrother/equip'}
   const durability = readinessObservation('equip', state, char, observedDurability, savedEquipment)
   const pet = readinessObservation('pet', state, char, observedPet)
-  const hit = readinessObservation('stats', state, char, observedHit) ??
+  const attacks = attacksOf(c, char), needs = hitNeeds(c)
+  const hit = shoots(attacks) ? readinessObservation('stats', state, char, observedHit) ??
     readinessObservation('stats', state, char, data => observedHit(data, true))
+    : readinessObservation('stats', state, char, data => classHit(data, attacks, needs)?.hit) ??
+      (state?.stats || char?.readiness?.stats ? unknownHit(attacks, needs) : null)
   const stats = readinessObservation('stats', state, char, data => data?.resistances ? {resistances: data.resistances} : null)
   const family = pet?.family && (FAMILY_KEYS[pet.family] ?? instanceKey(pet.family))
   const abilities = family && snapshot?.knowledge?.petAbilities?.[family]
@@ -387,23 +395,26 @@ function raidReady({snapshot, live, c, char, id, args, now, base, names, db}) {
   }
 
   return {...base, status: 'known', raids, upcoming, raid: selected, instance: selected?.name ?? null,
-    ...(upcoming.length ? {} : {scheduleHint: 'Set upcoming raid_dates in goals.json using examples/goals.example.json as a template.'}),
+    ...(upcoming.length ? {} : {scheduleHint: 'No raid night is saved. If it matters, ask the player which raid and when, then pass that raid as instance.'}),
     level, meets_level: meetsLevel, attunement, ammo, hit,
     durability: durability && {...durability, as_of: durability.asOf,
       repairQuote: state?.repair?.copper != null ? state.repair : null},
     pet: pet && {...pet, ...(abilities?.length ? {possibleAbilities: abilities.slice(0, 8).map(a => ({name: a.name, ...classicOrigin}))} : {})},
     as_of: latest([asOf(c, 'bags', 'auras', 'rep', 'lockouts'), durability?.asOf, pet?.asOf, hit?.asOf, stats?.asOf]),
     resistances: stats?.resistances ?? null, buffs: state?.auras?.buffs ?? null,
+    ...(state?.auras?.reason || state?.auras?.state === 'as_of' && state.auras.explain ? {buffsNote: state.auras.reason ?? state.auras.explain} : {}),
     checklist: [
       perRaid('level', raid => levelStatus(raid === selected ? meetsLevel : raid.meets_level)),
       perRaid('attunement', raid => attunementStatus(raid === selected ? attunement : raid.attunement)),
       {check: 'durability', status: durability ? (durability.low.length ? 'repair' : 'ready') : 'unknown'},
-      {check: 'ammo', status: ammo?.usesAmmo === false ? 'not_applicable' :
+      {check: 'ammo', status: ammo?.usesAmmo === false || ammo?.count == null && !shootsAmmo(c?.sections?.player?.data?.class ?? char?.job) ? 'not_applicable' :
         ammo?.count == null ? 'unknown' : ammo.count > 0 ? 'observed' : 'empty'},
       {check: 'pet', status: pet?.present === false ? 'call_pet' :
         pet?.happiness == null ? pet ? 'observed' : 'unknown' : pet.happiness < 3 ? 'feed_pet' : 'ready'},
-      {check: 'hit', status: hit ? 'observed' : 'unknown'},
+      {check: 'hit', status: !hit || hit.unknown?.length === attacks.length ? 'unknown' : hit.unknown ? 'partial' : 'observed'},
     ],
+    raidSupplies: raidSupplies({snapshot, live, c, char, args, now, db, resistances: stats?.resistances, raids: selected ? [selected] : raids,
+      enchants: enchantGaps(gear, db, snapshot, char, c, args.lang)}),
     notes: 'Raid availability tracks the published launch window. Personal access and lockout eligibility require in-game evidence.',
   }
 }
@@ -466,8 +477,12 @@ function pvp({snapshot, c, base}) {
   const sec = c?.sections?.pvp
   if (!sec) return {...base, status: 'unknown', as_of: null, reason: 'No live or saved PvP capture. Open the Honor or PvP panel in game, then check again.'}
   const next = Number.isFinite(sec.data.rank) ? snapshot?.knowledge?.ranks?.[sec.data.rank + 1] : null
-  const {matches, ...data} = sec.data
-  return {...base, status: 'known', as_of: iso(sec.eventTime), ...data, ...honorPoints(c), ...battlegrounds(matches),
+  // Older addons stored yesterday's dishonorable kills as yesterdayHonor.
+  const {matches, yesterdayHonor, season, ...data} = sec.data
+  return {...base, status: 'known', as_of: iso(sec.eventTime), ...data, ...honorPoints(c),
+    season: season ? {...season, ...(season.endsAt ? {endsAt: iso(season.endsAt)} : {}),
+      ...(season.points != null && season.weekMaxPoints ? {pointsToWeekCap: Math.max(0, season.weekMaxPoints - season.points)} : {})}
+      : unread(panelNeeds(c, 'pvp')), ...battlegrounds(matches),
     ...(matches ? {} : {battlegroundsNote: 'No battleground results yet. ForeverLink 0.4.41 or later records each battleground the character finishes.'}),
     nextRank: next ? {rank: sec.data.rank + 1, rankPoints: next.points, cumulativeRankPoints: next.cumulative} : null,
     rankSource: snapshot?.knowledge?.sources?.DungeonsForeverPvP ?? null}

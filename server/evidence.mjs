@@ -1,8 +1,10 @@
 import {craftPageReferences, feedStatus, profName, rankPlanPage, sectionFreshness, withPlanRates} from './live-tools.mjs'
 import {referenceLookup, referenceScope, REFERENCE_SOURCE} from './reference-prices.mjs'
-import {needsCatalog, needsEquipmentNames} from './tool-query.mjs'
+import {isLiveSection, liveKind, needsCatalog, needsEquipmentNames} from './tool-query.mjs'
 import {isExplorationSection} from './exploration.mjs'
 import {isAchievementSection} from './achievements.mjs'
+import {isPanelSection} from './panels.mjs'
+import {collectionSources, isCollectionSection} from './journals.mjs'
 import {isStatisticsSection} from './statistics.mjs'
 import {COMPACT_NOTE, LEAN_NOTE, compactApplied, compactOption, compactWorn, enchantGroups, keepOptions} from './enchant-options.mjs'
 import {BOARD_ROWS, SHORT_HINT} from './auction-economics.mjs'
@@ -23,21 +25,22 @@ const source = o => token(o.src) || token(o.source) || token(o.recipeSource) ||
 const timeOf = o => iso(o.as_of) || iso(o.asOf) || iso(o.eventTime) || iso(o.observedAt) || iso(o.seenAt) || iso(o.seen) ||
   iso(o.savedAt) || iso(o.endedAt) || iso(o.posted_at) || iso(o.quote_as_of) || iso(o.uploadedAt) || iso(o.at) || iso(o.day)
 const liveReads = {
-  quests: ['quests', 'guideStep'], talents: ['talents', 'legacy', 'legacyChallenges'], pvp_status: ['pvp'], reputation: ['rep'], professions: ['skills', 'craftCooldowns'],
+  quests: ['quests', 'guideStep', 'completedQuests', 'questDetail'], talents: ['talents', 'legacy', 'legacyChallenges', 'legacyTrack'], pvp_status: ['pvp'], reputation: ['rep'], professions: ['skills', 'craftCooldowns'],
   craft_plan: ['prices', 'pricesNeutral', 'pricesSaved', 'ahScan', 'ahScanNeutral', 'legacy', 'auctionResults'],
   price_history: ['ahScan', 'ahScanNeutral', 'prices', 'pricesNeutral'], vendor_flips: ['ahScan', 'ahScanNeutral', 'prices', 'legacy'],
-  my_auctions: ['auctions', 'auctionPending', 'auctionResults', 'prices', 'ahScan'], income: ['auctionPending', 'auctionResults', 'ledgerDays'],
+  my_auctions: ['auctions', 'auctionBids', 'auctionPending', 'auctionResults', 'prices', 'ahScan'], income: ['auctionPending', 'auctionResults', 'ledgerDays'],
   loadout_audit: ['actionbars', 'macros', 'spellbook', 'bags', 'talents', 'equip'],
   raid_ready: ['equip', 'bags', 'pet', 'stats', 'auras', 'rep', 'repair', 'lockouts'],
   reputation_plan: ['rep', 'quests', 'bags', 'ahScan'], reputation: ['rep'], net_worth: ['bags', 'player', 'auctions', 'ahScan', 'meta', 'ledgerDays'],
   summary: ['meta'],
-  next_steps: ['quests', 'equip', 'rep', 'guideStep'], gear_upgrades: ['equip', 'quests'], upgrade_per_gold: ['equip', 'ahScan'],
-  quest_chain: ['quests', 'pos', 'offers'], dungeon_log: ['player', 'lockouts'],
-  character: ['stats', 'equip', 'repair', 'pet', 'auras', 'played', 'meta', 'pvp', 'achievements', 'collections', 'bags'],
+  next_steps: ['quests', 'equip', 'rep', 'guideStep', 'completedQuests'], gear_upgrades: ['equip', 'quests', 'weaponEnchants'], upgrade_per_gold: ['equip', 'ahScan'],
+  quest_chain: ['quests', 'pos', 'offers', 'completedQuests'], dungeon_log: ['player', 'lockouts', 'lockoutDetail'],
+  character: ['stats', 'equip', 'repair', 'pet', 'auras', 'played', 'meta', 'pvp', 'collections', 'bags', 'weaponEnchants', 'petCare'],
 }
 const savedReads = {net_worth: ['bindings', 'ledger'], income: ['ledger', 'runs', 'nit'], farm_report: ['ledger', 'runs'],
   my_auctions: ['ledger'],
   raid_ready: ['reputation'], reputation_plan: ['rep', 'bindings'], attunements: ['attune', 'bindings'], next_steps: ['attune', 'bindings']}
+const sectionKinds = {skills: 'skills', skill: 'skills', weaponskills: 'skills', currencies: 'meta', currency: 'meta'}
 const loadoutSections = ['actionbars', 'macros', 'spellbook']
 const useSnapshot = new Set(['summary', 'character', 'professions', 'craft_plan', 'quest_chain', 'gear_upgrades', 'upgrade_per_gold',
   'price', 'price_history', 'net_worth', 'next_steps', 'raid_ready', 'loadout_audit', 'whoami'])
@@ -54,12 +57,16 @@ export function evidenceFor(name, out, inputs, id, args, now = Date.now() / 1000
   const exploration = name === 'character' && isExplorationSection(args?.section)
   const achievements = name === 'character' && isAchievementSection(args?.section)
   const statistics = name === 'character' && isStatisticsSection(args?.section)
-  const sectionOnly = name === 'character' && (exploration || achievements || statistics || ['bank', 'bags', 'mail', 'guildbank', 'hearthstone', 'travel', 'flights', 'location', 'pos', 'position', 'where', ...loadoutSections].includes(args?.section))
+  const panel = name === 'character' && isPanelSection(args?.section)
+  const liveOnly = name === 'character' && (isLiveSection(args?.section) || isCollectionSection(args?.section) || args?.section === 'completedQuests')
+  const sectionOnly = name === 'character' && (liveOnly || exploration || achievements || statistics || panel || ['bank', 'bags', 'mail', 'guildbank', 'hearthstone', 'travel', 'flights', 'location', 'pos', 'position', 'where', ...Object.keys(sectionKinds), ...loadoutSections].includes(args?.section))
   if (exploration && out.exploration?.as_of) put(out.exploration.src, out.exploration.as_of)
-  const achievementCapture = achievements ? out.achievements : out.exploration?.achievement
-  if (achievementCapture?.as_of) put(achievementCapture.src, achievementCapture.as_of, freshness('achievements'))
   const totals = statistics ? out.statistics : out.lifetimeBossKills
   if (totals?.as_of) put(totals.src, totals.as_of, freshness('statistics'))
+  const kind = sectionOnly && sectionKinds[args.section]
+  if (kind && c?.sections?.[kind]) put((c.sections[kind].source || 'ForeverLink') + '/' + kind, c.sections[kind].eventTime, freshness(kind))
+  const panelCapture = panel ? out.stable ?? out.gearSets ?? out.titles : null
+  if (panelCapture?.as_of) put(panelCapture.src, panelCapture.as_of)
   const inventory = name === 'gear_upgrades' ? out.sources : ['character', 'craft_plan'].includes(name) ? out : null
   for (const kind of ['bank', 'bags', 'mail', 'guildbank']) {
     const capture = inventory?.[kind]
@@ -70,6 +77,10 @@ export function evidenceFor(name, out, inputs, id, args, now = Date.now() / 1000
   }
   if (sectionOnly && out.hearthstone?.src) put(out.hearthstone.src, out.hearthstone.as_of)
   if (sectionOnly && out.location?.src) put(out.location.src, out.location.as_of)
+  const onlyKind = liveOnly && liveKind(args.section.split('.')[0])
+  const only = liveOnly ? c?.sections?.[onlyKind] ?? c?.unavailable?.[onlyKind] : null
+  if (only) put((only.source || 'ForeverLink') + '/' + onlyKind, only.eventTime, freshness(onlyKind))
+  if (onlyKind === 'collections') for (const list of collectionSources(out.collections)) put(list.src, list.as_of, freshness(list.src.split('/').at(-1)))
   const loadout = sectionOnly && loadoutSections.includes(args.section) ? out[args.section] : null
   if (loadout) put((loadout.src || loadout.source || 'ForeverLink') + '/' + args.section, loadout.as_of ?? loadout.eventTime, freshness(args.section))
   if (out.flights?.src) put(out.flights.src, out.flights.as_of)
@@ -212,7 +223,6 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
   const completeRows = new Set([armoryEquipment, ...addonRows, ...Object.values(optional ?? {}),
     ...(out.craftAndVendor ?? []), ...saleRows, ...saleRows.map(row => row.deposit).filter(Boolean),
     ...Object.values(out.deposits ?? {}), ...(out.factions ?? []).flatMap(row => row.vendors ?? [])])
-  const achievementList = out.achievements?.open ?? out.achievements?.achievement?.criteria ?? out.exploration?.achievement?.criteria
   const priceDays = new Set(Object.values(out.series ?? {}).map(s => s?.days).filter(Array.isArray))
   if (priceDays.size && out.regionReference?.history) priceDays.add(out.regionReference.history)
   // Page candidates independently of the equipped items and enchant summary.
@@ -242,13 +252,15 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
     truncated = true
     return t.slice(0, 2048)
   }
+  // Each panel is one dated capture that the addon keeps small. A cut list would read as the whole one.
+  const panels = new Set([out.stable, out.gearSets, out.titles, out.legacy?.rewardTrack, out.weaponEnchants].filter(panel => panel?.status))
   const visit = (v, inherited, cap, depth = 0) => {
     if (v === null || v === undefined || (typeof v === 'number' && !Number.isFinite(v))) return null
     if (typeof v === 'number' && v === 0) return 0
     if (typeof v === 'string') return limitString(v)
     if (typeof v !== 'object') return v
     // The BiS table is a small printable table that bounds itself. Never cut it.
-    if (v === out.bis || v === out.activeSets || v === out.ownedFixes) return v
+    if (panels.has(v) || v === out.bis || v === out.activeSets || v === out.ownedFixes) return v
     if (depth > 16) { truncated = true; return null }
     if (v === challenges) {
       // All challenge rows and counts describe the same addon capture. Stamp the group once.
@@ -270,17 +282,21 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
       // The event selector limits these stamped rows. Preserve each link and relation together.
       if (v === out.marketEvents) return v
       // The flight list shares one source and capture time, even after a cooldown refresh.
-      if (v === out.flights?.nodes) return v
+      if (v === out.completedQuests?.ids || v === out.flights?.nodes || v === out.flights?.undiscovered) return v
       // Only the recipe lists use the profession cursor. The short timer summary spans every page.
       if (v === out.cooldowns) return v.map(x => visit(x, inherited, cap, depth + 1))
       // Key bindings are one capture of [key, command] pairs. Keep the whole list to answer "is X free".
       if (v === out.actionbars?.bindings || v === out.live?.actionbars?.bindings) return v
-      // Open summaries and criteria inherit their group's source and timestamp.
-      if (v === achievementList) {
-        const start = offset ?? 0
-        if (v.length > start + cap) hasMore = true
-        if (start || hasMore) truncated = true
-        return v.slice(start, start + cap)
+      // The same for the filled buttons and the spells to learn. In the full detail they give way when space runs out.
+      const filled = v === out.actionbars?.slots
+      if (filled || v === out.actionbars?.other || v === out.spellbook?.notLearned ||
+          cap >= 64 && [out.live?.actionbars?.slots, out.live?.actionbars?.other, out.live?.spellbook?.notLearned].includes(v)) {
+        if (!filled || cap >= 64) return v
+        // Beside a very long list of bindings, name the columns once. Only then leave out buttons.
+        const most = cap >= 24 ? Infinity : cap * 8
+        if (v.length > most) truncated = true
+        return {columns: ['slot', 'type', 'id', 'name', 'keys'],
+          rows: v.slice(0, most).map(row => [row.slot, row.type, row.id, row.name, ...(row.keys ? [row.keys] : [])])}
       }
       if (gearPage?.has(v)) return gearPage.get(v).map(x => visit(x, inherited, cap, depth + 1))
       // Auction series are chronological and have no continuation cursor.
@@ -427,7 +443,10 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
         if (regionReference) for (const row of rows) {
           for (const reagent of row.reagents) if (reagent.regionReference) items.add(reagent.item)
         }
-        selected.push([compact ? profession.slice(0, 120) : profession, {...group, recipes: rows}])
+        // An empty array would read as "knows no recipes".
+        const {recipes: listed, ...rest} = group
+        selected.push([compact ? profession.slice(0, 120) : profession, rows.length || !listed.length ? {...group, recipes: rows}
+          : {...rest, notOnThisPage: `Captured. Pass offset ${group.startOffset} to read these recipes.`}])
       }
       // Fit whole rows, including every reagent and effect, in both MCP representations.
       truncated = false
@@ -674,7 +693,7 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
       if (fits(result)) return result
     }
   }
-  for (const cap of achievementList ? [128, 64, 24, 8, 2] : [64, 24, 8, 2, ...(out.crossHouse?.length ? [1] : [])]) {
+  for (const cap of [64, 24, 8, 2, ...(out.crossHouse?.length ? [1] : [])]) {
     if (gearLists.length) break
     truncated = false
     hasMore = false

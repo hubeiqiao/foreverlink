@@ -1,3 +1,4 @@
+import {completedQuests, journalNeeds} from './journals.mjs'
 import {fullScan, loadedAddonVersion, summaryScan, vendorFacts} from './live-tools.mjs'
 
 // Keys match the saved file or indexed directory. Bundled readers share a download.
@@ -167,7 +168,7 @@ export function addAddonHints(out, name, args, {snapshot, live, db, gear, armory
   }
 
   const context = char?.context
-  const hasHistory = Array.isArray(char?.questieCompleted)
+  const hasHistory = Boolean(completedQuests(char, current))
   const scan = house => fullScan(current, snapshot, char, house)?.at > 0
   const say = (key, ...parts) => {
     const text = parts.filter(Boolean).join(' ')
@@ -192,7 +193,11 @@ export function addAddonHints(out, name, args, {snapshot, live, db, gear, armory
       need('Journalator', ledgerStep)
   }
   const bindings = () => context?.bindings ? undefined : need('Syndicator', 'Log in, open the bank and mailbox, then /reload.')
-  const history = () => need('Questie', questStep)
+  // The addon reads the game's own list, so Questie is only suggested when the loaded addon is too old for that.
+  const history = () => {
+    const {needs} = journalNeeds(current, 'completedQuests')
+    return current?.client && !/0\.4\.66/.test(needs) ? needs : need('Questie', questStep)
+  }
   const lead = (text, addon) => addon && text + ' ' + addon
 
   switch (name) {

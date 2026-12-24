@@ -93,6 +93,14 @@ assert.equal(report.zones.find(z => z.zone === 'North').sessions, 1)
 assert.equal(report.vs_goal.remaining_copper, 8000000)
 assert.equal(report.vs_goal.hours_at_best_rate.ah, 106.67)
 assert.equal(report.vs_goal.hours_at_7_day_average.ah, 127.59)
+// Without a goal of their own the player gets rates and a question, never an invented target.
+const aimless = farmReport({...snapshot, goals: undefined}, live, events, {}, now).vs_goal
+assert.equal(aimless.status, 'no_goal')
+assert.equal(aimless.target_copper, undefined)
+assert.equal(aimless.remaining_copper, undefined)
+assert.equal(aimless.cash_copper, report.vs_goal.cash_copper)
+assert.ok(aimless.copper_per_hour.best.ah > 0)
+assert.match(aimless.ask, /how much gold/i)
 
 const noLedger = {characters: [{...char, context: {}}]}
 const small = farmReport(noLedger, live, events.slice(0, 4), {}, now)
@@ -110,7 +118,7 @@ const excursion = farmReport(noLedger, live, [place(0, 'North', 11), loot(10, 10
   place(20, 'South', 22), place(30, 'North', 11), loot(40, 10)], {}, now)
 assert.equal(excursion.sample.sessions, 2)
 assert.equal(excursion.sample.measuredSessions, 0)
-assert.equal(excursion.vs_goal.hours_at_best_rate.ah, null)
+assert.equal(excursion.vs_goal.copper_per_hour.best.ah, null)
 
 // Older activity affects the best measured rate but stays out of the weighted seven-day rate.
 const older = events.slice(0, 4).map(e => ({...e, eventTime: e.eventTime - 8 * 86400}))

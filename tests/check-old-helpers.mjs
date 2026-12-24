@@ -11,7 +11,7 @@ import worker from '../server/worker.mjs'
 
 const scenarios = ['guildbank', 'guildbank-full', 'recipe-colors', 'craft-cooldowns', 'travel-flights', 'basic', 'legacy-state-apis', 'no-state-apis', 'hearthstone', 'travel-mage',
   'ah', 'pet-modern', 'travel-engineer', 'bags-forever', 'pvp-location', 'feedback', 'sales', 'owned-prices', 'mail', 'replicate', 'replicate-logout', 'summary', 'deaths',
-  'achievement-events', 'achievement-size', 'threat', 'heavy', 'gear-advice', 'warlock-pet', 'party', 'bank-readability', 'namesake', 'recipes-replay', 'traits', 'journalator', 'guide-step', 'statistics']
+  'threat', 'heavy', 'gear-advice', 'warlock-pet', 'party', 'bank-readability', 'namesake', 'recipes-replay', 'traits', 'journalator', 'guide-step', 'statistics', 'character-panels', 'hidden-reads', 'panels', 'journals']
 const logs = Object.fromEntries(scenarios.map(name => [name,
   execFileSync('luajit', ['tests/addon_harness.lua', 'addon/ForeverLink/ForeverLink.lua', name, 'capture'],
     {encoding: 'utf8'}).split('\n').filter(line => /^FLK1 \S+ \d+ /.test(line))]))
@@ -43,7 +43,7 @@ const heavyRecipes = Object.fromEntries([...records.values()].map(text => {
   return [row.profession, row]
 }))
 assert.ok(heavyRecipes.Alchemy)
-assert.equal(Object.keys(heavyRecipes).length, 17)
+assert.equal(Object.keys(heavyRecipes).length, 19)
 const gearKey = '!FLK2:gearAdvice'.padEnd(121, '_')
 const advice = row => JSON.parse(row.recipes.map(r => r.name).join(''))
 const heavyGear = advice(heavyRecipes[gearKey])
@@ -172,9 +172,60 @@ for (const tag of ['v0.4.25', 'v0.4.2', 'v0.4.4', 'v0.4.9', 'v0.4.10', 'v0.4.31'
         expected.gearAdvice = scenario === 'heavy' ? heavyGear : {class: 'HUNTER', spec: 'mm', slots: {head: [[888001, 1]]}}
         assert.deepEqual(advice(requests['/live'].characters.fixture.recipes[gearKey].data), expected.gearAdvice)
       }
+      if (scenario === 'journals') {
+        // No released helper has these kinds. Each record has to arrive whole, without another player's name.
+        const kinds = ['completedQuests', 'completedQuestsNew', 'questDetail', 'mountList', 'petList', 'toyList', 'appearances', 'flightMap', 'lockoutDetail', 'auctionBids']
+        for (const kind of kinds) expected[kind] = data(character.sections)[kind]
+        assert.equal(expected.completedQuests.base > 1.7e9, true)
+        assert.deepEqual(expected.completedQuests.ids, [3, 5, 201, 1000, 9999])
+        assert.equal(expected.completedQuestsNew.base < expected.completedQuests.base, true)
+        assert.deepEqual(expected.questDetail.rows[1].items, [[118, 5, 'Fixture Potion']])
+        assert.deepEqual(expected.mountList, {total: 2, rows: [[9001, 'Fixture Mount 10'], [9004, 'Fixture Mount 13']]})
+        assert.deepEqual(expected.petList, {total: 3, rows: [[39, 'Fixture Toad', 1], [40, 'Fixture Cat', 5, 2]]})
+        assert.equal(expected.toyList.rows.length, 2)
+        assert.deepEqual(expected.appearances.rows[0], [1, 'Head', 12, 100])
+        assert.deepEqual(expected.flightMap.rows, [[23, 'Fixture Harbor', 1], [80, 'Fixture Port', 0]])
+        assert.equal(expected.lockoutDetail.rows[0][4].length, 2)
+        assert.deepEqual(expected.auctionBids.bids[0][3][0], [2770, 'Item2770', 260, 210, 500, 0, 2])
+      }
+      const bids = raw.recipes?.['!FLK2:auctionBids'.padEnd(121, '_')]
+      if (bids && scenario !== 'journals') expected.auctionBids = {bids: [], ...advice(bids.data)}
       if (scenario === 'statistics') {
         expected.statistics = {rows: [[1096, 12], [1095, 0], [328, '1,234g 5s'], [60, 4300000000], [1336, 'Humanoid (45)'], [95, 12.5], [94, 7], [334, '7g 8c']]}
         assert.deepEqual(character.sections.statistics.data, expected.statistics)
+      }
+      if (scenario === 'hidden-reads') {
+        // The game hid stats and buffs after one good read. Every helper keeps that read.
+        assert.deepEqual(character.sections.hiddenNow?.data, {kinds: ['auras', 'stats']})
+        assert.deepEqual(character.sections.auras.data.buffs.map(row => row.name), ['Fixture Blessing'])
+        assert.equal(character.sections.stats.data.meleeCrit, 18.25)
+        assert.ok(character.sections.stats.eventTime < character.sections.hiddenNow.eventTime)
+        delete character.sections.hiddenNow
+        delete captures[scenario].hiddenNow
+      }
+      if (scenario === 'panels') {
+        // Every released helper must carry all six records whole.
+        const kinds = ['stable', 'gearSets', 'titles', 'legacyTrack', 'weaponEnchants', 'petCare']
+        const at = character.sections.titles.eventTime
+        for (const kind of kinds) expected[kind] = advice(requests['/live'].characters.fixture.recipes[('!FLK2:' + kind).padEnd(121, '_')].data)
+        const pet = {name: 'Fixture Owl', level: 58, xp: 1200, xpNeeded: 9000}
+        assert.deepEqual(expected.petCare, {name: 'Testcat', level: 58, xp: 1200, xpNeeded: 9000, foods: ['Meat', 'Fish']})
+        assert.deepEqual(expected.stable, {readAt: at, slots: 1, maxSlots: 2, nextCost: 50000, pets: [
+          {...pet, slot: 1, family: 'Owl', loyalty: 'Best Friend', loyaltyLevel: 6, happiness: 3, foods: ['Meat'],
+            abilities: [{spell: 17253, name: 'Fixture Spell 17253'}, {spell: 23099, name: 'Fixture Spell 23099'}]},
+          {slot: 2, name: 'Fixture Cat', level: 60, family: 'Cat', loyalty: 'Rebellious', loyaltyLevel: 1, happiness: 1, foods: ['Meat', 'Fish']}]})
+        assert.deepEqual(expected.titles, {current: 5, known: [[2, 'Corporal'], [5, 'the Fixture']]})
+        assert.deepEqual(expected.gearSets, {usable: true, sets: [
+          {name: 'Fixture Raid', worn: true, lost: 0, items: [[1, 16465], [16, 19334]], ignored: [4, 19]},
+          {name: 'Fixture Fire', worn: false, lost: 1, items: [[1, 16465], [15, 18510]], ignored: []}]})
+        assert.equal(expected.legacyTrack.levels.length, 3)
+        assert.deepEqual(expected.weaponEnchants, {readAt: at, rows: [{slot: 16, id: 2630, expiresAt: at + 1740, charges: 105}, {slot: 17, id: 603}]})
+        const local = assembleState(null, structuredClone(requests['/live'])).live.characters.fixture
+        for (const kind of kinds) {
+          assert.deepEqual(character.sections[kind].data, expected[kind])
+          assert.deepEqual(local.sections[kind].data, expected[kind])
+          assert.equal(local.recipes[('!FLK2:' + kind).padEnd(121, '_')], undefined)
+        }
       }
       if (scenario === 'guide-step') {
         const key = '!FLK2:guideStep'.padEnd(121, '_')
@@ -290,8 +341,6 @@ for (const tag of ['v0.4.25', 'v0.4.2', 'v0.4.4', 'v0.4.9', 'v0.4.10', 'v0.4.31'
     assert.equal(heavy.bags.items.length, 120)
     assert.equal(heavy.bank.items.length, 882)
     assert.equal(heavy.travel.flights.nodes.length, 25)
-    assert.equal(heavy.achievements.open.length, 40)
-    assert.ok(heavy.achievements.open.every(row => row.criteria.length === 3))
     assert.equal(heavy.auctionResults.items.length, 30)
     assert.equal(heavy.exploration.zones.length, 44)
     assert.equal(heavy.legacyChallenges.items.length, 130)
@@ -344,8 +393,6 @@ for (const tag of ['v0.4.25', 'v0.4.2', 'v0.4.4', 'v0.4.9', 'v0.4.10', 'v0.4.31'
       members: [{class: 'MAGE', level: 57}, {class: 'WARRIOR', level: 60}]})
     assert.deepEqual(basic.player.group, undefined)
     if (version < 10 || version >= 30) assert.equal(captures.feedback.bags.itemNames[9902453], '测试草药')
-    assert.equal(captures['achievement-events'].achievements.open[0].criteria[0].have, 1)
-    assert.equal(captures['achievement-size'].achievements.open.length, 100)
   })
 }
 

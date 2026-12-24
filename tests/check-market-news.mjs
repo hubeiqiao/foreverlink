@@ -186,7 +186,9 @@ for (const region of ['US', 'EU']) {
   assert.equal(read(cache, {region, since: '2026-11-18'}).length, 16)
   assert.deepEqual(read(cache, {region: region === 'EU' ? 'US' : 'EU'}), [])
   assert.deepEqual(read(cache, {region, professions: ['Blacksmithing']}), [])
-  assert.deepEqual(relevantNews(cache, {characters: [{id: 'fixture', job: 'mage'}]}, {}, 'fixture', now / 1000).changes, [])
+  // Recipe changes reach a Mage who has no profession. The running post leaves them to the reply.
+  assert.deepEqual(relevantNews(cache, {characters: [{id: 'fixture', job: 'mage'}]}, {}, 'fixture', now / 1000).changes
+    .map(row => [row.url.split('/').at(-1), row.changes[0].text]), [['21', flask], ['22', 'Reply now requires 2 Herbs (was 4).']])
   assert.equal(JSON.stringify(cache), original)
 }
 

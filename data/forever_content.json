@@ -7,11 +7,12 @@
         "BarrowDeeps"
       ],
       "status": "confirmed",
-      "verified_at": "2026-12-07",
+      "verified_at": "2026-12-23",
       "source": [
         "https://news.blizzard.com/en-us/article/24320506/world-of-warcraft-forever-raids-go-live-december-9",
         "https://www.wowhead.com/forever/news/no-onyxia-changes-and-possible-rep-locked-bosses-blizzard-releases-raid-teaser-384036",
-        "https://www.wowhead.com/forever/news/no-raid-attunements-for-launch-raids-but-why-tho-interview-on-wow-forever-382964"
+        "https://www.wowhead.com/forever/news/no-raid-attunements-for-launch-raids-but-why-tho-interview-on-wow-forever-382964",
+        "https://us.forums.blizzard.com/en/wow/t/2403040/27"
       ],
       "raid_size": 10,
       "boss_count": 8,
@@ -23,7 +24,8 @@
         "detail": "No entrance attunement is required.",
         "source": [
           "https://www.wowhead.com/forever/news/no-raid-attunements-for-launch-raids-but-why-tho-interview-on-wow-forever-382964"
-        ]
+        ],
+        "verified_at": "2026-12-07"
       },
       "gates": [
         {
@@ -33,7 +35,8 @@
           "detail": "Bosses drop fragments for the Broach. Forge it with enough Watchers reputation to open the door after the fifth boss.",
           "source": [
             "https://www.wowhead.com/forever/news/no-onyxia-changes-and-possible-rep-locked-bosses-blizzard-releases-raid-teaser-384036"
-          ]
+          ],
+          "verified_at": "2026-12-07"
         }
       ]
     },
@@ -44,11 +47,12 @@
         "HyjalSummit"
       ],
       "status": "confirmed",
-      "verified_at": "2026-12-07",
+      "verified_at": "2026-12-23",
       "source": [
         "https://news.blizzard.com/en-us/article/24320506/world-of-warcraft-forever-raids-go-live-december-9",
         "https://www.wowhead.com/forever/news/no-onyxia-changes-and-possible-rep-locked-bosses-blizzard-releases-raid-teaser-384036",
-        "https://www.wowhead.com/forever/news/no-raid-attunements-for-launch-raids-but-why-tho-interview-on-wow-forever-382964"
+        "https://www.wowhead.com/forever/news/no-raid-attunements-for-launch-raids-but-why-tho-interview-on-wow-forever-382964",
+        "https://us.forums.blizzard.com/en/wow/t/2403040/27"
       ],
       "raid_size": 20,
       "boss_count": 13,
@@ -60,7 +64,8 @@
         "detail": "No entrance attunement is required.",
         "source": [
           "https://www.wowhead.com/forever/news/no-raid-attunements-for-launch-raids-but-why-tho-interview-on-wow-forever-382964"
-        ]
+        ],
+        "verified_at": "2026-12-07"
       }
     },
     {
@@ -73,10 +78,11 @@
         "奥妮克希亚的巢穴"
       ],
       "status": "confirmed",
-      "verified_at": "2026-12-07",
+      "verified_at": "2026-12-23",
       "source": [
         "https://news.blizzard.com/en-us/article/24320506/world-of-warcraft-forever-raids-go-live-december-9",
-        "https://www.wowhead.com/forever/news/no-onyxia-changes-and-possible-rep-locked-bosses-blizzard-releases-raid-teaser-384036"
+        "https://www.wowhead.com/forever/news/no-onyxia-changes-and-possible-rep-locked-bosses-blizzard-releases-raid-teaser-384036",
+        "https://us.forums.blizzard.com/en/wow/t/2403040/27"
       ],
       "raid_size": 40,
       "boss_count": 1,
@@ -138,10 +144,11 @@
       "name": "Blackmaw Hold",
       "aliases": [],
       "status": "confirmed",
-      "verified_at": "2026-12-07",
+      "verified_at": "2026-12-23",
       "source": [
         "https://worldofwarcraft.blizzard.com/en-us/news/24301455/",
-        "https://us.forums.blizzard.com/en/wow/t/wow-forever-hotfixes-december-4-2026/2403040/19"
+        "https://us.forums.blizzard.com/en/wow/t/wow-forever-hotfixes-december-4-2026/2403040/19",
+        "https://us.forums.blizzard.com/en/wow/t/2403040/29"
       ]
     },
     {
@@ -151,20 +158,22 @@
         "Shapers’ Terrace"
       ],
       "status": "confirmed",
-      "verified_at": "2026-12-07",
+      "verified_at": "2026-12-23",
       "source": [
         "https://worldofwarcraft.blizzard.com/en-us/news/24301455/",
-        "https://us.forums.blizzard.com/en/wow/t/wow-forever-hotfixes-december-4-2026/2403040"
+        "https://us.forums.blizzard.com/en/wow/t/wow-forever-hotfixes-december-4-2026/2403040",
+        "https://us.forums.blizzard.com/en/wow/t/2403040/26"
       ]
     },
     {
       "name": "Alcaz Prison",
       "aliases": [],
       "status": "confirmed",
-      "verified_at": "2026-12-07",
+      "verified_at": "2026-12-23",
       "source": [
         "https://worldofwarcraft.blizzard.com/en-us/news/24301455/",
-        "https://us.forums.blizzard.com/en/wow/t/wow-forever-hotfixes-december-4-2026/2403040"
+        "https://us.forums.blizzard.com/en/wow/t/wow-forever-hotfixes-december-4-2026/2403040",
+        "https://us.forums.blizzard.com/en/wow/t/2403040/22"
       ]
     },
     {
@@ -175,9 +184,10 @@
         "黑石塔上层"
       ],
       "status": "confirmed",
-      "verified_at": "2026-12-07",
+      "verified_at": "2026-12-23",
       "source": [
-        "https://news.blizzard.com/en-us/article/24320506/world-of-warcraft-forever-raids-go-live-december-9"
+        "https://news.blizzard.com/en-us/article/24320506/world-of-warcraft-forever-raids-go-live-december-9",
+        "https://us.forums.blizzard.com/en/wow/t/2403040/12"
       ]
     },
     {
@@ -187,7 +197,7 @@
         "黑石塔下层"
       ],
       "status": "confirmed",
-      "verified_at": "2026-12-07",
+      "verified_at": "2026-12-23",
       "source": [
         "https://news.blizzard.com/en-us/article/24320506/world-of-warcraft-forever-raids-go-live-december-9"
       ]
@@ -199,37 +209,181 @@
         "黑石深渊"
       ],
       "status": "confirmed",
-      "verified_at": "2026-12-07",
+      "verified_at": "2026-12-23",
       "source": [
         "https://news.blizzard.com/en-us/article/24320506/world-of-warcraft-forever-raids-go-live-december-9",
-        "https://us.forums.blizzard.com/en/wow/t/wow-forever-hotfixes-december-4-2026/2403040"
+        "https://us.forums.blizzard.com/en/wow/t/wow-forever-hotfixes-december-4-2026/2403040",
+        "https://us.forums.blizzard.com/en/wow/t/2403040/18"
       ]
     },
     {
       "name": "Blackfathom Deeps",
       "aliases": [],
       "status": "confirmed",
-      "verified_at": "2026-12-07",
+      "verified_at": "2026-12-23",
       "source": [
-        "https://us.forums.blizzard.com/en/wow/t/wow-forever-hotfixes-december-4-2026/2403040"
+        "https://us.forums.blizzard.com/en/wow/t/wow-forever-hotfixes-december-4-2026/2403040",
+        "https://us.forums.blizzard.com/en/wow/t/2403040/16"
       ]
     },
     {
       "name": "Stratholme",
       "aliases": [],
       "status": "confirmed",
-      "verified_at": "2026-12-07",
+      "verified_at": "2026-12-23",
       "source": [
-        "https://us.forums.blizzard.com/en/wow/t/wow-forever-hotfixes-december-4-2026/2403040"
+        "https://us.forums.blizzard.com/en/wow/t/wow-forever-hotfixes-december-4-2026/2403040",
+        "https://us.forums.blizzard.com/en/wow/t/2403040/22"
       ]
     },
     {
       "name": "The Drowned City",
       "aliases": [],
       "status": "confirmed",
-      "verified_at": "2026-12-07",
+      "verified_at": "2026-12-23",
       "source": [
-        "https://us.forums.blizzard.com/en/wow/t/wow-forever-hotfixes-december-4-2026/2403040"
+        "https://worldofwarcraft.blizzard.com/en-us/news/24301455/",
+        "https://us.forums.blizzard.com/en/wow/t/wow-forever-hotfixes-december-4-2026/2403040",
+        "https://us.forums.blizzard.com/en/wow/t/2403040/11"
+      ]
+    },
+    {
+      "name": "City of Dalaran",
+      "aliases": [
+        "达拉然城"
+      ],
+      "status": "confirmed",
+      "verified_at": "2026-12-23",
+      "source": [
+        "https://worldofwarcraft.blizzard.com/en-us/news/24301455/",
+        "https://us.forums.blizzard.com/en/wow/t/2403040/17"
+      ]
+    },
+    {
+      "name": "Hall of Thanes",
+      "aliases": [
+        "领主大厅"
+      ],
+      "status": "confirmed",
+      "verified_at": "2026-12-23",
+      "source": [
+        "https://worldofwarcraft.blizzard.com/en-us/news/24301455/"
+      ]
+    },
+    {
+      "name": "Ruins of Lordaeron",
+      "aliases": [
+        "洛丹伦废墟"
+      ],
+      "status": "confirmed",
+      "verified_at": "2026-12-23",
+      "source": [
+        "https://worldofwarcraft.blizzard.com/en-us/news/24301455/",
+        "https://us.forums.blizzard.com/en/wow/t/2403040/23"
+      ]
+    },
+    {
+      "name": "Excavation Site: Wetlands",
+      "aliases": [],
+      "status": "confirmed",
+      "verified_at": "2026-12-23",
+      "source": [
+        "https://worldofwarcraft.blizzard.com/en-us/news/24301455/",
+        "https://us.forums.blizzard.com/en/wow/t/2403040/17"
+      ]
+    },
+    {
+      "name": "Krol'dok Stronghold",
+      "aliases": [
+        "Krol’dok Stronghold"
+      ],
+      "status": "confirmed",
+      "verified_at": "2026-12-23",
+      "source": [
+        "https://worldofwarcraft.blizzard.com/en-us/news/24301455/"
+      ]
+    },
+    {
+      "name": "Zul'Farrak",
+      "aliases": [
+        "祖尔法拉克"
+      ],
+      "status": "confirmed",
+      "verified_at": "2026-12-23",
+      "source": [
+        "https://us.forums.blizzard.com/en/wow/t/2403040/10"
+      ]
+    },
+    {
+      "name": "Dire Maul",
+      "aliases": [
+        "厄运之槌"
+      ],
+      "status": "confirmed",
+      "verified_at": "2026-12-23",
+      "source": [
+        "https://us.forums.blizzard.com/en/wow/t/2403040/17",
+        "https://us.forums.blizzard.com/en/wow/t/2403040/20"
+      ]
+    },
+    {
+      "name": "Scholomance",
+      "aliases": [
+        "通灵学院"
+      ],
+      "status": "confirmed",
+      "verified_at": "2026-12-23",
+      "source": [
+        "https://us.forums.blizzard.com/en/wow/t/2403040/17"
+      ]
+    },
+    {
+      "name": "Maraudon",
+      "aliases": [
+        "Mauraudon",
+        "玛拉顿"
+      ],
+      "status": "confirmed",
+      "verified_at": "2026-12-23",
+      "source": [
+        "https://us.forums.blizzard.com/en/wow/t/2403040/4",
+        "https://us.forums.blizzard.com/en/wow/t/2403040/29"
+      ]
+    },
+    {
+      "name": "Uldaman",
+      "aliases": [
+        "奥达曼"
+      ],
+      "status": "confirmed",
+      "verified_at": "2026-12-23",
+      "source": [
+        "https://us.forums.blizzard.com/en/wow/t/2403040/15"
+      ]
+    },
+    {
+      "name": "Sunken Temple",
+      "aliases": [
+        "The Temple of Atal'Hakkar",
+        "沉没的神庙"
+      ],
+      "status": "confirmed",
+      "verified_at": "2026-12-23",
+      "source": [
+        "https://us.forums.blizzard.com/en/wow/t/2403040/11",
+        "https://us.forums.blizzard.com/en/wow/t/2403040/16"
+      ]
+    },
+    {
+      "name": "Deadmines",
+      "aliases": [
+        "The Deadmines",
+        "死亡矿井"
+      ],
+      "status": "confirmed",
+      "verified_at": "2026-12-23",
+      "source": [
+        "https://us.forums.blizzard.com/en/wow/t/2403040/10"
       ]
     }
   ],

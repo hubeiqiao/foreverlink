@@ -216,6 +216,42 @@ const groupStatus = shape({inGroup: boolean, kind: oneOf('party', 'raid'), size:
   role: oneOf('TANK', 'HEALER', 'DAMAGER'),
   members: value => Array.isArray(value) ? list(shape({class: classToken, level: number}))(value.slice(0, 39)) : undefined})
 
+// Panels read whole by the addon. One bad value rejects the record, so a partial list never passes as complete.
+const every = (project, max, min = 0) => value => {
+  if (!Array.isArray(value) || value.length < min || value.length > max) return
+  const rows = value.map(project)
+  return rows.includes(undefined) ? undefined : rows
+}
+const strict = (required, optional = {}) => value => {
+  if (!record(value)) return
+  const out = {}
+  for (const [key, project] of Object.entries({...required, ...optional})) {
+    if (value[key] === undefined && Object.hasOwn(optional, key)) continue
+    out[key] = project(value[key])
+    if (out[key] === undefined) return
+  }
+  return out
+}
+const pair = (first, second) => value => {
+  const row = Array.isArray(value) && value.length === 2 ? [first(value[0]), second(value[1])] : [undefined]
+  return row.includes(undefined) ? undefined : row
+}
+const label = value => typeof value === 'string' ? playerName(value.replace(/\p{Cf}/gu, '')) : undefined
+const within = (min, max) => value => Number.isInteger(value) && value >= min && value <= max ? value : undefined
+const foods = every(label, 16, 1)
+const gearSlot = within(1, 19)
+const panels = {
+  stable: strict({readAt: positive, slots: whole, pets: every(strict({slot: positive, name: label, level: whole, family: label},
+    {loyalty: label, loyaltyLevel: whole, happiness: within(1, 3), xp: whole, xpNeeded: positive, foods,
+      abilities: every(strict({spell: positive}, {name: label}), 32)}), 32)}, {maxSlots: positive, nextCost: positive}),
+  gearSets: value => value?.usable === false ? {usable: false} : strict({usable: boolean, sets: every(strict({name: label, worn: boolean, lost: whole,
+    items: every(pair(gearSlot, positive), 19)}, {ignored: every(gearSlot, 19)}), 64)})(value),
+  titles: strict({current: whole, known: every(pair(positive, label), 1024)}),
+  legacyTrack: strict({level: whole, levels: every(strict({level: whole}, {rewards: every(strict({}, {id: positive, name: label, collected: boolean,
+    kind: oneOf('item', 'mount', 'spell', 'title', 'transmog', 'transmogSet', 'illusion')}), 32)}), 256, 1)}),
+  weaponEnchants: strict({readAt: positive, rows: every(strict({slot: within(16, 18), id: positive}, {expiresAt: positive, charges: positive}), 3)}),
+  petCare: value => value?.changed === true ? {changed: true} : strict({name: label, level: whole}, {xp: whole, xpNeeded: positive, foods})(value),
+}
 const sections = {
   player: shape({name: playerName, class: text, race: text, faction: text, region: number, level: number, money: number,
     zone: text, subzone: text, xp: number, xpMax: number, rested: whole,
@@ -228,7 +264,8 @@ const sections = {
   }) : undefined}),
   quests: shape({count: number, quests: list(shape({id: number, title: text, level: number, zone: text,
     complete: boolean, failed: boolean, readyForTurnIn: boolean, objectives: list(objective), objectiveSummary: text}))}),
-  skills: shape({skills: list(shape({name: text, rank: number, max: number, skillLine: number, bonus: number, kind: text}))}),
+  skills: shape({skills: list(shape({name: text, rank: number, max: number, skillLine: number, bonus: number, kind: text})),
+    other: list(shape({name: text, rank: number, max: number, skillLine: number, bonus: number, kind: text})), collapsed: list(text)}),
   bags: shape({money: number, items: list(stack), gear: inventoryGear, itemNames: bagItemNames,
     ammo: shape({id: number, count: number, usesAmmo: boolean}), slots: containerSlots}),
   bank: shape({items: list(stack), gear: inventoryGear, emptySlots: positive, slots: containerSlots,
@@ -237,16 +274,20 @@ const sections = {
   mail: shape({shown: whole, total: whole, unresolved: whole, mails: list(mailRow)}),
   lockouts: shape({lockouts: list(shape({name: text, resetIn: number, difficulty: text, raid: boolean, bosses: number, killed: number}))}),
   prices, pricesNeutral: prices, pricesSaved: prices,
-  equip: equipment, repair, gearAdvice, ledgerDays, guideStep, statistics,
+  // Kinds the game hid from the addon at the last read. Their own record keeps the last readable values.
+  hiddenNow: shape({kinds: list(oneOf('auras', 'stats'))}),
+  equip: equipment, repair, gearAdvice, ledgerDays, guideStep, statistics, ...panels,
   deaths: shape({list: list(shape({at: number, zone: text, instance: text, boss: boolean, maxHealth: number,
     hits: list(shape({before: number, id: number, spell: text, env: text, by: text, player: boolean, amount: number,
       overkill: number, hp: number}))}))}),
   rep: shape({factions: list(shape({id: number, name: text, group: text, groupID: number, standing: number, label: text,
-    value: number, min: number, max: number})), collapsed: list(text)}),
+    value: number, min: number, max: number})), collapsed: list(text),
+    flags: shape({atWar: list(number), inactive: list(number), accountWide: list(number), watched: number})}),
   offers: shape({npcs: list(shape({npc: number, t: number, since: number, lvl: number, q: list(number), full: boolean})),
     nextWeeklyReset: number}),
   talents: shape({active: number, unspent: number, source: oneOf('C_ClassTalents', 'GetTalentInfo'),
-    groups: list(shape({group: number, trees: list(shape({name: text, points: number, talents: list(talent)}))}))}),
+    groups: list(shape({group: number, trees: list(shape({name: text, points: number, talents: list(talent)}))})),
+    specGroups: positive, unspentGroups: list(tuple(2, number, number)), unreadGroups: list(number)}),
   legacy: shape({available: number, total: number, spent: number, earned: number, max: number, trees: list(shape({id: number, name: text, spent: number,
     nodes: list(shape({id: number, rank: number, max: number, x: number, y: number, needSpent: number, spell: number,
       name: text, desc: text}))}))}),
@@ -261,10 +302,18 @@ const sections = {
     resistances: shape({holy: number, fire: number, nature: number, frost: number, shadow: number, arcane: number}),
     ratingBonus: shape({meleeHit: number, rangedHit: number, spellHit: number, meleeCrit: number, rangedCrit: number,
       spellCrit: number, meleeHaste: number, rangedHaste: number, spellHaste: number, defense: number,
-      expertise: number, dodge: number, parry: number, block: number})}),
+      expertise: number, dodge: number, parry: number, block: number}),
+    dodge: number, parry: number, block: number, blockValue: number, defense: shape({base: number, modifier: number}),
+    spellPower: shape({holy: number, fire: number, nature: number, frost: number, shadow: number, arcane: number}),
+    spellHealing: number, spellCrit: number, hit: shape({melee: number, offhand: number, ranged: number, spell: number}),
+    haste: shape({melee: number, ranged: number, spell: number}), expertise: shape({main: number, off: number, ranged: number}),
+    armorPenetration: number, spellPenetration: number, mainDamage: shape({min: number, max: number}), offDamage: shape({min: number, max: number}),
+    itemLevel: shape({equipped: number, overall: number}),
+    attributeBuffs: shape({strength: number, agility: number, stamina: number, intellect: number, spirit: number})}),
   auras: shape({buffs: list(shape({name: text, spellID: number, remainingSeconds: number}))}),
   meta: shape({bindLocation: text, ridingRank: number, currencies: list(shape({id: number, name: text, quantity: number})),
-    hearthCooldown: shape({remainingSeconds: number, ready: boolean})}),
+    hearthCooldown: shape({remainingSeconds: number, ready: boolean}),
+    currencyDetails: list(shape({id: number, max: number, weekEarned: number, weekMax: number, accountWide: boolean})), currencyCollapsed: list(text)}),
   travel: shape({flights: shape({at: positive, nodes: list(shape({id: positive, name: text}))}),
     options: list(shape({kind: oneOf('item', 'spell'), id: number, name: text, destination: text,
     remainingSeconds: number, ready: boolean, equipped: boolean, equipCooldownSeconds: number,
@@ -273,8 +322,10 @@ const sections = {
     demons: value => Array.isArray(value) ? list(shape({family: text, name: text, level: number, seenAt: number,
       abilities: list(shape({spell: number, name: text, rank: number, passive: boolean}))}))(value.slice(0, 12)) : undefined}),
   pvp: shape({honorableKills: shape({lifetime: number, session: number, yesterday: number, week: number}),
-    rank: number, rankName: text, rankProgress: number, weekHonor: number, yesterdayHonor: number, honor: number, honorMax: number,
+    rank: number, rankName: text, rankProgress: number, weekHonor: number, honor: number, honorMax: number,
     rankPoints: shape({earned: number, threshold: number, level: number}),
+    season: shape({number: positive, week: positive, points: whole, weekMaxRank: positive, weekMaxPoints: positive, maxRank: positive, maxPoints: positive, endsAt: positive}),
+    nextReward: shape({rank: positive, rewards: list(text)}),
     matches: value => Array.isArray(value) ? list(shape({map: text, startedAt: number, endedAt: number, queueSeconds: number,
       durationSeconds: number, result: oneOf('win', 'loss', 'unknown'), killingBlows: number, honorableKills: number, deaths: number,
       honorGained: number, honorChange: number, rankPointsGained: number, marks: list(tuple(2, number, number)), reputation: list(tuple(2, number, number))}))(value.slice(-20)) : undefined}),
@@ -298,10 +349,14 @@ const sections = {
     const slot = actionSlot(value)
     if (slot?.type === 'macro') delete slot.name
     return slot
-  }), bindings: value => Array.isArray(value) ? list(tuple(2, bindingKey, bindingCommand))(value.slice(0, 300)) : undefined}),
+  }), bindings: value => Array.isArray(value) ? list(tuple(2, bindingKey, bindingCommand))(value.slice(0, 300)) : undefined,
+    other: list(shape({slot: positive, type: value => /^[a-z]{1,32}$/.test(value) ? value : undefined, id: number})),
+    stances: list(shape({button: positive, spell: number, name: text}))}),
   macros: shape({items: list(shape({id: number, scope: oneOf('account', 'character'), icon: number,
     spells: list(value => number(value) ?? macroSpell(value)), unresolved: number}))}),
-  spellbook: shape({tabs: list(shape({name: text, spells: list(spell)}))}),
+  spellbook: shape({tabs: list(shape({name: text, spells: list(spell)})), passive: list(number),
+    lowRanks: list(shape({name: text, ranks: list(row => Array.isArray(row) && positive(row[0]) ? positive(row[1]) ? [row[0], row[1]] : [row[0]] : undefined)})),
+    future: list(shape({id: positive, name: text, level: positive, rank: positive})), futureTotal: positive}),
 }
 
 const capture = {eventTime: nullable(number), lineTime: nullable(number), observedAt: number, source}
@@ -475,6 +530,27 @@ function statistics(value) {
   const rows = (Array.isArray(value?.rows) ? value.rows : []).slice(0, 512).filter(r => Array.isArray(r) && positive(r[0]) && plain(r[1])).map(r => [r[0], r[1]])
   return rows.length ? {rows} : undefined
 }
+// The game's own journals and logs. Their addon records keep rows as plain lists; server/journals.mjs names the columns.
+const plainName = value => typeof value === 'string' && value.trim() && value.length <= 200 && !/[\x00-\x1f\x7f|]/.test(value) ? text(value) : undefined
+const bit = oneOf(0, 1)
+const rowList = (limit, ...columns) => value => Array.isArray(value) ? list(tuple(...columns))(value.slice(0, limit)) : undefined
+const rewardItems = rowList(12, 1, positive, positive, plainName)
+const journals = {
+  // One unreadable ID makes every later one wrong, so the list is kept whole or not at all.
+  completedQuests: value => positive(value?.base) && Array.isArray(value.ids) && value.ids.length ? {base: value.base, ids: value.ids.slice(0, 20000).filter(positive)} : undefined,
+  completedQuestsNew: value => positive(value?.base) && Array.isArray(value.ids) ? {base: value.base, ids: value.ids.slice(0, 500).filter(positive)} : undefined,
+  questDetail: shape({logged: whole, read: whole, collapsed: whole, rows: value => Array.isArray(value) ? list(shape({id: positive, frequency: positive, tagID: positive,
+    tag: plainName, group: positive, tracked: boolean, shareable: boolean, xp: whole, money: whole, items: rewardItems, choices: rewardItems}))(value.slice(0, 100)) : undefined}),
+  mountList: shape({total: whole, unread: positive, rows: rowList(1000, 1, positive, plainName)}),
+  petList: shape({total: whole, rows: rowList(1000, 1, positive, value => plainName(value) ?? null, whole, positive)}),
+  toyList: shape({total: whole, of: whole, listed: boolean, rows: rowList(1000, 1, positive, plainName)}),
+  appearances: shape({rows: rowList(60, 4, whole, plainName, whole, whole)}),
+  flightMap: shape({total: whole, rows: rowList(400, 3, positive, plainName, bit)}),
+  lockoutDetail: shape({rows: rowList(60, 4, plainName, value => plainName(value) ?? '', whole, bit, rowList(20, 2, plainName, bit)), world: rowList(20, 3, positive, plainName, positive)}),
+  auctionBids: shape({own: rowList(2, 3, house, positive, rowList(100, 4, positive, positive, whole, positive), bit),
+    bids: rowList(2, 4, house, positive, bit, rowList(100, 7, positive, value => plainName(value) ?? null, whole, whole, whole, oneOf(-1, 0, 1), number))}),
+}
+Object.assign(sections, journals)
 const sectionRecords = defs => shape(Object.fromEntries(Object.entries(defs).map(([key, data]) => [key, captured(data)])))
 const unavailableSection = shape({...capture, reason: oneOf('collector_unavailable')})
 const supplementPrefix = '!FLK1:'
@@ -512,21 +588,35 @@ const liveDocument = shape({
 const supplements = {
   bank: ['emptySlots'], bagSlots: ['slots'], bankSlots: ['slots'], bankNames: ['itemNames'], equipQuality: ['quality'],
   guildbank: ['guild', 'viewableTabs', 'tabs'],
-  encounterEnd: ['id'], deaths: ['list'], gearAdvice: ['class', 'spec', 'slots'], actionbars: ['bindings'], pet: ['demons'], pvp: ['rankPoints', 'matches'],
+  encounterEnd: ['id'], deaths: ['list'], gearAdvice: ['class', 'spec', 'slots'], actionbars: ['bindings'], pet: ['demons'], pvp: ['rankPoints', 'matches', 'season', 'nextReward'],
   travel: ['flights', 'options'], player: ['name'], group: ['group', 'rested'], hello: ['caps'],
   meta: ['hearthCooldown'], stats: ['rangedHitModifier'], legacy: ['earned', 'spent', 'max'],
   exploration: ['zones'], legacyChallenges: ['items'], achievements: ['open', 'openTruncated'],
   auctionPending: ['notices', 'owned', 'lots'], auctionResults: ['items', 'pendingDeposits'],
   ledgerDays: ['from', 'recorded', 'kinds', 'first', 'days'],
   guideStep: ['state', 'guide', 'group', 'step', 'total', 'steps'], statistics: ['rows'],
+  skills: ['other', 'collapsed'], talents: ['specGroups', 'unspentGroups', 'unreadGroups'],
+  statsSheet: ['dodge', 'parry', 'block', 'blockValue', 'defense', 'spellPower', 'spellHealing', 'spellCrit', 'hit', 'haste', 'expertise',
+    'armorPenetration', 'spellPenetration', 'mainDamage', 'offDamage', 'itemLevel', 'attributeBuffs'],
+  rep: ['flags'], currencies: ['currencyDetails', 'currencyCollapsed'], spellbook: ['passive', 'lowRanks', 'future', 'futureTotal'],
+  barExtras: ['other', 'stances'], hiddenNow: ['kinds'],
+  stable: ['readAt', 'slots', 'maxSlots', 'nextCost', 'pets'], gearSets: ['usable', 'sets'], titles: ['current', 'known'],
+  legacyTrack: ['level', 'levels'], weaponEnchants: ['readAt', 'rows'], petCare: ['name', 'level', 'xp', 'xpNeeded', 'foods', 'changed'],
+  completedQuests: ['base', 'gaps'], completedQuestsNew: ['base', 'gaps'], questDetail: ['logged', 'read', 'collapsed', 'rows'],
+  mountList: ['total', 'unread', 'rows'], petList: ['total', 'rows'], toyList: ['total', 'of', 'listed', 'rows'], appearances: ['rows'],
+  flightMap: ['total', 'rows'], lockoutDetail: ['rows', 'world'], auctionBids: ['own', 'bids'],
 }
-const standalone = new Set(['travel', 'exploration', 'legacyChallenges', 'auctionPending', 'gearAdvice', 'guildbank', 'deaths', 'ledgerDays', 'guideStep', 'statistics'])
+const standalone = new Set(['travel', 'exploration', 'legacyChallenges', 'auctionPending', 'gearAdvice', 'guildbank', 'deaths', 'ledgerDays', 'guideStep', 'statistics', 'hiddenNow',
+  'stable', 'gearSets', 'titles', 'legacyTrack', 'weaponEnchants', 'petCare', ...Object.keys(journals)])
 const header = shape(capture)
 // No released helper keeps gear advice or key bindings natively, so 0.4.35+ must not strip them.
 const secondCarrier = new Set(['gearAdvice', 'actionbars', 'pet', 'pvp', 'group', 'bank', 'guildbank', 'hello', 'deaths',
-  'bagSlots', 'bankSlots', 'bankNames', 'equipQuality', 'ledgerDays', 'guideStep', 'statistics'])
+  'bagSlots', 'bankSlots', 'bankNames', 'equipQuality', 'ledgerDays', 'guideStep', 'statistics',
+  'skills', 'talents', 'statsSheet', 'rep', 'currencies', 'spellbook', 'barExtras', 'hiddenNow',
+  'stable', 'gearSets', 'titles', 'legacyTrack', 'weaponEnchants', 'petCare', ...Object.keys(journals)])
 // A carrier that extends another kind's native record.
-const carrierSection = {group: 'player', bagSlots: 'bags', bankSlots: 'bank', bankNames: 'bank', equipQuality: 'equip'}
+const carrierSection = {group: 'player', bagSlots: 'bags', bankSlots: 'bank', bankNames: 'bank', equipQuality: 'equip',
+  statsSheet: 'stats', currencies: 'meta', barExtras: 'actionbars'}
 // Names the character behind a shared helper ID. Only the upload boundary reads it (server/namesakes.mjs).
 const ownerKey = '!FLK2:owner'.padEnd(121, '_')
 const supplementName = kind => ((secondCarrier.has(kind) ? gearPrefix : supplementPrefix) + kind).padEnd(121, '_')
@@ -549,6 +639,11 @@ function unpackSupplement(kind, data) {
   } else if (kind === 'achievements') {
     data.open = unpackRows(data.open, ['id', 'name', 'category', 'done', 'total', 'criteria', 'criteriaTruncated'],
       ['name', 'have', 'need'])
+  } else if (kind === 'completedQuests' || kind === 'completedQuestsNew') {
+    let id = 0
+    if (Array.isArray(data.gaps) && data.gaps.every(positive)) data.ids = data.gaps.map(gap => (id += gap))
+  } else if (kind === 'questDetail') {
+    data.rows = unpackRows(data.rows, ['id', 'frequency', 'tagID', 'tag', 'group', 'tracked', 'shareable', 'xp', 'money', 'items', 'choices'])
   } else if (kind === 'auctionResults') {
     data.items = unpackRows(data.items, ['item', 'at', 'status', 'pricePaid', 'deliveredAt'])
   } else if (kind === 'exploration') {

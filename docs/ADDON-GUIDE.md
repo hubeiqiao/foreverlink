@@ -39,8 +39,10 @@ Everything is about your own character. Records update when the game reports a c
 | Reputation, talents and legacy tree | They change |
 | Action bars, macros and spellbook | They change (macros are reduced to the spells they cast) |
 | Hunter pet: abilities with ranks, pet bar autocast and pet talents; the last pet seen is kept after you dismiss it | Your pet, its level, happiness, pet bar or abilities change |
-| Currencies, honor, achievements, mounts, pets and toys | They change |
+| Currencies, honor, mounts, pets and toys | They change |
 | Hearthstone and teleport item/spell destinations and cooldowns | Your bind, bags, equipment, learned spells, or cooldowns change. Travel details include whether a trinket is equipped and how many required runes are in your bags. |
+| Completed quests, quest rewards, collection lists and flight points | At login and when they change, outside combat. A quest you hand in is noted at once |
+| Bids on your auctions and your own bids | You open the Auctions or Bids tab |
 | Raid lockouts | The game sends lockout info, and after each boss encounter |
 | Loot and coin | You loot an item or money (your own loot only) |
 | Deaths, played time and repair cost | You die, type `/played`, or open a merchant |
@@ -76,7 +78,7 @@ With ForeverLink Cloud, the companion keeps one connection open while you play a
 | Auction prices | Run a scan with Auctionator or DungeonsForeverProf, then close the auction house |
 | Repair cost | Open a merchant |
 | Played time | Type `/played` |
-| Completed quests, gold ledger and other addons' saved data | `/reload` or log out, then wait up to 5 minutes |
+| Gold ledger and other addons' saved data | `/reload` or log out, then wait up to 5 minutes |
 | Everything again, right now | `/flk sync` |
 
 Every answer from ForeverLink includes when each source was last observed. Ask *"Which data sources can you see for my character?"* to check.
@@ -125,7 +127,7 @@ Settings are saved for your account.
 
 **Bank, recipes or prices are missing.** These update only when you open the bank, the profession window or the auction house. See [When data refreshes](#when-data-refreshes).
 
-**Completed quests or other addons' data are old.** Saved data reaches the companion only after `/reload` or logout. Wait up to 5 minutes afterwards.
+**Other addons' data are old.** Saved data reaches the companion only after `/reload` or logout. Wait up to 5 minutes afterwards.
 
 **It shows the wrong character.** With ForeverLink Cloud, log in to the character you want on the same WoW account and type `/reload`. To switch WoW accounts, run the installed helper with `--choose-account` and approve the new account in ForeverLink Pairing. For local source installs, see [character discovery](../README.md#quick-start).
 

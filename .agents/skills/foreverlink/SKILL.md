@@ -48,7 +48,7 @@ When inventory, listings, mailbox outcomes or scans affect the answer, fetch the
 - `source: "armory"` comes from the official Armory. It updates only after the character logs out and has no bags, bank, quests, auctions, currencies or live state. Addon data wins where both exist.
 - WoW Forever is not Classic Era. Content, drops and attunements can differ. Trust views marked for Forever over general Classic knowledge, and say so when an answer relies on Classic data.
 - Forever has no realms. Never mention one.
-- Hit: `readiness` → `raid` gives `totalPercent` (talents + hit rating + gear "+X% hit" effects). Against raid bosses, also apply the weapon-skill penalty.
+- Hit: `readiness` → `raid` gives `totalPercent` for the attacks the class makes: ranged, melee or spell. For a class that can do several, use `byAttack`. Against raid bosses, also apply the weapon-skill penalty to weapon attacks, never to spells.
 - The tools are read-only. ForeverLink never plays, posts auctions or trades, and it filters out other players. Do not offer to automate the game.
 
 ## 4. Set ForeverLink up

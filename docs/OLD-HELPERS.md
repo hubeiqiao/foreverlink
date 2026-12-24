@@ -191,7 +191,7 @@ Earlier helpers forwarded arbitrary owner sections, with separate handling for i
 | 30 | Current `player.name` | No | No | No | Yes | Earlier parsers strip the name with realm and GUID. |
 | 30 | `bags.itemNames` | Yes | No | No | Yes | New dictionary. |
 | 30 | Instance location without coordinates, refreshed PvP rank, Honor and equipment IDs | Yes | Yes | Yes | Yes | Existing fields populated by new API reads and refresh events. |
-| 31 | `achievements.open`, category, progress, unfinished criteria, both truncation flags | Yes | No | No | Yes | Old projections retain completed/total/points only. |
+| 31 | `achievements.open`, category, progress, unfinished criteria, both truncation flags | Yes | No | No | Yes | Old projections retain completed/total/points only. Addons from 0.4.66 no longer send this kind. The Worker still accepts it. |
 | 32 | Replicate scans, price depth, references, faction/neutral house and owned-auction fallback | Yes | Yes | Yes | Yes | Reuses `ahScan` and owned listings. The helper splits houses on the market route. |
 | 7–24 | `hello.caps` API flags for pets, mail, threat, item level/stats/sets, cooldowns and flyouts | No | No | No | No | Early uploads carry the flags but the server omitted some names. Strict helpers omit the dictionary. |
 
@@ -235,8 +235,8 @@ retains an unfamiliar section locally. Its [upload projection](https://github.co
 drops it. The addon emits the native `guildbank` record and a reserved `!FLK2:guildbank`
 copy in the log. The current helper sends only the native section. Older strict helpers
 need the log path for Cloud. The Worker and local MCP reader consume the reserved copy
-before listing professions. The copy uses the same 500-byte pieces and 32 KiB ceiling
-as achievements. Each visit replaces earlier coverage. Rows are `[itemID, count, slot]`
+before listing professions. The copy uses the same 500-byte pieces and a 32 KiB
+ceiling. Each visit replaces earlier coverage. Rows are `[itemID, count, slot]`
 under a tab with its own index, name and observation time.
 
 The expanded capability bit string uses `!FLK2:hello` so 0.4.35–47 can forward the new API
@@ -246,6 +246,8 @@ flags. The Worker also decodes the shorter `!FLK1:hello` bit string from earlier
 ## Saved recipe lists
 
 `General.log` starts again with each game launch, and `ForeverLinkDB.last.recipes` keeps only the last profession window read. A list read while no helper followed the character was therefore lost. At login the addon sends every list in `ForeverLinkCharDB.recipes` once, as an ordinary `recipes` record with its original capture time from `recipeSaves`, for professions the character still has. Lists saved before `recipeSaves` existed carry the date of the first release, so any dated copy wins. `recipes-replay` in `tests/check-old-helpers.mjs` replays this through each released helper.
+
+Addons before 0.4.60 do not send saved lists again, and a restarted helper cannot resume a log that the game has emptied. The Worker therefore keeps each stored list with its own date when an upload lacks it (`keepRecipes` in `server/mcp-core.mjs`). It drops the list once a newer skill list shows two other primary professions or a lower skill cap for that profession.
 
 ## Bank names, item quality and rested experience
 
@@ -294,12 +296,91 @@ unpacked ends the covered time there. The record is checked at login, every five
 when it changed. Thirty full days with twelve kinds take less than 3 KiB. The limit is 4 KiB, and the oldest days go first.
 `tests/check-old-helpers.mjs` replays the record through every pinned helper.
 
+## Fields of the character panels
+
+Helpers up to 0.4.65 drop fields they do not know, so 0.4.66 sends these through carriers beside the older record of the
+same time. The cloud joins them to that record.
+
+| Carrier | Record | Fields |
+| --- | --- | --- |
+| `!FLK2:skills` | `skills` | `other`, `collapsed` |
+| `!FLK2:talents` | `talents` | `specGroups`, `unspentGroups` as `[group, points]`, `unreadGroups` |
+| `!FLK2:statsSheet` | `stats` | dodge to `attributeBuffs`, the character sheet's own numbers |
+| `!FLK2:rep` | `rep` | `flags`: faction IDs in `atWar`, `inactive`, `accountWide`, and `watched` |
+| `!FLK2:currencies` | `meta` | `currencyDetails`, `currencyCollapsed` |
+| `!FLK2:spellbook` | `spellbook` | `passive`, `lowRanks` with `[spell, rank]`, `future`, `futureTotal` when more than 120 are left |
+| `!FLK2:barExtras` | `actionbars` | `other`, `stances` |
+| `!FLK2:pvp` | `pvp` | adds `season` and `nextReward` |
+| `!FLK2:hiddenNow` | none | `kinds`: `auras` or `stats` while the game hides them |
+
+`auras.unavailable` makes every helper delete the last buffs, and a record with only health and resistances would replace
+the last stats. So a hidden read sends neither. `hiddenNow` says that the last record is not current, and an empty `kinds`
+ends that.
+
+A field that was not read is absent. An empty `currencyCollapsed`, `passive` or `unreadGroups` was read and has no entry.
+Addons up to 0.4.65 sent yesterday's dishonorable kills as `yesterdayHonor`. The cloud drops that field.
+
+## Countdowns in 0.4.66
+
+A hearthstone or teleport cooldown that only counts down no longer writes `meta` or `travel` again. The last record already
+says when it ends, and the next one follows when it ends, moves by more than two seconds or something else changes. The
+shared global cooldown counts as ready. `companionPets` is sent only by a client without a pet journal.
+
 ## The game's Statistics tab
 
 No released helper has a field for it, so the standalone `!FLK2:statistics` record carries it in every version. `rows` holds
 `[statisticID, value]` for everything the tab lists: a number (0 when the game shows `--`) or the game's own text, such as
 gold. A statistic the tab hides or the addon cannot read is left out, never sent as zero. The cloud adds the names from
 `data/achievement-titles.json`.
+
+## Stable, gear sets, titles, Legacy rewards, weapon enchants and pet care
+
+No released helper has a field for these, so each has its own standalone `!FLK2:` record in every version.
+
+| Record | Contents | Limit |
+|---|---|---|
+| `stable` | `readAt`, `slots`, `maxSlots`, `nextCost` and `pets`: `slot` (1 is the current pet), `name`, `level`, `family`, `loyalty`, `loyaltyLevel`, `happiness`, `xp`, `xpNeeded`, `abilities`, `foods` | 8 KiB |
+| `gearSets` | `usable` and `sets`: `name`, `worn`, `lost`, `items` as `[slot, itemID]`, `ignored` slots | 12 KiB |
+| `titles` | `current` (0 when none is shown) and `known` as `[titleID, name]` | 8 KiB |
+| `legacyTrack` | `level` and `levels`, each with its `rewards`: `kind`, `id`, `name`, `collected` | 8 KiB |
+| `weaponEnchants` | `readAt` and `rows`: `slot` 16 to 18, `id`, `expiresAt`, `charges` | 1 KiB |
+| `petCare` | `name`, `level`, `xp`, `xpNeeded`, `foods` of the pet that is out | 1 KiB |
+
+One value that is restricted, missing or of the wrong type drops the whole record, so a partial list never passes as
+complete. The addon tries again after five minutes. An empty list is sent only after a second read confirms it. A reward track with a level that has no
+reward, or a reward without a name, is sent only when a second read a minute later is equal. A record
+above its limit is sent as `false`. The cloud checks each record again and rejects it whole.
+
+The addon reads the stable while its window is open, keeps the last read in its own per-character save, and sends it again
+after login with the old `readAt`. The other records are read on the shared 15-second tick after a matching event, outside
+combat, and only a change is sent. Pet XP alone is sent at most every 2 minutes and weapon charges alone at most every
+5 minutes. A running enchant timer is not a change, because `expiresAt` is a fixed time.
+`readAt` and `expiresAt` both use the PC's clock, and the cloud corrects a clock it measured as fast. It counts down only
+while the feed is live and no login came after the read. Otherwise it gives the time left when read.
+Two pets can share a name. When another pet comes out, `petCare` first becomes `{"changed":true}`, before the pet's own
+record, until the new pet is read. The addon tells pets apart by GUID, which never leaves the game.
+`tests/check-old-helpers.mjs` replays all six records through every pinned helper.
+
+## The game's journals and logs in 0.4.66
+
+No released helper has a field for these, so each one is a standalone `!FLK2:` record in every version. Except for a turn-in, they are read outside
+combat, sent only when they changed, and long lists are read a few rows per frame.
+
+| Record | Holds | Limit |
+|---|---|---:|
+| `completedQuests` | `base` and `gaps`: the sorted quest IDs as differences. Sent once per login, and again when it grew by more than 250 or lost quests | 16 KiB |
+| `completedQuestsNew` | The quests added since, for the full list with the same `base`. Sent at each turn-in, also in combat | 2 KiB |
+| `questDetail` | `logged`, `read`, `collapsed` and a row per quest: flags, tag and rewards | 14 KiB |
+| `mountList`, `petList`, `toyList` | `total` and rows of ID and name. Toys add `of` and `listed`, mounts `unread` | 12 KiB each |
+| `appearances` | Category, collected and total | 4 KiB |
+| `flightMap` | Node, name and 1 for discovered | 12 KiB |
+| `lockoutDetail` | Size, extension and bosses per lockout, and `world` bosses | 6 KiB |
+| `auctionBids` | Bids on own listings and own bids, per auction house, with a 0 when rows are missing | 10 KiB |
+
+A list that does not fit has fewer rows than its `total`. A value the client hides, or a function it lacks, sends nothing, so
+the answer names what is missing. An empty journal is sent only after a second read a minute later. The Worker ignores
+`completedQuestsNew` with another `base`. No bidder, seller, custom pet name or quest text is sent.
+`tests/check-old-helpers.mjs` replays the records through every pinned helper.
 
 ## Current step in RestedXP Guides
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import registry from '../data/forever_content.json' with {type: 'json'}
-import {instanceInfo} from '../server/forever-content.mjs'
+import {dungeonSource, guardForever, instanceInfo} from '../server/forever-content.mjs'
 import {extractChanges, parseTopic, refreshNews, relevantNews} from '../server/forever-news.mjs'
 import {executeTool, resolveTool, tools} from '../server/tool-query.mjs'
 
@@ -31,6 +31,17 @@ for (const [category, entries] of Object.entries(registry)) {
   }
 }
 assert.equal(instanceInfo('AQ40').status, 'unconfirmed')
+// Instances that Blizzard's own posts name, each with a post number or article behind it.
+for (const name of ["Zul'Farrak", 'Dire Maul', 'Scholomance', 'Maraudon', 'City of Dalaran', '祖尔法拉克', 'Deadmines', 'Sunken Temple',
+  'Uldaman', 'Hall of Thanes', 'Ruins of Lordaeron', 'Excavation Site: Wetlands', "Krol'dok Stronghold"]) {
+  assert.equal(guardForever({instance: name}).forever_verified, true, name)
+  const {verified_at, source} = instanceInfo(name)
+  assert.ok(verified_at >= '2026-12-23' && source.some(url => /blizzard\.com\/(?:en-us\/news\/\d+|en\/wow\/t\/\d+\/\d+)/.test(url)), name)
+}
+// The open-world dig next to that dungeon is not the dungeon.
+assert.equal(dungeonSource("Whelgar's Excavation Site"), false)
+// No Blizzard post read so far names these as instances.
+for (const name of ['Gnomeregan', 'Razorfen Downs', 'Scarlet Monastery', "Zul'Gurub"]) assert.equal(guardForever({instance: name}).forever_verified, false, name)
 const requirements = call('attunements')
 assert.doesNotMatch(JSON.stringify(requirements), /Molten Core|Naxxramas/)
 assert.equal(requirements.attunements.find(a => a.id === '3').status, 'unverified_for_forever')
@@ -97,7 +108,7 @@ const topic = {id: 2403040, category_id: 347, title: 'WoW: Forever Hotfixes', po
 assert.equal(parseTopic(topic, config).length, 1)
 assert.equal(parseTopic({...topic, category_id: 1, title: 'Classic Era Hotfixes'}, config).length, 0)
 const longChanges = extractChanges('<ul>' + '<li>Hunter changed. '.repeat(1000) + '</ul>', 'Forever Hotfixes')
-assert.ok(longChanges.reduce((total, row) => total + row.heading.length + row.text.length, 0) <= 400)
+assert.equal(longChanges.length, 1000)
 
 let cache = {}, requests = []
 const fetcher = async (url, {headers}) => {

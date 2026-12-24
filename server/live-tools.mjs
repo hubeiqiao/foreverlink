@@ -15,7 +15,10 @@ import {herbs, priceEvents, recipeKey, reviewRecipes} from './market-impact.mjs'
 import {knownRecipeName} from './wuxian-recipes.mjs'
 import {companionReleaseVersion, playerName} from './live-schema.mjs'
 import {partialBank, readableBank, savedBank, savedBankAt} from './bank.mjs'
-import {lifetimeBossKills} from './statistics.mjs'
+import {DROP_ODDS, lifetimeBossKills} from './statistics.mjs'
+import {panelNeeds, professionsLoading, unread, unreadStats} from './character-panels.mjs'
+import {rewardTrack, withPetCare} from './panels.mjs'
+import {auctionBids, completedSummary, lockoutDetails, newerCounts, questDetails} from './journals.mjs'
 import {legacyChallengeProgress} from './legacy-challenges.mjs'
 import {auctionDeposit, depositNote, saleCutPercent} from './auction-deposits.mjs'
 import {atRecentPrice, dailyDrops, expectedSales, listingUnitPrice, ownOutcomes, recentChange, round2, UNCOUNTED_DAILY_CAP, weekStats} from './auction-economics.mjs'
@@ -104,11 +107,20 @@ export const liveToolNames = new Set(liveTools.map(t => t.name))
 const iso = t => Number.isFinite(t) && t > 0 && t < 1e11 ? new Date(t * 1000).toISOString() : null
 const age = (t, now) => Number.isFinite(t) && t > 0 && t <= now ? Math.round(now - t) : null
 
+// The game can hide buffs and stats from addons. The record then keeps the last readable values with their date.
+function hiddenSince(c, kind) {
+  const marker = c?.sections?.hiddenNow
+  return marker?.data.kinds?.includes(kind) && marker.eventTime >= (c.sections[kind]?.eventTime ?? 0) ? iso(marker.eventTime) : null
+}
+const hiddenText = (c, kind) => `The game has hidden ${kind === 'auras' ? 'buffs' : 'character stats'} from addons since ${hiddenSince(c, kind)}, ` +
+  'as it does in combat, boss fights and PvP matches. ForeverLink reads them again as soon as it can.'
+
 export function sectionFreshness(c, kind, confirmedAt) {
   const sec = c?.sections?.[kind]
   if (!sec || !Object.hasOwn(EVENT_DRIVEN_SECTIONS, kind)) return {}
   const at = sec.eventTime || sec.lineTime
   const lastChangedAt = iso(at)
+  if (hiddenSince(c, kind)) return {state: 'as_of', lastChangedAt, explain: hiddenText(c, kind) + ' These are the last values it could read.'}
   if (!confirmedAt || !lastChangedAt || lastChangedAt > confirmedAt ||
       sec.source === 'savedvariables' || c.unavailable?.[kind]?.eventTime >= at) {
     return {state: 'as_of', lastChangedAt}
@@ -267,7 +279,6 @@ const addonUpdates = [
   ['0.4.28', 'Legacy talent progress and zone exploration'],
   ['0.4.29', 'Legacy challenges'],
   ['0.4.30', 'in-instance location, refreshed PvP rank, and live bag item names'],
-  ['0.4.31', 'unfinished achievement criteria'],
   ['0.4.32', 'full auction scans captured directly from Auctionator'],
   ['0.4.33', 'learned flight paths'],
   ['0.4.34', 'WoW folders linked by a sync tool'],
@@ -287,17 +298,30 @@ const addonUpdates = [
   ['0.4.61', 'daily gold totals from Journalator'],
   ['0.4.63', 'the step on screen in RestedXP Guides'],
   ['0.4.65', 'lifetime boss kills and other counts from the game\'s Statistics tab'],
+  ['0.4.66', 'weapon and defense skills, both talent groups, the full character sheet, PvP season limits, currency caps, action bars 6 to 8, ' +
+    'stabled pets, pet XP and diet, saved gear sets, titles, Legacy rewards, poisons or oils on your weapons, ' +
+    'completed quests, quest rewards, mount, pet and toy lists, undiscovered flight points, bosses left in a lockout and auction bids'],
 ]
 
 // Sections only a newer addon writes. The saved hello record can predate the running addon (the helper
 // restarted and read an old SavedVariables copy), so a section written by a newer addon raises the version.
-const sectionAddonVersion = {legacy: '0.4.28', exploration: '0.4.28', legacyChallenges: '0.4.29', guideStep: '0.4.63', statistics: '0.4.65'}
+const sectionAddonVersion = {legacy: '0.4.28', exploration: '0.4.28', legacyChallenges: '0.4.29', guideStep: '0.4.63', statistics: '0.4.65',
+  stable: '0.4.66', gearSets: '0.4.66', titles: '0.4.66', legacyTrack: '0.4.66', weaponEnchants: '0.4.66', petCare: '0.4.66',
+  completedQuests: '0.4.66', questDetail: '0.4.66', mountList: '0.4.66', petList: '0.4.66', toyList: '0.4.66', appearances: '0.4.66', flightMap: '0.4.66',
+  lockoutDetail: '0.4.66', auctionBids: '0.4.66'}
+
+// The same for a field that a newer addon added to an older section.
+const fieldAddonVersion = {skills: ['other', '0.4.66'], talents: ['specGroups', '0.4.66'], stats: ['dodge', '0.4.66'], rep: ['flags', '0.4.66'],
+  meta: ['currencyCollapsed', '0.4.66'], pvp: ['season', '0.4.66'], spellbook: ['passive', '0.4.66'], actionbars: ['other', '0.4.66']}
 
 export function loadedAddonVersion(c) {
   let version = companionReleaseVersion(c?.client?.data?.version)
   if (!version) return version
   for (const [kind, min] of Object.entries(sectionAddonVersion)) {
     if (c?.sections?.[kind] && versionOrder(version, min) < 0) version = min
+  }
+  for (const [kind, [field, min]] of Object.entries(fieldAddonVersion)) {
+    if (c?.sections?.[kind]?.data?.[field] !== undefined && versionOrder(version, min) < 0) version = min
   }
   return version
 }
@@ -392,19 +416,27 @@ export function characterState(live, id, now = Date.now() / 1000, includeLoadout
   const c = live?.characters && Object.hasOwn(live.characters, id) ? live.characters[id] : null
   if (!c) return null
   const out = {feed: feedStatus(live, c, now)}
-  const kinds = ['stats', 'equip', 'repair', 'pet', 'auras', 'played', 'meta', 'pvp', 'achievements', 'collections']
+  const kinds = ['stats', 'equip', 'repair', 'pet', 'auras', 'played', 'meta', 'pvp', 'collections']
   if (includeLoadout) kinds.push('actionbars', 'macros', 'spellbook')
   for (const kind of kinds) {
     const sec = c.sections?.[kind]
     const unavailable = c.unavailable?.[kind]
-    if (unavailable && unavailable.eventTime >= (sec?.eventTime ?? 0)) {
+    if (!sec && !unavailable && hiddenSince(c, kind)) {
+      out[kind] = {status: 'unknown', reason: hiddenText(c, kind) + ' No earlier values were read.', ...sectionMeta(c.sections.hiddenNow, now)}
+    } else if (unavailable && unavailable.eventTime >= (sec?.eventTime ?? 0)) {
       out[kind] = {...missing(c, kind), ...sectionMeta(unavailable, now)}
     } else if (sec) {
       out[kind] = {...sec.data, ...sectionMeta(sec, now), ...sectionFreshness(c, kind, out.feed.confirmedAt)}
-      if (kind === 'achievements') {
-        delete out.achievements.open
-        delete out.achievements.openTruncated
+      // Older addons stored yesterday's dishonorable kills under this name.
+      if (kind === 'pvp') delete out.pvp.yesterdayHonor
+      if (kind === 'stats') {
+        const notRead = unreadStats(c, sec.data)
+        if (notRead) out.stats.notRead = notRead
       }
+      if (kind === 'spellbook') out.spellbook = spellbookPanel(c, out.spellbook)
+      // Addons before 0.4.66 also counted companions the old way, which is always 0 beside a pet journal.
+      if (kind === 'collections' && sec.data?.battlePets != null && !sec.data.companionPets) delete out.collections.companionPets
+      if (kind === 'collections') Object.assign(out.collections, newerCounts(c))
       if (kind === 'pet' && sec.data?.lastSeen && typeof sec.data.lastSeen === 'object') {
         const seen = sec.data.lastSeen
         out.pet.lastSeen = {...seen, seenAt: iso(seen.seenAt), ageSeconds: age(seen.seenAt, now)}
@@ -437,27 +469,50 @@ export function characterState(live, id, now = Date.now() / 1000, includeLoadout
     if (out.spellbook?.tabs) out.spellbook.tabs = out.spellbook.tabs.map(tab => ({
       ...tab, name: english(byKey(db?.names?.labels, tab.name)) || tab.name, spells: tab.spells?.map(row => spell(row)),
     }))
+    if (out.spellbook?.notLearned) out.spellbook.notLearned = out.spellbook.notLearned.map(row => spell(row))
+    if (out.actionbars?.stances) out.actionbars.stances = out.actionbars.stances.map(row => row.spell ? spell(row, row.spell) : row)
   }
   if (Array.isArray(out.actionbars?.bindings)) {
     // Stock bar commands map to action slots: main bar 1-12, right 25-36, right 2 37-48,
-    // bottom right 49-60, bottom left 61-72. Paged and stance bars are not resolved.
+    // bottom right 49-60, bottom left 61-72, bars 6 to 8 145-180. Paged bars are not resolved.
     const offsets = {ACTIONBUTTON: 0, MULTIACTIONBAR3BUTTON: 24, MULTIACTIONBAR4BUTTON: 36,
-      MULTIACTIONBAR2BUTTON: 48, MULTIACTIONBAR1BUTTON: 60}
-    const keys = new Map()
+      MULTIACTIONBAR2BUTTON: 48, MULTIACTIONBAR1BUTTON: 60, MULTIACTIONBAR5BUTTON: 144, MULTIACTIONBAR6BUTTON: 156, MULTIACTIONBAR7BUTTON: 168}
+    const keys = new Map(), stanceKeys = new Map()
     for (const [key, command] of out.actionbars.bindings) {
-      const [, bar, n] = command.match(/^(ACTIONBUTTON|MULTIACTIONBAR[1-4]BUTTON)(\d+)$/) ?? []
+      const stance = Number(command.match(/^SHAPESHIFTBUTTON(\d+)$/)?.[1])
+      if (stance) stanceKeys.set(stance, [...stanceKeys.get(stance) ?? [], key])
+      const [, bar, n] = command.match(/^(ACTIONBUTTON|MULTIACTIONBAR[1-7]BUTTON)(\d+)$/) ?? []
       if (!bar || Number(n) < 1 || Number(n) > 12) continue
       const slot = offsets[bar] + Number(n)
       keys.set(slot, [...keys.get(slot) ?? [], key])
     }
-    if (Array.isArray(out.actionbars.slots)) {
-      out.actionbars.slots = out.actionbars.slots.map(row => keys.has(row.slot) ? {...row, keys: keys.get(row.slot)} : row)
+    for (const list of ['slots', 'other']) if (Array.isArray(out.actionbars[list])) {
+      out.actionbars[list] = out.actionbars[list].map(row => keys.has(row.slot) ? {...row, keys: keys.get(row.slot)} : row)
     }
+    if (out.actionbars.stances) out.actionbars.stances = out.actionbars.stances.map(row => stanceKeys.has(row.button) ? {...row, keys: stanceKeys.get(row.button)} : row)
     out.actionbars.bindingsNote = 'bindings lists every key bound in this client as [key, command]. A key not listed is unbound.'
   }
+  if (out.actionbars?.slots) out.actionbars.barsNote = out.actionbars.other
+    ? `${out.actionbars.slots.length} buttons with a spell, item or macro, from slots 1-120 and bars 6 to 8 (145-180). ` + 'other lists buttons that hold something else, such as a mount or a spell menu.' +
+      (out.actionbars.stances ? '' : ' The stance bar was not read.')
+    : `Only spells, items and macros in slots 1-120. Bars 6 to 8, the stance bar and other buttons need ${panelNeeds(c, 'actionbars')}.`
+  if (out.pet) out.pet = withPetCare(out.pet, c)
   const bags = c.sections?.bags
   if (bags?.data?.ammo) out.ammo = {...bags.data.ammo, ...sectionMeta(bags, now), ...sectionFreshness(c, 'bags', out.feed.confirmedAt)}
   return out
+}
+
+// Passive spells, lower ranks and spells still to learn, joined to the highest rank the book shows.
+function spellbookPanel(c, book) {
+  const {passive, lowRanks, future, futureTotal, ...rest} = book
+  const missingParts = [!passive && 'passive marks', !lowRanks && 'lower ranks', !future && 'spells not learned yet'].filter(Boolean)
+  const lower = new Map((lowRanks ?? []).map(row => [row.name, row.ranks.map(([id, rank]) => ({id, rank: rank ?? null}))]))
+  const level = c.sections?.player?.data?.level
+  return {...rest, tabs: (rest.tabs ?? []).map(tab => ({...tab, spells: (tab.spells ?? []).map(row => ({...row,
+    ...(passive?.includes(row.id) ? {passive: true} : {}), ...(lower.has(row.name) ? {lowerRanks: lower.get(row.name)} : {})}))})),
+  ...(future ? {notLearned: future.map(row => ({...row, ...(level ? {trainableNow: row.level <= level} : {})})),
+    ...(futureTotal ? {notLearnedTotal: futureTotal, notLearnedNote: 'Sorted by level, lowest first. The spells not listed are from later levels.'} : {})} : {}),
+  ...(missingParts.length ? {notRead: {fields: missingParts.join(', '), ...unread(panelNeeds(c, 'spellbook'))}} : {})}
 }
 
 export function compareInstants(left, right) {
@@ -501,10 +556,16 @@ export function characterCash(snapshot, char, c) {
 export function characterCurrencies(c) {
   const sec = c?.sections?.meta
   if (!Array.isArray(sec?.data?.currencies)) return undefined
+  const {currencyDetails, currencyCollapsed} = sec.data
+  const details = new Map((currencyDetails ?? []).map(row => [row.id, row]))
   const list = sec.data.currencies.slice(0, 100)
     .filter(row => typeof row?.name === 'string' && row.name && Number.isSafeInteger(row.quantity) && row.quantity >= 0)
-    .map(({id, name, quantity}) => ({...(Number.isSafeInteger(id) ? {id} : {}), name: name.slice(0, 160), quantity}))
-  return {list, source: sec.source || 'ForeverLink', as_of: iso(sec.eventTime)}
+    .map(({id, name, quantity}) => ({...(Number.isSafeInteger(id) ? {id} : {}), name: name.slice(0, 160), quantity,
+      ...(details.has(id) ? (({max, weekEarned, weekMax, accountWide}) => ({...(max ? {max} : {}),
+        ...(weekMax ? {thisWeek: {earned: weekEarned ?? null, max: weekMax}} : {}), ...(accountWide ? {accountWide} : {})}))(details.get(id)) : {})}))
+  return {list, source: sec.source || 'ForeverLink', as_of: iso(sec.eventTime),
+    ...(currencyCollapsed ? {} : {capsAndHiddenGroups: unread(panelNeeds(c, 'meta'))}),
+    ...(currencyCollapsed?.length ? {collapsedGroups: currencyCollapsed, note: 'Currencies inside these groups are hidden because the group is collapsed in the Currency tab. Expand it in game to include them.'} : {})}
 }
 
 const MAX_LEVEL = 60
@@ -522,6 +583,8 @@ export function characterExperience(c) {
 
 function missing(c, kind, hint) {
   const u = c?.unavailable?.[kind]
+  if (u && kind === 'auras') return {status: 'unknown', reason: 'The game did not let addons read buffs at that moment. It hides them in combat, boss fights and PvP matches. ' +
+    'ForeverLink reads them again when combat ends or a buff changes.'}
   return {status: 'unknown', reason: u ? `Addon reported: ${u.reason}` : hint}
 }
 
@@ -998,6 +1061,7 @@ function myAuctions(live, snapshot, args, now, db) {
   const name = (item, fallback) => zh(args) ? names[item] || fallback : englishItem(db, item, names[item], fallback, snapshot?.auctionItems?.itemNamesZh?.[item])
   const facts = vendorFacts(c, snapChar, snapshot)
   const unitPrice = ownListingPricer(live, id, c, snapshot, snapChar, now)
+  const {bidOn, ...bids} = auctionBids(c, now, name, filter?.keep, Object.keys(houses))
   const pricedHouses = Object.fromEntries(Object.entries(houses).map(([house, {at, items}]) => [house, {at, items: items.map(r => {
     const {unitCopper, basis, buyoutIs, lotCopper} = unitPrice(r, house, at)
     return {...r, unitBuyout: unitCopper, unitBasis: basis, ...(buyoutIs ? {buyoutIs} : {}), lotBuyoutCopper: lotCopper,
@@ -1009,7 +1073,8 @@ function myAuctions(live, snapshot, args, now, db) {
     return items.map(r => {
       const quote = book[r.item]
       const lowest = quote?.kind === 'lowest' && quote.house === house ? quote : null
-      return {...r, house, name: zh(args) ? names[r.item] : name(r.item, r.name), observedAt: iso(at), lowest,
+      const bidCopper = bidOn(house, r)
+      return {...r, ...(bidCopper ? {bidCopper} : {}), house, name: zh(args) ? names[r.item] : name(r.item, r.name), observedAt: iso(at), lowest,
         vsLowestCopper: lowest && r.unitBuyout > 0 ? Math.round(r.unitBuyout - lowest.copper) : null,
         deposit: auctionDeposit(facts[r.item]?.sell, house, r.quantity ?? null),
         warnings: warnings(r.item, quote)}
@@ -1019,6 +1084,7 @@ function myAuctions(live, snapshot, args, now, db) {
     ...(filter ? {itemFilter: {items: [...filter.ids], ...(filter.ids.size ? {} : {why: nameSuggestionWhy(filter.suggestions())})}} : {}),
     ...(Object.keys(houses).length ? {listings} : {status: 'unknown', listings: null,
       why: 'Your auctions have not been read yet. Open your Auctions tab in the auction house. No other addon is needed.'}),
+    ...bids,
     listingsAsOf: Object.fromEntries(Object.entries(houses).map(([house, {at}]) => [house, iso(at)])),
     pendingSales: pendingAuctionSales(c, snapshot, snapChar, args, now, db, live, id),
     inbox: sectionMeta(c?.sections?.auctionResults, now),
@@ -1322,13 +1388,16 @@ export function restedXpGuide(c, now) {
   return {needs: old ? 'RestedXP Guides and ForeverLink addon 0.4.63+' : 'RestedXP Guides addon'}
 }
 
-function quests(live, snapChar, args, now, questdb = null) {
+function quests(live, snapshot, snapChar, args, now, questdb = null) {
   const [id, c] = pickCharacter(live, args)
   const feed = feedStatus(live, c, now)
   const sec = c?.sections?.quests
-  const out = {character: id, feed, questieCompletedCount: snapChar?.questieCompleted?.length ?? null}
+  const out = {character: id, feed, questieCompletedCount: snapChar?.questieCompleted?.length ?? null,
+    completedQuests: completedSummary(snapshot, snapChar, c, id, questdb)}
   if (c) out.restedXp = restedXpGuide(c, now)
   if (!sec) return {...out, ...missing(c, 'quests', 'No quest log received yet for this character.')}
+  const names = inventoryNames(snapshot, snapChar, c, questdb, zh(args) ? 'zh' : 'en')
+  const {rows: details, ...detail} = questDetails(c, args.lang, (item, seen) => names.name(item) ?? seen)
   const list = sec.data.quests.filter(q => !blockedQuest(q.id ?? q.questID, q.title) && !blockedInstance(q.zone)).map(q => {
     const objectives = (q.objectives || []).map(o => ({
       ...(o.objectiveText ? {text: o.objectiveText} : {}),
@@ -1343,9 +1412,9 @@ function quests(live, snapChar, args, now, questdb = null) {
     return {id, title: localTitle ? q.title : zh(args) ? zq?.zn || q.title : englishQuest(questdb, id, q.title),
       ...(zh(args) && zq?.zo && !q.objectiveSummary && !objectives.length ? {descriptionZh: zq.zo, descriptionSource: 'QuestieDB (unverified for Forever)'} : {}), level: q.level,
       zone: zh(args) ? questdb?.zonesZh?.[q.zone] || q.zone : placeName(questdb, q.zone), state,
-      ...(q.objectiveSummary ? {objectiveSummary: q.objectiveSummary} : {}), objectives}
+      ...(q.objectiveSummary ? {objectiveSummary: q.objectiveSummary} : {}), objectives, ...details.get(id)}
   })
-  return {...out, status: 'known', ...sectionMeta(sec, now), count: list.length,
+  return {...out, status: 'known', ...sectionMeta(sec, now), count: list.length, ...detail,
     readyToTurnIn: list.filter(q => q.state === 'ready_to_turn_in').map(q => q.title), quests: list}
 }
 
@@ -1395,7 +1464,7 @@ function recipeGaps(c, sets, args, db) {
     .map(([name]) => canonProf(name) === 'Mining' ? `${name} (Smelting window)` : name)
   // A character has at most two primary professions. The cap keeps odd saves inside the craft answer's budget.
   const shown = names.slice(0, 6).join(', ') + (names.length > 6 ? ` and ${names.length - 6} more` : '')
-  return names.length ? {recipeCapture: `No recipe list yet for ${shown}. Open each window once in game and it stays recorded. ` +
+  return names.length ? {recipeCapture: `No recipe list yet for ${shown}. Open each window once in game and it stays recorded: click its own tab, not only the Professions overview. ` +
     'Ranks, prices and leveling outlines still work.'} : {}
 }
 
@@ -1448,7 +1517,7 @@ function unlearnedProfession(c, prof, captured, args, db) {
       .filter(name => byKey(PROF_LINES, name) && !SECONDARY_PROFS.has(name)).map(name => profName(name, args, db, PROF_LINES[name]))}
 }
 
-function professionCooldowns(c, now, args, db, recipeName, itemName) {
+export function professionCooldowns(c, now, args, db, recipeName, itemName) {
   const sec = c?.sections?.craftCooldowns
   const rows = sec?.data?.complete ? sec.data.rows : []
   const src = 'general.log/craftCooldowns'
@@ -1568,8 +1637,10 @@ function professions(live, snapshot, args, now, db, reference, news) {
   return {character: id, feed,
     skills: sec?.data?.skills?.length ? {status: 'known', ...sectionMeta(sec, now), list: sec.data.skills.map(k => ({...k, name: profName(k.name, args, db, k.skillLine)}))}
       : ranks.length ? {status: 'known', partial: true, list: ranks}
-      : sec ? {status: 'known', ...sectionMeta(sec, now), list: []}
+      : Array.isArray(sec?.data?.skills) ? {status: 'known', ...sectionMeta(sec, now), list: []}
+      : sec ? {status: 'unknown', reason: professionsLoading, ...sectionMeta(sec, now)}
       : missing(c, 'skills', 'No live skill list or dated profession rank yet. Log in with ForeverLink enabled. Skills are read automatically.'),
+    ...(sec ? {otherSkills: 'Weapon, defense and other skills: character view detail with section "skills".'} : {}),
     ...timers.summary,
     ...([...ranks, ...sec?.data?.skills ?? []].some(row => !NO_RECIPE_WINDOW.has(canonProf(row.name)) &&
       ![182, 356, 393].includes(row.skillLine)) ? {levelingGuide: 'For a shopping list call economy view craft with profession and recipe "leveling" for the next bracket or "leveling 300" for a target.'} : {}),
@@ -1583,10 +1654,14 @@ function professions(live, snapshot, args, now, db, reference, news) {
     ...(reference?.used ? {regionReference: reference.summary()} : {})}
 }
 
+// Dungeon events are kept for 14 days. The cloud loads them with the same start as the answer states.
+const DUNGEON_DAYS = 14
+export const dungeonSince = (args, now) => now - Math.min(args.sinceMinutes > 0 ? args.sinceMinutes * 60 : Infinity, DUNGEON_DAYS * 86400)
+
 function dungeonLog(live, snapshot, args, now, db) {
   const [id, c] = pickCharacter(live, args)
   const feed = feedStatus(live, c, now)
-  const since = now - 60 * (args.sinceMinutes > 0 ? args.sinceMinutes : 240)
+  const since = dungeonSince(args, now)
   const names = itemNames(c, snapshot?.characters?.find(x => x.id === id), args)
   const events = (c?.events || []).filter(e => (e.eventTime || e.observedAt) >= since && (e.kind !== 'encounter' || placedFight(e))).reverse().map(e => {
     const data = zh(args) ? e.data : locationNames(db, e.data)
@@ -1608,10 +1683,14 @@ function dungeonLog(live, snapshot, args, now, db) {
     location.name = placeName(db, rawName, location.instanceID, 'instances')
     location.zone = location.zone === rawName ? location.name : placeName(db, location.zone)
   }
-  const lockouts = lock?.data.lockouts?.map(r => zh(args) ? r : {...r, name: placeName(db, r.name, r.instanceID, 'instances')})
+  const {list: locked, ...lockDetail} = lockoutDetails(c, lock?.data.lockouts ?? [], now, db, args.lang)
+  const lockouts = locked.map(r => zh(args) ? r : {...r, name: placeName(db, r.name, r.instanceID, 'instances')})
   return {character: id, feed, lifetimeBossKills: lifetimeBossKills(c, args.lang), location: location ? {...location, ...sectionMeta(player, now)} : null,
     position: pos ? {...(zh(args) ? pos.data : locationNames(db, pos.data)), ...sectionMeta(pos, now)} : null,
-    events, lockouts: lock ? {...sectionMeta(lock, now), list: lockouts} : missing(c, 'lockouts', 'No lockout list received yet.'),
+    events, lockouts: lock ? {...sectionMeta(lock, now), list: lockouts, ...lockDetail} : missing(c, 'lockouts', 'No lockout list received yet.'),
+    window: {from: iso(since), to: iso(now), days: Math.round((now - since) / 864) / 100, events: events.length,
+      note: `Only events recorded in this window are listed, and at most ${DUNGEON_DAYS} days are kept. Older loot is not shown, so an item missing here is not proof that an item never dropped.`},
+    dropOdds: DROP_ODDS,
     coverage: 'Encounters come from the addon and, when combat logging is on, the combat log. Loot is only the player\'s own. Trash kills are not tracked.'}
 }
 
@@ -1773,6 +1852,7 @@ function talents(live, snapshot, args, now, db) {
         effect: n.desc ?? null}))}
     })} : missing(c, 'legacy', 'No legacy tree received yet (needs the ForeverLink version that reports it, then /reload).')
   legacy.challenges = legacyChallengeProgress(c, zh(args) ? 'zh' : 'en', job)
+  legacy.rewardTrack = rewardTrack(c, inventoryNames(snapshot, snapshot?.characters?.find(x => x.id === id), c, db, zh(args) ? 'zh' : 'en').name)
   const pet = petTalents(c, args, now, db)
   if (!sec) return {character: id, ...missing(c, 'talents', 'No talents received yet (needs the ForeverLink version that reports talents, then /reload).'), legacy, ...(pet ? {pet} : {})}
   const d = sec.data
@@ -1802,11 +1882,19 @@ function talents(live, snapshot, args, now, db) {
     for (const t of trees) t.talents.sort((a, b) => a.tier - b.tier || a.col - b.col)
     return {...g, trees, ...(unmatched.length ? {unmatched: unmatched.map(x => ({talent: talentName(x), rank: x.rank}))} : {})}
   }
-  const groups = (d.groups || []).map(regroup).map(g => ({group: g.group, active: g.group === d.active, ...(g.unmatched ? {unmatched: g.unmatched} : {}),
+  // Before 0.4.66 the addon read only the active group and always called it group 1.
+  const numbered = d.source !== 'C_ClassTalents' || d.specGroups !== undefined
+  const unspent = new Map(d.unspentGroups ?? [])
+  const groups = (d.groups || []).map(regroup).map(g => ({group: numbered ? g.group : null, active: g.group === d.active,
+    ...(unspent.has(g.group) ? {unspentPoints: unspent.get(g.group)} : {}), ...(g.unmatched ? {unmatched: g.unmatched} : {}),
     build: g.trees.map(t => t.points).join('/'),
     trees: g.trees.map((t, i) => ({tree: treeName(t, i), points: t.points,
       talents: t.talents.map(x => ({talent: talentName(x), rank: x.rank, maxRank: x.max, row: x.tier, column: x.col}))}))}))
-  return {character: id, ...sectionMeta(sec, now), unspentPoints: d.unspent ?? null, activeGroup: d.active, groups, legacy, ...(pet ? {pet} : {})}
+  return {character: id, ...sectionMeta(sec, now), unspentPoints: d.unspent ?? null, activeGroup: numbered ? d.active : null, groups,
+    ...(!numbered ? {otherSpec: {...unread(panelNeeds(c, 'talents')), note: 'Only the active talents were read. Whether a second spec exists is not known.'}}
+      : d.specGroups === 1 ? {otherSpec: {status: 'none', note: 'The game reports one talent group: dual spec is not unlocked.'}}
+      : d.unreadGroups?.length ? {otherSpec: {status: 'unknown', group: d.unreadGroups[0], why: 'A second talent group exists, but the game did not give its talents. Switch to it once in game.'}} : {}),
+    legacy, ...(pet ? {pet} : {})}
 }
 
 // Hunter pet talents from the pet section; a dismissed pet answers from its last summoned capture.
@@ -1836,6 +1924,9 @@ function reputation(live, snapshot, args, now, db) {
   const rows = sec.data.factions || []
   const groupIds = new Map(rows.filter(f => f.groupID != null).map(f => [f.group, f.groupID]))
   const groupName = name => zh(args) ? name : factionName(snapshot, db, groupIds.get(name), name)
+  const {flags} = sec.data
+  const marked = (kind, f) => flags?.[kind]?.includes(f.id) ? {[kind]: true} : {}
+  const closed = new Set(sec.data.collapsed ?? [])
   const factions = rows.flatMap(f => {
     const faction = zh(args) ? f.name : factionName(snapshot, db, f.id, f.name)
     if (term && !(zh(args) ? [f.name] : [f.name, faction, f.id]).some(n => String(n).toLowerCase().includes(term))) return []
@@ -1844,10 +1935,14 @@ function reputation(live, snapshot, args, now, db) {
     return [{faction, ...(f.group ? {group: groupName(f.group)} : {}),
       ...(vendors.length ? {vendors} : {}),
       standing: (zh(args) ? undefined : englishStanding(f.standing)) ?? f.label ?? f.standing,
-      progress: span ? {have: f.value - f.min, need: span, toNext: f.max - f.value} : null}]
+      progress: span ? {have: f.value - f.min, need: span, toNext: f.max - f.value} : null,
+      ...marked('atWar', f), ...marked('inactive', f), ...marked('accountWide', f), ...(flags && flags.watched === f.id ? {watched: true} : {})}]
   })
   return {character: id, ...sectionMeta(sec, now), factions,
-    ...(sec.data.collapsed?.length ? {collapsedGroups: sec.data.collapsed.map(groupName), note: 'Factions inside these groups are hidden because the group is collapsed in the reputation panel; expand it in game to include them.'} : {})}
+    ...(flags ? {} : {marks: {fields: 'at war, inactive, account-wide, watched', ...unread(panelNeeds(c, 'rep'))}}),
+    ...(sec.data.collapsed?.length ? {collapsedGroups: sec.data.collapsed.map(groupName), note: rows.some(f => closed.has(f.group))
+      ? 'These groups are collapsed in the reputation panel. Their factions listed here were seen before and read again; another one can be missing until the group is expanded in game.'
+      : 'Factions inside these groups are hidden because the group is collapsed in the reputation panel; expand it in game to include them.'} : {})}
 }
 
 export function inventoryCapture(snapshot, snapChar, liveChar, kind, now, confirmedAt) {
@@ -1939,12 +2034,13 @@ export function mailboxCapture(liveChar, now) {
   }
   const {shown, total, unresolved} = sec.data
   const notRead = Number.isSafeInteger(total) && Number.isSafeInteger(shown) && total > shown ? total - shown : 0
+  const notListed = Number.isSafeInteger(shown) ? Math.max(0, shown - sec.data.mails.length) : 0
   const meta = {...sectionMeta(sec, now), src: (sec.source || 'ForeverLink') + '/mail', as_of: iso(sec.eventTime)}
   if (Number.isSafeInteger(unresolved) && unresolved > 0) {
     meta.unresolvedAttachments = unresolved
     uncertain = true
   }
-  return {counts, items, money, notRead, uncertain: uncertain || notRead > 0, meta}
+  return {counts, items, money, notRead, notListed, uncertain: uncertain || notRead > 0, meta}
 }
 
 // Recipes that only work at one spot in the world. Left out of plans and of self-crafted
@@ -2523,7 +2619,7 @@ export function liveQuery(snapshot, live, name, args = {}, now = Date.now() / 10
       recentErrors: (c?.errors || []).slice(-5), client: c?.client?.data || null, probe: live?.probe || null,
       characters: Object.keys(live?.characters || {})}
   }
-  if (name === 'quests') return quests(live, snapChar, {...args, id}, now, questdb)
+  if (name === 'quests') return quests(live, snapshot, snapChar, {...args, id}, now, questdb)
   if (name === 'professions') return professions(live, snapshot, args, now, questdb, reference, news)
   if (name === 'dungeon_log') return dungeonLog(live, snapshot, {...args, id}, now, questdb)
   if (name === 'price_history') {

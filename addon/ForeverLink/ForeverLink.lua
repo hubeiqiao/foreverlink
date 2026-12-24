@@ -3,7 +3,7 @@
 -- Read-only: it never acts on the character, the auction house or other players.
 
 local ADDON_NAME, addon = ...
-local VERSION = "0.4.65"
+local VERSION = "0.4.66"
 local PREFIX = "FLK1"
 local CHUNK = 800        -- characters of payload per line
 local session = string.format("%x", (time() % 1048576) * 1000 + math.random(0, 999))
@@ -214,13 +214,23 @@ local supplementFields = {
   guildbank = {"guild", "viewableTabs", "tabs"},
   bank = {"emptySlots"}, bagSlots = {"slots"}, bankSlots = {"slots"}, bankNames = {"itemNames", "slots"}, equipQuality = {"items"}, recipeColors = {"rank", "check", "colors"},
   craftCooldowns = {"complete", "installationId", "sequence", "coverage", "rows"},
-  encounterEnd = {"id"}, deaths = {"list"}, gearAdvice = {"class", "spec", "slots"}, actionbars = {"bindings"}, pet = {"demons"}, pvp = {"rankPoints", "matches"},
+  encounterEnd = {"id"}, deaths = {"list"}, gearAdvice = {"class", "spec", "slots"}, actionbars = {"bindings"}, pet = {"demons"}, pvp = {"rankPoints", "matches", "season", "nextReward"},
   travel = {"flights", "options"}, player = {"name"}, group = {"group", "rested"}, hello = {"caps"},
   meta = {"hearthCooldown"}, stats = {"rangedHitModifier"}, legacy = {"earned", "spent", "max"},
-  exploration = {"zones"}, legacyChallenges = {"items"}, achievements = {"open", "openTruncated"},
+  exploration = {"zones"}, legacyChallenges = {"items"},
   auctionPending = {"notices", "owned", "lots"}, auctionResults = {"items", "pendingDeposits"},
   owner = {"token", "since", "siblings", "open"}, ledgerDays = {"from", "recorded", "kinds", "first", "days"},
   guideStep = {"state", "guide", "group", "step", "total", "steps"}, statistics = {"rows"},
+  skills = {"other", "collapsed"}, talents = {"specGroups", "unspentGroups", "unreadGroups"},
+  statsSheet = {"dodge", "parry", "block", "blockValue", "defense", "spellPower", "spellHealing", "spellCrit", "hit", "haste", "expertise",
+    "armorPenetration", "spellPenetration", "mainDamage", "offDamage", "itemLevel", "attributeBuffs"},
+  rep = {"flags"}, currencies = {"currencyDetails", "currencyCollapsed"}, spellbook = {"passive", "lowRanks", "future", "futureTotal"},
+  barExtras = {"other", "stances"}, hiddenNow = {"kinds"},
+  stable = {"readAt", "slots", "maxSlots", "nextCost", "pets"}, gearSets = {"usable", "sets"}, titles = {"current", "known"},
+  legacyTrack = {"level", "levels"}, weaponEnchants = {"readAt", "rows"}, petCare = {"name", "level", "xp", "xpNeeded", "foods", "changed"},
+  completedQuests = {"base", "gaps"}, completedQuestsNew = {"base", "gaps"}, questDetail = {"logged", "read", "collapsed", "rows"},
+  mountList = {"total", "unread", "rows"}, petList = {"total", "rows"}, toyList = {"total", "of", "listed", "rows"}, appearances = {"rows"},
+  flightMap = {"total", "rows"}, lockoutDetail = {"rows", "world"}, auctionBids = {"own", "bids"},
 }
 local packSupplement
 do
@@ -247,9 +257,8 @@ do
     if key == "legacyChallenges" then
       extra.items = packRows(extra.items, {"id", "completed", "criteriaCount", "criteria", "date", "accountWide", "wasEarnedByMe"},
         {"i", "done", "have", "need", "id"})
-    elseif key == "achievements" then
-      extra.open = packRows(extra.open, {"id", "name", "category", "done", "total", "criteria", "criteriaTruncated"},
-        {"name", "have", "need"})
+    elseif key == "questDetail" then
+      extra.rows = packRows(extra.rows, {"id", "frequency", "tagID", "tag", "group", "tracked", "shareable", "xp", "money", "items", "choices"})
     elseif key == "auctionResults" then
       extra.items = packRows(extra.items, {"item", "at", "status", "pricePaid", "deliveredAt"})
     elseif key == "exploration" then
@@ -294,8 +303,12 @@ do
 end
 
 -- Maximum encoded recipe bytes by kind. Never send a partial JSON record.
-local supplementKiB = {guildbank = 32, recipeColors = 6, craftCooldowns = 16, travel = 8, achievements = 32, legacyChallenges = 16, exploration = 8,
-  auctionPending = 4, auctionResults = 8, gearAdvice = 8, actionbars = 16, pet = 8, pvp = 12, group = 4, deaths = 16, bankNames = 4, ledgerDays = 4, guideStep = 4, statistics = 16}
+local supplementKiB = {guildbank = 32, recipeColors = 6, craftCooldowns = 16, travel = 8, legacyChallenges = 16, exploration = 8,
+  auctionPending = 4, auctionResults = 8, gearAdvice = 8, actionbars = 16, pet = 8, pvp = 12, group = 4, deaths = 16, bankNames = 4, ledgerDays = 4, guideStep = 4, statistics = 16,
+  skills = 6, statsSheet = 2, rep = 4, currencies = 10, spellbook = 24, barExtras = 4,
+  stable = 8, gearSets = 12, titles = 8, legacyTrack = 8,
+  completedQuests = 16, completedQuestsNew = 2, questDetail = 14, mountList = 12, petList = 12, toyList = 12, appearances = 4, flightMap = 12,
+  lockoutDetail = 6, auctionBids = 10}
 local function supplement(kind, payload, now, targets)
   local missing = kind:match("^(.+)%.unavailable$")
   local key = missing or kind
@@ -319,6 +332,10 @@ local function supplement(kind, payload, now, targets)
     or key == "pet" or key == "pvp" or key == "group" or key == "guildbank" or key == "hello" or key == "deaths"
     or key == "bagSlots" or key == "bankSlots" or key == "owner"
     or key == "bankNames" or key == "equipQuality" or key == "ledgerDays" or key == "guideStep" or key == "statistics"
+    or key == "skills" or key == "talents" or key == "statsSheet" or key == "rep" or key == "currencies" or key == "spellbook" or key == "barExtras" or key == "hiddenNow"
+    or key == "stable" or key == "gearSets" or key == "titles" or key == "legacyTrack" or key == "weaponEnchants" or key == "petCare"
+    or key == "completedQuests" or key == "completedQuestsNew" or key == "questDetail" or key == "mountList" or key == "petList"
+    or key == "toyList" or key == "appearances" or key == "flightMap" or key == "lockoutDetail" or key == "auctionBids"
   local name = (second and "!FLK2:" or "!FLK1:") .. key
   name = name .. string.rep("_", 121 - #name)
   -- A separate key per window prevents another profession from overwriting it.
@@ -332,7 +349,7 @@ local function supplement(kind, payload, now, targets)
   if #body > (supplementKiB[key] or 1) * 1024 then
     if key == "craftCooldowns" then return end
     -- Clear the previous supplement, preserving all native fields. Never imply a partial list is complete.
-    body = carrier(key == "achievements" and '{"openTruncated":true}' or "false")
+    body = carrier("false")
   end
   -- Log only. Do not replace db.last.recipes or a learned profession's dedupe state.
   return publish("recipes", body, now, targets)
@@ -345,23 +362,11 @@ local function emit(kind, payload, force)
     pending[kind] = true
     return
   end
-  local achievementRecord = kind == "achievements" or kind == "achievements.unavailable"
-  if achievementRecord and lastHash[kind] == nil then
-    local saved = db.last and db.last[kind]
-    -- Republish once on upgrade if the previous addon never sent the open criteria to old helpers.
-    if saved and saved.owner == characterKey() and (kind ~= "achievements" or saved.supplemented) then
-      lastHash[kind] = saved.body
-    end
-  end
   if not force and lastHash[kind] == body then return end
   lastHash[kind] = body
   db.last = db.last or {}
   if kind == "pos" or kind == "pos.unavailable" then
     local previous = kind == "pos" and "pos.unavailable" or "pos"
-    db.last[previous], lastHash[previous] = nil, nil
-  end
-  if achievementRecord then
-    local previous = kind == "achievements" and "achievements.unavailable" or "achievements"
     db.last[previous], lastHash[previous] = nil, nil
   end
   if kind ~= "moneyLoot" and kind ~= "death" and kind ~= "combatIdentity" and kind ~= "threat" then
@@ -385,7 +390,9 @@ local function emit(kind, payload, force)
     supplement("bankNames", payload, now, targets)
   end
   if kind == "equip" then supplement("equipQuality", payload, now, targets) end
-  if kind == "achievements" then db.last[kind].supplemented = true end
+  if kind == "stats" then supplement("statsSheet", payload, now, targets) end
+  if kind == "meta" then supplement("currencies", payload, now, targets) end
+  if kind == "actionbars" then supplement("barExtras", payload, now, targets) end
   return now
 end
 
@@ -605,6 +612,36 @@ local RIDING = { Riding = true, ["Tiger Riding"] = true, ["Horse Riding"] = true
   ["Raptor Riding"] = true, ["Kodo Riding"] = true, UndeadHorsemanship = true,
   ["骑术"] = true, ["骑乘"] = true, ["骑术：豹"] = true, ["豹骑术"] = true, ["虎骑术"] = true }
 
+-- The rest of the game's Skills panel: weapon, defense, language and riding skills. They stay apart from the
+-- professions, because everything that reads "skills" expects a profession list.
+-- The third result is true when the panel lists a profession, even one that GetProfessions has not returned yet.
+frame.professionLines = { [129] = true, [164] = true, [165] = true, [171] = true, [182] = true, [185] = true, [186] = true, [197] = true,
+  [202] = true, [333] = true, [356] = true, [393] = true }
+function frame.otherSkills(professions)
+  local info = C_SkillInfo or {}
+  local count = frame.number(api(info.GetNumSkillLines))
+  if not count or type(info.GetSkillLineInfo) ~= "function" then return end
+  local known, other, collapsed, header, listed = {}, {}, {}, nil, false
+  for _, skill in ipairs(professions) do if skill.skillLine then known[skill.skillLine] = true end end
+  for i = 1, math.min(count, 200) do
+    local row = api(info.GetSkillLineInfo, i)
+    if type(row) == "table" and isPlainString(row.name) then
+      local id, rank = frame.number(row.skillID), frame.number(row.rank)
+      if row.isHeader then
+        header = row.name
+        if row.isCollapsed then collapsed[#collapsed + 1] = row.name end
+      elseif id and frame.professionLines[id] then listed = true
+      -- Category 7 is class skills, which the panel hides. A child line belongs to a profession already sent.
+      elseif id and rank and not known[id] and (row.parentSkillLineID or 0) == 0 and row.skillLineCategoryID ~= 7 then
+        local bonus = frame.number(row.modifier)
+        if id == 95 then bonus = frame.number((select(2, api(UnitDefenseSkill, "player")))) end
+        other[#other + 1] = { name = row.name, rank = rank, max = frame.number(row.maxRank), skillLine = id, bonus = bonus, kind = header }
+      end
+    end
+  end
+  if other[1] or collapsed[1] or listed then return other, collapsed, listed end
+end
+
 local function collectSkills()
   local skills = {}
   if GetProfessions and GetProfessionInfo then
@@ -626,8 +663,12 @@ local function collectSkills()
       end
     end
   end
-  if #skills == 0 then return nil, "no skill API" end
-  return { skills = skills }
+  local other, collapsed, listed = frame.otherSkills(skills)
+  -- No profession can also mean that the client is still loading them. Only a second read half a minute later, with none
+  -- in the Skills panel either, sends an empty list. Until then the list is left out.
+  local none = #skills == 0 and GetProfessions and GetProfessionInfo and other and not listed
+  if #skills == 0 and not other then return nil, "no skill API" end
+  return { skills = (skills[1] or none and frame.professionsWaited) and skills or nil, other = other, collapsed = collapsed }
 end
 
 -- Reads the currently open profession window.
@@ -861,6 +902,22 @@ local RESISTANCE_STATS = { ["0"] = "armor", ["1"] = "holy_resistance", ["2"] = "
 local function itemNumber(value, low, high)
   if type(value) ~= "number" or (issecretvalue and api(issecretvalue, value)) then return end
   if value > low and value < high then return value end
+end
+
+-- A readable number, or nil. A value the game hides is never replaced by zero.
+function frame.number(value, digits)
+  value = itemNumber(value, -math.huge, math.huge)
+  if value and digits then return math.floor(value * 10 ^ digits + 0.5) / 10 ^ digits end
+  return value
+end
+
+-- Removes every value the game hides, and tables left empty by that.
+function frame.readable(data)
+  for key, value in pairs(data) do
+    if issecretvalue and api(issecretvalue, value) then data[key] = nil
+    elseif type(value) == "table" and next(value) ~= nil and not next(frame.readable(value)) then data[key] = nil end
+  end
+  return data
 end
 
 -- Group status, own view only: party or raid, size, whether the player leads, the player's role,
@@ -1251,18 +1308,32 @@ end
 
 -- Reputation as the reputation panel shows it. Collapsed headers are reported, not expanded:
 -- expanding would change the player's UI state.
+-- Remembers which group each faction is in, for the day that group is collapsed.
+function frame.rememberFactions(data)
+  chardb.factions = chardb.factions or {}
+  for _, row in ipairs(data.factions) do if row.id and row.group then chardb.factions[row.id] = { row.group, row.groupID } end end
+end
 local function collectRep()
   local out, collapsed = {}, {}
   local modern = C_Reputation and C_Reputation.GetNumFactions and C_Reputation.GetFactionDataByIndex
   local n = modern and C_Reputation.GetNumFactions() or (GetNumFactions and GetNumFactions())
   if not n then return nil, "no reputation API" end
   local header, headerID
+  local flags, listed = modern and { atWar = {}, accountWide = {} } or nil, {}
+  if flags and type(C_Reputation.IsFactionActive) == "function" then flags.inactive = {} end
+  local function flag(kind, id, value) if flags and flags[kind] and id and value then flags[kind][#flags[kind] + 1] = id end end
   for i = 1, n do
     local name, standing, lo, hi, value, isHeader, isCollapsed, hasRep, id
     if modern then
       local f = C_Reputation.GetFactionDataByIndex(i) or {}
       name, standing, lo, hi, value = f.name, f.reaction, f.currentReactionThreshold, f.nextReactionThreshold, f.currentStanding
       isHeader, isCollapsed, hasRep, id = f.isHeader, f.isCollapsed, f.isHeaderWithRep, f.factionID
+      if name and id and (not isHeader or hasRep) then
+        flag("atWar", id, f.atWarWith)
+        flag("accountWide", id, f.isAccountWide)
+        if f.isWatched then flags.watched = id end
+        if api(C_Reputation.IsFactionActive, i) == false then flag("inactive", id, true) end
+      end
     else
       local _
       name, _, standing, lo, hi, value, _, _, isHeader, isCollapsed, hasRep, _, _, id = GetFactionInfo(i)
@@ -1276,10 +1347,31 @@ local function collectRep()
         out[#out + 1] = { id = id, name = name, group = header ~= name and header or nil,
           groupID = header ~= name and headerID or nil, standing = standing,
           label = standing and _G["FACTION_STANDING_LABEL" .. standing] or nil, value = value, min = lo, max = hi }
+        if id then
+          listed[id] = true
+        end
       end
     end
   end
-  return { factions = out, collapsed = collapsed }
+  -- The panel hides the factions of a collapsed group. Read the ones seen before by their ID, without opening the group.
+  if collapsed[1] and modern and type(C_Reputation.GetFactionDataByID) == "function" then
+    local closed, ids = {}, {}
+    for _, name in ipairs(collapsed) do closed[name] = true end
+    for id, group in pairs(chardb.factions or {}) do if not listed[id] and closed[group[1]] then ids[#ids + 1] = id end end
+    table.sort(ids)
+    for _, id in ipairs(ids) do
+      local f, group = api(C_Reputation.GetFactionDataByID, id), chardb.factions[id]
+      if type(f) == "table" and f.factionID == id and isPlainString(f.name) and frame.number(f.currentStanding) then
+        out[#out + 1] = { id = id, name = f.name, group = group[1], groupID = group[2], standing = f.reaction,
+          label = f.reaction and _G["FACTION_STANDING_LABEL" .. f.reaction] or nil,
+          value = f.currentStanding, min = f.currentReactionThreshold, max = f.nextReactionThreshold }
+        flag("atWar", id, f.atWarWith)
+        flag("accountWide", id, f.isAccountWide)
+        if f.isWatched then flags.watched = id end
+      end
+    end
+  end
+  return { factions = out, collapsed = collapsed, flags = flags }
 end
 
 -- Talents per tree for the active group (and the other group when dual spec exists).
@@ -1306,9 +1398,8 @@ end
 
 -- Newer clients (Forever included) keep class talents in one C_Traits tree: nodes are split into
 -- the three class trees by the two widest horizontal gaps, the way the talent window lays them out.
-local function traitTalents()
-  local T, CT = C_Traits, C_ClassTalents
-  local cid = CT.GetActiveConfigID()
+function frame.traitTrees(cid)
+  local T = C_Traits
   local ci = cid and T.GetConfigInfo(cid)
   if type(ci) ~= "table" or type(ci.treeIDs) ~= "table" or not ci.treeIDs[1] then return nil, "no active talent config" end
   local nodes = {}
@@ -1324,7 +1415,7 @@ local function traitTalents()
         name = type(sp) == "table" and sp.name or nil
       end
       nodes[#nodes + 1] = { name = name, spell = d.spellID, rank = tonumber(ni.ranksPurchased) or 0, max = tonumber(ni.maxRanks) or 0,
-        x = tonumber(ni.posX) or 0, y = tonumber(ni.posY) or 0 }
+        x = tonumber(ni.posX) or 0, y = tonumber(ni.posY) or 0, groups = ni.groupIDs }
     end
   end
   if #nodes == 0 then return nil, "no talent nodes" end
@@ -1365,11 +1456,48 @@ local function traitTalents()
     end
     table.sort(trees[t].talents, function(a, b) return a.tier < b.tier or (a.tier == b.tier and a.col < b.col) end)
   end
+  -- The talent window titles each tree with the name of the group its talents belong to.
+  local titles = {}
+  for _, row in ipairs(type(T.GetGroupDisplayInfoByTreeID) == "function" and api(T.GetGroupDisplayInfoByTreeID, ci.treeIDs[1]) or {}) do
+    if type(row) == "table" and row.groupID and boundedText(row.displayName, 64) then titles[row.groupID] = row.displayName end
+  end
+  for _, n in ipairs(nodes) do
+    local title
+    for _, id in ipairs(type(n.groups) == "table" and n.groups or {}) do title = title or titles[id] end
+    local tree = trees[n.tree]
+    if tree.name == nil then tree.name = title or false elseif tree.name ~= title then tree.name = false end
+  end
+  for t = 1, 3 do trees[t].name = trees[t].name or nil end
   -- Forever has no UnitCharacterPoints. Its talent window shows the first currency of the tree, staged changes included.
   local rows = api(T.GetTreeCurrencyInfo, cid, ci.treeIDs[1], false)
   local currency = type(rows) == "table" and type(rows[1]) == "table" and rows[1] or {}
-  return { active = 1, source = "C_ClassTalents", unspent = itemNumber(currency.quantity, -1, 1000),
-    groups = { { group = 1, trees = trees } } }
+  return trees, itemNumber(currency.quantity, -1, 1000)
+end
+
+-- With dual spec every group has its own talent configuration. A group that cannot be read is named, never left out silently.
+local function traitTalents()
+  local S = C_SpecializationInfo or {}
+  local out = { active = 1, source = "C_ClassTalents", groups = {} }
+  local count = itemNumber((api(GetNumSpecGroups)), 0, 5)
+  local active = count and itemNumber((api(S.GetActiveSpecGroup)), 0, count + 1)
+  if active then out.active, out.specGroups, out.unspentGroups, out.unreadGroups = active, count, {}, {} end
+  for group = active and 1 or out.active, active and count or out.active do
+    local current = group == out.active
+    local cid = current and C_ClassTalents.GetActiveConfigID()
+      or not current and itemNumber((api(S.GetCombatConfigIDForSpecGroup, group)), 0, math.huge) or nil
+    local ok, trees, unspent = pcall(frame.traitTrees, cid)
+    if not ok and current then error(trees, 0) end
+    if current and not trees then return nil, unspent end
+    local spent = 0
+    for _, tree in ipairs(ok and trees or {}) do spent = spent + tree.points end
+    -- An unloaded configuration has neither spent nor unspent points.
+    if current or ok and trees and spent + (unspent or 0) > 0 then
+      out.groups[#out.groups + 1] = { group = group, trees = trees }
+      if current then out.unspent = unspent end
+      if active and unspent then out.unspentGroups[#out.unspentGroups + 1] = { group, unspent } end
+    else out.unreadGroups[#out.unreadGroups + 1] = group end
+  end
+  return out
 end
 
 local function collectTalents()
@@ -1400,7 +1528,8 @@ do
     local key = class:lower()
     local specs, byClass = module.TreeSpecMap[key], ns.BisRank[key]
     if type(specs) ~= "table" or type(byClass) ~= "table" then return end
-    local group = talents.groups[talents.active]
+    local group
+    for _, row in ipairs(talents.groups) do if row.group == talents.active then group = row end end
     if not group or not group.trees then return end
     local trees = group.trees
     local best, points = nil, 0
@@ -1484,7 +1613,7 @@ end
 -- each node's rank, position, points needed in the tree, and its spell name and description.
 -- TraitTree and TraitCurrency in the Forever 1.60.1 client (https://wuxianwow.com/legacy).
 local LEGACY_TREES = { {1187, "专业"}, {1188, "冒险"}, {1189, "充裕"} }
-local LEGACY_CURRENCY, LEGACY_MAX = 4225, 16
+local LEGACY_CURRENCY = 4225
 local function collectLegacy()
   local T = C_Traits
   if type(T) ~= "table" then return nil, "no legacy tree API" end
@@ -1495,7 +1624,7 @@ local function collectLegacy()
   if type(ci) ~= "table" or type(ci.treeIDs) ~= "table" then return nil, "no legacy trees" end
   local configured = {}
   for _, tid in ipairs(ci.treeIDs) do if type(tid) == "number" then configured[tid] = true end end
-  local out, rankSpent, currency = { trees = {}, max = LEGACY_MAX }, 0, nil
+  local out, rankSpent, currency = { trees = {} }, 0, nil
   for _, knownTree in ipairs(LEGACY_TREES) do
     local tid, name = knownTree[1], knownTree[2]
     local nodes = configured[tid] and api(T.GetTreeNodes, tid)
@@ -1549,9 +1678,11 @@ local function collectLegacy()
   if #out.trees == 0 then return nil, "no readable legacy nodes" end
   if currency then
     out.available, out.total, out.spent = tonumber(currency.quantity), tonumber(currency.maxQuantity), tonumber(currency.spent)
+    out.max = itemNumber(currency.maxQuantity, 0, 2^53) -- the cap the game's own Legacy tooltip shows
   end
   if #out.trees == #LEGACY_TREES then out.spent = out.spent or rankSpent end
   if out.spent and out.available then out.earned = out.spent + out.available end
+  frame.legacyEarned = out.earned
   return out
 end
 
@@ -1799,6 +1930,60 @@ local function equippedHitPercent()
   return 0
 end
 
+-- The character sheet's own numbers. Hit is the rating bonus plus the modifier, as the sheet adds them.
+function frame.statsSheet(data)
+  local num = frame.number
+  local function read(fn, ...) return num((api(fn, ...)), 2) end
+  local function sum(a, b) return a and b and num(a + b, 2) or nil end
+  data.dodge, data.parry, data.block = read(GetDodgeChance), read(GetParryChance), read(GetBlockChance)
+  data.blockValue, data.spellCrit = read(GetShieldBlock), read(GetSpellCritChance)
+  data.spellHealing, data.armorPenetration, data.spellPenetration = read(GetSpellBonusHealing), read(GetArmorPenetration), read(GetSpellPenetration)
+  local base, modifier = api(UnitDefenseSkill, "player")
+  if num(base) then data.defense = { base = num(base), modifier = num(modifier) } end
+  data.spellPower, data.attributeBuffs = {}, {}
+  for i, name in ipairs({ "holy", "fire", "nature", "frost", "shadow", "arcane" }) do data.spellPower[name] = read(GetSpellBonusDamage, i + 1) end
+  for i, name in ipairs({ "strength", "agility", "stamina", "intellect", "spirit" }) do
+    local _, _, up, down = api(UnitStat, "player", i)
+    data.attributeBuffs[name] = sum(num(up), num(down))
+  end
+  local melee, ranged, spell = read(GetCombatRatingBonus, CR_HIT_MELEE), read(GetCombatRatingBonus, CR_HIT_RANGED), read(GetCombatRatingBonus, CR_HIT_SPELL)
+  data.hit = { melee = sum(melee, read(GetHitModifier)), offhand = sum(melee, read(GetOffhandHitModifier)),
+    ranged = sum(ranged, read(GetRangedHitModifier)), spell = sum(spell, read(GetSpellHitModifier)) }
+  local rangedHaste, ammoHaste = api(GetRangedHaste)
+  data.haste = { melee = read(GetMeleeHaste), ranged = sum(num(rangedHaste), num(ammoHaste)), spell = read(UnitSpellHaste, "player") }
+  local main, off, far = api(GetExpertise)
+  data.expertise = { main = num(main, 2), off = num(off, 2), ranged = num(far, 2) }
+  local low, high, offLow, offHigh = api(UnitDamage, "player")
+  if num(low) and num(high) then data.mainDamage = { min = math.floor(low), max = math.ceil(high) } end
+  -- The client reports numbers for an empty off hand too. Only a second swing speed means there is a weapon.
+  if num((select(2, api(UnitAttackSpeed, "player")))) and num(offLow) and num(offHigh) then
+    data.offDamage = { min = math.floor(offLow), max = math.ceil(offHigh) }
+  end
+  local overall, equipped = api(GetAverageItemLevel)
+  data.itemLevel = { equipped = num(equipped, 2), overall = num(overall, 2) }
+  for key, value in pairs(data) do if type(value) == "table" and not next(value) then data[key] = nil end end
+end
+
+-- The game can hide the player's numbers outside combat too, such as in a PvP match. One hidden field is left out.
+-- With two or more of these four groups hidden, the read failed, and the last good record stays.
+function frame.statsHidden(data)
+  local function unread(fn, ...)
+    if not fn then return false end
+    for i = 1, select("#", ...) do
+      local value = select(i, ...)
+      if value == nil or issecretvalue and api(issecretvalue, value) then return true end
+    end
+    return false
+  end
+  local a, melee, ranged, count = data.attributes or {}, data.meleeAP or {}, data.rangedAP or {}, 0
+  for _, hidden in ipairs({ unread(UnitStat, a.strength, a.agility, a.stamina, a.intellect, a.spirit), unread(UnitArmor, data.armor),
+    unread(UnitAttackPower, melee.base) or unread(UnitRangedAttackPower, ranged.base),
+    unread(GetCritChance, data.meleeCrit) or unread(GetRangedCritChance, data.rangedCrit) }) do
+    if hidden then count = count + 1 end
+  end
+  return count > 1
+end
+
 local function collectStats()
   local speed, min, max = api(UnitRangedDamage, "player")
   local main, off = api(UnitAttackSpeed, "player")
@@ -1829,6 +2014,9 @@ local function collectStats()
     manaMax = api(UnitPowerMax, "player", 0) or api(UnitManaMax, "player"),
     ratingBonus = next(ratingBonus) and ratingBonus or nil,
   }
+  if frame.statsHidden(data) then return nil, "hidden" end
+  frame.statsSheet(data)
+  frame.readable(data)
   if next(data) then data.itemHitPercent = equippedHitPercent() end
   if next(data) then return data end
   return nil, "no supported stat reads"
@@ -1843,13 +2031,15 @@ local function collectAuras()
     local name, spellID, expires
     if modern then
       local ok, aura = pcall(modern, "player", i, "HELPFUL")
+      -- The game refuses or hides buffs in combat, boss fights and PvP matches. Clients with this API have no older one.
+      if not ok and not UnitBuff then return nil, "hidden" end
       if not ok then modern = nil
       elseif type(aura) == "table" then name, spellID, expires = aura.name, aura.spellId, aura.expirationTime end
     end
     if not modern then
       if not UnitBuff then return nil, "no usable player buff API" end
       local ok, a, _, c, _, _, f, g, _, _, j, k = pcall(UnitBuff, "player", i)
-      if not ok then return nil, "player buffs unavailable" end
+      if not ok then return nil, "hidden" end
       name = a
       if type(c) == "string" or type(g) == "number" then
         spellID, expires = k, g -- legacy rank and icon precede count
@@ -1858,6 +2048,8 @@ local function collectAuras()
       end
     end
     if name == nil then break end
+    if issecretvalue and issecretvalue(name) then return nil, "hidden" end
+    spellID, expires = frame.number(spellID), frame.number(expires)
     if type(name) == "string" and not name:find("\\", 1, true) then
       local remaining = type(expires) == "number" and expires > 0 and clock and math.max(0, math.ceil(expires - clock)) or nil
       buffs[#buffs + 1] = { name = name, spellID = type(spellID) == "number" and spellID or nil, remainingSeconds = remaining }
@@ -1873,7 +2065,9 @@ local function cooldownRemaining(start, duration, enabled, clock, craft)
   if api(issecretvalue, start) or api(issecretvalue, duration) or api(issecretvalue, enabled) then return end
   if type(start) ~= "number" or type(duration) ~= "number" or type(clock) ~= "number"
     or enabled == 0 or enabled == false then return end
-  -- The shared global cooldown does not establish a profession timer.
+  -- The shared global cooldown is not this item's own timer.
+  if not craft and duration <= 2 then return 0 end
+  -- It does not establish a profession timer either.
   if craft then
     if duration > 0 and duration <= 2 then return nil, "gcd" end
     if not (duration >= 0 and duration <= crafting.maxDuration
@@ -1909,20 +2103,29 @@ end
 local function collectMeta()
   local data = { bindLocation = api(GetBindLocation) }
   local skills = collectSkills()
-  for _, skill in ipairs(skills and skills.skills or {}) do
+  for _, list in ipairs({ skills and skills.skills or {}, skills and skills.other or {} }) do for _, skill in ipairs(list) do
     if (skill.skillLine == 762 or RIDING[skill.name]) and type(skill.rank) == "number" then
       data.ridingRank = math.max(data.ridingRank or 0, skill.rank)
     end
-  end
+  end end
   local currency = C_CurrencyInfo or {}
   local count = api(currency.GetCurrencyListSize or GetCurrencyListSize)
   if type(count) == "number" then
     local rows = {}
+    local details, collapsed = {}, {}
     for i = 1, math.min(count, 100) do
       if currency.GetCurrencyListInfo then
         local row = api(currency.GetCurrencyListInfo, i)
         if type(row) == "table" and row.name and not row.isHeader then
           rows[#rows + 1] = { id = row.currencyID, name = row.name, quantity = row.quantity }
+          -- The client writes 0 for "no cap".
+          local cap, week = itemNumber(row.maxQuantity, 0, math.huge), row.canEarnPerWeek and itemNumber(row.maxWeeklyQuantity, 0, math.huge) or nil
+          if frame.number(row.currencyID) and (cap or week or row.isAccountWide) then
+            details[#details + 1] = { id = row.currencyID, max = cap, weekMax = week,
+              weekEarned = week and frame.number(row.quantityEarnedThisWeek) or nil, accountWide = row.isAccountWide and true or nil }
+          end
+        elseif type(row) == "table" and isPlainString(row.name) and row.isHeader and row.isHeaderExpanded == false then
+          collapsed[#collapsed + 1] = row.name
         end
       else
         local name, header, _, _, _, quantity = api(GetCurrencyListInfo, i)
@@ -1932,6 +2135,7 @@ local function collectMeta()
       end
     end
     data.currencies = rows
+    if currency.GetCurrencyListInfo then data.currencyDetails, data.currencyCollapsed = details, collapsed end
   end
   local remaining = itemCooldown(6948, api(GetTime))
   if remaining ~= nil then data.hearthCooldown = { remainingSeconds = remaining, ready = remaining == 0 } end
@@ -2084,7 +2288,7 @@ local function readOwned(event)
   local modern = not not modernOwned()
   if not openAuction or event ~= (modern and "OWNED_AUCTIONS_UPDATED" or "AUCTION_OWNED_LIST_UPDATE") then return end
   if not modern and not (GetNumAuctionItems and GetAuctionItemInfo and GetAuctionItemTimeLeft) then return end
-  local items, sold, names, at = {}, {}, {}, time()
+  local items, sold, names, at, bids, bidsFull = {}, {}, {}, time(), {}, nil
   local statuses = Enum and Enum.AuctionStatus
   for i = 1, modern and C_AuctionHouse.GetNumOwnedAuctions() or GetNumAuctionItems("owner") do
     local id, quantity, buyout, bid, bucket, name, auctionID, soldRow, active
@@ -2112,6 +2316,9 @@ local function readOwned(event)
       local total, unit = buyout, math.floor(buyout / quantity + 0.5)
       if modern then total, unit = frame.auctionPrice(id, quantity, buyout) end
       items[#items + 1] = {item = id, quantity = quantity, buyout = total, unitBuyout = unit, timeLeft = bucket}
+      if itemNumber(bid, 0, 2^53) then
+        if #bids < 100 then bids[#bids + 1] = {id, quantity, total, bid} else bidsFull = 0 end
+      end
     elseif soldRow and quantity > 0 then
       -- The winning bid takes precedence if the API also reports the original buyout.
       local gross = bid and bid > 0 and bid or (buyout and buyout > 0 and buyout or nil)
@@ -2126,6 +2333,11 @@ local function readOwned(event)
     if a.buyout ~= b.buyout then return a.buyout < b.buyout end
     return (a.timeLeft or 0) < (b.timeLeft or 0)
   end)
+  table.sort(bids, function(a, b)
+    for i = 1, 4 do if a[i] ~= b[i] then return a[i] < b[i] end end
+    return false
+  end)
+  if frame.saveBids then frame.saveBids("own", sessionMarket, {bids, bidsFull}) end
   frame.repriceAuctions()
   local houses = chardb.auctions or {}
   chardb.auctions = houses
@@ -2822,18 +3034,31 @@ end
 
 local function collectActionbars()
   if not has("GetActionInfo") then return nil, "no action slot API" end
-  local slots = {}
-  for i = 1, 120 do
-    local kind, id = api(GetActionInfo, i)
+  local slots, other = {}, {}
+  -- Bars 6 to 8 are slots 145 to 180. The slots between belong to vehicles and other temporary bars.
+  for i = 1, 180 do
+    local kind, id
+    if i <= 120 or i > 144 then kind, id = api(GetActionInfo, i) end
     if type(id) == "number" and (kind == "spell" or kind == "item" or kind == "macro") then
       local name
       if kind == "spell" then name = readSpellName(id)
       elseif kind == "item" then name = api((C_Item and C_Item.GetItemInfo) or GetItemInfo, id)
       end
       slots[#slots + 1] = { slot = i, type = kind, id = id, name = name }
+    elseif isPlainString(kind) and #kind <= 32 then
+      -- A gear set is identified by the player's own text, so only its type is kept.
+      other[#other + 1] = { slot = i, type = kind, id = frame.number(id) }
     end
   end
-  return { slots = slots, bindings = collectBindings() }
+  local forms, stances = frame.number((api(GetNumShapeshiftForms))), nil
+  if forms then
+    stances = {}
+    for i = 1, math.min(forms, 10) do
+      local id = frame.number((select(4, api(GetShapeshiftFormInfo, i))))
+      stances[i] = { button = i, spell = id, name = id and readSpellName(id) or nil }
+    end
+  end
+  return { slots = slots, bindings = collectBindings(), other = other, stances = stances }
 end
 
 local MACRO_LINES = { cast = true, castsequence = true, castrandom = true, use = true, userandom = true,
@@ -2923,6 +3148,9 @@ local function collectSpellbook()
   local count = api(modern and book.GetNumSpellBookSkillLines or GetNumSpellTabs)
   if type(count) ~= "number" then return nil, "no player spellbook API" end
   local tabs = {}
+  local future = Enum and Enum.SpellBookItemType and Enum.SpellBookItemType.FutureSpell
+  local passive, later, low, lowByName = nil, future and has("C_SpellBook.GetSpellBookItemLevelLearned") and {} or nil,
+    has("C_SpellBook.IsSpellBookItemLowRank") and {} or nil, {}
   for tab = 1, math.min(count, 32) do
     local name, offset, size
     if modern then
@@ -2940,9 +3168,25 @@ local function collectSpellbook()
           local row = api(book.GetSpellBookItemInfo, slot, bank)
           if row and flyoutType and row.itemType == flyoutType and not row.isOffSpec then
             addKnownFlyout(spells, row.actionID)
+          elseif row and later and row.itemType == future then
+            local spell, level = frame.number(row.spellID or row.actionID), frame.number((api(book.GetSpellBookItemLevelLearned, slot, bank)))
+            if spell and level and level > 0 and not row.isOffSpec then
+              later[#later + 1] = { id = spell, name = boundedText(row.name, 64), level = level,
+                rank = isPlainString(row.subName) and tonumber(row.subName:match("%d+")) or nil }
+            end
+          elseif row and low and row.itemType == spellType and not row.isOffSpec and isPlainString(row.name)
+            and api(book.IsSpellBookItemLowRank, slot, bank) then
+            local spell, rank = frame.number(row.spellID or row.actionID), isPlainString(row.subName) and tonumber(row.subName:match("%d+")) or nil
+            local entry = lowByName[row.name]
+            if spell and not entry then entry = { name = row.name, ranks = {} }; lowByName[row.name], low[#low + 1] = entry, entry end
+            if spell then entry.ranks[#entry.ranks + 1] = { id = spell, rank = rank } end
           elseif row and (not spellType or not row.itemType or row.itemType == spellType) and not row.isFutureSpell and not row.isOffSpec
             and not api(book.IsSpellBookItemLowRank, slot, bank) then
             id, label, subtext = row.spellID or row.actionID, row.name, row.subName
+            if type(row.isPassive) == "boolean" then
+              passive = passive or {}
+              if row.isPassive and frame.number(id) then passive[#passive + 1] = id end
+            end
             subtext = subtext or api((C_Spell and C_Spell.GetSpellSubtext) or GetSpellSubtext, id)
           end
         else
@@ -2970,7 +3214,20 @@ local function collectSpellbook()
       tabs[#tabs + 1] = { name = name, spells = spells }
     end
   end
-  return { tabs = tabs }
+  if low then
+    -- A shorter record: the rank and ID of each lower rank under one spell name.
+    for _, entry in ipairs(low) do
+      for i, row in ipairs(entry.ranks) do entry.ranks[i] = { row.id, row.rank } end
+    end
+  end
+  -- The lowest levels come first, so a long list ends with the spells furthest away.
+  local total
+  if later then
+    table.sort(later, function(a, b) return a.level < b.level or a.level == b.level and a.id < b.id end)
+    if #later > 120 then total = #later end
+    for i = #later, 121, -1 do later[i] = nil end
+  end
+  return { tabs = tabs, passive = passive, future = later, futureTotal = total, lowRanks = low }
 end
 
 -- These IDs describe use effects, not training recipes or NPC portals. Only owned items and learned spells qualify.
@@ -3606,6 +3863,7 @@ local function collectPet()
     -- Keep the last summoned pet's details so a dismissed pet can still be described.
     return { present = false, lastSeen = chardb and chardb.lastPet or nil, demons = warlock and demonList() or nil }
   end
+  if not warlock then pcall(frame.withdrawPetCare) end
   local pet = C_PetInfo or {}
   local happiness, damagePercent, loyaltyRate = api(pet.GetPetHappiness or GetPetHappiness)
   local total, spent = api(pet.GetPetTrainingPoints or GetPetTrainingPoints)
@@ -3670,11 +3928,46 @@ function pvpLog.honor()
   end
   return honor or itemNumber((api(GetHonorCurrency)), -1, math.huge), honorMax
 end
+-- The rank panel's season limits and next reward. The end is a time rounded to the hour, so it stays the same between reads.
+function pvpLog.season()
+  local M, num = C_MajorFactions or {}, frame.number
+  local info = api(M.GetMajorFactionProgressionInfo, PVP_RANK_FACTION)
+  if type(info) ~= "table" then return end
+  local function total(level) return level and level > 0 and itemNumber((api(M.GetTotalReputationForRenownLevel, PVP_RANK_FACTION, level)), 0, math.huge) or nil end
+  local level, earned, weekRank, maxRank = num(info.renownLevel), num(info.renownReputationEarned), itemNumber(info.currentWeekProgressiveMaxLevel, 0, 1000), itemNumber(info.maxLevel, 0, 1000)
+  local before = level == 0 and 0 or total(level)
+  local left = itemNumber((api(C_SeasonInfo and C_SeasonInfo.GetTimeUntilCurrentPVPSeasonEnd)), 0, 10 ^ 9)
+  local season = { number = itemNumber((api(GetCurrentArenaSeason)), 0, 1000), week = itemNumber(info.weekNumber, 0, 1000),
+    points = before and earned and before + earned or nil, weekMaxRank = weekRank, weekMaxPoints = total(weekRank),
+    maxRank = maxRank, maxPoints = total(maxRank), endsAt = left and left > 0 and math.floor((time() + left) / 3600 + 0.5) * 3600 or nil }
+  local reward
+  for at = (level or 100) + 1, math.min(maxRank or 0, 30) do
+    local rows, texts = api(M.GetRenownRewardsForLevel, PVP_RANK_FACTION, at), {}
+    for _, row in ipairs(type(rows) == "table" and rows or {}) do
+      local text = type(row) == "table" and isPlainString(row.description) and boundedText((row.description:gsub("|T.-|t", ""):gsub("|A.-|a", "")
+        :gsub("|H.-|h(.-)|h", "%1"):gsub("|cn[%w_]+:", ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|n", " "):gsub("[%c|]", " "):gsub("%s+", " ")), 160)
+      if text and #texts < 6 then texts[#texts + 1] = text end
+    end
+    if type(rows) == "table" and rows[1] then reward = { rank = at, rewards = texts }; break end
+  end
+  return next(season) and season or nil, reward
+end
+-- "PVP_RANK_9_1": the client's rank number, then 1 for Alliance and 0 for Horde.
+function pvpLog.title(rank)
+  if rank == 0 then return PVP_RANK_0_NAME end
+  local first = Enum and Enum.PvPRanks and frame.number(Enum.PvPRanks.Rank_1)
+  local side = api(UnitFactionGroup, "player")
+  if not first or side ~= "Alliance" and side ~= "Horde" then return end
+  local key = "PVP_RANK_" .. (first + rank - 1) .. "_" .. (side == "Alliance" and 1 or 0)
+  local text = api(GetText, key, api(UnitSex, "player"))
+  return isPlainString(text) and text ~= "" and text ~= key and text or _G[key]
+end
 local function bgBaseline()
   local marks, rep = {}, {}
   for _, id in ipairs(BG_MARKS) do marks[id] = itemNumber((api(GetItemCount, id, true)), -1, 100000) or 0 end
   for _, id in ipairs(BG_FACTIONS) do
-    local value = select(6, api(GetFactionInfoByID, id))
+    local row = api(C_Reputation and C_Reputation.GetFactionDataByID, id)
+    local value = type(row) == "table" and frame.number(row.currentStanding) or select(6, api(GetFactionInfoByID, id))
     if type(value) == "number" then rep[id] = value end
   end
   local points = pvpLog.rankPoints()
@@ -3767,12 +4060,12 @@ end
 
 local function collectPvp()
   local today = api(GetPVPSessionStats)
-  local yesterday, yesterdayHonor = api(GetPVPYesterdayStats)
+  local yesterday = api(GetPVPYesterdayStats) -- the second value is dishonorable kills, not honor
   local week, weekHonor = api(GetPVPThisWeekStats)
   local lifetime = api(GetPVPLifetimeStats)
   -- Forever exposes rank through the PvP renown track and spendable Honor as a currency.
   local rank = itemNumber((api(C_MajorFactions and C_MajorFactions.GetCurrentRenownLevel, PVP_RANK_FACTION)), -1, 15)
-  local rankName
+  local rankName = rank and pvpLog.title(rank)
   if not rank then
     local rankID = itemNumber((api(UnitPVPRank, "player")), -1, 19)
     if rankID then
@@ -3783,11 +4076,12 @@ local function collectPvp()
     end
   end
   local honor, honorMax = pvpLog.honor()
+  local season, nextReward = pvpLog.season()
   local kills = { lifetime = lifetime, session = today, yesterday = yesterday, week = week }
   local data = {
     honorableKills = next(kills) and kills or nil, rank = rank, rankName = isPlainString(rankName) and rankName or nil,
-    rankProgress = api(GetPVPRankProgress), weekHonor = weekHonor, yesterdayHonor = yesterdayHonor,
-    honor = honor, honorMax = honorMax, rankPoints = pvpLog.rankPoints(),
+    rankProgress = api(GetPVPRankProgress), weekHonor = weekHonor,
+    honor = honor, honorMax = honorMax, rankPoints = pvpLog.rankPoints(), season = season, nextReward = nextReward,
     matches = chardb and type(chardb.pvpMatches) == "table" and chardb.pvpMatches[1] and chardb.pvpMatches or nil,
   }
   if next(data) then return data end
@@ -3804,114 +4098,6 @@ end
 
 local function achievementQuantity(value)
   if readableAchievementValue(value, "number") and math.abs(value) < 2^53 then return value end
-end
-
-local function achievementText(value)
-  if isPlainString(value) and #value <= 512 and not value:lower():match("^player%-%d+%-%x+$") then return value end
-end
-
-local function unfinishedCriteria(id, row)
-  local count = api(GetAchievementNumCriteria, id)
-  if not achievementNumber(count) then return end
-  local undone, undoneCount = {}, 0
-  row.done, row.total = 0, count
-  row.criteriaTruncated = count > 4096 or nil
-  for i = 1, math.min(count, 4096) do
-    local name, _, done, have, need = api(GetAchievementCriteriaInfo, id, i)
-    if not readableAchievementValue(done, "boolean") then
-      row.criteriaTruncated = true
-    elseif done then
-      row.done = row.done + 1
-    else
-      undoneCount = undoneCount + 1
-      if undoneCount <= 64 then
-        name, need = achievementText(name), achievementQuantity(need)
-        if name then
-          undone[#undone + 1] = { name = name, have = need ~= 1 and achievementQuantity(have) or nil,
-            need = need ~= 1 and need or nil }
-        else
-          row.criteriaTruncated = true
-        end
-      end
-    end
-  end
-  if undoneCount > 64 then
-    row.criteriaTruncated = true
-    return
-  end
-  row.criteria = {}
-  return undone
-end
-
-local function collectOpenAchievements(data)
-  local categories = api(GetCategoryList)
-  if not readableAchievementValue(categories, "table") or type(GetCategoryNumAchievements) ~= "function"
-    or type(GetAchievementInfo) ~= "function" then return end
-  -- Keep even the 197-byte worst-case UTF-8 whisper chunks below a quarter of
-  -- the companion's 768-part limit. Reserve the record wrapper and truncation flag.
-  local budget, bytes = 30 * 1024 - 256, #json(data) + 32
-  local open, details, seen = {}, {}, {}
-  local remainingReads = 4096
-  data.open = open
-  for _, cat in ipairs(categories) do
-    if achievementNumber(cat) then
-      local count = api(GetCategoryNumAchievements, cat, true)
-      local category = achievementText((api(GetCategoryInfo, cat)))
-      if not achievementNumber(count) then count = 0; data.openTruncated = true end
-      if count > remainingReads then data.openTruncated = true end
-      for i = 1, math.min(count, remainingReads) do
-        remainingReads = remainingReads - 1
-        local id, name, _, done = api(GetAchievementInfo, cat, i)
-        if achievementNumber(id) and id > 0 and readableAchievementValue(done, "boolean") and not done and not seen[id] then
-          if #open == 256 then data.openTruncated = true; break end
-          seen[id] = true
-          local row = { id = id, name = achievementText(name), category = category }
-          local criteria = unfinishedCriteria(id, row)
-          -- Reserve room for the separator and criteriaTruncated flag even when it isn't set yet.
-          local size = #json(row) + 26
-          if #open < 256 and bytes + size <= budget then
-            local index = #open + 1
-            open[index], details[id] = row, criteria
-            bytes = bytes + size
-          else
-            data.openTruncated = true
-          end
-        end
-      end
-    end
-    if remainingReads == 0 then data.openTruncated = true; break end
-    if #open == 256 and data.openTruncated then break end
-  end
-  -- Reserve all achievement summaries before spending the remaining bytes on details.
-  table.sort(open, function(a, b) return a.id < b.id end)
-  local detailOrder = {}
-  for _, row in ipairs(open) do
-    if details[row.id] and #details[row.id] > 0 then detailOrder[#detailOrder + 1] = row end
-  end
-  -- Fit small lists first so one large achievement cannot crowd out most useful details.
-  table.sort(detailOrder, function(a, b)
-    local left, right = #details[a.id], #details[b.id]
-    return left == right and a.id < b.id or left < right
-  end)
-  for _, row in ipairs(detailOrder) do
-    for _, criterion in ipairs(details[row.id]) do
-      local size = #json(criterion) + 1
-      if bytes + size > budget then row.criteriaTruncated = true; break end
-      row.criteria[#row.criteria + 1] = criterion
-      bytes = bytes + size
-    end
-  end
-end
-
-local function collectAchievements()
-  local total, completed = api(GetNumCompletedAchievements)
-  local points = api(GetTotalAchievementPoints)
-  local data = {
-    completed = achievementQuantity(completed), total = achievementQuantity(total), points = achievementQuantity(points),
-  }
-  collectOpenAchievements(data)
-  if next(data) then return data end
-  return nil, "no achievement counts or open achievements"
 end
 
 local function legacyChallenge(id)
@@ -3960,21 +4146,34 @@ local function collectLegacyChallenges()
   return { items = rows }
 end
 
+frame.zeroCounts = {}
 local function collectCollections()
-  local mounts = api(GetNumCompanions, "MOUNT")
-  local pets = api(GetNumCompanions, "CRITTER")
-  local _, battlePets = api(C_PetJournal and C_PetJournal.GetNumPets)
+  local data = {}
   local mountIDs = api(C_MountJournal and C_MountJournal.GetMountIDs)
-  if type(mountIDs) == "table" and has("C_MountJournal.GetMountInfoByID") then
+  if readableAchievementValue(mountIDs, "table") then
     local known, collected = 0, 0
     for _, id in ipairs(mountIDs) do
-      local present = select(11, api(C_MountJournal.GetMountInfoByID, id))
-      if type(present) == "boolean" then known = known + 1; if present then collected = collected + 1 end end
+      -- The journal hides mounts this character can never use, and leaves them out of its own count.
+      local hidden, owned = select(10, api(C_MountJournal.GetMountInfoByID, id))
+      if not readableAchievementValue(owned, "boolean") or api(issecretvalue, hidden) then known = nil; break end
+      known = known + 1
+      if owned and not hidden then collected = collected + 1 end
     end
-    if known > 0 then mounts = collected end
+    if known and known > 0 then data.mounts = collected end
+  elseif not C_MountJournal then
+    data.mounts = achievementQuantity(api(GetNumCompanions, "MOUNT"))
   end
-  local toys = api(C_ToyBox and C_ToyBox.GetNumLearnedToys)
-  local data = { mounts = mounts, companionPets = pets, battlePets = battlePets, toys = toys }
+  -- With a pet journal the old companion list is always empty, so its 0 says nothing.
+  if C_PetJournal then data.battlePets = achievementQuantity((select(2, api(C_PetJournal.GetNumPets))))
+  else data.companionPets = achievementQuantity(api(GetNumCompanions, "CRITTER")) end
+  data.toys = achievementQuantity(api(C_ToyBox and C_ToyBox.GetNumLearnedDisplayedToys))
+  -- A journal that has not loaded also counts 0. Keep the last record until a second read agrees.
+  local unsure
+  for field, count in pairs(data) do
+    frame.zeroCounts[field] = count == 0 and (frame.zeroCounts[field] or time()) or nil
+    unsure = unsure or count == 0 and time() - frame.zeroCounts[field] < 60
+  end
+  if unsure then frame.journalSoon("collections", 60); return nil, "unsure" end
   if next(data) then return data end
   return nil, "no collection counts"
 end
@@ -3998,7 +4197,7 @@ local collectors = {
   exploration = collectExploration, legacyChallenges = collectLegacyChallenges,
   stats = collectStats, pet = collectPet, auras = collectAuras, meta = collectMeta, travel = collectTravel, repair = collectRepair,
   actionbars = collectActionbars, macros = collectMacros, spellbook = collectSpellbook, pvp = collectPvp,
-  achievements = collectAchievements, collections = collectCollections, combatIdentity = collectCombatIdentity,
+  collections = collectCollections, combatIdentity = collectCombatIdentity,
 }
 
 -- Copy.lua reads the current state through these. They only read; run() is what logs and saves.
@@ -4008,25 +4207,35 @@ if type(addon) == "table" then
 end
 
 local schedule
-local lastAchievementScan
 local achievementCombat = false
 local function achievementLocked() return achievementCombat or api(InCombatLockdown) end
-local function achievementClock() return api(GetTime) or time() end
+-- Kinds whose last read was refused or hidden. Sent when that changes. rereadHidden tries them again.
+frame.hiddenReads = {}
+function frame.setHidden(kind, hidden)
+  if (frame.hiddenReads[kind] or false) == hidden then return end
+  frame.hiddenReads[kind] = hidden or nil
+  local kinds = {}
+  for _, name in ipairs({ "auras", "stats" }) do if frame.hiddenReads[name] then kinds[#kinds + 1] = name end end
+  supplement("hiddenNow", { kinds = kinds }, time(), activeSinks())
+end
+function frame.rereadHidden(delay)
+  for kind in pairs(frame.hiddenReads) do schedule(kind, delay) end
+end
 local function run(kind)
   if kind == "mail" and not mailboxOpen then return end -- read only while the mailbox is open
   if kind == "bank" and not bankOpen then return end
-  if (kind == "achievements" or kind == "legacyChallenges") and achievementLocked() then
+  if kind == "legacyChallenges" and achievementLocked() then
     pending[kind] = true
     return
   end
-  if kind == "achievements" or kind == "legacyChallenges" then pending[kind] = nil end
+  if kind == "legacyChallenges" then pending[kind] = nil end
   if kind == "legacy" then schedule("legacyChallenges", 5) end
-  if (kind == "talents" or kind == "stats" or kind == "auras" or kind == "recipes" or kind == "craftCooldowns" or kind == "spellbook" or kind == "travel" or kind == "actionbars" or kind == "macros")
+  if (kind == "talents" or kind == "stats" or kind == "auras" or kind == "recipes" or kind == "craftCooldowns" or kind == "spellbook" or kind == "travel" or kind == "actionbars" or kind == "macros"
+    or kind == "skills" or kind == "rep" or kind == "meta" or kind == "pvp")
     and api(InCombatLockdown) then
     pending[kind] = true
     return
   end
-  if kind == "achievements" then lastAchievementScan = achievementClock() end
   if kind == "recipes" and not api(crafting.foreignWindow) then crafting.unreadable = true end
   if kind == "skills" then crafting.ready = false end
   if kind == "bags" then crafting.dirtyBags = true end
@@ -4048,7 +4257,11 @@ local function run(kind)
   end
   if kind == "talents" then refreshGearAdvice(data) end
   if kind == "skills" then
-    if data then crafting.replay(data.skills) end
+    if data and not data.skills and not frame.professionsCheck then
+      frame.professionsCheck = true
+      C_Timer.After(30, function() frame.professionsWaited = true; schedule("skills", 0) end)
+    end
+    if data then crafting.replay(data.skills or {}) end
     if crafting.skills(data) then schedule("craftCooldowns", 1) end
     -- A partial startup roster would also look like removal to the server.
     if not crafting.ready and GetProfessions and GetProfessionInfo and next(chardb.craftPublished or {}) then return end
@@ -4067,6 +4280,16 @@ local function run(kind)
     if crafting.emptyReads and crafting.emptyReads <= 3 then schedule("recipes", 2 ^ (crafting.emptyReads - 2)); return end
   end
   if data == nil then
+    if reason == "hidden" then
+      -- "unavailable" would make every helper delete the last good record. Keep it, and say that newer values are hidden.
+      pending[kind] = true
+      if kind == "auras" then lastHash.auras = nil end
+      frame.setHidden(kind, true)
+      return
+    end
+    if reason == "unsure" then return end
+    -- The same buffs read again afterwards must be sent again, or the answer stays "unavailable".
+    if kind == "auras" then lastHash.auras = nil end
     emit(kind .. ".unavailable", { reason = reason })
     return
   end
@@ -4077,14 +4300,36 @@ local function run(kind)
     schedule("prices", 2) -- reagent and product prices for the recipes just read
     return
   end
-  -- Achievement timers only collect. emit compares the serialized content before writing.
+  if kind == "auras" then lastHash["auras.unavailable"] = nil end
+  if kind == "rep" then frame.rememberFactions(data) end
+  if (kind == "meta" or kind == "travel") and frame.sameTimers(kind, data) then return end
+  -- Timers only collect. emit compares the serialized content before writing.
   emit(kind, data, kind == "repair" or kind == "pvp")
+  if kind == "auras" or kind == "stats" then frame.setHidden(kind, false) end
   -- Item info loads on demand: read the equipment once more after the client has cached it.
   if kind == "equip" and equipLevelsMissing and not equipRetrying and C_Timer and C_Timer.After then
     equipRetrying = true
     C_Timer.After(3, function() run("equip"); equipRetrying = nil end)
   end
 end
+
+-- A cooldown that only counts down is not news: the last record already says when it ends.
+frame.sameTimers = function(kind, data)
+  local rows, left, ends = kind == "meta" and { data.hearthCooldown } or data.options or {}, {}, {}
+  for i, row in pairs(rows) do
+    left[i] = row.remainingSeconds
+    if left[i] and left[i] > 0 then row.remainingSeconds, ends[i] = 1, time() + left[i] end
+  end
+  local ok, body = pcall(json, data)
+  for i in pairs(ends) do rows[i].remainingSeconds = left[i] end
+  if not ok then return end
+  local sent = frame.timers[kind]
+  local same = sent and sent.body == body
+  for i, at in pairs(ends) do same = same and math.abs(at - sent.ends[i]) <= 2 end
+  if not same then frame.timers[kind] = { body = body, ends = ends } end
+  return same
+end
+frame.timers = {}
 
 -- Coalesce bursts of events into one read per kind.
 local scheduled = {}
@@ -4099,18 +4344,9 @@ schedule = function(kind, delay)
   C_Timer.After(delay or 0.5, collect)
 end
 
-local function scheduleAchievements(delay)
-  if achievementLocked() then
-    pending.achievements = true
-    return
-  end
-  local remaining = lastAchievementScan and 30 - (achievementClock() - lastAchievementScan) or 0
-  schedule("achievements", math.max(delay, remaining))
-end
-
 local honorFrames = {}
 local function hookHonorFrames()
-  for _, name in ipairs({"HonorFrame", "PVPFrame", "PVPUIFrame", "PVPPlayerFrame", "CharacterHonorFrame"}) do
+  for _, name in ipairs({"HonorFrame", "PVPFrame", "PVPUIFrame", "PVPPlayerFrame", "CharacterHonorFrame", "PVPRankFrame"}) do
     local panel = _G[name]
     if panel and not honorFrames[panel] and type(panel.HookScript) == "function" then
       local ok = pcall(panel.HookScript, panel, "OnShow", function() schedule("pvp") end)
@@ -4140,10 +4376,10 @@ local events = {
   ZONE_CHANGED = "pos", ZONE_CHANGED_INDOORS = "pos",
   MAP_EXPLORATION_UPDATED = "exploration",
   PLAYER_EQUIPMENT_CHANGED = "equip", UPDATE_INVENTORY_DURABILITY = "equip",
-  ACTIONBAR_SLOT_CHANGED = "actionbars", UPDATE_BINDINGS = "actionbars", UPDATE_MACROS = "macros", SPELLS_CHANGED = "spellbook",
+  ACTIONBAR_SLOT_CHANGED = "actionbars", UPDATE_BINDINGS = "actionbars", UPDATE_SHAPESHIFT_FORMS = "actionbars", UPDATE_MACROS = "macros", SPELLS_CHANGED = "spellbook",
   PLAYER_PVP_KILLS_CHANGED = "pvp", PLAYER_PVP_RANK_CHANGED = "pvp", HONOR_XP_UPDATE = "pvp", PLAYER_ENTERING_BATTLEGROUND = "pvp",
   HONOR_LEVEL_UPDATE = "pvp", HONOR_CURRENCY_UPDATE = "pvp", CHAT_MSG_COMBAT_HONOR_GAIN = "pvp",
-  ACHIEVEMENT_EARNED = "achievements", NEW_MOUNT_ADDED = "collections", NEW_PET_ADDED = "collections", NEW_TOY_ADDED = "collections",
+  ACHIEVEMENT_EARNED = "legacyChallenges", NEW_MOUNT_ADDED = "collections", NEW_PET_ADDED = "collections", NEW_TOY_ADDED = "collections",
   CRITERIA_UPDATE = "legacyChallenges",
   PET_TRAINING_POINTS_CHANGED = "pet", PET_UI_UPDATE = "pet", PET_BAR_UPDATE = "pet", PET_TALENT_UPDATE = "pet",
   CURRENCY_DISPLAY_UPDATE = "meta", HEARTHSTONE_BOUND = "meta", BAG_UPDATE_COOLDOWN = "meta", SPELL_UPDATE_COOLDOWN = "travel",
@@ -4270,18 +4506,18 @@ local function probe(announce)
   if announce then print("|cff88ccffForeverLink|r probe sent: " .. token) end
 end
 
-local function fullSync(skipAchievements)
+local function fullSync()
   if not frame.ownerSent and isPlainString(api(UnitGUID, "player")) then lastHash.player = nil end
-  if not skipAchievements then scheduled.achievements = nil end
   for _, kind in ipairs({ "player", "pos", "equip", "rep", "talents", "legacy", "quests", "skills", "bags", "lockouts", "prices",
-    "stats", "pet", "auras", "meta", "actionbars", "macros", "spellbook", "pvp", "achievements", "collections" }) do
-    if kind ~= "achievements" or not skipAchievements then run(kind) end
+    "stats", "pet", "auras", "meta", "actionbars", "macros", "spellbook", "pvp", "collections" }) do
+    run(kind)
   end
   crafting.synced = true
   schedule("exploration", 2)
   frame.repriceAuctions()
   if chardb.auctions then emit("auctions", {houses = chardb.auctions}) end
   if chardb.pendingAuctions then emitAuctionPending(time()) end
+  frame.sendBids()
   if chardb.auctionInboxSeen then emitAuctionResults(characterKey()) end
 end
 
@@ -4549,6 +4785,695 @@ frame.readStatistics = function()
   supplement("statistics", payload, time(), activeSinks())
 end
 
+-- Panels the client can read at any time, and the stable while it is open. Each has its own small record. One value
+-- that is missing, restricted or of the wrong type drops the whole record, so a partial list is never sent as complete.
+-- Counts the hunter's pets as they change. The GUID only tells two pets with one name apart here and is never sent.
+-- While the client withholds it, a pet event counts as a change.
+frame.petNumber = (function()
+  local known, swapsAt, number
+  return function()
+    local guid, swaps = api(UnitGUID, "pet"), frame.petSwaps or 0
+    if not isPlainString(guid) then guid = nil end
+    local same = number and (guid and known == guid or not (guid and known) and swaps == swapsAt)
+    known, swapsAt = guid or same and known or nil, swaps
+    if not same then number = (number or 0) + 1 end
+    return number
+  end
+end)()
+-- XP and food sent for an earlier pet, also in an earlier session, are withdrawn before the new pet's own record.
+function frame.withdrawPetCare()
+  local number = frame.petNumber()
+  if frame.careFor == number or not chardb or not chardb.petCare then return end
+  frame.careFor, frame.petMoved = number, true
+  supplement("petCare", { changed = true }, time(), activeSinks())
+end
+
+frame.readPanels = (function()
+  local HUNTER_PET_XP_WAIT, CHARGES_WAIT, STABLE_WAIT = 120, 300, 3600
+  local read, due, sent, unsure, lastRun = {}, {}, {}, {}, 0
+  -- A PC clock that was set back must not hold a panel until the clock catches up.
+  local function elapsed(at)
+    local seconds = time() - at
+    return seconds < 0 and math.huge or seconds
+  end
+  local function plain(value, want)
+    if issecretvalue and issecretvalue(value) then error("restricted") end
+    if type(value) ~= want then error("unreadable") end
+    return value
+  end
+  local function whole(value)
+    if not achievementNumber(value) then error("unreadable") end
+    return value
+  end
+  local function label(value)
+    value = plain(value, "string"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("[%c|]", " ")
+    return boundedText(value:match("^%s*(.-)%s*$"), 64) or error("unreadable")
+  end
+  local function optional(value, reader) if value ~= nil then return reader(value) end end
+  local function foods(fn, ...)
+    local out = {}
+    for i, food in ipairs(plain(fn(...), "table")) do out[i] = label(food) end
+    return out[1] and out
+  end
+  local function hunter() return select(2, api(UnitClass, "player")) == "HUNTER" end
+
+  -- Slot 1 is the pet that is out, the stable starts at slot 2, as in the client's own stable window.
+  function read.stable()
+    if not hunter() then return end
+    if not frame.stableOpen then return not sent.stable and chardb.stable or nil end
+    local S = C_StableInfo
+    local slots, most = whole(S.GetNumStableSlots()), Constants and Constants.PetConsts and Constants.PetConsts.MAX_STABLE_SLOTS
+    if slots > 31 then return end
+    local out = { slots = slots, maxSlots = achievementNumber(most) and most or nil, pets = {} }
+    if not out.maxSlots or slots < out.maxSlots then
+      local cost = whole(S.GetNextStableSlotCost())
+      out.nextCost = cost > 0 and cost or nil
+    end
+    for slot = 1, slots + 1 do
+      local info = S.GetStablePetInfo(slot)
+      if info ~= nil then
+        plain(info, "table")
+        local pet = { slot = slot, name = label(info.name), level = whole(info.level), family = label(info.familyName),
+          loyalty = info.loyaltyName ~= "" and optional(info.loyaltyName, label) or nil, loyaltyLevel = optional(info.loyaltyLevel, whole) }
+        local mood, need = optional(info.happinessLevel, whole), optional(info.experienceNeeded, whole)
+        if mood and mood >= 1 and mood <= 3 then pet.happiness = mood end
+        if need and need > 0 then pet.xp, pet.xpNeeded = whole(info.experience), need end
+        for _, id in ipairs(plain(info.petAbilities, "table")) do
+          local name = readSpellName(whole(id))
+          pet.abilities = pet.abilities or {}
+          pet.abilities[#pet.abilities + 1] = { spell = id, name = isPlainString(name) and name or nil }
+        end
+        pet.foods = foods(S.GetStablePetFoodTypes, slot) or nil
+        out.pets[#out.pets + 1] = pet
+      end
+    end
+    local steady = json(out)
+    out.readAt = time()
+    return out, not out.pets[1] and 2, steady, STABLE_WAIT
+  end
+
+  function read.gearSets()
+    local E = C_EquipmentSet
+    if not plain(E.CanUseEquipmentSets(), "boolean") then return { usable = false }, 2 end
+    local sets = {}
+    for i, id in ipairs(plain(E.GetEquipmentSetIDs(), "table")) do
+      whole(id)
+      local name, _, _, worn, _, _, _, lost = E.GetEquipmentSetInfo(id)
+      local set = { name = label(name), worn = plain(worn, "boolean"), lost = whole(lost), items = {} }
+      local items, ignored = plain(E.GetItemIDs(id), "table"), optional(E.GetIgnoredSlots(id), function(v) return plain(v, "table") end)
+      set.ignored = ignored and {}
+      for slot = 1, 19 do
+        local item = optional(items[slot], function(v) return plain(v, "number") end)
+        if item and item > 0 then set.items[#set.items + 1] = { slot, item } end
+        if ignored and ignored[slot] ~= nil and plain(ignored[slot], "boolean") then set.ignored[#set.ignored + 1] = slot end
+      end
+      sets[i] = set
+    end
+    return { usable = true, sets = sets }, not sets[1] and 2
+  end
+
+  function read.titles()
+    local total, known, shown = whole(GetNumTitles()), {}, plain(GetCurrentTitle(), "number")
+    if total == 0 then return end
+    local current = 0
+    for id = 1, math.min(total, 4096) do
+      if plain(IsTitleKnown(id), "boolean") then
+        local name, player = GetTitleName(id)
+        if name ~= nil and plain(player, "boolean") then
+          known[#known + 1] = { id, label(name) }
+          if id == shown then current = id end
+        end
+      end
+    end
+    return { known = known, current = current }, not known[1] and 2
+  end
+
+  local function trackID()
+    local id = Constants and Constants.LegacyConsts and Constants.LegacyConsts.LEGACY_REWARD_TRACK_FACTION_ID
+    return achievementNumber(id) and id or 2802
+  end
+  local REWARDS = { { "itemID", "item" }, { "mountID", "mount" }, { "spellID", "spell" }, { "titleMaskID", "title" },
+    { "transmogID", "transmog" }, { "transmogSetID", "transmogSet" }, { "transmogIllusionSourceID", "illusion" } }
+  function read.legacyTrack()
+    local F, track = C_MajorFactions, trackID()
+    local out, any = { level = whole(F.GetCurrentRenownLevel(track)), levels = {} }, false
+    local loaded = out.level > 0
+    -- The level counts earned points, so 0 beside earned points is not loaded yet.
+    if not loaded and (frame.legacyEarned or 0) > 0 then return end
+    for i, info in ipairs(plain(F.GetRenownLevels(track), "table")) do
+      local row = { level = whole(info.level) }
+      for _, reward in ipairs(plain(F.GetRenownRewardsForLevel(track, row.level), "table")) do
+        local entry = { collected = optional(reward.isCollected, function(v) return plain(v, "boolean") end) }
+        for _, kind in ipairs(REWARDS) do
+          if not entry.id and reward[kind[1]] ~= nil then entry.id, entry.kind = whole(reward[kind[1]]), kind[2] end
+        end
+        local name = reward.name
+        if name == nil or name == "" then
+          name = entry.kind == "spell" and readSpellName(entry.id) or entry.kind == "title" and (api(GetTitleName, entry.id))
+            or entry.kind == "item" and (api((C_Item and C_Item.GetItemInfo) or GetItemInfo, entry.id)) or nil
+        end
+        entry.name = optional(name, label)
+        if entry.id or entry.name then
+          row.rewards, any = row.rewards or {}, true
+          row.rewards[#row.rewards + 1] = entry
+        end
+        loaded = loaded and entry.name ~= nil
+      end
+      loaded = loaded and row.rewards ~= nil
+      out.levels[i] = row
+    end
+    -- The client can list the levels before it has loaded their rewards. A level without a reward or a reward without
+    -- a name can also be real, so then a second read a minute later must agree.
+    if any then return out, not loaded and 60 end
+  end
+
+  -- Main hand, off hand and ranged. The end time is sent, not the time left, so a running timer is not a change.
+  local coats = {}
+  function read.weaponEnchants()
+    local rows, steady, now = {}, {}, time()
+    for slot = 16, 18 do
+      local info = C_PaperDollInfo.GetTemporaryEnchantmentInfo(slot)
+      if info == nil then coats[slot] = nil
+      else
+        local row = { slot = slot, id = whole(plain(info, "table").enchantID) }
+        if plain(info.hasExpirationTime, "boolean") then
+          row.expiresAt = now + math.floor(plain(info.remainingTimeMs, "number") / 1000)
+          local before = coats[slot]
+          if before and before.id == row.id and before.expiresAt and math.abs(before.expiresAt - row.expiresAt) <= 5 then
+            row.expiresAt = before.expiresAt
+          end
+        end
+        coats[slot] = { slot = slot, id = row.id, expiresAt = row.expiresAt }
+        steady[#steady + 1] = coats[slot]
+        local charges = optional(info.chargesRemaining, whole)
+        row.charges = charges and charges > 0 and charges or nil
+        rows[#rows + 1] = row
+      end
+    end
+    return { rows = rows }, not rows[1] and 2, json(steady), CHARGES_WAIT
+  end
+
+  -- XP and food of the pet that is out. A pet without an experience bar has no XP to send.
+  function read.petCare()
+    if not hunter() or not api(UnitExists, "pet") then return end
+    local out = { name = label(UnitName("pet")), level = whole(UnitLevel("pet")) }
+    local fed, diet = pcall(foods, C_PetInfo and C_PetInfo.GetPetFoodTypes)
+    out.foods = fed and diet or nil
+    local steady = json(out)
+    pcall(function()
+      local xp, need = GetPetExperience()
+      if whole(need) > 0 then out.xp, out.xpNeeded = whole(xp), need end
+    end)
+    if out.foods or out.xp then return out, false, steady .. (out.xp and "xp" or "") .. frame.petNumber(), HUNTER_PET_XP_WAIT end
+  end
+
+  -- An event only marks its panel. The shared 15-second tick reads it, outside combat.
+  local marks = { EQUIPMENT_SETS_CHANGED = "gearSets", EQUIPMENT_SWAP_FINISHED = "gearSets", PLAYER_EQUIPMENT_CHANGED = "gearSets",
+    KNOWN_TITLES_UPDATE = "titles", UNIT_NAME_UPDATE = "titles", PLAYER_ENTERING_WORLD = "weaponEnchants", WEAPON_ENCHANT_CHANGED = "weaponEnchants",
+    UNIT_INVENTORY_CHANGED = "weaponEnchants", PLAYER_REGEN_ENABLED = "weaponEnchants",
+    UNIT_PET = "petCare", UNIT_PET_EXPERIENCE = "petCare", UNIT_LEVEL = "petCare", MAJOR_FACTION_RENOWN_LEVEL_CHANGED = "legacyTrack" }
+  function frame.markPanel(event, arg)
+    local kind = marks[event]
+    if event == "UNIT_NAME_UPDATE" and arg == "pet" then kind = "petCare" end
+    if event == "UNIT_PET" and arg == "player" then frame.petSwaps = (frame.petSwaps or 0) + 1 end
+    if kind then
+      if event:find("^UNIT_") and arg ~= "player" and arg ~= "pet" then return end
+      if kind == "legacyTrack" and arg ~= trackID() then return end
+      due[kind] = 0
+      -- The hello record is new after a loading screen. The coats must be newer still.
+      if event == "PLAYER_ENTERING_WORLD" then sent.weaponEnchants = nil end
+    elseif event == "PET_STABLE_SHOW" or event == "PET_STABLE_UPDATE" then
+      frame.stableOpen = frame.stableOpen or event == "PET_STABLE_SHOW"
+      -- The window can close before the next tick.
+      if frame.stableOpen then due.stable = 0; frame.readPanels("stable") end
+    elseif event == "PET_STABLE_CLOSED" then
+      frame.stableOpen = nil
+    end
+  end
+
+  return function(only)
+    if achievementLocked() then return end
+    local now = time()
+    if now < lastRun then due = {} end
+    lastRun = now
+    if frame.petMoved then due.petCare, sent.petCare, frame.petMoved = 0, nil, nil end
+    for kind, reader in pairs(read) do
+      if (not only or only == kind) and now >= (due[kind] or 0) then
+        -- confirm: seconds until a second, equal read must agree. steady: the part whose change is sent at once.
+        local ok, payload, confirm, steady, wait = pcall(reader)
+        ok = ok and payload ~= nil
+        due[kind] = now + (kind == "legacyTrack" and (ok and 1800 or 60) or ok and math.huge or 300)
+        local last, body = sent[kind], ok and json(payload)
+        local key = steady or body
+        if ok and confirm and not (last and last.key == key) then
+          local first = unsure[kind]
+          if not first or first.key ~= key then
+            first = { key = key, at = now }
+            unsure[kind], ok = first, false
+          elseif elapsed(first.at) < confirm then
+            ok = false
+          end
+          if not ok then due[kind] = first.at + confirm end
+        end
+        if ok or not payload then unsure[kind] = nil end
+        if ok and last and steady and last.key == key and last.body ~= body and elapsed(last.at) < wait then
+          due[kind], ok = last.at + wait, false
+        end
+        if ok and not (last and last.body == body and last.key == key) then
+          sent[kind] = { body = body, key = key, at = payload.readAt or now }
+          if kind == "stable" then chardb.stable = payload end
+          if kind == "petCare" then frame.careFor, chardb.petCare = frame.petNumber(), true end
+          if kind == "weaponEnchants" then payload.readAt = now end -- both times are from this PC's clock
+          supplement(kind, payload, now, activeSinks())
+        end
+      end
+    end
+  end
+end)()
+
+-- The game's own journals and logs. No released helper has a field for them, so each one is a carrier record of its own.
+-- A read is asked for at login and by the game's events, and done by the 15-second ticker out of combat. It opens no
+-- window, changes no filter and sends only what changed. A value the client hides or cannot answer ends that read.
+frame.journals, frame.journalDue, frame.journalZero = {}, {}, {}
+frame.journalOrder = { "completedQuests", "questDetail", "mountList", "petList", "toyList", "appearances", "flightMap", "lockoutDetail", "collections" }
+frame.journalEvents = {
+  QUEST_TURNED_IN = "completedQuests", QUEST_LOG_UPDATE = "questDetail", QUEST_WATCH_LIST_CHANGED = "questDetail",
+  NEW_MOUNT_ADDED = "mountList", NEW_PET_ADDED = "petList", PET_JOURNAL_LIST_UPDATE = "petList",
+  NEW_TOY_ADDED = "toyList", TOYS_UPDATED = "toyList", TRANSMOG_COLLECTION_UPDATED = "appearances",
+  TAXI_NODE_STATUS_CHANGED = "flightMap", UPDATE_INSTANCE_INFO = "lockoutDetail",
+}
+
+frame.journalSoon = function(key, delay)
+  local at = time() + delay
+  if (frame.journalDue[key] or at) >= at then frame.journalDue[key] = at end
+end
+
+frame.readJournals = function()
+  if achievementLocked() then return end
+  -- The same tick has just read the panels. Start a second later and leave a gap, so two large reads never share a frame.
+  local wait = 1
+  for _, key in ipairs(frame.journalOrder) do
+    if time() >= (frame.journalDue[key] or math.huge) then
+      frame.journalDue[key] = nil
+      C_Timer.After(wait, function()
+        if achievementLocked() then frame.journalSoon(key, 0) else pcall(frame.journals[key]) end
+      end)
+      wait = wait + 0.5
+    end
+  end
+end
+
+frame.sendJournal = function(key, payload)
+  local body = json(payload)
+  if lastHash[key] == body then return end
+  lastHash[key] = body
+  supplement(key, payload, time(), activeSinks())
+end
+
+-- A long list, a few rows per frame. each() returns false when a row cannot be read, and then nothing is sent.
+frame.journalRows = function(key, list, size, each, done)
+  local i = 0
+  local function step()
+    if achievementLocked() then frame.journalSoon(key, 0); return end
+    for _ = 1, size do
+      i = i + 1
+      if list[i] == nil then done(); return end
+      if each(list[i]) == false then return end
+    end
+    C_Timer.After(0, function() pcall(step) end)
+  end
+  step()
+end
+
+-- Sends a list with the count the game gave. Rows past the size limit are left out, and the count shows it.
+-- An empty journal right after login can mean that it has not loaded, so a 0 has to be read twice.
+frame.sendRows = function(key, payload, rows, limit)
+  if payload.total == 0 and not frame.journalZero[key] then
+    frame.journalZero[key] = true
+    frame.journalSoon(key, 60)
+    return
+  end
+  local size = 200
+  payload.rows = {}
+  for i, row in ipairs(rows) do
+    local text = json(row)
+    -- Quotes are escaped once more inside the carrier.
+    size = size + #text + select(2, text:gsub('["\\]', "")) + 2
+    if size > limit then break end
+    payload.rows[i] = row
+  end
+  frame.sendJournal(key, payload)
+end
+
+-- The fullSync collector does the reading.
+frame.journals.collections = function() schedule("collections") end
+
+-- The game names the quest, so this needs no read. It goes out before a logout or /reload can lose it, also in combat.
+-- chardb.questsAdded holds what was added to the last full list that was sent, for a turn-in before the first read.
+frame.questTurnedIn = function(id)
+  local added = chardb.questsAdded
+  if not added or not achievementNumber(id) or id == 0 or frame.questRepeats[id] then return end
+  if frame.completedQuests and frame.completedQuests.have[id] then return end
+  for _, known in ipairs(added.ids) do if known == id then return end end
+  if #added.ids >= 250 then return end
+  added.ids[#added.ids + 1] = id
+  frame.questsNow[id] = true
+  table.sort(added.ids)
+  frame.sendQuestsAdded()
+end
+frame.questRepeats, frame.questsNow = {}, {}
+frame.questGaps = function(sorted)
+  local out, previous = {}, 0
+  for i, id in ipairs(sorted) do out[i], previous = id - previous, id end
+  return out
+end
+frame.sendQuestsAdded = function()
+  frame.sendJournal("completedQuestsNew", { base = chardb.questsAdded.base, gaps = frame.questGaps(chardb.questsAdded.ids) })
+end
+
+frame.journals.completedQuests = function()
+  -- Right after login the list can be partly loaded, without an event when the rest arrives. Look again a minute
+  -- and five minutes after login, then every half hour.
+  local since = time() - (frame.journalStart or 0)
+  frame.journalSoon("completedQuests", since < 60 and 60 - since or since < 300 and 300 - since or 1800)
+  local ids = api(C_QuestLog and C_QuestLog.GetAllCompletedQuestIDs)
+  if not readableAchievementValue(ids, "table") then return end
+  local list, have = {}, {}
+  for _, id in ipairs(ids) do
+    if not achievementNumber(id) or id == 0 then return end
+    if not have[id] then have[id] = true; list[#list + 1] = id end
+  end
+  -- A new character has none until the first turn-in.
+  if #list == 0 then return end
+  table.sort(list)
+  -- A quest that was turned in and is not in the list never counts as completed.
+  for id in pairs(frame.questsNow) do if not have[id] then frame.questRepeats[id] = true end end
+  frame.questsNow = {}
+  -- The whole list goes out once per login. A turn-in then sends only the quests added since.
+  local full, added = frame.completedQuests, {}
+  if full then
+    local kept = 0
+    for _, id in ipairs(list) do
+      if full.have[id] then kept = kept + 1 else added[#added + 1] = id end
+    end
+    -- A reset takes out a few quests. When many are gone, the list may be loading again: read it twice.
+    if full.count - kept > 25 and not frame.questsShrunk then
+      frame.questsShrunk = true
+      frame.journalSoon("completedQuests", 60)
+      return
+    end
+    frame.questsShrunk = nil
+    if kept == full.count and #added <= 250 then
+      chardb.questsAdded.ids = added
+      if #added > 0 or lastHash.completedQuestsNew then frame.sendQuestsAdded() end
+      return
+    end
+  end
+  local base = math.max(time(), full and full.base + 1 or 0)
+  frame.completedQuests, lastHash.completedQuestsNew = { base = base, count = #list, have = have }, nil
+  chardb.questsAdded = { base = base, ids = {} }
+  frame.sendJournal("completedQuests", { base = base, gaps = frame.questGaps(list) })
+end
+
+frame.journals.questDetail = function()
+  local log = C_QuestLog
+  if not (log and log.GetInfo) then return end
+  local shown, logged = api(log.GetNumQuestLogEntries)
+  if not (achievementNumber(shown) and achievementNumber(logged)) then return end
+  local rows, read, collapsed, waiting, names = {}, 0, 0, false, 0
+  local function positive(value) if achievementNumber(value) and value > 0 then return value end end
+  local function text(value) if isPlainString(value) then return boundedText(value, 96) end end
+  local function items(id, count, read)
+    count = api(count, id)
+    if not achievementNumber(count) then return end
+    local out = {}
+    for i = 1, math.min(count, 12) do
+      local name, _, quantity, _, _, item = api(read, i, id)
+      if not positive(item) then return end
+      out[i] = { item, positive(quantity) or 1, text(name) }
+      names = names + #(out[i][3] or "")
+    end
+    return out
+  end
+  -- Only what the client already loaded. It is asked for nothing.
+  local function rewards(id, row)
+    if api(HaveQuestRewardData, id) ~= true then return end
+    local xp, money = api(GetQuestLogRewardXP, id), api(GetQuestLogRewardMoney, id)
+    local given, choices = items(id, GetNumQuestLogRewards, GetQuestLogRewardInfo), items(id, GetNumQuestLogChoices, GetQuestLogChoiceInfo)
+    if achievementNumber(xp) and achievementNumber(money) and given and choices then
+      row.xp, row.money, row.items, row.choices = xp, money, given, choices
+    end
+  end
+  for i = 1, math.min(shown, 200) do
+    local info = api(log.GetInfo, i)
+    if type(info) == "table" and info.isHeader then
+      if info.isCollapsed then collapsed = collapsed + 1 end
+    elseif type(info) == "table" and positive(info.questID) and not info.isTask and not info.isBounty then
+      read = read + 1
+      if not info.isHidden then
+        local id = info.questID
+        local tag = api(log.GetQuestTagInfo, id)
+        tag = type(tag) == "table" and tag or {}
+        local row = { id = id, frequency = positive(info.frequency), group = positive(info.suggestedGroup), tagID = positive(tag.tagID), tag = text(tag.tagName) }
+        if log.GetQuestWatchType then row.tracked = api(log.GetQuestWatchType, id) ~= nil end
+        local shareable = api(log.IsPushableQuest, id)
+        if type(shareable) == "boolean" then row.shareable = shareable end
+        rewards(id, row)
+        waiting = waiting or not row.xp
+        rows[#rows + 1] = row
+      end
+    end
+  end
+  if #rows == 0 and logged > 0 then return end
+  -- Reward data can load after the log. Look again a few times without asking the server for it.
+  frame.rewardLooks = waiting and (frame.rewardLooks or 0) + 1 or 0
+  if waiting and frame.rewardLooks <= 5 then frame.journalSoon("questDetail", 60) end
+  table.sort(rows, function(a, b) return a.id < b.id end)
+  -- A full log of long item names would not fit. The server knows most items by their ID.
+  if names > 6000 then
+    for _, row in ipairs(rows) do
+      for _, list in ipairs({ row.items or {}, row.choices or {} }) do
+        for _, item in ipairs(list) do item[3] = nil end
+      end
+    end
+  end
+  frame.sendJournal("questDetail", { logged = logged, read = math.min(read, logged), collapsed = collapsed, rows = rows })
+end
+
+frame.journals.mountList = function()
+  local ids = api(C_MountJournal and C_MountJournal.GetMountIDs)
+  if not readableAchievementValue(ids, "table") or #ids == 0 then return end
+  local rows, unread = {}, 0
+  frame.journalRows("mountList", ids, 100, function(id)
+    local name, spell, _, _, _, _, _, _, _, hidden, owned = api(C_MountJournal.GetMountInfoByID, id)
+    if not readableAchievementValue(owned, "boolean") or api(issecretvalue, hidden) or (owned and not hidden and not achievementNumber(spell)) then
+      unread = unread + 1
+    elseif owned and not hidden then rows[#rows + 1] = { spell, boundedText(name, 96) } end
+  end, function()
+    -- One mount that cannot be read does not hide the others. The list says how many it left out.
+    if unread > 0 then
+      frame.mountLooks = (frame.mountLooks or 0) + 1
+      if frame.mountLooks <= 3 then frame.journalSoon("mountList", 300) end
+      if #rows == 0 then return end
+    end
+    table.sort(rows, function(a, b) return a[1] < b[1] end)
+    frame.sendRows("mountList", { total = #rows, unread = unread > 0 and unread or nil }, rows, 11 * 1024)
+  end)
+end
+
+frame.journals.petList = function()
+  local ids = api(C_PetJournal and C_PetJournal.GetOwnedPetIDs)
+  if not readableAchievementValue(ids, "table") then return end
+  local count, rows, index = 0, {}, {}
+  frame.journalRows("petList", ids, 50, function(petID)
+    local info = api(C_PetJournal.GetPetInfoTableByPetID, petID)
+    if not readableAchievementValue(info, "table") or not achievementNumber(info.speciesID) then return false end
+    -- The species name only. The name a player gave the pet stays in the game.
+    local level = achievementNumber(info.petLevel) and info.petLevel or 0
+    local key = info.speciesID .. ":" .. level
+    count = count + 1
+    if index[key] then index[key][4] = (index[key][4] or 1) + 1
+    else
+      index[key] = { info.speciesID, boundedText(info.name, 96) or "", level }
+      rows[#rows + 1] = index[key]
+    end
+  end, function()
+    table.sort(rows, function(a, b) if a[1] ~= b[1] then return a[1] < b[1] end; return a[3] > b[3] end)
+    frame.sendRows("petList", { total = count }, rows, 11 * 1024)
+  end)
+end
+
+-- The toy box lists only what its search and filters let through, and they belong to the player. The list is read
+-- when nothing is filtered out and the toys found match the game's own count. Otherwise only the counts are sent.
+frame.journals.toyList = function()
+  local box = C_ToyBox
+  local learned, total = api(box and box.GetNumLearnedDisplayedToys), api(box and box.GetNumTotalDisplayedToys)
+  if not (achievementNumber(learned) and achievementNumber(total)) or total == 0 then return end
+  local payload, rows, slots = { total = learned, of = total }, {}, {}
+  if api(box.GetNumFilteredToys) ~= total or type(PlayerHasToy) ~= "function" then frame.sendRows("toyList", payload, rows, 0); return end
+  for i = 1, total do slots[i] = i end
+  local readable = true
+  frame.journalRows("toyList", slots, 100, function(i)
+    local item = api(box.GetToyFromIndex, i)
+    if not achievementNumber(item) then readable = false
+    elseif api(PlayerHasToy, item) == true then
+      local _, name = api(box.GetToyInfo, item)
+      rows[#rows + 1] = { item, boundedText(name, 96) }
+    end
+  end, function()
+    table.sort(rows, function(a, b) return a[1] < b[1] end)
+    payload.listed = readable and #rows == learned or nil
+    frame.sendRows("toyList", payload, payload.listed and rows or {}, 11 * 1024)
+  end)
+end
+
+frame.journals.appearances = function()
+  local wardrobe, kinds = C_TransmogCollection, Enum and Enum.TransmogCollectionType
+  if not wardrobe or type(kinds) ~= "table" then return end
+  local list, rows, collected = {}, {}, 0
+  for _, kind in pairs(kinds) do if achievementNumber(kind) then list[#list + 1] = kind end end
+  table.sort(list)
+  for _, kind in ipairs(list) do
+    local name = boundedText(api(wardrobe.GetCategoryInfo, kind), 64)
+    if name then
+      local have, total = api(wardrobe.GetCategoryCollectedCount, kind), api(wardrobe.GetCategoryTotal, kind)
+      if not (achievementNumber(have) and achievementNumber(total)) then return end
+      if total > 0 and #rows < 40 then rows[#rows + 1], collected = { kind, name, have, total }, collected + have end
+    end
+  end
+  -- Every character owns the look of its starting gear, so all zeros means that the wardrobe has not loaded.
+  if collected > 0 then frame.sendJournal("appearances", { rows = rows }) end
+end
+
+frame.journals.flightMap = function()
+  local taxi = C_TaxiMap
+  if not (taxi and taxi.GetTaxiNodesForMap) then return end
+  local own = api(UnitFactionGroup, "player")
+  local other = own == "Alliance" and 1 or own == "Horde" and 2 or nil
+  if not other then return end
+  local maps, nodes, rows, found = { 1414, 1415 }, {}, {}, false
+  for id in pairs(type(addon) == "table" and addon.explorationMaps or {}) do maps[#maps + 1] = id end
+  table.sort(maps)
+  frame.journalRows("flightMap", maps, 4, function(map)
+    if taxi.ShouldMapShowTaxiNodes and api(taxi.ShouldMapShowTaxiNodes, map) ~= true then return end
+    for _, node in ipairs(api(taxi.GetTaxiNodesForMap, map) or {}) do
+      if not achievementNumber(node.nodeID) or not readableAchievementValue(node.isUndiscovered, "boolean") then return false end
+      local name = boundedText(node.name, 96)
+      if name and node.faction ~= other and not nodes[node.nodeID] then
+        nodes[node.nodeID] = true
+        rows[#rows + 1] = { node.nodeID, name, node.isUndiscovered and 0 or 1 }
+        found = found or not node.isUndiscovered
+      end
+    end
+  end, function()
+    -- Every character starts with a flight point, so a map without one has not loaded.
+    if not found then return end
+    table.sort(rows, function(a, b) return a[1] < b[1] end)
+    frame.sendRows("flightMap", { total = #rows }, rows, 11 * 1024)
+  end)
+end
+
+frame.journals.lockoutDetail = function()
+  local count = api(GetNumSavedInstances)
+  if not achievementNumber(count) then return end
+  local rows, bosses, now = {}, {}, time()
+  for i = 1, math.min(count, 60) do
+    local name, _, reset, _, locked, extended, _, _, players, difficulty, encounters = api(GetSavedInstanceInfo, i)
+    name = boundedText(name, 96)
+    if not name then return end
+    if locked or extended then
+      local row = { name, boundedText(difficulty, 64) or "", achievementNumber(players) and players or 0, extended and 1 or 0 }
+      if type(GetSavedInstanceEncounterInfo) == "function" and achievementNumber(encounters) and encounters > 0 then
+        local list = {}
+        for j = 1, math.min(encounters, 20) do
+          local boss, _, killed = api(GetSavedInstanceEncounterInfo, i, j)
+          boss = boundedText(boss, 96)
+          if not boss or not readableAchievementValue(killed, "boolean") then list = nil; break end
+          list[j] = { boss, killed and 1 or 0 }
+        end
+        row[5] = list
+      end
+      rows[#rows + 1] = row
+    end
+  end
+  local world = api(GetNumSavedWorldBosses)
+  if not achievementNumber(world) then bosses = nil end
+  for i = 1, bosses and math.min(world, 20) or 0 do
+    local name, id, reset = api(GetSavedWorldBossInfo, i)
+    name = boundedText(name, 96)
+    if not name or not achievementNumber(id) or not achievementNumber(math.floor(reset)) then return end
+    -- The seconds left shift by one between reads. Keep the time already sent.
+    local at, sent = now + math.floor(reset), frame.worldResets and frame.worldResets[id]
+    bosses[i] = { id, name, sent and math.abs(sent - at) <= 120 and sent or at }
+  end
+  frame.worldResets = {}
+  for _, row in ipairs(bosses or {}) do frame.worldResets[row[1]] = row[3] end
+  frame.sendJournal("lockoutDetail", { rows = rows, world = bosses })
+end
+
+-- What the Auctions and Bids tabs showed when the player opened them. Who bid is never sent.
+-- The time beside each house is when its rows last changed.
+frame.saveBids = function(part, house, row)
+  local saved = chardb.auctionBids or { own = {}, bids = {} }
+  chardb.auctionBids = saved
+  local old = saved[part][house]
+  if old and json(old.row) == json(row) then return end
+  saved[part][house] = { at = time(), row = row }
+  frame.sendBids()
+end
+frame.sendBids = function()
+  local saved, payload = chardb.auctionBids, { own = {}, bids = {} }
+  if not saved then return end
+  local lists, size = {}, 200
+  for part, out in pairs(payload) do
+    for _, house in ipairs({ "faction", "neutral" }) do
+      local entry = saved[part][house]
+      if entry then
+        -- own holds rows and a 0 when some are missing. bids holds that mark first, then rows.
+        local row, at = { house, entry.at, unpack(entry.row) }, part == "own" and 3 or 4
+        local list = { row = row, mark = part == "own" and 4 or 3, rows = {}, sizes = {} }
+        for i, bid in ipairs(row[at]) do
+          local text = json(bid)
+          -- Quotes are escaped once more inside the carrier.
+          list.rows[i], list.sizes[i] = bid, #text + select(2, text:gsub('["\\]', "")) + 2
+          size = size + list.sizes[i]
+        end
+        row[at] = list.rows
+        out[#out + 1], lists[#lists + 1] = row, list
+      end
+    end
+  end
+  -- Too much for one record: shorten the longest list and mark it as incomplete.
+  while size > 9 * 1024 do
+    table.sort(lists, function(a, b) return #a.rows > #b.rows end)
+    local longest = lists[1]
+    size = size - table.remove(longest.sizes)
+    table.remove(longest.rows)
+    longest.row[longest.mark] = 0
+  end
+  frame.sendJournal("auctionBids", payload)
+end
+frame.readBids = function()
+  local house = C_AuctionHouse
+  local count = openAuction and house and api(house.GetNumBids)
+  if not achievementNumber(count) then return end
+  local rows, me = {}, api(UnitGUID, "player")
+  for i = 1, math.min(count, 100) do
+    local info = api(house.GetBidInfo, i)
+    local id = type(info) == "table" and type(info.itemKey) == "table" and info.itemKey.itemID
+    if not achievementNumber(id) then return end -- incomplete cache, wait for the next update
+    local function copper(value) return achievementNumber(value) and value > 0 and value or 0 end
+    local highest = isPlainString(me) and isPlainString(info.bidder) and (info.bidder == me and 1 or 0) or -1
+    rows[i] = { id, boundedText(auctionItemName(id), 96) or "", copper(info.bidAmount), copper(info.minBid), copper(info.buyoutAmount), highest,
+      achievementNumber(info.timeLeft) and info.timeLeft or -1 }
+  end
+  table.sort(rows, function(a, b)
+    for j = 1, 7 do if a[j] ~= b[j] then return a[j] < b[j] end end
+    return false
+  end)
+  frame.saveBids("bids", sessionMarket, { api(house.HasFullBidResults) == true and count <= 100 and 1 or 0, rows })
+end
+
 -- Match the installed locale's own-loot templates. Missing/empty templates match nothing.
 local function lootPattern(template, token, capture)
   if type(template) ~= "string" then return end
@@ -4650,6 +5575,11 @@ local function readThreat()
 end
 
 frame:SetScript("OnEvent", function(_, event, arg1, ...)
+  if db then pcall(frame.markPanel, event, arg1) end
+  if frame.journalEvents[event] then frame.journalSoon(frame.journalEvents[event], 5) end
+  -- Both also follow a journal that loads late, so the counts are read again.
+  if event == "TOYS_UPDATED" or event == "PET_JOURNAL_LIST_UPDATE" then frame.journalSoon("collections", 5) end
+  if event == "QUEST_TURNED_IN" and db then pcall(frame.questTurnedIn, arg1) end
   if event == "ADDON_LOADED" and arg1 == ADDON_NAME then
     -- No file on disk yet: the client has nothing to match this character with until the game saves.
     ForeverLinkUnsaved = ForeverLinkDB == nil
@@ -4660,10 +5590,13 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     db.sinks = db.sinks or { clog = true }
     -- Removed in 0.4.55: records were never meant to travel as chat.
     db.sinks.whisper = nil
+    -- Removed in 0.4.66: Forever has no achievement system.
+    if db.last then db.last.achievements, db.last["achievements.unavailable"] = nil, nil end
     if not next(db.sinks) then db.sinks.clog = true end
     if db.combatlog == nil then db.combatlog = true end
     pcall(frame.watchPosts)
     for e in pairs(events) do pcall(frame.RegisterEvent, frame, e) end
+    for e in pairs(frame.journalEvents) do pcall(frame.RegisterEvent, frame, e) end
     local ok, registered = pcall(frame.RegisterUnitEvent, frame, "UNIT_SPELLCAST_SUCCEEDED", "player")
     if not ok or registered == false then
       pcall(frame.RegisterEvent, frame, "UNIT_SPELLCAST_SUCCEEDED")
@@ -4674,7 +5607,9 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
       "MERCHANT_SHOW", "TAXIMAP_OPENED", "TIME_PLAYED_MSG", "BANKFRAME_CLOSED", "UI_INFO_MESSAGE",
       "ENCOUNTER_START", "ENCOUNTER_END", "BOSS_KILL", "PLAYER_LOGOUT",
       "GOSSIP_SHOW", "QUEST_GREETING", "QUEST_DETAIL", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "REPLICATE_ITEM_LIST_UPDATE", "TRADE_SKILL_CLOSE", "CRAFT_CLOSE",
-      "OWNED_AUCTIONS_UPDATED", "AUCTION_OWNED_LIST_UPDATE", "MAIL_SHOW", "MAIL_INBOX_UPDATE", "MAIL_CLOSED" }) do
+      "OWNED_AUCTIONS_UPDATED", "AUCTION_OWNED_LIST_UPDATE", "MAIL_SHOW", "MAIL_INBOX_UPDATE", "MAIL_CLOSED",
+      "PET_STABLE_SHOW", "PET_STABLE_UPDATE", "PET_STABLE_CLOSED", "UNIT_PET_EXPERIENCE", "EQUIPMENT_SETS_CHANGED",
+      "EQUIPMENT_SWAP_FINISHED", "KNOWN_TITLES_UPDATE", "UNIT_NAME_UPDATE", "WEAPON_ENCHANT_CHANGED", "BIDS_UPDATED", "BID_ADDED" }) do
       pcall(frame.RegisterEvent, frame, e)
     end
     if type(UnitDetailedThreatSituation) == "function" then
@@ -4700,8 +5635,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     emit("hello", { version = VERSION, build = select(4, api(GetBuildInfo)), sinks = activeSinks(), caps = capabilities(),
       chatLogging = LoggingChat and LoggingChat() or nil, combatLogging = combatLog.read() or nil }, true)
     C_Timer.After(2, function() probe() end)
-    local initialEntry = arg1 == true or (...) == true or lastAchievementScan == nil
-    C_Timer.After(3, function() fullSync(not initialEntry) end)
+    C_Timer.After(3, function() fullSync() end)
     if not beating and C_Timer.NewTicker then
       -- Lets the companion tell "nothing changed" from "the log channel stopped".
       beating = true
@@ -4710,21 +5644,26 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
       C_Timer.After(8, function() frame.readJournalator() end)
       C_Timer.NewTicker(300, function() frame.readJournalator() end)
       C_Timer.After(8, function() frame.readGuideStep() end)
+      -- Two reads per tick, so a login never does them all at once. Lockouts wait for the game's own answer.
+      frame.journalStart = time()
+      for i, key in ipairs(frame.journalOrder) do
+        if key ~= "lockoutDetail" and key ~= "collections" then frame.journalSoon(key, 15 * math.ceil(i / 2)) end
+      end
       C_Timer.NewTicker(15, function()
         frame.readGuideStep()
+        frame.rereadHidden(0)
         if time() >= (frame.statisticsDue or 0) then pcall(frame.readStatistics) end
+        pcall(frame.readPanels)
+        pcall(frame.readJournals)
       end)
     end
   elseif event == "PLAYER_REGEN_DISABLED" then
     achievementCombat = true
-    if scheduled.achievements then
-      scheduled.achievements, pending.achievements = nil, true
-    end
   elseif event == "PLAYER_REGEN_ENABLED" then
     achievementCombat = false
     for kind in pairs(pending) do
       pending[kind] = nil
-      if kind == "achievements" then scheduleAchievements(0.2) else schedule(kind, 0.2) end
+      schedule(kind, 0.2)
     end
     schedule("stats", 0.5)
     schedule("auras", 0.5)
@@ -4835,6 +5774,8 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
   elseif event == "AUCTION_HOUSE_CLOSED" then
     pcall(auctionClosed)
     schedule("prices", 0.5)
+  elseif event == "BIDS_UPDATED" or event == "BID_ADDED" then
+    pcall(frame.readBids)
   elseif event == "OWNED_AUCTIONS_UPDATED" or event == "AUCTION_OWNED_LIST_UPDATE" then
     pcall(readOwned, event)
   elseif events[event] == "guildbank" then
@@ -4860,6 +5801,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
       pcall(frame.readJournalator, true)
       pcall(frame.readGuideStep)
       pcall(frame.readStatistics)
+      pcall(frame.readPanels)
     end
   else
     local kind = events[event]
@@ -4896,15 +5838,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
           if kind == "bank" then return end
         end
       end
-      if kind == "achievements" then
-        scheduleAchievements(0.5)
-      else
-        schedule(kind, kind == "legacyChallenges" and 30 or kind == "exploration" and 2 or kind == "recipes" and (event == "TRADE_SKILL_SHOW" and 0.2 or 1) or 0.5)
-      end
-      if event == "ACHIEVEMENT_EARNED" then schedule("legacyChallenges", 5) end
-      if (event == "CRITERIA_UPDATE" or event == "MAP_EXPLORATION_UPDATED") and type(GetCategoryList) == "function" then
-        scheduleAchievements(30)
-      end
+      schedule(kind, event == "ACHIEVEMENT_EARNED" and 5 or kind == "legacyChallenges" and 30 or kind == "exploration" and 2 or kind == "recipes" and (event == "TRADE_SKILL_SHOW" and 0.2 or 1) or 0.5)
       if event == "PLAYER_EQUIPMENT_CHANGED" then schedule("stats", 1); schedule("bags", 1) end
       if event == "CURRENCY_DISPLAY_UPDATE" then
         schedule("legacy")
@@ -4916,7 +5850,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
       if crafting.active and (event == "SPELL_UPDATE_COOLDOWN" or event == "BAG_UPDATE_COOLDOWN") then
         schedule("craftCooldowns", 2)
       end
-      if event == "ZONE_CHANGED_NEW_AREA" then schedule("pos", 0.6); run("combatIdentity") end
+      if event == "ZONE_CHANGED_NEW_AREA" then frame.rereadHidden(1); schedule("pos", 0.6); run("combatIdentity") end
       if event == "ZONE_CHANGED" or event == "ZONE_CHANGED_NEW_AREA" or event == "ZONE_CHANGED_INDOORS" then
         schedule("exploration", 2)
       end

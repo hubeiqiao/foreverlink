@@ -19,6 +19,8 @@ For a raid readiness assessment, call `character_card` with `view: "raid"`. For 
 
 - `status: "unverified_for_forever"` means the raid has no verified Forever entry. Say so; do not borrow requirements from other versions of the game.
 - Walk the `checklist`: `level`, `attunement`, `durability`, `ammo`, `pet`, `hit`. Report `ready` items in one line and spend the answer on the rest: `needs_level`, `missing_item`, `repair`, `empty`, `call_pet`, `feed_pet` and `unknown`.
+- `hit` follows the class: `attack` says which one `totalPercent` is. When it is `depends_on_build`, use the `byAttack` value for the attacks the build makes. Weapon skill applies to weapon attacks only, never to spells.
+- Turn `raidSupplies` into a shopping list. `groups` has the flasks, elixirs, potions, bandages, weapon coats and food the player owns, with bags, bank and a price each. It is not a list of needs: search a current Forever guide for the class, spec and raid, cite it, and list what is missing. `none_found` means bags and bank were read, `unknown` means they were not or names are missing. Name the enchants in `enchants.missing` and the raids that are `locked`.
 - Use `gates` for reputation requirements, `resistances` for resistance fights, `durability.repairQuote` for repair cost and `lockout_observed` for an existing lockout.
 - For an attunement that is not done, call `journal` with `view: "attunements"` for the next step and where it is.
 - For Hunters, `readiness` with `view: "loadout"` audits gear, enchants, abilities, action bars, macros and ammo.

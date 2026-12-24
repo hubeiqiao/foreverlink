@@ -10,7 +10,7 @@ import {Server} from '@modelcontextprotocol/sdk/server/index.js'
 import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js'
 import {CallToolRequestSchema, ErrorCode, ListResourcesRequestSchema, ListToolsRequestSchema, McpError,
   ReadResourceRequestSchema} from '@modelcontextprotocol/sdk/types.js'
-import {assembleState, callTool, cleanLive, instructions, needsMarket, serverInfo} from './mcp-core.mjs'
+import {assembleState, callTool, cleanLive, instructions, keepRecipes, needsMarket, serverInfo} from './mcp-core.mjs'
 import {mergeSavedBank, readableBank, savedBank} from './bank.mjs'
 import {restoreCraftCooldowns} from './live-schema.mjs'
 import {capturedIdentity, describeCharacter, observeChanges, withMarketCapture} from './character-records.mjs'
@@ -118,7 +118,7 @@ async function localSelection(name, args, saved, live, market, cache, renderCard
   const row = owned ? state.characters[current] : {}
   restoreCraftCooldowns(row, previous, row, true)
   if (owned && row.sections) {
-    cleanLive(state, archived?.live)
+    keepRecipes(cleanLive(state, archived?.live), archived?.live)
     if (!row.sections.mail && prior?.mail) row.sections.mail = prior.mail
   } else if (readableBank(prior?.bank) || prior?.guildbank) {
     // Preserve a fresh heartbeat when restoring this owner's banks and any saved timers.

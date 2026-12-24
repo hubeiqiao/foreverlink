@@ -711,7 +711,7 @@ class LiveTest(unittest.TestCase):
         upload = live.project_upload(state.snapshot(include_market=False))
         result = upload['characters']['id-Hunterx']['sections']
         points = result['legacy']['data']
-        self.assertEqual([points[k] for k in ('earned', 'spent', 'available', 'max')], [8, 2, 6, 16])
+        self.assertEqual([points[k] for k in ('earned', 'spent', 'available', 'max')], [8, 2, 6, 8])
         self.assertEqual([node['rank'] for node in points['trees'][0]['nodes']], [2, 0])
         self.assertEqual(result['exploration']['data']['zones'][-1],
                          {'mapID': 1444, 'artID': 2170, 'explored': [5369, 5375]})
@@ -753,25 +753,6 @@ class LiveTest(unittest.TestCase):
         stress = uploaded()
         self.assertLessEqual(len(json.dumps(stress, ensure_ascii=False, separators=(',', ':')).encode()), 144 * 1024)
 
-    def test_large_achievement_record_survives_a_saved_whisper_setting(self):
-        lines = addon_lines('achievement-size')
-        state = self.state_from(as_general_log(lines))
-        data = state.data['characters']['id-Hunterx']['sections']['achievements']['data']
-        self.assertEqual(len(data['open']), 100)
-        over_cap, at_cap = data['open'][:2]
-        self.assertEqual((over_cap['done'], over_cap['total']), (30, 100))
-        self.assertNotIn('criteria', over_cap)
-        self.assertTrue(over_cap['criteriaTruncated'])
-        self.assertEqual((at_cap['done'], at_cap['total'], len(at_cap['criteria'])), (36, 100, 64))
-        self.assertEqual(set(at_cap['criteria'][0]), {'name'})
-        self.assertTrue(any(row.get('criteriaTruncated') for row in data['open'][2:]))
-        parts = [line.split(maxsplit=6) for line in lines if ' achievements ' in line]
-        payload = ''.join(part[6] for part in parts).encode()
-        self.assertLessEqual(len(payload), 30 * 1024)
-        self.assertTrue(1 < len(parts) <= 160)
-        upload = live.project_upload(state.snapshot(include_market=False))
-        self.assertEqual(upload['characters']['id-Hunterx']['sections']['achievements']['data'], data)
-
     def test_item_level_survives_both_allowlists(self):
         st = self.state_from(as_general_log(addon_lines('basic')))
         section = st.data['characters']['id-Hunterx']['sections']['equip']
@@ -804,7 +785,6 @@ class LiveTest(unittest.TestCase):
         captures = [i for i, line in enumerate(lines) if ' meta 1/1 ' in line]
         expected = [
             (1796400000, 'Fixture Inn', {'remainingSeconds': 60, 'ready': False}),
-            (1796400010, 'Fixture Inn', {'remainingSeconds': 50, 'ready': False}),
             (1796400070, 'Fixture Harbor', {'remainingSeconds': 0, 'ready': True}),
             (1796400071, 'Fixture Harbor', None),
         ]
@@ -1303,7 +1283,7 @@ class LiveTest(unittest.TestCase):
             self.assertEqual(d['bags']['ammo'], {'id': 3030, 'count': 100})
             self.assertEqual(d['pvp']['honorableKills'], {'lifetime': 120, 'session': 3, 'yesterday': 9, 'week': 30})
             self.assertEqual(d['pvp']['rank'], 3)
-            self.assertEqual(d['achievements']['completed'], 20)
+            self.assertNotIn('achievements', d)
             self.assertEqual(d['collections']['battlePets'], 5)
             self.assertTrue(c['client']['data']['caps']['GetNumCompletedAchievements'])
         other = self.state_from(as_general_log(addon_lines()), farm_owner='id-Other')

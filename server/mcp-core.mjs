@@ -30,12 +30,20 @@ const shortcutGuide = [
 const shortcutEntries = new Set(['summary', 'whoami', 'craft_plan', 'next_steps', 'official_news'])
 
 // How to turn each scenario's data into an answer. Sent with the data because installed clients never see new skills.
+const lifetimeHint = 'Lifetime counts such as boss kills, deaths or gold: character {"view":"detail","section":"statistics"}.'
 const playbooks = {
+  summary: lifetimeHint, whoami: lifetimeHint,
   craft_plan: 'Next: journal {"view":"news"} (Blizzard) → community web search if available (no player data). Print board as a table, then stable picks (7-day), opportunities, risks: how many, price, house, when to stop. Cite source/as_of or flag missing. Ask for a scan only if the result says one would help.',
   vendor_flips: 'Next: journal {"view":"news"} for changes that move demand. Print board as a table. For each flip: units, buy price, sell price, break-even, stop price, days to sell. Explain rejected gaps in a line. No good flip is a valid answer. Prices swing: call these odds, never a promise.',
   my_combat: 'Next: character {"view":"detail","section":"actionbars"} for keys → search Forever guides, spell pages, videos for the spec in several languages (Chinese: 无限服, not 怀旧服). Lead with review; first name any newer unrecorded fight. Table: best practice + source, what I did, gap, key. Check opener, casts against cooldown limits, burst timing, debuffs, pet. Say what is already right. Kiting is not idling. Compare only pulls with the same build. Top 3 changes.',
   raid_combat: 'Lead with the first death and its cause, then what repeats across attempts. At most 3 changes for the next pull, each with its number, owner and how to tell it worked. Search Forever boss tactics if able. Judge causes, not people.',
   gear_upgrades: 'Print bis as a table, then compare each slot with a current Forever BiS guide: quests, crafting, reputation, vendors, dungeons, raids, auction house. Bank items first. Say what to do now and what to aim for. Check set bonuses, hit cap and zoneItems for the raid. Then readiness {"view":"raid"} for enchants, food, potions; price with economy {"view":"history","days":1}. One table: change, source, gain, gold, once or per raid, with totals. In Chinese search 无限服, not 怀旧服.',
+  next_steps: 'If the player gave no time, ask how many minutes they have. Read evening first: deadlines, then cooldowns, then groups. Give at most 5 ordered steps, each with where, why now and its deadline. Use ownDurations for length, or say it is unknown. Gold: ownGoldPerHour, then journal {"view":"news"} for changes to that place. Weekly quest: talk to the giver if unknown. Do not repeat a finished step.',
+  raid_ready: 'Start with a verdict: ready, almost or not. Fix failed checks first. Then use raidSupplies: search a current Forever guide for this class, spec and raid, cite it, and print one table: item, have, missing, price each, total. Unknown stays unknown, not missing. Name unenchanted slots and locked raids. Take hit from byAttack or totalPercent and its cap from the guide. Price gaps with economy {"view":"history","days":1}.',
+  farm_report: 'Compare the player\'s own places by gold per hour and minutes measured. Under 30 minutes is weak evidence. Auction values are asking prices. Before recommending a place, check journal {"view":"news"} and current Forever guides for nerfs. A place the player never farmed has no rate: say so. For a goal, use vs_goal, or ask when it says no_goal.',
+  dungeon_log: 'State the window. Loot outside it is not shown. For lifetime counts read character {"view":"detail","section":"statistics"} or lifetimeBossKills. For luck follow dropOdds, with a cited Forever drop rate. Then say whether other sources for that slot are better: equipment {"view":"upgrades"}, with crafting, quests and the auction house.',
+  talents: 'Say what the player has now, then compare with a current Forever guide for the spec and purpose (raid, dungeon, levelling, PvP), dated after the latest class changes in journal {"view":"news"}. Change as few points as possible. The respec price is not recorded: ask to check it at the trainer. For legacy, use the captured trees and nextEasiest. If guides disagree on a cap, give both.',
+  pvp_status: 'Say rank, progress and what is still unknown. Compare battlegrounds in perMap by honorPerHour, queue included, and give the match count. Search a current Forever guide for rank rules and rewards, and cite it. With few matches, call it a small sample.',
 }
 
 function menu(choices) {
@@ -114,6 +122,9 @@ function capQuestText(row, field) {
   } else delete row[field]
 }
 
+// Cooking, First Aid and Fishing do not use one of the two profession slots.
+const SECONDARY_LINES = new Set([185, 129, 356])
+
 export function cleanLive(doc, previous, owner = doc?.currentCharacter ?? previous?.currentCharacter) {
   // A heartbeat can arrive before the helper has rebuilt any rows. This also happens
   // when replaying a pre-upgrade delta that removed the checkpoint's only character.
@@ -155,6 +166,28 @@ export function cleanLive(doc, previous, owner = doc?.currentCharacter ?? previo
       if (typeof macro.icon !== 'number') delete macro.icon
     }
     for (const slot of sections.actionbars?.data?.slots || []) if (slot.type === 'macro') delete slot.name
+  }
+  return doc
+}
+
+// A new game launch empties the log, so a restarted helper sends only the lists read since then. Addons before
+// 0.4.60 never send the older ones again. Keep each stored list with its own date until the character's
+// skills show that another profession replaced it or that it was learned anew.
+export function keepRecipes(doc, previous) {
+  for (const [id, c] of Object.entries(doc?.characters ?? {})) {
+    const skills = c.sections?.skills, primary = (skills?.data?.skills ?? []).filter(s =>
+      s.kind === 'profession' && s.rank > 0 && s.skillLine && !SECONDARY_LINES.has(s.skillLine))
+    for (const [name, row] of Object.entries(previous?.characters?.[id]?.recipes ?? {})) {
+      const {skillLine, max, recipes} = row?.data ?? {}
+      if (!recipes?.length || name.startsWith('!FLK') || c.recipes?.[name] ||
+          (skillLine && Object.values(c.recipes ?? {}).some(r => r?.data?.skillLine === skillLine))) continue
+      if (skillLine && skills?.data?.skills && skills.eventTime >= row.eventTime) {
+        // Skills can load one at a time. Only two other primary professions prove that this one is gone.
+        const skill = skills.data.skills.find(s => s.skillLine === skillLine)
+        if (skill ? skill.max < max : !SECONDARY_LINES.has(skillLine) && primary.length >= 2) continue
+      }
+      ;(c.recipes ??= {})[name] = row
+    }
   }
   return doc
 }

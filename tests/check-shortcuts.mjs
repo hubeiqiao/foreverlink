@@ -30,7 +30,8 @@ async function read(name, args, client) {
   endWith.forEach((label, i) => assert.ok(label.startsWith((i + 1) + '. ') && label.length > 3))
   const entry = ['summary', 'whoami', 'craft_plan', 'next_steps', 'official_news'].includes(resolved) ||
     name === 'character_card'
-  const scenario = ['craft_plan', 'vendor_flips', 'my_combat', 'raid_combat', 'gear_upgrades'].includes(resolved)
+  const scenario = ['craft_plan', 'vendor_flips', 'my_combat', 'raid_combat', 'gear_upgrades', 'next_steps', 'raid_ready', 'farm_report',
+    'dungeon_log', 'talents', 'pvp_status', 'summary', 'whoami'].includes(resolved)
   assert.deepEqual(Object.keys(followUp).sort(), ['endWith', entry && 'guide', scenario && 'how'].filter(Boolean), name + '/' + args.view)
   if (scenario) assert.ok(Buffer.byteLength(how) < 500, 'a playbook must fit in 499 UTF-8 bytes')
   if (entry) {

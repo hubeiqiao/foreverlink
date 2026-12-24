@@ -1,3 +1,4 @@
+import {completedQuests} from './journals.mjs'
 import {englishQuest, englishStanding, factionName, placeName} from './name-catalog.mjs'
 import {blockedInstance, blockedQuest, classicOrigin, foreverRaids, gateBeforeOpen, instanceInfo, raidGateFor, raidSummary} from './forever-content.mjs'
 import { characterCashObservation, characterCurrencies, characterLevelObservation, defaultCharacter, feedStatus, inventoryCapture, loadedAddonVersion, locationObservation, englishItem, itemNames, ownListingPricer, pendingAuctionSales, priceBook, restedXpGuide, vendorFacts } from './live-tools.mjs'
@@ -331,7 +332,7 @@ function npcInfo(snapshot, db, id, zh) {
 const factionSide = value => ({a: 'alliance', ally: 'alliance', h: 'horde'}[term(value)] ?? term(value))
 
 function eligibleReputationQuests({snapshot, char, c, db}) {
-  const completed = new Set(char.questieCompleted || [])
+  const completed = new Set(completedQuests(char, c, snapshot, db)?.ids)
   const player = c?.sections?.player?.data
   const level = player?.level ?? char.level
   const faction = factionSide(player?.faction ?? char.faction)
@@ -444,7 +445,8 @@ function levelZones({snapshot, char, c, now, args, db, zh}) {
   const race = attribute(player?.data?.race, char?.race)
   const place = locationObservation(c, args, now, db)
   const where = place?.location?.zone ? place.location : place?.position?.zone ? place.position : null
-  const done = Array.isArray(char?.questieCompleted) ? new Set(char.questieCompleted) : null
+  const history = completedQuests(char, c, snapshot, db)
+  const done = history ? new Set(history.ids) : null
   const quests = primeQuestIndex(db, false)?.quests
   const allowed = questAllowedFor(db, char, c)
   const zones = new Map()
@@ -472,7 +474,7 @@ function nextSteps(view) {
   const {snapshot, ctx, char, live, c, now, args, db, gear, name, zh} = view
   const candidates = []
   const current = c?.sections?.quests
-  const done = new Set(char.questieCompleted || [])
+  const done = new Set(completedQuests(char, c, snapshot, db)?.ids)
   const eligible = eligibleReputationQuests(view)
   const plan = reputationPlan({...view, args: {lang: args.lang, limit: 25}}, eligible)
   const repByQuest = new Map(plan.factions.flatMap(f => (f.quests ?? []).map(q => [q.quest, q])))
@@ -559,25 +561,31 @@ function nextSteps(view) {
     return Number.isFinite(b.unlockGain) - Number.isFinite(a.unlockGain) ||
       a.unlockBis - b.unlockBis || b.unlockGain - a.unlockGain
   }
-  candidates.sort((a, b) => priority(a) - priority(b) || (b.kind === 'turn_in') - (a.kind === 'turn_in') ||
+  // An upgrade with no known place is not a step yet. It is listed apart, so the first step is always somewhere to go.
+  const toLocate = candidates.filter(entry => entry.kind === 'gear' && !entry.where)
+  const steps = candidates.filter(entry => entry.kind !== 'gear' || entry.where)
+  for (const list of [steps, toLocate]) list.sort((a, b) => priority(a) - priority(b) || (b.kind === 'turn_in') - (a.kind === 'turn_in') ||
     Boolean(b.ready) - Boolean(a.ready) || compareUnlocks(a, b) || b.rankValue - a.rankValue)
   const count = pageSize(args)
   const firstOfEachKind = new Map()
-  for (const entry of candidates) if (!firstOfEachKind.has(entry.kind)) firstOfEachKind.set(entry.kind, entry)
+  for (const entry of steps) if (!firstOfEachKind.has(entry.kind)) firstOfEachKind.set(entry.kind, entry)
   const selected = new Set([...firstOfEachKind.values()].slice(0, count))
-  for (const entry of candidates) {
+  for (const entry of steps) {
     if (selected.size >= count) break
     selected.add(entry)
   }
   const groups = new Map()
-  const ranked = candidates.filter(entry => selected.has(entry))
+  const ranked = steps.filter(entry => selected.has(entry))
   for (const [i, {where, categories, rankValue, ready, unlockGain, unlockBis, ...item}] of ranked.entries()) {
     const zone = where || null
     if (!groups.has(zone)) groups.set(zone, {where: zone, steps: []})
     groups.get(zone).steps.push({rank: i + 1, ...item, priority: priorities[priority({categories})]})
   }
   return {as_of: latest(iso(current?.eventTime), plan.as_of, ctx.saved_at?.attune, upgrades.sources?.equipment?.at),
-    priorities, count: candidates.length, groups: [...groups.values()],
+    priorities, ...(Array.isArray(goals.priorities) && goals.priorities.length ? {} : {prioritiesNote: 'A default order. The player has not said what matters most.'}),
+    count: candidates.length, groups: [...groups.values()],
+    ...(toLocate.length ? {gearToLocate: {note: 'Item level upgrades with no known source here. Look up where each one comes from before suggesting it.',
+      items: toLocate.slice(0, 3).map(entry => entry.value)}} : {}),
     ...(current?.data?.quests ? {} : (row => row ? {byLevel: row} : {nextAction: questLogStep})(levelZones(view))),
     ranking: 'Goal order, then ready quest turn-ins, owned requirements, and recorded value. Gear turn-ins consider unlocked upgrades. Includes the highest-ranked step of each available kind when the limit allows.'}
 }

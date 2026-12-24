@@ -16,7 +16,7 @@ fams = [
     ("Character & stats", [
         ("Stats & resistances", "L", "1–3 s"), ("Buffs", "L", "1–3 s"), ("Talents & dual spec", "L", "1–3 s"),
         ("Legacy tree", "L", "1–3 s"), ("Honor & PvP rank", "L", "1–3 s"), ("Bind, riding, currency", "L", "1–3 s"),
-        ("Achievement & collection counts", "L", "1–3 s"), ("Played time", "O", "/played")]),
+        ("Mounts, pets & toys", "L", "1–3 s"), ("Played time", "O", "/played")]),
     ("Gear & durability", [
         ("Equipped items & enchants", "L", "1–3 s"), ("Durability", "L", "1–3 s"), ("Ammo & quiver stock", "L", "1–3 s"),
         ("Repair quote", "O", "merchant"), ("Item levels & BiS ranks", "K", "catalog")]),

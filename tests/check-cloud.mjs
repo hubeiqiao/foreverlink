@@ -4436,6 +4436,7 @@ await test('Cloud preserves addon equipment and bag names through upload and cap
     capture.characters[id].client.data.version = '0.4.25'
     // Sections only newer addons write would raise the inferred addon version.
     for (const kind of ['legacy', 'exploration', 'legacyChallenges']) delete capture.characters[id].sections[kind]
+    for (const key of Object.keys(capture.characters[id].recipes)) if (/^!FLK2:(currencies|barExtras)_/.test(key)) delete capture.characters[id].recipes[key]
     assert.equal((await f.put('/live', account.upload_token, capture)).status, 204)
     const status = await call('character', {view: 'status'})
     assert.equal(status.characterName, 'Hunterx')
@@ -5398,14 +5399,11 @@ await test('Cloud character views answer Legacy and zone exploration from the li
   assert.deepEqual([feralas.explored, feralas.total, feralas.remaining], [15, 16, 1])
   assert.deepEqual(feralas.missing.map(({area, x, y}) => ({area, x, y})), [{area: 'Isle of Dread', x: 29.7, y: 79}])
   assert.equal(feralas.as_of, new Date(at * 1000).toISOString())
-  assert.equal(feralas.achievement.id, 849)
-  assert.equal(feralas.achievement.criteria[0].name, '恐怖之岛')
-  assert.doesNotMatch(JSON.stringify(feralas.achievement), /PrivateField/)
-  const progress = (await call({view: 'detail', section: 'achievements.Explore Feralas'})).structuredContent.achievements
-  assert.equal(progress.achievement.criteria[0].need, 1)
-  const open = (await call({view: 'detail', section: 'achievements'})).structuredContent.achievements.open
-  assert.equal(open[0].id, 849)
-  assert.equal(open[0].criteria, undefined)
+  // An older addon still uploads achievements. Forever has none, so no answer shows them.
+  assert.equal(feralas.achievement, undefined)
+  const none = (await call({view: 'detail', section: 'achievements.Explore Feralas'})).structuredContent.achievements
+  assert.equal(none.status, 'not_in_game')
+  assert.doesNotMatch(JSON.stringify(none), /PrivateField|849/)
   assert.equal((await read('菲拉斯', 'zh')).missing[0].area, '恐怖之岛')
   assert.equal((await read('1444')).zone, 'Feralas')
   assert.equal((await read('Durotar')).explored, 0)
@@ -6418,9 +6416,12 @@ await test('acknowledged timeline deltas remain queryable beyond the current liv
   const latest = {...capture([...outside, event('older', at - 180), event('newer', at - 30)]),
     heartbeat: {at, gameRunning: false}}
   assert.equal((await f.put('/live', owner.upload_token, latest, {'X-ForeverLink-Game-Closed': '1'})).status, 204)
-  const response = await (await f.mcp(tokens.access_token, 'tools/call', {name: 'activity', arguments: {view: 'dungeon'}})).json()
-  const events = response.result.structuredContent.events
+  const read = async args => (await (await f.mcp(tokens.access_token, 'tools/call', {name: 'activity', arguments: {view: 'dungeon', ...args}})).json())
+    .result.structuredContent
+  const {events} = await read({sinceMinutes: 240})
   assert.deepEqual(events.map(item => item.at), [at - 30, at - 120, at - 180].map(seconds => new Date(seconds * 1000).toISOString()))
+  const {window} = await read({})
+  assert.deepEqual([window.days, window.events], [14, 301], 'without a window, everything kept is read')
 }))
 
 await test('history keys in the companion\'s own shapes are stored, and a 20-member boss attempt reaches the group view', () => runtime(async f => {
@@ -6662,6 +6663,28 @@ await test('switching among four characters keeps four records, each with its ow
     }
     assert.equal(known.size, Math.min(step, 4))
   }
+}))
+
+await test('recipe lists outlive a new game log, a helper restart and cold storage', () => runtime(async f => {
+  const account = await f.signUp()
+  const token = (await f.link(account, await (await f.register(callbacks[0])).json())).access_token
+  const at = Math.floor(Date.now() / 1000) - 60
+  const list = (profession, skillLine, eventTime) => ({eventTime, source: 'general.log', data: {profession, rank: 300, max: 300, skillLine, count: 1,
+    recipes: [{id: 990000 + skillLine, name: 'Fixture ' + profession, item: 990001, min: 1, max: 1, mats: [[990002, 2]]}]}})
+  const put = async (updatedAt, recipes) => assert.equal((await f.put('/live', account.upload_token, {version: 1, updatedAt, currentCharacter: 'fixture-a',
+    heartbeat: {at: updatedAt, gameRunning: true}, characters: {'fixture-a': {recipes, sections: {
+      player: {eventTime: updatedAt, source: 'general.log', data: {name: 'Fixture', level: 60}},
+      skills: {eventTime: updatedAt, source: 'general.log', data: {skills: [['Leatherworking', 165], ['First Aid', 129], ['Cooking', 185]].map(([name, skillLine]) =>
+        ({name, rank: 300, max: 300, bonus: 0, skillLine, kind: 'profession'}))}}}}}}, {'X-ForeverLink-Live-Checkpoint': '1'})).status, 204)
+  const read = async () => expandResult((await (await f.mcp(token, 'tools/call',
+    {name: 'professions', arguments: {view: 'recipes', lang: 'en'}})).json()).result).structuredContent.recipeStatus
+  await put(at, {Leatherworking: list('Leatherworking', 165, at), 'First Aid': list('First Aid', 129, at), Cooking: list('Cooking', 185, at)})
+  await put(at + 30, {Cooking: list('Cooking', 185, at + 30)})
+  const status = async () => { const rows = await read(); return ['Leatherworking', 'First Aid', 'Cooking'].map(name => [rows[name].status, rows[name].as_of]) }
+  const seen = [at, at, at + 30].map(t => ['captured', new Date(t * 1000).toISOString()])
+  assert.deepEqual(await status(), seen)
+  await f.reconfigure({FIXTURE_RESTART: 'recipes'})
+  assert.deepEqual(await status(), seen)
 }))
 
 await test('a 0.4.47 helper delivers shared stock through hosted Cloud and a cold restart', () => runtime(async f => {

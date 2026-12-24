@@ -7,7 +7,7 @@ cats = [
   ("Equipped items & enchants", "LSA"), ("Gear upgrades & BiS rank", "LA"), ("Durability & repair quote", "LS"),
   ("Combat stats & resistances", "LS"), ("Buffs", "LS"), ("Talents & legacy tree", "L"),
   ("Hunter pet", "LS"), ("Action bars, macros, spells", "LS"), ("Honor & PvP rank", "LSA"),
-  ("Played time, bind, riding", "LS"), ("Achievement & collection counts", "LS")]),
+  ("Played time, bind, riding", "LS"), ("Mounts, pets & toys", "LS")]),
  ("Inventory & bank", [
   ("Bags & money", "LA"), ("Personal bank", "LSA"), ("Ammo & quiver stock", "LS"),
   ("Reagent counts for crafting", "LSA"), ("Mail & binding counts", "A"), ("Currencies", "LS")]),

@@ -8,7 +8,6 @@ const HOUR = 3600
 const IDLE = 600
 const MIN_SESSION_SECONDS = 10 * 60
 const MIN_SAMPLE = 1800
-const TARGET = 9000000
 const REPAIR_KINDS = new Set(['Repairing', 'VendorRepairs'])
 const RAW_KINDS = new Set(['Looting', 'LootContainers'])
 // Explicitly identifiable vendor supplies. Purchases can stock more than the current session uses.
@@ -236,17 +235,25 @@ function valueSession(s, prices, covers) {
 }
 
 function goal(snapshot, c, char, zones, week) {
-  const target = snapshot?.goals?.gold_target_copper > 0 ? snapshot.goals.gold_target_copper : TARGET
+  const target = snapshot?.goals?.gold_target_copper > 0 ? snapshot.goals.gold_target_copper : null
   const [cash] = characterCash(snapshot, char, c)
-  const remaining = cash == null ? null : Math.max(0, target - cash)
   const rate = (rows, kind) => sum(rows, s => s.copper[kind]) * HOUR / sum(rows, s => s.seconds)
+  const best = kind => Math.max(...[...zones.values()].map(rows => rate(rows, kind)))
+  const missing = missingParts([...zones.values()].flat())
+  // Only the player knows the target. Give the rates it needs and ask, never assume one.
+  if (!target) {
+    const measured = toRate => Object.fromEntries(['vendor', 'ah'].map(k => [k, Number.isFinite(toRate(k)) ? Math.round(toRate(k)) : null]))
+    return {status: 'no_goal', cash_copper: cash, copper_per_hour: {best: measured(best), average7Days: measured(k => rate(week, k))}, ...missing,
+      ask: 'No gold goal is saved. If a goal matters to the question, ask how much gold the player wants and by when. Hours needed = (goal - cash_copper) / copper_per_hour.'}
+  }
+  const remaining = cash == null ? null : Math.max(0, target - cash)
   const hours = copperPerHour => remaining === 0 ? 0
     : remaining != null && copperPerHour > 0 ? round(remaining / copperPerHour) : null
   const outlets = toHours => Object.fromEntries(['vendor', 'ah'].map(k => [k, hours(toHours(k))]))
   return {target_copper: target, cash_copper: cash, remaining_copper: remaining,
-    hours_at_best_rate: outlets(k => Math.max(...[...zones.values()].map(rows => rate(rows, k)))),
+    hours_at_best_rate: outlets(best),
     hours_at_7_day_average: outlets(k => rate(week, k)),
-    ...missingParts([...zones.values()].flat()),
+    ...missing,
   }
 }
 

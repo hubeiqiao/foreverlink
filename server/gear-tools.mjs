@@ -1,3 +1,4 @@
+import {completedQuests} from './journals.mjs'
 import {activeGearAdvice, activeSpecs} from './live-schema.mjs'
 import {canonicalClass} from './character-records.mjs'
 import {enchantName, english, gearSource, placeName} from './name-catalog.mjs'
@@ -44,7 +45,7 @@ export const gearTools = [{
 export const gearToolNames = new Set(gearTools.map(t => t.name))
 
 // Inventory slot ids -> group compared together.
-const INV = {1: 'head', 2: 'neck', 3: 'shoulder', 4: 'shirt', 5: 'chest', 6: 'waist', 7: 'legs', 8: 'feet', 9: 'wrist', 10: 'hands',
+export const INV = {1: 'head', 2: 'neck', 3: 'shoulder', 4: 'shirt', 5: 'chest', 6: 'waist', 7: 'legs', 8: 'feet', 9: 'wrist', 10: 'hands',
   11: 'finger', 12: 'finger', 13: 'trinket', 14: 'trinket', 15: 'back', 16: 'main', 17: 'off', 18: 'ranged', 19: 'tabard'}
 const GEAR_SLOT = {Head: 'head', Neck: 'neck', Shoulder: 'shoulder', Chest: 'chest', Waist: 'waist', Legs: 'legs', Feet: 'feet',
   Wrist: 'wrist', Hands: 'hands', Finger: 'finger', Trinket: 'trinket', Back: 'back', 'Two-Hand': 'main', 'Main Hand': 'main',
@@ -73,6 +74,8 @@ const CAN = {
   WARLOCK: {a: [0, 1], w: [7, 10, 15, 19]},
   DRUID: {a: [0, 1, 2, 8], w: [4, 5, 10, 13, 15]},
 }
+// Bows, guns and crossbows use ammo. An unknown class may use it.
+export const shootsAmmo = job => CAN[job]?.w.some(subclass => [2, 3, 18].includes(subclass)) ?? true
 const CLASS_ID = {WARRIOR: 1, PALADIN: 2, HUNTER: 3, ROGUE: 4, PRIEST: 5, SHAMAN: 7, MAGE: 8, WARLOCK: 9, DRUID: 11}
 const RANK_KEY = {head: ['head'], neck: ['neck'], shoulder: ['shoulder'], back: ['back'], chest: ['chest'], wrist: ['wrist'],
   hands: ['hands'], waist: ['waist'], legs: ['legs'], feet: ['feet'], finger: ['finger', 'finger2'], trinket: ['trinket', 'trinket2'],
@@ -337,8 +340,16 @@ function enchantSummary(items, db, gear, lang, itemName, job, input, now) {
     }
   }
   const summary = {enchanted, unenchanted, rule: ENCHANT_RULE + ' ' + UNKNOWN_NOTE}
-  if (targets.length) addEnchantOptions(summary, targets, input, now, itemName, job, lang)
+  if (input && targets.length) addEnchantOptions(summary, targets, input, now, itemName, job, lang)
   return summary
+}
+// Worn items in an enchantable slot whose capture says they carry no enchant.
+export function enchantGaps(gear, db, snapshot, snapChar, liveChar, lang) {
+  const loadout = equipmentLoadout(gear, db, snapshot, snapChar, liveChar, lang)
+  if (!loadout?.items.some(item => item.enchant)) return null
+  const nameOf = new Map(loadout.items.map(item => [item.slot, item.name]))
+  return {missing: enchantSummary(loadout.items, db, gear, lang).unenchanted.map(({slot, slotName}) => ({slot: slotName, item: nameOf.get(slot)})),
+    src: loadout.source.src, as_of: loadout.source.as_of}
 }
 const UNKNOWN_NOTE = 'Check unknown effects and reagents in game. Unknown prices and missing options are not zero. ' +
   'Options are enchants or scopes for target gear. Costs use copper per craft. A different stat does not prove higher DPS.'
@@ -708,7 +719,7 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
     : args.maxRequiredLevel ?? Math.min(60, (level || 60) + (listings ? 0 : 2))
   const where = preRaid ? '' : String(args.where || '').trim()
   const kind = args.source && args.source !== 'any' ? args.source : null
-  const done = new Set(snapChar?.questieCompleted || [])
+  const done = new Set(completedQuests(snapChar, liveChar, snapshot, db)?.ids)
   // Without quest data every reward is kept; with it, rewards of quests this race or class cannot take are dropped.
   const questChar = eq.source.src === 'armory' ? {race: armory.data.race, faction: armory.data.faction, ...snapChar, job, level} : snapChar
   const questOk = db?.quests ? questAllowedFor(db, questChar, liveChar) : () => true

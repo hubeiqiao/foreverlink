@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers'
 import { FARM_DAYS } from './farm-tools.mjs'
-import {assembleState, callTool, cleanLive, mergeMarket, needsMarket, reportSaveWait, reportUploadFailure} from './mcp-core.mjs'
+import {assembleState, callTool, cleanLive, keepRecipes, mergeMarket, needsMarket, reportSaveWait, reportUploadFailure} from './mcp-core.mjs'
 import {characterCard} from './character-card.mjs'
 import {compactScalar, loadCatalog, needsNews} from './tool-query.mjs'
 import {cachedMarketNews, newsRegion, refreshNews} from './forever-news.mjs'
@@ -22,7 +22,7 @@ import {baseId, claimRecord, derivedId, isolateLogin, isolateMarket, isolateSave
   renameLive, sameGear, saveOwner, separated, splitHistory, uncertainAfter, withoutUncertain} from './namesakes.mjs'
 import {preRaidRequest} from './pre-raid.mjs'
 import {levelingRequest} from './leveling.mjs'
-import {archiveStock, craftReportRequested, feedStatus, inventoryNames, marketNotesRequested, marketScanTimes, observedCharacterName} from './live-tools.mjs'
+import {archiveStock, craftReportRequested, dungeonSince, feedStatus, inventoryNames, marketNotesRequested, marketScanTimes, observedCharacterName} from './live-tools.mjs'
 import {mergeSavedBank} from './bank.mjs'
 import {documentOrder, generation, latestAt, liveOrder} from './upload-order.mjs'
 
@@ -728,7 +728,7 @@ export class LiveState extends DurableObject {
     }
     if (name === 'dungeon_log' && state?.characters?.[owner]) {
       const live = state.characters[owner]
-      const since = Date.now() / 1000 - 60 * (args.sinceMinutes > 0 ? args.sinceMinutes : 240)
+      const since = dungeonSince(args, Date.now() / 1000)
       const events = this.recentHistory(owner, since, live.events ?? [])
       state = {...state, characters: {...state.characters, [owner]: {...live, events}}}
     }
@@ -813,7 +813,7 @@ export class LiveState extends DurableObject {
     const input = assembleState(snapshot, state, db, {
       armory, armoryOnly, referencePrices, cloudUpload, current, knownCharacters, altStock, identity, otherNames,
       news: await news,
-      farm: name === 'farm_report' ? this.getFarm(owner) : null,
+      farm: name === 'farm_report' || name === 'next_steps' ? this.getFarm(owner) : null,
       combat: ['my_combat', 'loadout_audit'].includes(name) ? this.getCombat(owner) : null,
       raid: name === 'raid_combat' ? this.getRaid(owner, args.encounter) : null,
       histories: name === 'whoami' ? this.historyStatus(owner) : null,
@@ -924,13 +924,14 @@ export class LiveState extends DurableObject {
         const received = Date.now() / 1000
         if (latestAt(doc) > received) doc.updatedAt = received
       }
-      let excluded = routed?.excluded ?? 0
+      let excluded = routed?.excluded ?? 0, mixed = false
       if (this.env.hosted && owner && !routed?.claim) {
         const row = doc.characters[owner]
         const player = row?.sections?.player
         const guard = this.#guard(owner, snapshot?.characters?.[0], previous?.characters?.[owner]?.sections?.player,
           player?.data, player)
         if (guard?.blocked) return {rejected: 'identity_conflict'}
+        mixed = !!guard
         if (guard) excluded = isolateReturn(doc, row)
       }
       const embedded = takeMarket(doc)
@@ -940,6 +941,8 @@ export class LiveState extends DurableObject {
         doc.characters[owner] = previous.characters[owner]
       }
       cleanLive(doc, previous, owner)
+      // Two characters may share this record. Lists from before this login could be the other one's.
+      if (!mixed) keepRecipes(doc, previous)
       if (embedded) this.putMarket(embedded)
       // cleanLive merged the bank by observation time. Mail still uses the last present section.
       for (const [id, row] of Object.entries(doc.characters)) {

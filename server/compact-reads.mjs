@@ -2,6 +2,7 @@ import {compareInstants, feedStatus, inventoryCapture, inventoryNames, inventory
 import {gearIdentity} from './gear-tools.mjs'
 import {guildBankCount} from './guild-bank.mjs'
 import {REFERENCE_NOTE} from './reference-prices.mjs'
+import {statNeeds} from './character-panels.mjs'
 
 const iso = t => Number.isFinite(t) && t > 0 && t < 1e11 ? new Date(t * 1000).toISOString() : null
 const normalized = value => typeof value === 'string' ? value.trim().toLowerCase() : ''
@@ -36,7 +37,7 @@ const armoryStat = (stat, groups) => {
 }
 
 export function selectedStat(stat, current, saved, snapshot, armory, confirmedAt) {
-  const selection = {stat, ...(/^(?:rangedCrit|meleeCrit|hitModifier|rangedHitModifier|itemHitPercent|ratingBonus\.(?:melee|ranged|spell)(?:Hit|Crit|Haste))$/.test(stat)
+  const selection = {stat, ...(/^(?:rangedCrit|meleeCrit|hitModifier|rangedHitModifier|itemHitPercent|dodge|parry|block|spellCrit|(?:hit|haste|expertise)\.\w+|ratingBonus\.(?:melee|ranged|spell)(?:Hit|Crit|Haste))$/.test(stat)
     ? {unit: 'percent'} : {})}
   const captures = statCaptures(current, saved, confirmedAt)
   if (saved?.stats) captures.push({data: saved.stats, src: saved.stats.src || saved.stats.source || 'Owner snapshot/stats',
@@ -51,7 +52,7 @@ export function selectedStat(stat, current, saved, snapshot, armory, confirmedAt
       note: 'Armory values update after logout.'}
   }
   return {status: 'unknown', ...selection, value: null, src: captures[0]?.src ?? null, as_of: captures[0]?.as_of ?? null,
-    why: 'No observation of this stat.'}
+    why: 'No observation of this stat.', ...(statNeeds(current, stat) ? {needs: statNeeds(current, stat)} : {})}
 }
 
 export function inventoryLookup(snapshot, live, args, now, db, reference) {

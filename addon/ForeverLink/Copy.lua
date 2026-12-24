@@ -340,7 +340,8 @@ local function render(data, lang)
 
   -- Talents
   local talents = add({ head = L.talents, lines = {} })
-  local group = data.talents and data.talents.groups and data.talents.groups[number(data.talents.active) or 1]
+  local group
+  for _, row in ipairs(data.talents and data.talents.groups or {}) do if row.group == (number(data.talents.active) or 1) then group = row end end
   if not group then talents.lines[1] = L.unknown
   else
     local points, trees, total = {}, {}, 0

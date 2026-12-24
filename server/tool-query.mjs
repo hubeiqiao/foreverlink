@@ -22,8 +22,12 @@ import {raidRecord} from './live-schema.mjs'
 import {feedbackName, feedbackTool} from './feedback.mjs'
 import {explorationDetail, isExplorationSection} from './exploration.mjs'
 import {auctionDeposit, depositNote} from './auction-deposits.mjs'
+import {collectionLists, collectionSources, completedQuests, completedSummary, flightMap, isCollectionSection} from './journals.mjs'
 import {achievementDetail, isAchievementSection} from './achievements.mjs'
+import {eveningPlan} from './evening-plan.mjs'
+import {isPanelSection, panelDetail, panelSections, weaponEnchants} from './panels.mjs'
 import {isStatisticsSection, statisticsDetail} from './statistics.mjs'
+import {currenciesDetail, skillsDetail} from './character-panels.mjs'
 
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 const iso = t => Number.isFinite(t) && t > 0 ? new Date(t * 1000).toISOString() : null
@@ -333,7 +337,7 @@ export function executeTool(name, args, input, now = Date.now() / 1000) {
   const compact = compactView(name, args)
   const capturedProgress = name === 'character' && (isExplorationSection(args.section) || isAchievementSection(args.section))
   const news = !compact && !capturedProgress && needsNews.has(name) ? relevantNews(input.news, input.snapshot, input.live, id, now,
-    {since: args.since, instance: args.instance ?? args.where, spec: args.spec, limit: name === 'official_news' ? 12 : 3}) : null
+    {since: args.since, instance: args.instance ?? args.where, spec: args.spec, ...(name === 'official_news' ? {search: args.search, limit: 20, budget: 19_500} : {})}) : null
   const current = input.current ?? input.owner
   const observation = current !== input.owner || input.live?.archived
     ? characterObservation(describeCharacter(input.snapshot, input.live), current, now) : null
@@ -404,6 +408,18 @@ const UNREAD = {
   bags: 'The ForeverLink addon records bags at login. No other addon is needed. Log in with its desktop helper running.',
   bank: 'The ForeverLink addon records the bank when you open it. No other addon is needed. Keep its desktop helper running.',
 }
+// What makes the addon read each live section. Every one of them needs only ForeverLink itself.
+const LIVE_UNREAD = {
+  collections: 'The ForeverLink addon reads the collections at login. Log in with its desktop helper running.',
+  meta: 'The ForeverLink addon reads this at login. Log in with its desktop helper running.',
+  pvp: 'The ForeverLink addon reads honor and rank at login. Log in with its desktop helper running.',
+  auras: 'The ForeverLink addon reads buffs at login and when they change. Log in with its desktop helper running.',
+  played: 'Type /played in game to record the time played.',
+  repair: 'Open a merchant who repairs to record the repair cost.',
+  pet: 'The ForeverLink addon reads the pet at login and when it is summoned.',
+}
+export const liveKind = section => section === 'buffs' ? 'auras' : section
+export const isLiveSection = section => typeof section === 'string' && Object.hasOwn(LIVE_UNREAD, liveKind(section))
 function inventoryDetail(kind, snapshot, cached, liveChar, args, now, db,
   capture = kind === 'mail' ? mailboxCapture(liveChar, now) : inventoryCapture(snapshot, cached, liveChar, kind, now)) {
   const mail = kind === 'mail'
@@ -425,6 +441,7 @@ function inventoryDetail(kind, snapshot, cached, liveChar, args, now, db,
       {nameNote: 'Wowhead Classic fishing aliases are unverified for Forever.'} : {}), ...(end < count ? {nextOffset: end} : {}),
     ...(mail && capture.money ? {money: capture.money} : {}),
     ...(mail && capture.notRead ? {lettersBeyondInboxLimit: capture.notRead} : {}),
+    ...(mail && capture.notListed ? {lettersNotListed: {count: capture.notListed, why: 'The addon read no item, money or COD in them.'}} : {}),
     ...(mail && capture.uncertain ? {note: 'Open the mailbox again to verify current availability.'} : {}),
     ...inventoryStamp(capture),
     ...(!mail && !offset ? {slots: containerUse(kind, liveChar?.sections?.[kind], names)} : {})}
@@ -479,7 +496,11 @@ function queryTool(name, args, input, now, reference = null) {
     const field = args.section
     if (isExplorationSection(field)) return {id, exploration: explorationDetail(liveChar, field, args.lang)}
     if (isStatisticsSection(field)) return {id, statistics: statisticsDetail(liveChar, field, args.lang)}
-    if (isAchievementSection(field)) return {id, achievements: achievementDetail(liveChar, field)}
+    if (['skills', 'skill', 'weaponskills'].includes(field)) return {id, skills: skillsDetail(liveChar, args.lang, db)}
+    if (['currencies', 'currency'].includes(field)) return {id, currencies: currenciesDetail(liveChar)}
+    if (isPanelSection(field)) return {id, ...panelDetail(liveChar, field,
+      {db, lang: args.lang, nameOf: inventoryNames(d, cached, liveChar, db, args.lang).name})}
+    if (isAchievementSection(field)) return {id, achievements: achievementDetail()}
     if (['location', 'pos', 'position', 'where'].includes(field)) {
       const where = locationObservation(liveChar, args, now, db)
       return where ? {id, location: where} : {id, status: 'unknown', value: null, why: 'No location capture is available yet'}
@@ -498,11 +519,15 @@ function queryTool(name, args, input, now, reference = null) {
     const hearthstone = hearthstoneObservation(liveChar)
     if (field === 'hearthstone') return hearthstone ? {id, hearthstone}
       : {id, status: 'unknown', value: null, why: 'No hearthstone capture is available'}
-    const flights = flightObservation(liveChar)
+    const flights = flightMap(liveChar, flightObservation(liveChar), field === 'flights')
     if (field === 'flights') return {id, flights}
     const travel = !field || field === 'travel' ? travelObservations(liveChar) : undefined
     if (field === 'travel') return travel ? {id, travel, flights}
       : {id, status: 'unknown', value: null, why: 'No travel capture is available', flights}
+    if (field === 'completedQuests' || (field === 'questieCompleted' && !cached?.questieCompleted)) {
+      const done = completedQuests(cached, liveChar, d, db), start = args.offset > 0 ? args.offset : 0
+      if (field === 'completedQuests' || done) return {id, completedQuests: {...completedSummary(d, cached, liveChar, id, db), ...(done ? {ids: done.ids.slice(start, start + 500), ...(done.ids.length > start + 500 ? {nextOffset: start + 500} : {})} : {})}}
+    }
     const loadoutSection = ['actionbars', 'macros', 'spellbook'].includes(field)
     const state = characterState(live, id, now, args.includeLoadout === true || loadoutSection, args.lang === 'en' ? {db, snapshot: d} : null)
     if (loadoutSection) return state?.[field] ? {id, [field]: state[field]}
@@ -517,7 +542,8 @@ function queryTool(name, args, input, now, reference = null) {
       bank: inventoryDetail('bank', d, cached, liveChar, args, now, db),
       ...(!field && guildbank ? {guildbank: shared()} : {}),
       mail: inventoryDetail('mail', d, cached, liveChar, args, now, db),
-      ...(eq ? {equipment: eq.items} : {}), ...(state ? {live: state} : {})}
+      ...(eq ? {equipment: eq.items, ...(liveChar ? {weaponEnchants: weaponEnchants(live, liveChar, db, args.lang, now)} : {})} : {}),
+      ...(panelSections(liveChar).length ? {moreSections: panelSections(liveChar)} : {}), ...(state ? {live: state} : {})}
     const context = raw.context
     if (args.lang === 'en' && context) {
       raw.context = {...context}
@@ -531,13 +557,40 @@ function queryTool(name, args, input, now, reference = null) {
       const stats = state?.stats ?? (record(saved?.data) ? {...saved.data, as_of: iso(saved.eventTime), src: 'Owner snapshot/ForeverLink/stats'} : null)
       if (stats) return {id, stats}
     }
+    if (field === 'equipment' && raw.weaponEnchants) return {id, equipment: raw.equipment, weaponEnchants: raw.weaponEnchants}
+    if (isCollectionSection(field)) {
+      const names = inventoryNames(d, cached, liveChar, db, args.lang)
+      const lists = collectionLists(liveChar, field, db, args.lang, (item, seen) => names.name(item) ?? seen, args.offset)
+      return {id, ...(state?.collections || collectionSources(lists).length ? {} : {status: 'unknown', value: null, why: LIVE_UNREAD.collections}),
+        collections: {...state?.collections, ...lists}}
+    }
+    if (isLiveSection(field)) {
+      const kind = liveKind(field)
+      // The PvP view and the currency list already say more than the plain records: rank limits, caps and what was not read.
+      if (kind === 'pvp' && state?.pvp?.status !== 'unknown' && state?.pvp) {
+        const {character, feed, status, ...pvp} = companionQuery(d, live, 'pvp_status', {id, lang: args.lang}, now, {owner: id, encounters: [], db, gear, tools: toolViews})
+        return {id, pvp}
+      }
+      if (kind === 'meta' && state?.meta?.currencies) {
+        const {currencyDetails, currencyCollapsed, ...meta} = state.meta
+        const {source, as_of, ...currencies} = currenciesDetail(liveChar)
+        return {id, meta: {...meta, currencies}}
+      }
+      if (state?.[kind]) return {id, [kind]: state[kind]}
+      if (!Object.hasOwn(raw, field)) return {id, status: 'unknown', value: null, why: LIVE_UNREAD[kind]}
+    }
     if (field) return typeof field === 'string' && Object.hasOwn(raw, field) ? {id, [field]: raw[field]}
       : {id, status: 'unknown', value: null, why: 'No capture for the requested section'}
     return raw
   }
-  if (contextToolNames.has(name)) return contextQuery(d, live, name, args, now, db, gear)
+  if (contextToolNames.has(name)) {
+    const out = contextQuery(d, live, name, args, now, db, gear)
+    return name === 'next_steps' && out.groups ? {...out, evening: eveningPlan({snapshot: d, live, farm, args, now, db, id: out.character})} : out
+  }
   if (name === 'gear_upgrades') {
     const out = gearUpgrades(gear, db, d, live, args, now, id, null, null, input.armory, {...input, reference})
+    const coated = live?.characters?.[id]
+    if (coated) out.weaponEnchants = weaponEnchants(live, coated, db, args.lang, now)
     if (preRaidRequest(name, args)) return preRaidEstimate(out, input, now)
     if (out.slots?.length) out.preRaidGuide = 'For a pre-raid budget, use equipment view upgrades with where "pre-raid".'
     return out
@@ -557,7 +610,8 @@ function queryTool(name, args, input, now, reference = null) {
         const [cash, cashAt, cashSource] = characterCashObservation(d, saved, current)
         const currencies = characterCurrencies(current)
         const experience = characterExperience(current)
-        return {...char, ...characterLevelObservation(saved, current), copper: cash, cash_as_of: cashAt, cash_source: cashSource, ...(experience ? {experience} : {}),
+        const done = completedQuests(saved, current, d, db)
+        return {...char, ...(done?.as_of ? {questCount: done.ids.length, questCountSource: done.src} : {}), ...characterLevelObservation(saved, current), copper: cash, cash_as_of: cashAt, cash_source: cashSource, ...(experience ? {experience} : {}),
           ...(currencies ? {currencies} : {}), ...(char.id === id && characterName ? {name: characterName} : {}),
           ...(char.id === id && current ? {group: groupObservation(current, now)} : {})}
       })}
