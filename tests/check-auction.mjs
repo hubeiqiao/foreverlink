@@ -115,6 +115,7 @@ const checks = {
     }
     assert.match(JSON.stringify(tools.find(tool => tool.name === 'economy')), /how much auction gold is on the way/)
     const sales = first.pendingSales
+    assert.match(sales.rowBasis, /separate sales/)
     assert.deepEqual([sales.count, sales.estimatedProceedsCopper, sales.unpricedCount, sales.unknownDepositCount], [4, 2490, 1, 2])
     const priced = sales.items.find(row => row.expectedMailAt === iso(sale + 3600))
     assert.deepEqual([priced.quantity, priced.grossCopper, priced.estimatedProceedsCopper, priced.basis], [2, 1000, 970, 'owned-list amount'])

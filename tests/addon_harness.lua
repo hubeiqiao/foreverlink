@@ -2367,6 +2367,72 @@ if scenario == "journalator" then
   login(); assert(#sent() == 0)
   return
 end
+if scenario == "guide-step" then
+  -- Synthetic guide text with RestedXP's own markup. The rest of the guide and other players' steps never leave.
+  local combat, ticks = false, {}
+  function InCombatLockdown() return combat end
+  C_Timer.NewTicker = function(delay, fn) if delay == 15 then ticks[#ticks + 1] = fn end end
+  local function sent()
+    local records, parts = {}, {}
+    for _, line in ipairs(lines) do
+      local seq, part, total, chunk = line:match("^FLK1 %S+ (%d+) recipes (%d+)/(%d+) %d+ (.*)$")
+      if seq then
+        parts[seq] = (parts[seq] or "") .. chunk
+        if part == total and parts[seq]:find("!FLK2:guideStep_", 1, true) then records[#records + 1] = parts[seq]:gsub('\\"', '"') end
+      end
+    end
+    return records
+  end
+  local function login()
+    for i = #handlers, 1, -1 do handlers[i] = nil end
+    timers, lines, ticks = {}, {}, {}
+    assert(loadfile(path))("ForeverLink", {})
+    fire("ADDON_LOADED", "ForeverLink"); fire("PLAYER_ENTERING_WORLD", true, false); drain()
+  end
+  local function tick() lines = {}; for _, fn in ipairs(ticks) do fn() end; drain(); return sent() end
+  local function has(body, text) assert(body:find(text, 1, true), text .. " missing in " .. body) end
+  ForeverLinkDB, ForeverLinkCharDB = {}, {}
+  -- Without RestedXP nothing is sent.
+  login(); assert(#sent() == 0 and #ticks == 1)
+  local talk = { index = 12, elements = {
+    { text = "|Tinterface/worldmap/chatbubble_64grey.blp:20|tTalk to |cRXP_FRIENDLY_Fixture Keeper::4242|r", completed = true },
+    { text = "Bring |T132608:0|t[|cRXP_LOOT_Oak Bracers|r] to npc:Fixture Smith:77\\nin |cFFfa9602Oak Town|r" }, { text = " " }, { tag = "goto", x = 1, y = 2 } } }
+  local sticky = { index = 7, sticky = true, elements = { { text = "收集 |cRXP_LOOT_橡木|r: 3/10" } } }
+  RXPGuides = {}
+  RXPFrame = { activeSteps = { sticky, talk, { index = 13, hidewindow = true, elements = { { text = "HiddenStep" } } } } }
+  RXPCData = { currentGuideName = "11-13 Oak Valley", currentGuideGroup = "Fixture Guides", currentStep = 12 }
+  LibStub = function(name)
+    assert(name == "AceAddon-3.0")
+    local steps = {}
+    for i = 1, 40 do steps[i] = { elements = { { text = "LaterStep" } } } end
+    steps[12] = talk
+    return { GetAddon = function() return { currentGuide = { steps = steps } } end }
+  end
+  login()
+  local body = sent()[1]
+  assert(#sent() == 1)
+  has(body, '"state":"active"'); has(body, '"guide":"11-13 Oak Valley"'); has(body, '"group":"Fixture Guides"')
+  has(body, '"step":12'); has(body, '"total":40')
+  has(body, "Talk to Fixture Keeper"); has(body, "Bring [Oak Bracers] to Fixture Smith in Oak Town"); has(body, "收集 橡木: 3/10")
+  for _, private in ipairs({ "HiddenStep", "LaterStep", "|", "RXP_", "4242", "132608" }) do assert(not body:find(private, 1, true), private) end
+  if arg[3] == "capture" then io.write(table.concat(lines, "\n"), "\n"); return end
+  assert(#tick() == 0, "sent an unchanged step again")
+  talk.elements[2].completed = true
+  combat = true; assert(#tick() == 0); combat = false
+  assert(#tick() == 1)
+  -- A very long step stays inside the limit and keeps valid text.
+  for i = 1, 40 do talk.elements[i] = { text = string.rep("橡", 400) } end
+  body = tick()[1]; assert(#body < 4096 and not body:find('"name":"false"', 1, true), #body)
+  -- No guide selected, unreadable, then switched off. Each is its own state.
+  RXPCData.currentGuideName = ""
+  has(tick()[1], '"state":"none"')
+  RXPFrame.activeSteps = nil
+  has(tick()[1], '"name":"false"'); assert(#tick() == 0)
+  RXPFrame, RXPGuides, LibStub = nil, nil, nil
+  login(); assert(#sent() == 1); has(sent()[1], '"state":"absent"')
+  login(); assert(#sent() == 0, "repeated that RestedXP is off")
+  return
+end
 if scenario == "deaths" then
   -- The client's death recap is restricted until combat ends. Creature names stay; other players' never leave.
   local restricted, combat, secret = true, true, {}

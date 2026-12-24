@@ -237,7 +237,7 @@ const sections = {
   mail: shape({shown: whole, total: whole, unresolved: whole, mails: list(mailRow)}),
   lockouts: shape({lockouts: list(shape({name: text, resetIn: number, difficulty: text, raid: boolean, bosses: number, killed: number}))}),
   prices, pricesNeutral: prices, pricesSaved: prices,
-  equip: equipment, repair, gearAdvice, ledgerDays,
+  equip: equipment, repair, gearAdvice, ledgerDays, guideStep,
   deaths: shape({list: list(shape({at: number, zone: text, instance: text, boss: boolean, maxHealth: number,
     hits: list(shape({before: number, id: number, spell: text, env: text, by: text, player: boolean, amount: number,
       overkill: number, hp: number}))}))}),
@@ -455,6 +455,20 @@ function ledgerDays(value) {
   }
   return {from, recorded, days: clean}
 }
+// The steps RestedXP Guides shows on screen, sent by the addon. Text without a guide is not a step.
+function guideStep(value) {
+  const line = value => typeof value === 'string' && value.trim() && value.length <= 300 && !/[\x00-\x1f\x7f]/.test(value) ? text(value) : undefined
+  const state = oneOf('active', 'none', 'absent')(value?.state)
+  if (state !== 'active') return state && {state}
+  const guide = line(value.guide), group = line(value.group), step = positive(value.step), total = positive(value.total)
+  const steps = (Array.isArray(value.steps) ? value.steps : []).slice(0, 8).map(row => ({
+    ...(positive(row?.index) ? {index: row.index} : {}), ...(row?.sticky === true ? {sticky: true} : {}),
+    lines: (Array.isArray(row?.lines) ? row.lines : []).slice(0, 12).filter(l => line(l?.text))
+      .map(l => ({text: l.text, ...(l.done === true ? {done: true} : {})})),
+  })).filter(row => row.lines.length)
+  if (!guide || !steps.length) return
+  return {state, guide, ...(group ? {group} : {}), ...(step ? {step} : {}), ...(step && total >= step ? {total} : {}), steps}
+}
 const sectionRecords = defs => shape(Object.fromEntries(Object.entries(defs).map(([key, data]) => [key, captured(data)])))
 const unavailableSection = shape({...capture, reason: oneOf('collector_unavailable')})
 const supplementPrefix = '!FLK1:'
@@ -498,12 +512,13 @@ const supplements = {
   exploration: ['zones'], legacyChallenges: ['items'], achievements: ['open', 'openTruncated'],
   auctionPending: ['notices', 'owned', 'lots'], auctionResults: ['items', 'pendingDeposits'],
   ledgerDays: ['from', 'recorded', 'kinds', 'first', 'days'],
+  guideStep: ['state', 'guide', 'group', 'step', 'total', 'steps'],
 }
-const standalone = new Set(['travel', 'exploration', 'legacyChallenges', 'auctionPending', 'gearAdvice', 'guildbank', 'deaths', 'ledgerDays'])
+const standalone = new Set(['travel', 'exploration', 'legacyChallenges', 'auctionPending', 'gearAdvice', 'guildbank', 'deaths', 'ledgerDays', 'guideStep'])
 const header = shape(capture)
 // No released helper keeps gear advice or key bindings natively, so 0.4.35+ must not strip them.
 const secondCarrier = new Set(['gearAdvice', 'actionbars', 'pet', 'pvp', 'group', 'bank', 'guildbank', 'hello', 'deaths',
-  'bagSlots', 'bankSlots', 'bankNames', 'equipQuality', 'ledgerDays'])
+  'bagSlots', 'bankSlots', 'bankNames', 'equipQuality', 'ledgerDays', 'guideStep'])
 // A carrier that extends another kind's native record.
 const carrierSection = {group: 'player', bagSlots: 'bags', bankSlots: 'bank', bankNames: 'bank', equipQuality: 'equip'}
 // Names the character behind a shared helper ID. Only the upload boundary reads it (server/namesakes.mjs).

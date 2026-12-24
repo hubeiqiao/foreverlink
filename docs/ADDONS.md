@@ -28,6 +28,7 @@ When a missing source affects a result, its main reason (`why`, `reason` or `upg
 
 | Addon | Data and tools | Install |
 | --- | --- | --- |
+| RestedXP Guides | The guide, step number and step text shown on your screen, for `journal → quests` and `journal → next`. The ForeverLink addon reads it in the game and never sends the rest of the guide. Pick a guide in its window first. | [RestedXP Guides](https://www.curseforge.com/wow/addons/restedxp-guide) |
 | EnglishLinks | English item, quest, spell and skill names by ID, including many Forever legacy spells. | [English Links](https://www.curseforge.com/wow/addons/english-links) |
 | Leatrix Maps | Exact zhCN-to-English place aliases when a saved location has no usable ID. | [Leatrix Maps](https://www.curseforge.com/wow/addons/leatrix-maps) |
 | AtlasLootClassic_Factions | English faction names for entries that include a faction ID and a literal display name. | Included with AtlasLootClassic Continued |

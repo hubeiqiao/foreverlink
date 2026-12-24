@@ -220,7 +220,13 @@ console.log('saved fallback ok');
   const lg = liveQuery(null, tl, 'talents', {}, 100).legacy
   assert.equal(lg.availablePoints, 8)
   assert.deepEqual(lg.trees[0].nodes.map(n => [n.name, n.row, n.column]), [['A', 2, 1], ['B', 2, 2], ['C', 1, 2]])
-  assert.equal(lg.trees[0].nodes[1].needsPointsInTree, 5)
+  const needs = tree => tree.nodes.map(n => [n.needsPointsInTree, n.pointsStillNeeded])
+  assert.deepEqual(needs(lg.trees[0])[1], [5, 5])
+  // 7 points spent and 3 still missing means the node asks for 10. A met requirement is no longer reported.
+  const spent = structuredClone(tl)
+  Object.assign(spent.characters.t1.sections.legacy.data.trees[0], {spent: 7})
+  Object.assign(spent.characters.t1.sections.legacy.data.trees[0].nodes[1], {needSpent: 3})
+  assert.deepEqual(needs(liveQuery(null, spent, 'talents', {}, 100).legacy.trees[0]), [[undefined, undefined], [10, 3], [undefined, undefined]])
 }
 {
   const any = liveQuery(snapshot, live, 'craft_plan', {}, now)

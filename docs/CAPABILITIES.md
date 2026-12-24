@@ -135,6 +135,6 @@ The inspection covered installed code/data files, TOC declarations and SavedVari
 | HunterSuite | Hunter HUD, ammo and pet tracking, account/character settings | Read-only ammo slot/count behavior used as a reference. Settings stay local. |
 | Tamed | Tameable NPCs and families, pet abilities/ranks and UI state | Family ability catalog for pet readiness. Tame locations and UI state are outside the tools. |
 | GatherLite | Static nodes and account-wide recorded nodes, plus character preferences | Skipped. The recorded node table has no per-node owner attribution. |
-| RXPGuides | Guides, Forever quest/spell data, character tracking and communications | Skipped. QuestieDB and the Forever spell tables cover the relevant questions. |
+| RXPGuides | Guides, Forever quest/spell data, character tracking and communications | The ForeverLink addon reads the steps on screen in the game for `quests` and `next_steps`. The guides themselves are skipped. QuestieDB and the Forever spell tables cover the relevant questions. |
 | NovaInstanceTracker | Instance tracking and character/party observations | Reuses existing owner-attributed instance windows. No additional records exported. |
 | BooksForever | Book locations, reading progress and settings | Skipped. Current companion tools have no book lookup. |

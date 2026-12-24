@@ -294,6 +294,17 @@ unpacked ends the covered time there. The record is checked at login, every five
 when it changed. Thirty full days with twelve kinds take less than 3 KiB. The limit is 4 KiB, and the oldest days go first.
 `tests/check-old-helpers.mjs` replays the record through every pinned helper.
 
+## Current step in RestedXP Guides
+
+No released helper has a field for the guide step, so the standalone `!FLK2:guideStep` record carries it in every version.
+`state` is `active`, `none` (no guide selected) or `absent` (RestedXP is no longer loaded). An `active` record adds `guide`,
+`group`, `step`, `total` and `steps`: the steps in `RXPFrame.activeSteps`, each with `index`, `sticky` and up to 12 `lines`
+of `text` and `done`. Colors, icons, links and NPC IDs are removed from the text. `false` means that RestedXP is loaded but
+unreadable. A player who never had RestedXP sends nothing.
+
+The addon compares every 15 seconds outside combat and sends only a change. The limit is 4 KiB.
+`tests/check-old-helpers.mjs` replays the record through every pinned helper.
+
 ## Profession cooldowns
 
 The addon sends owner observations through the existing General.log `recipes` stream.

@@ -38,9 +38,10 @@ from cloud_client import (
     valid_renewed_token, write_private_bytes, write_private_config,
 )
 from forever_config import (
-    DEFAULT_CLOUD_ORIGIN, NoCharacterSave, account_scope, approval_candidates, cloud_interval, cloud_origin, load_config,
-    save_account_settings,
+    DEFAULT_CLOUD_ORIGIN, GameNotFound, NoCharacterSave, account_scope, approval_candidates, client_is_chinese,
+    cloud_interval, cloud_origin, load_config, save_account_settings,
 )
+from setup_step import STEPS, missing_step
 from state_files import NoRedirect, file_lock, read_json
 from sync import UPLOAD_ERRORS, refresh, upload_status
 
@@ -50,13 +51,18 @@ PORT_BUSY = 2
 SHORTCUT = 'ForeverLink Pairing'
 COOKIE = 'ForeverLinkLocal'
 CONNECT_COOKIE = 'ForeverLinkConnect'
+# Each open connect page keeps its own cookie, so a second page does not disable the first.
+CONNECT_COOKIES = [CONNECT_COOKIE + suffix for suffix in ('', *'1234567')]
 SESSION_TTL = 600
+STEP_REFRESH = 5
 LAUNCH_TTL = 30
 NONCE = re.compile(r'[A-Za-z0-9_-]{32}')
 APPROVAL_STATUS = '/?approval=1'
 CONNECT_REQUEST = re.compile(r'[A-Za-z0-9_-]{22}')
 CONNECT_SECRET = re.compile(r'[A-Za-z0-9_-]{43}')
 CONNECT_REVIEW = re.compile(r'/connect/review\?view=([A-Za-z0-9_-]{32})')
+CONNECT_LANGUAGE = re.compile(r'(/connect/review\?view=[A-Za-z0-9_-]{32})&lang=(en|zh)')
+PAGE_LANGUAGE = re.compile(r'/\?lang=(en|zh)')
 CONNECT_ISSUERS = {DEFAULT_CLOUD_ORIGIN, 'https://foreverlink-cloud.hubeiqiao.workers.dev'}
 DESKTOP_PROVIDER = 'a desktop app'
 CONNECT_FINISH_SCRIPT = "document.getElementById('connect-finish').requestSubmit();"
@@ -109,8 +115,6 @@ TEXT = {
         'choose_account': 'Choose your WoW account folder',
         'choose_hint': 'Only the selected account’s data will be uploaded.',
         'restart_wow': 'If WoW was open during setup, quit it completely and reopen it (/reload isn’t enough the first time).',
-        'waiting': 'After logging in, type /reload to save your character. This page updates by itself.',
-        'checking': 'Checking for a save…',
         'port_busy': 'Another ForeverLink or program is using pairing port {port}. Quit it or restart your Mac, then double-click ForeverLink Pairing on your desktop.',
     },
     'zh': {
@@ -140,8 +144,6 @@ TEXT = {
         'choose_account': '选择你的魔兽账号文件夹',
         'choose_hint': '仅上传所选账号的数据。',
         'restart_wow': '如果安装时魔兽世界开着，请完全退出再重新启动（首次仅输入 /reload 不够）。',
-        'waiting': '登录角色后输入 /reload 保存角色信息，这里会自动更新。',
-        'checking': '正在检查存档…',
         'port_busy': '另一个 ForeverLink 实例或程序正在使用配对端口 {port}。请退出该程序或重启 Mac，再双击桌面上的 ForeverLink Pairing。',
     },
 }
@@ -204,7 +206,7 @@ main { width: 100%; max-width: 26rem; padding: 32px; border-radius: 22px; text-a
   box-shadow: 0 0 0 1px rgba(232,204,150,.10), 0 12px 32px rgba(0,0,0,.35); }
 :is(h1, h2, h3, h4, h5, h6, legend) { text-wrap: balance; word-break: keep-all; overflow-wrap: anywhere; }
 h1 { margin: 0 0 12px; font: 600 1.5rem/1.2 Georgia, "Times New Roman", serif; color: #e7c27c; }
-p { margin: 0 0 14px; color: #b5aa96; }
+p { margin: 0 0 14px; color: #b5aa96; text-wrap: pretty; }
 p:last-child { margin-bottom: 0; }
 .code { margin: 8px 0 16px; padding: 14px 8px; border-radius: 12px; background: #0d0b08;
   box-shadow: 0 0 0 1px rgba(231,194,124,.28); font: 600 2.25rem/1 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
@@ -232,8 +234,9 @@ legend { width: 100%; margin-bottom: 8px; font-weight: 650; }
 .link-value { display: block; width: 100%; padding: 8px; border: 1px solid rgba(231,194,124,.3);
   border-radius: 8px; font: inherit; margin: 6px 0 14px; background: #100e0b; color: #f3ecdf; }
 .approved { font-weight: 650; color: #f3ecdf; }
-.checking { font-size: .86rem; }
 .copy-next { margin-top: 14px; }
+.language { margin: 22px 0 0; font-size: .91rem; text-align: center; }
+.language a { display: inline-block; padding: 8px 12px; color: #c5b9a3; }
 """
 
 CONNECT_CSS = """
@@ -286,11 +289,31 @@ def character_summary(t, player):
                                         job=job or t['unknown']))
 
 
-def render_connect(t, title, body):
+def language_link(t, href):
+    lang, label = ('en', 'English') if t['lang'] == 'zh-CN' else ('zh', '中文')
+    return f'<p class="language"><a href="{href}lang={lang}" lang="{lang}">{label}</a></p>'
+
+
+def render_step(t, step):
+    steps = STEPS['zh' if t['lang'] == 'zh-CN' else 'en']
+    return f'<p>{escape(steps[step][1])}</p><p role="status">{escape(steps["auto"])}</p>'
+
+
+def step_title(t, step):
+    return STEPS['zh' if t['lang'] == 'zh-CN' else 'en'][step][0]
+
+
+def step_refresh(path):
+    # Always name the address, so a page that answered a form reloads as a plain visit.
+    return f'<meta http-equiv="refresh" content="{STEP_REFRESH};url={escape(path)}">'
+
+
+def render_connect(t, title, body, head=''):
     return f"""<!doctype html>
 <html lang="{t['lang']}">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+{head}
 <title>{escape(title)}</title>
 <style>{CSS}{CONNECT_CSS}</style>
 <main>
@@ -352,17 +375,17 @@ def render_connect_form(t, copy, candidates, tickets, path, nonce):
 <input type="radio" name="preview" value="{tickets.get(account, '')}" {'required' if player else 'disabled'}>
 <span>{details(account, player)}</span></label>""" for account, player in candidates)
         options = f'<fieldset><legend>{escape(t["choose_account"])}</legend>{rows}</fieldset>'
-    elif candidates:
-        account, player = candidates[0]
-        options = f'<div class="account-summary">{details(account, player)}</div>'
-        if player:
-            options += f'<input type="hidden" name="preview" value="{tickets[account]}">'
     else:
-        options = ''
-    waiting = (f'<p role="status">{escape(copy["waiting"])}</p>'
-               if not candidates or any(player is None for _, player in candidates) else '')
-    primary = (f'<button class="primary" type="submit"{" disabled" if choosing else ""}>{escape(copy["allow"])}</button>'
-               if tickets else f'<a class="primary" href="{path}">{escape(copy["retry"])}</a>')
+        account, player = candidates[0]
+        options = (f'<div class="account-summary">{details(account, player)}</div>'
+                   f'<input type="hidden" name="preview" value="{tickets[account]}">')
+    waiting_for_save = any(player is None for _, player in candidates)
+    waiting = f'<p role="status">{escape(copy["waiting"])}</p>' if waiting_for_save else ''
+    primary = f'<button class="primary" type="submit"{" disabled" if choosing else ""}>{escape(copy["allow"])}</button>'
+    # Another account may still be saving. Never reload over a selection.
+    refresh = """setInterval(() => {
+    if (!submitting && !form.querySelector('input:checked') && !form.contains(document.activeElement)) location.reload();
+  }, 20000);""" if waiting_for_save else ''
     return f"""<form method="post" action="{path}" data-approving="{escape(t['approving'])}">
 {options}
 {waiting}
@@ -370,6 +393,7 @@ def render_connect_form(t, copy, candidates, tickets, path, nonce):
 <p class="sync">{escape(copy['sync'])}</p>
 <div class="connect-actions">{primary}<a class="quiet" href="/">{escape(copy['cancel'])}</a></div>
 </form>
+{language_link(t, path + '&amp;')}
 <script nonce="{nonce}">
 const form = document.querySelector('form');
 const allow = form.querySelector('button');
@@ -397,14 +421,12 @@ if (allow) {{
     }}
   }});
   update();
+  {refresh}
 }}
 </script>"""
 
 
 def render_account(t, candidates, ticket, nonce):
-    if not ticket:
-        return (f'<p>{escape(t["restart_wow"])}</p><p>{escape(t["waiting"])}</p>'
-                f'<p class="checking">{escape(t["checking"])}</p>')
     choosing = len(candidates) > 1
     waiting_for_save = any(player is None for _, player in candidates)
     if not choosing:
@@ -650,13 +672,18 @@ def complete_approval(path, data, account, expected, *, browser_link):
 
 
 def render(t, found, message, nonce, authorized, pending=False, candidates=(), ticket=None, link=None, *,
-           approving=False, status=None):
+           approving=False, status=None, step=None):
+    title = t['title']
     if not authorized:
         body = f'<p>{escape(t["public"])}</p>'
     elif link:
         body = render_copy_link(t, nonce, link)
     elif approving:
         body = f'<p role="status">{escape(t["approving"])}</p>'
+    elif step:
+        title, body = step_title(t, step), render_step(t, step)
+    elif pending and not ticket:
+        body = ''
     elif pending:
         body = (f'<p>{escape(t["connect_intro"])}</p><p>{escape(t["code_intro"])}</p>'
                 + render_account(t, candidates, ticket, nonce))
@@ -688,7 +715,7 @@ document.getElementById('copy').addEventListener('click', async event => {{
     if approving:
         refresh = '<meta http-equiv="refresh" content="2">'
     elif authorized and pending and not ticket:
-        refresh = '<meta http-equiv="refresh" content="10">'
+        refresh = step_refresh('/')
     elif found and not pending and not link:
         refresh = '<meta http-equiv="refresh" content="60">'
     else:
@@ -698,12 +725,13 @@ document.getElementById('copy').addEventListener('click', async event => {{
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 {refresh}
-<title>{escape(t['title'])}</title>
+<title>{escape(title)}</title>
 <style>{CSS}</style>
 <main>
-<h1>{escape(t['title'])}</h1>
+<h1>{escape(title)}</h1>
 {alert}
 {body}
+{'' if link or approving else language_link(t, '/?')}
 </main>
 </html>"""
 
@@ -736,6 +764,7 @@ class PairingServer(ThreadingHTTPServer):
         self.private_lock = threading.Lock()
         self.sessions = {}
         self.connect_sessions = {}
+        self.connect_count = 0
         self.launches = {}
         self.connected = {}
         super().__init__((HOST, port), Handler)
@@ -778,7 +807,9 @@ class PairingServer(ThreadingHTTPServer):
             key = secrets.token_urlsafe(32)
             csrf = secrets.token_urlsafe(24)
             self.connect_sessions[key] = {'until': now + SESSION_TTL, 'csrf': csrf}
-            return key, csrf
+            name = CONNECT_COOKIES[self.connect_count % len(CONNECT_COOKIES)]
+            self.connect_count += 1
+            return name, key, csrf
 
     def server_bind(self):
         if os.name == 'nt' and hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):
@@ -808,16 +839,37 @@ class Handler(BaseHTTPRequestHandler):
     def trusted_host(self):
         return self.headers.get('Host') in self.server.hosts
 
-    def session(self, name=COOKIE):
+    def live_sessions(self, names, sessions):
         try:
             cookie = SimpleCookie(self.headers.get('Cookie', ''))
         except CookieError:
-            return None
-        if name not in cookie:
-            return None
-        sessions = self.server.connect_sessions if name == CONNECT_COOKIE else self.server.sessions
-        session = sessions.get(cookie[name].value)
-        return session if session and session['until'] > time.monotonic() else None
+            return []
+        found = [sessions.get(cookie[name].value) for name in names if name in cookie]
+        return [session for session in found if session and session['until'] > time.monotonic()]
+
+    def session(self):
+        return next(iter(self.live_sessions([COOKIE], self.server.sessions)), None)
+
+    def connect_sessions(self):
+        return self.live_sessions(CONNECT_COOKIES, self.server.connect_sessions)
+
+    def review(self, view):
+        """The session and request of one connect page. The browser must hold that page's own cookie."""
+        for session in self.connect_sessions():
+            if (review := session.get('review')) and hmac.compare_digest(review[0], view):
+                return session, review[1]
+        return None, None
+
+    def choose_language(self, session=None):
+        """The player's choice, then Chinese if the game or the browser uses it."""
+        self.lang = (session or {}).get('lang') or (
+            'zh' if client_is_chinese(self.server.config) else language(self.headers.get('Accept-Language')))
+        return self.lang
+
+    def set_language(self, session, lang, path):
+        if session:
+            session['lang'] = lang
+        return self.send(303, headers={'Location': path})
 
     def do_GET(self):
         if not self.trusted_host():
@@ -828,6 +880,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.connect_landing()
         if connect_route == '/connect':
             return self.send(400)
+        if chosen := CONNECT_LANGUAGE.fullmatch(self.path):
+            session, _ = self.review(CONNECT_REVIEW.fullmatch(chosen[1])[1])
+            return self.set_language(session, chosen[2], chosen[1])
         if connect_route == '/connect/review':
             return self.connect_get() if CONNECT_REVIEW.fullmatch(self.path) else self.send(400)
         if self.path == '/ping':
@@ -849,8 +904,11 @@ class Handler(BaseHTTPRequestHandler):
             })
         if self.path.split('?', 1)[0] != '/':
             return self.send(404)
-        t = TEXT[language(self.headers.get('Accept-Language'))]
         session = self.session()
+        chosen = PAGE_LANGUAGE.fullmatch(self.path)
+        if chosen and session:
+            return self.set_language(session, chosen[1], '/')
+        t = TEXT[chosen[1] if chosen else self.choose_language(session)]
         flash = session.get('flash') if session else None
         message, found, link = None, None, None
         if flash and flash[0] == self.path.partition('?m=')[2]:
@@ -860,7 +918,7 @@ class Handler(BaseHTTPRequestHandler):
         nonce = secrets.token_urlsafe(16)
         pending, candidates, ticket = False, [], None
         recovering = session and self.path == APPROVAL_STATUS
-        approving, status = False, None
+        approving, status, step = False, None, None
         cloud = ''
         try:
             if recovering:
@@ -876,11 +934,16 @@ class Handler(BaseHTTPRequestHandler):
                 if not pending and has_linked_account(settings, self.server.config):
                     status = 'approved' if recovering else 'cloud_linked'
                 if pending:
-                    candidates = list(approval_candidates(load_config(self.server.config)))
+                    config = load_config(self.server.config)
+                    candidates = list(approval_candidates(config))
                     eligible = {account: player.id for account, player in candidates if player}
                     if eligible:
                         ticket = secrets.token_urlsafe(16)
                         session['preview'] = (ticket, eligible)
+                    else:
+                        step = missing_step(config.game) or 'save'
+        except GameNotFound:
+            step = 'game'
         except (OSError, ValueError):
             if session and pending:
                 message = t['choose_failed']
@@ -892,7 +955,7 @@ class Handler(BaseHTTPRequestHandler):
                 if isinstance(error, urllib.error.HTTPError):
                     error.close()
         page = render(t, found, message, nonce, bool(session), pending, candidates, ticket, link,
-                      approving=approving, status=status).encode()
+                      approving=approving, status=status, step=step).encode()
         self.send(200, page, {'Content-Type': 'text/html; charset=utf-8',
                               'Content-Security-Policy': f"default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-{nonce}'; "
                                                          f"form-action 'self' {cloud}; frame-ancestors 'none'; base-uri 'none'"})
@@ -917,7 +980,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(403)
         if self.path not in ('/code', '/new', '/link', '/approve'):
             return self.send(404)
-        t = TEXT[language(self.headers.get('Accept-Language'))]
+        t = TEXT[self.choose_language(session)]
         if self.path == '/approve':
             return self.approve(session, t)
         if self.path == '/link':
@@ -941,12 +1004,12 @@ class Handler(BaseHTTPRequestHandler):
                   file=sys.stderr)
         return self.flash(session, result)
 
-    def connect_page(self, status, t, title, body, nonce=None, *, cloud='', cookie=None, script_hash=None):
+    def connect_page(self, status, t, title, body, nonce=None, *, cloud='', cookie=None, script_hash=None, head=''):
         script = f"'nonce-{nonce}'" if nonce else "'none'"
         if script_hash:
             script = f"'sha256-{script_hash}'"
         connect_src = "connect-src 'self'; " if cookie else ''
-        return self.send(status, render_connect(t, title, body).encode(), {
+        return self.send(status, render_connect(t, title, body, head).encode(), {
             'Content-Type': 'text/html; charset=utf-8',
             'Referrer-Policy': 'origin' if cloud else 'same-origin',
             'Content-Security-Policy': f"default-src 'none'; style-src 'unsafe-inline'; script-src {script}; "
@@ -954,16 +1017,20 @@ class Handler(BaseHTTPRequestHandler):
             **({'Set-Cookie': cookie} if cookie else {}),
         })
 
-    def connect_message(self, status, message, *, retry=False, restart=False):
-        lang = language(self.headers.get('Accept-Language'))
-        t, copy = TEXT[lang], CONNECT_TEXT[lang]
+    def connect_message(self, status, message, *, retry=False, restart=False, head=''):
+        t, copy = TEXT[self.lang], CONNECT_TEXT[self.lang]
         body = f'<p role="status">{escape(message)}</p>'
         if restart:
             body += f'<p>{escape(copy["restart"])}</p>'
         else:
             again = (f'<a class="quiet" href="{escape(self.path)}">{escape(copy["retry"])}</a>' if retry else '')
             body += f'<div class="connect-actions">{again}<a class="quiet" href="/">{escape(copy["cancel"])}</a></div>'
-        return self.connect_page(status, t, copy['title'], body)
+        return self.connect_page(status, t, copy['title'], body, head=head)
+
+    def connect_step(self, status, t, copy, step, path):
+        body = (render_step(t, step) + f'<div class="connect-actions"><a class="quiet" href="/">{escape(copy["cancel"])}</a></div>'
+                + language_link(t, path + '&amp;'))
+        return self.connect_page(status, t, step_title(t, step), body, head=step_refresh(path))
 
     def connect_error(self, error, t, copy):
         if isinstance(error, ConnectExpired):
@@ -971,7 +1038,9 @@ class Handler(BaseHTTPRequestHandler):
         if isinstance(error, ConnectClaimed):
             return self.connect_message(409, copy['claimed'])
         if isinstance(error, NoCharacterSave):
-            return self.connect_message(409, copy['waiting'], retry=True)
+            return self.connect_step(409, t, copy, 'save', self.path)
+        if isinstance(error, GameNotFound):
+            return self.connect_step(409, t, copy, 'game', self.path)
         message = failure_message(t, error)
         if isinstance(error, urllib.error.HTTPError):
             error.close()
@@ -982,19 +1051,19 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200)
         if self.headers.get('Sec-Fetch-Dest', 'document') != 'document':
             return self.send(403)
-        lang = language(self.headers.get('Accept-Language'))
+        lang = self.choose_language()
         t, copy = TEXT[lang], CONNECT_TEXT[lang]
         landing = self.server.begin_connect()
         if not landing:
             return self.connect_message(503, t['failed'], restart=True)
-        key, csrf = landing
-        cookie = f'{CONNECT_COOKIE}={key}; HttpOnly; SameSite=Strict; Path=/connect; Max-Age={SESSION_TTL}'
+        name, key, csrf = landing
+        cookie = f'{name}={key}; HttpOnly; SameSite=Strict; Path=/connect; Max-Age={SESSION_TTL}'
         nonce = secrets.token_urlsafe(16)
         return self.connect_page(200, t, copy['title'], render_connect_landing(t, copy, nonce, csrf), nonce, cookie=cookie)
 
     def connect_start(self):
-        session = self.session(CONNECT_COOKIE)
-        if not session:
+        sessions = self.connect_sessions()
+        if not sessions:
             return self.send(403)
         try:
             fields = self.approval_form()
@@ -1005,10 +1074,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(400)
         except (ValueError, KeyError):
             return self.send(400)
-        if not NONCE.fullmatch(csrf) or not hmac.compare_digest(csrf, session['csrf']):
+        session = next((item for item in sessions if NONCE.fullmatch(csrf) and
+                        hmac.compare_digest(csrf, item['csrf'])), None)
+        if not session:
             return self.send(403)
         with self.server.private_lock:
-            if self.session(CONNECT_COOKIE) is not session:
+            if session['until'] <= time.monotonic():
                 return self.send(403)
             review = session.get('review')
             if review:
@@ -1021,25 +1092,20 @@ class Handler(BaseHTTPRequestHandler):
                 session['review'] = (view, ConnectRequest(request_id, handoff, time.time() + SESSION_TTL))
         return self.send(201, headers={'Location': '/connect/review?view=' + view})
 
-    def review_request(self, session):
-        review = session.get('review') if session else None
-        if review and review[0] == CONNECT_REVIEW.fullmatch(self.path)[1]:
-            return review[1]
-
     def connect_get(self):
         if self.command == 'HEAD':
             return self.send(200)
-        lang = language(self.headers.get('Accept-Language'))
+        session, request = self.review(CONNECT_REVIEW.fullmatch(self.path)[1])
+        lang = self.choose_language(session)
         t, copy = TEXT[lang], CONNECT_TEXT[lang]
         nonce = secrets.token_urlsafe(16)
-        session = self.session(CONNECT_COOKIE)
-        request = self.review_request(session)
         if not request:
             return self.connect_message(403, copy['unavailable'], restart=True)
         try:
             with file_lock(self.server.settings_lock, wait=False) as acquired:
                 if not acquired:
-                    return self.connect_message(409, t['approving'], retry=True)
+                    # A page that waits for a save must keep checking after another page finishes.
+                    return self.connect_message(409, t['approving'], retry=True, head=step_refresh(self.path))
                 if request.expires <= time.time():
                     raise ConnectExpired
                 if self.server.connected.get(request.request_id, 0) > time.time():
@@ -1049,6 +1115,9 @@ class Handler(BaseHTTPRequestHandler):
                     return self.connect_message(409, t['setup'])
                 config = load_config(self.server.config)
                 candidates = list(approval_candidates(config, all_accounts=True))
+                if not any(player for _, player in candidates):
+                    # Nothing to approve yet, so leave Cloud alone while this page keeps checking.
+                    return self.connect_step(200, t, copy, missing_step(config.game) or 'save', self.path)
                 token = connect_preview_token(self.server.config, data, config, candidates)
                 provider, expires = connect_summary(config, token, request)
                 request.expires = min(request.expires, expires)
@@ -1064,10 +1133,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.connect_error(error, t, copy)
 
     def connect_post(self):
-        lang = language(self.headers.get('Accept-Language'))
+        session, request = self.review(CONNECT_REVIEW.fullmatch(self.path)[1])
+        lang = self.choose_language(session)
         t, copy = TEXT[lang], CONNECT_TEXT[lang]
-        session = self.session(CONNECT_COOKIE)
-        request = self.review_request(session)
         if not request:
             return self.connect_message(403, copy['unavailable'], restart=True)
         try:
@@ -1078,7 +1146,8 @@ class Handler(BaseHTTPRequestHandler):
         if len(ticket) != 1 or not NONCE.fullmatch(ticket[0]) or len(fields) != 1:
             return self.send(400)
         try:
-            with file_lock(self.server.settings_lock, wait=False) as acquired:
+            # Another open page holds this lock while it loads.
+            with file_lock(self.server.settings_lock, timeout=2) as acquired:
                 if not acquired:
                     return self.connect_message(409, t['approving'], retry=True)
                 now = time.time()
@@ -1087,7 +1156,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.connect_message(409, copy['completed'])
                 folder_count, tickets = request.preview or (0, {})
                 choice = tickets.get(ticket[0])
-                if self.session(CONNECT_COOKIE) is not session:
+                if session['until'] <= time.monotonic():
                     return self.connect_message(403, copy['unavailable'], restart=True)
                 if request.expires <= now:
                     raise ConnectExpired

@@ -3,7 +3,7 @@
 -- Read-only: it never acts on the character, the auction house or other players.
 
 local ADDON_NAME, addon = ...
-local VERSION = "0.4.62"
+local VERSION = "0.4.63"
 local PREFIX = "FLK1"
 local CHUNK = 800        -- characters of payload per line
 local session = string.format("%x", (time() % 1048576) * 1000 + math.random(0, 999))
@@ -220,6 +220,7 @@ local supplementFields = {
   exploration = {"zones"}, legacyChallenges = {"items"}, achievements = {"open", "openTruncated"},
   auctionPending = {"notices", "owned", "lots"}, auctionResults = {"items", "pendingDeposits"},
   owner = {"token", "since", "siblings", "open"}, ledgerDays = {"from", "recorded", "kinds", "first", "days"},
+  guideStep = {"state", "guide", "group", "step", "total", "steps"},
 }
 local packSupplement
 do
@@ -294,7 +295,7 @@ end
 
 -- Maximum encoded recipe bytes by kind. Never send a partial JSON record.
 local supplementKiB = {guildbank = 32, recipeColors = 6, craftCooldowns = 16, travel = 8, achievements = 32, legacyChallenges = 16, exploration = 8,
-  auctionPending = 4, auctionResults = 8, gearAdvice = 8, actionbars = 16, pet = 8, pvp = 12, group = 4, deaths = 16, bankNames = 4, ledgerDays = 4}
+  auctionPending = 4, auctionResults = 8, gearAdvice = 8, actionbars = 16, pet = 8, pvp = 12, group = 4, deaths = 16, bankNames = 4, ledgerDays = 4, guideStep = 4}
 local function supplement(kind, payload, now, targets)
   local missing = kind:match("^(.+)%.unavailable$")
   local key = missing or kind
@@ -307,7 +308,7 @@ local function supplement(kind, payload, now, targets)
     packSupplement(key, extra)
     if not next(extra) then return end
   elseif key ~= "travel" and key ~= "exploration" and key ~= "legacyChallenges" and key ~= "gearAdvice"
-    and key ~= "ledgerDays" then
+    and key ~= "ledgerDays" and key ~= "guideStep" then
     return
   end
   -- Released Workers from 0.4.10 ignore professions longer than 120 characters.
@@ -317,7 +318,7 @@ local function supplement(kind, payload, now, targets)
   local second = key == "recipeColors" or key == "bank" or key == "craftCooldowns" or key == "gearAdvice" or key == "actionbars"
     or key == "pet" or key == "pvp" or key == "group" or key == "guildbank" or key == "hello" or key == "deaths"
     or key == "bagSlots" or key == "bankSlots" or key == "owner"
-    or key == "bankNames" or key == "equipQuality" or key == "ledgerDays"
+    or key == "bankNames" or key == "equipQuality" or key == "ledgerDays" or key == "guideStep"
   local name = (second and "!FLK2:" or "!FLK1:") .. key
   name = name .. string.rep("_", 121 - #name)
   -- A separate key per window prevents another profession from overwriting it.
@@ -4450,6 +4451,60 @@ frame.readJournalator = (function()
   end
 end)()
 
+-- The steps RestedXP Guides shows this player right now: the current one and any sticky ones, never the rest of the
+-- guide. RestedXP has no event for a new step, so compare every 15 seconds and send only a change.
+frame.readGuideStep = (function()
+  local LIMIT = 2600 -- bytes of step text
+  local function clean(text)
+    if not isPlainString(text) then return end
+    text = text:gsub("|T.-|t", ""):gsub("|A.-|a", ""):gsub("|H.-|h(.-)|h", "%1")
+      :gsub("|cRXP_%u+_", ""):gsub("|cn[%w_]+:", ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|n", " ")
+      :gsub("npc:(.-):%d+", "%1"):gsub("::%d+", ""):gsub("\\n", " "):gsub("[%c|]", " "):gsub("%s+", " ")
+    return boundedText(text:match("^%s*(.-)%s*$"), 240)
+  end
+  local function count(value)
+    value = itemNumber(value, 0, 100000)
+    return value and value % 1 == 0 and value or nil
+  end
+  local function read()
+    local shown, saved = rawget(_G, "RXPFrame"), rawget(_G, "RXPCData")
+    if type(shown) ~= "table" or type(rawget(_G, "RXPGuides")) ~= "table" then return { state = "absent" } end
+    local active = shown.activeSteps
+    if type(active) ~= "table" then error("unreadable") end
+    local steps, size, current = {}, 0, type(saved) == "table" and count(tonumber(saved.currentStep)) or nil
+    for _, step in ipairs(active) do
+      if #steps == 8 then break end
+      if type(step) == "table" and not step.hidewindow and not step.tip and type(step.elements) == "table" then
+        local row = { index = count(step.index), sticky = step.sticky and true or nil, lines = {} }
+        for _, element in ipairs(step.elements) do
+          local text = type(element) == "table" and clean(element.text)
+          if text and #row.lines < 12 and size + #text <= LIMIT then
+            size = size + #text
+            row.lines[#row.lines + 1] = { text = text, done = (element.completed or element.skip) and true or nil }
+          end
+        end
+        if row.lines[1] then steps[#steps + 1] = row end
+      end
+    end
+    local name = type(saved) == "table" and clean(saved.currentGuideName)
+    if not name or not steps[1] then return { state = "none" } end
+    local _, library = pcall(function() return LibStub("AceAddon-3.0", true):GetAddon("RXPGuides", true).currentGuide end)
+    local total = type(library) == "table" and type(library.steps) == "table" and count(#library.steps) or nil
+    return { state = "active", guide = name, group = clean(saved.currentGuideGroup), step = current, total = total, steps = steps }
+  end
+  return function()
+    if api(InCombatLockdown) then return end
+    local ok, payload = pcall(read)
+    local body = ok and json(payload) or "unavailable"
+    if lastHash.guideStep == body then return end
+    lastHash.guideStep = body
+    -- A player who never had RestedXP sends nothing. After it is switched off, one record replaces the last step.
+    if ok and payload.state == "absent" and not chardb.guideStep then return end
+    chardb.guideStep = not (ok and payload.state == "absent") or nil
+    supplement(ok and "guideStep" or "guideStep.unavailable", ok and payload or {}, time(), activeSinks())
+  end
+end)()
+
 -- Match the installed locale's own-loot templates. Missing/empty templates match nothing.
 local function lootPattern(template, token, capture)
   if type(template) ~= "string" then return end
@@ -4610,6 +4665,8 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
       C_Timer.NewTicker(10, posTick)
       C_Timer.After(8, function() frame.readJournalator() end)
       C_Timer.NewTicker(300, function() frame.readJournalator() end)
+      C_Timer.After(8, function() frame.readGuideStep() end)
+      C_Timer.NewTicker(15, function() frame.readGuideStep() end)
     end
   elseif event == "PLAYER_REGEN_DISABLED" then
     achievementCombat = true
@@ -4753,6 +4810,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
       end
       pcall(auctionScan.logout)
       pcall(frame.readJournalator, true)
+      pcall(frame.readGuideStep)
     end
   else
     local kind = events[event]

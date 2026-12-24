@@ -39,6 +39,39 @@ class CompanionLogTests(unittest.TestCase):
                          'Choose a WoW account folder in setup.')
         self.assertEqual(companion.waiting_status(TimeoutError()), 'TimeoutError')
 
+    def test_waiting_names_the_missing_step_once_in_both_languages(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            game = Path(tmp) / '_forever_'
+            addon = game / 'Interface/AddOns/ForeverLink'
+            (game / 'Interface/AddOns').mkdir(parents=True)
+            settings = Path(tmp) / 'settings.json'
+            settings.write_text(json.dumps({'mode': 'cloud', 'wow_dir': str(game), 'account_pending': 'first',
+                                            'state_dir': str(Path(tmp) / 'state')}))
+
+            def install():
+                addon.mkdir()
+                (addon / 'ForeverLink.toc').write_text('')
+
+            def save():
+                saved = game / 'WTF/Account/Fixture/SavedVariables'
+                saved.mkdir(parents=True)
+                (saved / 'ForeverLink.lua').write_text('ForeverLinkDB = {}')
+
+            def stop():
+                raise KeyboardInterrupt
+
+            steps = iter([lambda: None, install, lambda: None, save, lambda: None, stop])
+            errors = io.StringIO()
+            with patch('pair_page.serve_in_background'), patch.object(companion, 'register_stack_dump'), \
+                    patch.object(companion.time, 'sleep', side_effect=lambda _: next(steps)()), redirect_stderr(errors), \
+                    self.assertRaises(KeyboardInterrupt):
+                companion.run(SimpleNamespace(config=settings, local=False, once=False))
+        self.assertEqual(errors.getvalue().splitlines(), [
+            'The ForeverLink addon isn’t installed / 还没装 ForeverLink 插件',
+            'Log in and save your character / 登录游戏，保存角色',
+            'Allow the connection in your AI app / 在 AI 应用里允许连接',
+        ])
+
     def test_startup_snapshot_retries_in_parent_and_defers_health(self):
         # Run each spawned job inline, still using its pipe and the actual publish/receipt path.
         with tempfile.TemporaryDirectory() as tmp:

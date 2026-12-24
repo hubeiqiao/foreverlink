@@ -130,6 +130,7 @@ https://github.com/user-attachments/assets/9fe9014c-0eaf-4876-add5-532d7f06450b
 | [Nova Instance Tracker](https://www.curseforge.com/wow/addons/nova-instance-tracker) | 可选 | 副本进出记录和时长 |
 | [AtlasLootClassic Continued](https://www.curseforge.com/wow/addons/atlasloot-continued) | 可选 | 团本掉落和首领名称（无限版本） |
 | [Attune](https://www.curseforge.com/wow/addons/attune) | 可选 | 保存的进门任务步骤，来自经典旧世数据，未针对魔兽世界：无限验证 |
+| [RestedXP Guides](https://www.curseforge.com/wow/addons/restedxp-guide) | 可选 | 你当前走到的指南步骤 |
 | [Tamed](https://www.curseforge.com/wow/addons/tamed) | 可选 | 猎人宠物技能参考 |
 | EnglishLinks | 可选 | 物品、任务和法术的英文名称 |
 | Leatrix Maps | 可选 | 中文客户端的英文地名 |

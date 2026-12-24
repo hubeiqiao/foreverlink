@@ -13,10 +13,11 @@ import sys
 import threading
 import time
 
-from forever_config import DEFAULT_CONFIG, REPO_ROOT, first_player, load_config
+from forever_config import DEFAULT_CONFIG, REPO_ROOT, GameNotFound, NoCharacterSave, first_player, load_config
 from feedback import pull_feedback
 import live
 import processes
+from setup_step import waiting_step
 from state_files import file_lock
 from sync import NetworkStartup, StartupRetry, UPLOAD_ERRORS, http_detail, network_error, refresh, upload_status
 
@@ -41,8 +42,13 @@ class Stamped:
         self.stream.flush()
 
 
-def waiting_status(error):
+def waiting_status(error, path=None):
     """Name why no character is selected yet; a bare class name says nothing to the player."""
+    if path and isinstance(error, (NoCharacterSave, GameNotFound)):
+        try:
+            return waiting_step(path)
+        except (OSError, ValueError, TypeError, subprocess.SubprocessError):
+            pass
     return str(error) if isinstance(error, ValueError) and str(error) else upload_status(error)
 
 
@@ -253,11 +259,15 @@ def run(args):
 
             serve_in_background(args.config)
         def wait_for_player():
+            logged = None
             while True:
                 try:
                     return first_player(load_config(args.config, local=args.local))
                 except (*UPLOAD_ERRORS, OSError, ValueError, subprocess.SubprocessError) as error:
-                    print(waiting_status(error), file=sys.stderr)
+                    status = waiting_status(error, args.config if config.cloud else None)
+                    if status != logged:
+                        print(status, file=sys.stderr)
+                        logged = status
                     if args.once:
                         return None, None
                     time.sleep(10)

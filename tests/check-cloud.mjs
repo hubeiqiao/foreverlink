@@ -3560,7 +3560,7 @@ await test('fresh Chrome connects from the legacy issuer through the canonical h
           assert.equal(await page.getByText(zh ? 'Fixturehunter · 60 级 · 猎人' : 'Fixturehunter · Level 60 · Hunter').count(), 1)
           assert.equal((await context.cookies(helperOrigin + '/')).length, 0, 'no pairing-page cookies')
           assert.deepEqual((await context.cookies(helperOrigin + '/connect/review')).map(({name, path, sameSite, httpOnly}) =>
-            [name, path, sameSite, httpOnly]), [['ForeverLinkConnect', '/connect', 'Strict', true]])
+            [/^ForeverLinkConnect[1-7]?$/.test(name), path, sameSite, httpOnly]), [[true, '/connect', 'Strict', true]])
           assert.deepEqual(uploads.slice(uploadStart), [
             ...(uploadStart === 0 ? [['POST', '/v1/accounts', 201]] : []), ['POST', '/v1/connect/request', 200],
           ])

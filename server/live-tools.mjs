@@ -284,11 +284,12 @@ const addonUpdates = [
   ['0.4.59', 'saved data for characters that share a first name'],
   ['0.4.60', 'recipe lists sent again at login, bank item names, item quality, unspent talents and rested XP'],
   ['0.4.61', 'daily gold totals from Journalator'],
+  ['0.4.63', 'the step on screen in RestedXP Guides'],
 ]
 
 // Sections only a newer addon writes. The saved hello record can predate the running addon (the helper
 // restarted and read an old SavedVariables copy), so a section written by a newer addon raises the version.
-const sectionAddonVersion = {legacy: '0.4.28', exploration: '0.4.28', legacyChallenges: '0.4.29'}
+const sectionAddonVersion = {legacy: '0.4.28', exploration: '0.4.28', legacyChallenges: '0.4.29', guideStep: '0.4.63'}
 
 export function loadedAddonVersion(c) {
   let version = companionReleaseVersion(c?.client?.data?.version)
@@ -955,6 +956,7 @@ export function pendingAuctionSales(c, snapshot, snapChar, args, now, db, live =
   const latePriced = late.filter(row => row.estimatedProceedsCopper != null)
   const priced = items.filter(row => row.estimatedProceedsCopper != null)
   return {source: sectionMeta(capture, now), count: items.length, items: items.slice(0, 50),
+    ...(items.length > 1 ? {rowBasis: 'One row per sold auction. The addon merges repeated sightings of one auction by its auction ID, or without an ID within an hour, so rows that differ only in time are separate sales.'} : {}),
     unpricedCount: items.length - priced.length, unknownDepositCount: priced.filter(row => row.depositReturnedCopper == null).length,
     estimatedProceedsCopper: priced.length || !items.length ? priced.reduce((total, row) => total + row.estimatedProceedsCopper, 0) : null,
     ...(late.length ? {overdue: {count: late.length, unpricedCount: late.length - latePriced.length,
@@ -1301,11 +1303,26 @@ export function unconfirmedVendor(lines, totalCopper, facts, book) {
     src: 'DungeonsForeverProf vendor catalog (unverified for Forever)', as_of: null, why: 'Unconfirmed. Check the vendor in game.'}
 }
 
+// What RestedXP Guides shows on screen. Without a step, name what it takes, never that there is no next step.
+// Most players have no guide, so that part stays a few words in every quest answer.
+export function restedXpGuide(c, now) {
+  const sec = c?.sections?.guideStep, lost = c?.unavailable?.guideStep
+  if (lost && !(sec?.eventTime > lost.eventTime)) return {status: 'unreadable'}
+  const {state, guide, group, step, total, steps} = sec?.data ?? {}
+  if (state === 'active') return {status: 'known', guide, ...(group ? {group} : {}), step: step ?? null, totalSteps: total ?? null,
+    active: steps, changedAt: iso(sec.eventTime), ageSeconds: age(sec.eventTime, now)}
+  if (state === 'none') return {needs: 'a guide picked in RestedXP'}
+  const version = loadedAddonVersion(c)
+  const old = state !== 'absent' && version && versionOrder(version, '0.4.63') < 0
+  return {needs: old ? 'RestedXP Guides and ForeverLink addon 0.4.63+' : 'RestedXP Guides addon'}
+}
+
 function quests(live, snapChar, args, now, questdb = null) {
   const [id, c] = pickCharacter(live, args)
   const feed = feedStatus(live, c, now)
   const sec = c?.sections?.quests
   const out = {character: id, feed, questieCompletedCount: snapChar?.questieCompleted?.length ?? null}
+  if (c) out.restedXp = restedXpGuide(c, now)
   if (!sec) return {...out, ...missing(c, 'quests', 'No quest log received yet for this character.')}
   const list = sec.data.quests.filter(q => !blockedQuest(q.id ?? q.questID, q.title) && !blockedInstance(q.zone)).map(q => {
     const objectives = (q.objectives || []).map(o => ({
@@ -1745,7 +1762,9 @@ function talents(live, snapshot, args, now, db) {
       const cols = [...new Set(nodes.map(n => n.x))].sort((a, b) => a - b)
       const english = !zh(args) && (byKey(db?.names?.legacyTrees, t.name) || LEGACY_TREES[t.name])
       return {tree: english || t.name, ...(english && english !== t.name ? {treeZh: t.name} : {}), spent: t.spent ?? null, nodes: nodes.map(n => ({id: n.id, name: (zh(args) ? n.name : spellName(db, n.spell, n.name)) ?? null, rank: n.rank, maxRank: n.max ?? null,
-        row: rows.indexOf(n.y) + 1, column: cols.indexOf(n.x) + 1, ...(n.needSpent ? {needsPointsInTree: n.needSpent} : {}),
+        row: rows.indexOf(n.y) + 1, column: cols.indexOf(n.x) + 1, 
+        // The game reports the points still missing, not the total the node asks for.
+        ...(n.needSpent ? {needsPointsInTree: (t.spent ?? 0) + n.needSpent, pointsStillNeeded: n.needSpent} : {}),
         effect: n.desc ?? null}))}
     })} : missing(c, 'legacy', 'No legacy tree received yet (needs the ForeverLink version that reports it, then /reload).')
   legacy.challenges = legacyChallengeProgress(c, zh(args) ? 'zh' : 'en', job)

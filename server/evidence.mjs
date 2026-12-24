@@ -22,7 +22,7 @@ const source = o => token(o.src) || token(o.source) || token(o.recipeSource) ||
 const timeOf = o => iso(o.as_of) || iso(o.asOf) || iso(o.eventTime) || iso(o.observedAt) || iso(o.seenAt) || iso(o.seen) ||
   iso(o.savedAt) || iso(o.endedAt) || iso(o.posted_at) || iso(o.quote_as_of) || iso(o.uploadedAt) || iso(o.at) || iso(o.day)
 const liveReads = {
-  quests: ['quests'], talents: ['talents', 'legacy', 'legacyChallenges'], pvp_status: ['pvp'], reputation: ['rep'], professions: ['skills', 'craftCooldowns'],
+  quests: ['quests', 'guideStep'], talents: ['talents', 'legacy', 'legacyChallenges'], pvp_status: ['pvp'], reputation: ['rep'], professions: ['skills', 'craftCooldowns'],
   craft_plan: ['prices', 'pricesNeutral', 'pricesSaved', 'ahScan', 'ahScanNeutral', 'legacy', 'auctionResults'],
   price_history: ['ahScan', 'ahScanNeutral', 'prices', 'pricesNeutral'], vendor_flips: ['ahScan', 'ahScanNeutral', 'prices', 'legacy'],
   my_auctions: ['auctions', 'auctionPending', 'auctionResults', 'prices', 'ahScan'], income: ['auctionPending', 'auctionResults', 'ledgerDays'],
@@ -30,7 +30,7 @@ const liveReads = {
   raid_ready: ['equip', 'bags', 'pet', 'stats', 'auras', 'rep', 'repair', 'lockouts'],
   reputation_plan: ['rep', 'quests', 'bags', 'ahScan'], reputation: ['rep'], net_worth: ['bags', 'player', 'auctions', 'ahScan', 'meta', 'ledgerDays'],
   summary: ['meta'],
-  next_steps: ['quests', 'equip', 'rep'], gear_upgrades: ['equip', 'quests'], upgrade_per_gold: ['equip', 'ahScan'],
+  next_steps: ['quests', 'equip', 'rep', 'guideStep'], gear_upgrades: ['equip', 'quests'], upgrade_per_gold: ['equip', 'ahScan'],
   quest_chain: ['quests', 'pos', 'offers'], dungeon_log: ['player', 'lockouts'],
   character: ['stats', 'equip', 'repair', 'pet', 'auras', 'played', 'meta', 'pvp', 'achievements', 'collections', 'bags'],
 }

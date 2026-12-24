@@ -1,6 +1,6 @@
 import {englishQuest, englishStanding, factionName, placeName} from './name-catalog.mjs'
 import {blockedInstance, blockedQuest, classicOrigin, foreverRaids, gateBeforeOpen, instanceInfo, raidGateFor, raidSummary} from './forever-content.mjs'
-import { characterCashObservation, characterCurrencies, characterLevelObservation, defaultCharacter, feedStatus, inventoryCapture, loadedAddonVersion, locationObservation, englishItem, itemNames, ownListingPricer, pendingAuctionSales, priceBook, vendorFacts } from './live-tools.mjs'
+import { characterCashObservation, characterCurrencies, characterLevelObservation, defaultCharacter, feedStatus, inventoryCapture, loadedAddonVersion, locationObservation, englishItem, itemNames, ownListingPricer, pendingAuctionSales, priceBook, restedXpGuide, vendorFacts } from './live-tools.mjs'
 import { gearUpgrades } from './gear-tools.mjs'
 import { primeQuestIndex, questAllowedFor } from './quest-tools.mjs'
 
@@ -623,5 +623,7 @@ export function contextQuery(snapshot, live, toolName, args = {}, now = Date.now
   }
   const run = {net_worth: netWorth, income, attunements, reputation_plan: reputationPlan, next_steps: nextSteps}[toolName]
   if (!run) throw Error('Unknown context tool')
-  return {character: char.id, feed, ...run(view), ...balances, ...pending}
+  // A guide the player follows already answers part of "what next". Without one, this list needs no extra note.
+  const guide = toolName === 'next_steps' ? restedXpGuide(c, now) : null
+  return {character: char.id, feed, ...run(view), ...(guide?.status === 'known' ? {restedXp: guide} : {}), ...balances, ...pending}
 }

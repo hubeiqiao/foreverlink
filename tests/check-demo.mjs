@@ -126,7 +126,8 @@ try {
   assert.throws(() => assertTraceable({as_of: null, why: 'x', v: 1}, 'no source'), /no source/)
   // Rows inherit the source and capture time of their group, so routine reads stay small.
   assert.ok(textBytes['character/detail'] <= 10 * 1024, 'character detail ' + textBytes['character/detail'])
-  assert.ok(textBytes['journal/quests'] <= 1638, 'journal quests ' + textBytes['journal/quests'])
+  // 1638 before the answer named the addon for a guide step, which takes 46 bytes.
+  assert.ok(textBytes['journal/quests'] <= 1664, 'journal quests ' + textBytes['journal/quests'])
   assert.ok(Buffer.byteLength(JSON.stringify(samples.sources)) < 8 * 1024, 'sources structured result budget')
   const {src, as_of, why, ...availableViews} = samples.sources.tools
   assert.deepEqual(availableViews, Object.fromEntries(tools.filter(tool => tool.annotations.readOnlyHint)

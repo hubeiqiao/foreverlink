@@ -41,6 +41,8 @@ jobs:
       - name: Check Python companion
         run: |
           python3 -m unittest discover
+          python3 tests/make_live_fixture.py "$RUNNER_TEMP/live.json"
+          node tests/check-live.mjs "$RUNNER_TEMP/live.json"
       - name: Check addon
         run: luajit tests/addon_harness.lua addon/ForeverLink/ForeverLink.lua
 

@@ -258,7 +258,8 @@ sys.exit(7)
             args = [sys.executable, str(probe), '--config', str(config)]
             program, arguments = launch_agent.windows_action(args, log, install=True)
             self.assertEqual(program, processes.windows_utility('wscript'))
-            result = processes.run(f'"{program}" {arguments}', timeout=20)
+            # Starting python.exe took about 19 seconds on a real home PC.
+            result = processes.run(f'"{program}" {arguments}', timeout=60)
             self.assertEqual(result.returncode, 7)
             self.assertEqual(json.loads(log.read_text()), [False, [*args[2:], '--autostart-log', str(log)]])
 

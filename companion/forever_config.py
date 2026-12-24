@@ -10,7 +10,7 @@ import sys
 import unicodedata
 
 from wow_paths import UnsafeLink, read_save_bytes, redirected, save_folder, save_info
-from state_files import file_lock
+from state_files import file_lock, read_json
 
 from character_context import character_id, number, realm_key, split_character_key, table, text
 
@@ -55,6 +55,10 @@ def has_game_link(game):
     return False
 
 
+class GameNotFound(ValueError):
+    pass
+
+
 def find_game(value=None, *, platform=sys.platform, home=None, env=None):
     env = os.environ if env is None else env
     override = env.get('FOREVER_WOW_DIR') or value
@@ -66,7 +70,7 @@ def find_game(value=None, *, platform=sys.platform, home=None, env=None):
     for game in candidates:
         if has_game_link(game) or (game / 'Interface/AddOns').is_dir() or (game / 'WTF/Account').is_dir():
             return game.resolve()
-    raise ValueError('WoW Forever folder not found. Set FOREVER_WOW_DIR or wow_dir in forever.config.json.')
+    raise GameNotFound('WoW Forever folder not found. Set FOREVER_WOW_DIR or wow_dir in forever.config.json.')
 
 
 @dataclass(frozen=True)
@@ -199,15 +203,30 @@ def identity(saved, read):
     return (data, number(entry.get('t'))) if data else ({}, 0)
 
 
-def client_region(game):
+def client_setting(game, name):
     try:
         settings = read_save_bytes(game / 'WTF/Config.wtf').decode('utf-8', errors='replace')
     except UnsafeLink:
         raise
     except OSError:
         return None
-    match = re.search(r'^SET portal "(US|EU|KR|TW|CN)"', settings, flags=re.M | re.I)
-    return match[1].upper() if match else None
+    match = re.search(rf'^SET {name} "([A-Za-z]+)"', settings, flags=re.M | re.I)
+    return match[1] if match else None
+
+
+def client_region(game):
+    region = (client_setting(game, 'portal') or '').upper()
+    return region if region in REGIONS.values() else None
+
+
+def client_is_chinese(path):
+    """Whether the configured game runs in Chinese. A browser can use another language than the game."""
+    try:
+        wow = (read_json(path) or {}).get('wow_dir')
+        game = find_game(Path(path).parent / Path(wow).expanduser(), env={}) if wow else None
+        return bool(game) and (client_setting(game, 'textLocale') or '').lower().startswith('zh')
+    except (OSError, ValueError, TypeError, AttributeError, RuntimeError):
+        return False  # Damaged settings must not take the page down with them.
 
 
 def account_folders(game, selected=None):

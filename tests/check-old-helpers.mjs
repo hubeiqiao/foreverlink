@@ -11,7 +11,7 @@ import worker from '../server/worker.mjs'
 
 const scenarios = ['guildbank', 'guildbank-full', 'recipe-colors', 'craft-cooldowns', 'travel-flights', 'basic', 'legacy-state-apis', 'no-state-apis', 'hearthstone', 'travel-mage',
   'ah', 'pet-modern', 'travel-engineer', 'bags-forever', 'pvp-location', 'feedback', 'sales', 'owned-prices', 'mail', 'replicate', 'replicate-logout', 'summary', 'deaths',
-  'achievement-events', 'achievement-size', 'threat', 'heavy', 'gear-advice', 'warlock-pet', 'party', 'bank-readability', 'namesake', 'recipes-replay', 'traits', 'journalator']
+  'achievement-events', 'achievement-size', 'threat', 'heavy', 'gear-advice', 'warlock-pet', 'party', 'bank-readability', 'namesake', 'recipes-replay', 'traits', 'journalator', 'guide-step']
 const logs = Object.fromEntries(scenarios.map(name => [name,
   execFileSync('luajit', ['tests/addon_harness.lua', 'addon/ForeverLink/ForeverLink.lua', name, 'capture'],
     {encoding: 'utf8'}).split('\n').filter(line => /^FLK1 \S+ \d+ /.test(line))]))
@@ -171,6 +171,19 @@ for (const tag of ['v0.4.25', 'v0.4.2', 'v0.4.4', 'v0.4.9', 'v0.4.10', 'v0.4.31'
       if (scenario === 'heavy' || scenario === 'gear-advice') {
         expected.gearAdvice = scenario === 'heavy' ? heavyGear : {class: 'HUNTER', spec: 'mm', slots: {head: [[888001, 1]]}}
         assert.deepEqual(advice(requests['/live'].characters.fixture.recipes[gearKey].data), expected.gearAdvice)
+      }
+      if (scenario === 'guide-step') {
+        const key = '!FLK2:guideStep'.padEnd(121, '_')
+        const {eventTime, data} = character.sections.guideStep
+        expected.guideStep = data
+        assert.deepEqual(data, {state: 'active', guide: '11-13 Oak Valley', group: 'Fixture Guides', step: 12, total: 40, steps: [
+          {index: 7, sticky: true, lines: [{text: '收集 橡木: 3/10'}]},
+          {index: 12, lines: [{text: 'Talk to Fixture Keeper', done: true}, {text: 'Bring [Oak Bracers] to Fixture Smith in Oak Town'}]}]})
+        const local = assembleState(null, structuredClone(requests['/live'])).live.characters.fixture
+        assert.deepEqual(local.sections.guideStep.data, data)
+        assert.equal(local.recipes[key], undefined)
+        const guide = liveQuery(null, live, 'quests', {lang: 'en'}, eventTime + 30).restedXp
+        assert.deepEqual([guide.status, guide.step, guide.totalSteps, guide.ageSeconds], ['known', 12, 40, 30])
       }
       if (scenario === 'journalator' || scenario === 'heavy') {
         // Every released helper drops Journalator's own rows on Forever. The addon's daily totals must arrive whole.

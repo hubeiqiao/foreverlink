@@ -132,6 +132,7 @@ The ForeverLink addon alone covers everything in the Live, Panel open and Boss p
 | [Nova Instance Tracker](https://www.curseforge.com/wow/addons/nova-instance-tracker) | Optional | Instance visits and durations |
 | [AtlasLootClassic Continued](https://www.curseforge.com/wow/addons/atlasloot-continued) | Optional | Raid loot and boss names (Forever flavor) |
 | [Attune](https://www.curseforge.com/wow/addons/attune) | Optional | Saved attunement steps, from Classic data not verified for Forever |
+| [RestedXP Guides](https://www.curseforge.com/wow/addons/restedxp-guide) | Optional | The guide step you are on |
 | [Tamed](https://www.curseforge.com/wow/addons/tamed) | Optional | Hunter pet ability references |
 | EnglishLinks | Optional | English item, quest and spell names |
 | Leatrix Maps | Optional | English place names for Chinese clients |

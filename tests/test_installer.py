@@ -296,9 +296,11 @@ class InstallerTest(unittest.TestCase):
             fixture = previous.with_name('target.json')
         fixture.write_text(json.dumps(previous_data, ensure_ascii=False), encoding='utf-8')
         if os.name == 'nt':
-            # Elevated runners may default the file owner to the Administrators group.
-            processes.run([processes.windows_utility('icacls'), str(fixture), '/setowner',
-                           f'*{processes.windows_sid()}'], check=True, capture_output=True)
+            # Elevated runners may default the file owner to the Administrators group. Python 3.12.4+ temporary
+            # folders grant access through OWNER RIGHTS, which /setowner disables, so grant the user access first.
+            sid = processes.windows_sid()
+            for change in (['/grant', f'*{sid}:(F)'], ['/setowner', f'*{sid}']):
+                processes.run([processes.windows_utility('icacls'), str(fixture), *change], check=True, capture_output=True)
         if rejection == 'symlink':
             try:
                 previous.symlink_to(fixture)

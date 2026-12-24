@@ -7,6 +7,7 @@ import hashlib
 import http.client
 import io
 import json
+import os
 from pathlib import Path
 import re
 import socket
@@ -234,6 +235,12 @@ class PairingPageTests(Settings):
         (saved / 'ForeverLink.lua').write_text(
             'ForeverLinkDB = { last = { player = { t = %s, body = %s } } }' % (at, json.dumps(player)))
 
+    def install_addon(self, game):
+        folder = game / 'Interface/AddOns/ForeverLink'
+        folder.mkdir()
+        (folder / 'ForeverLink.toc').write_text('## Version: 0.0.0')
+        os.utime(folder, (1000, 1000))
+
     def approval_body(self, page, account, action='open'):
         ticket = re.search(r'name="preview" value="([^"]+)"', page)[1]
         return urlencode({'preview': ticket, 'account': account, 'action': action}).encode()
@@ -433,8 +440,14 @@ class PairingPageTests(Settings):
         self.connect_path = self.start_connect()
         response, page = self.call('GET', self.connect_path)
         self.assertEqual(response.status, 200)
-        self.assertIn('Log in to your character and type /reload', page)
+        self.assertIn('The ForeverLink addon isn’t installed', page)
+        self.install_addon(game)
+        response, page = self.call('GET', self.connect_path)
+        self.assertEqual(response.status, 200)
+        self.assertIn('<h1>Log in and save your character</h1>', page)
+        self.assertIn(f'<meta http-equiv="refresh" content="5;url={self.connect_path}">', page)
         self.assertNotIn('Allow and connect', page)
+        self.assertEqual(cloud.calls, [], 'waiting for a save sends nothing to Cloud')
         self.save_player(game, 'FixtureA', 'Demohunter', 60, 'HUNTER')
         _, page = self.call('GET', self.connect_path)
         cloud.expired = True
@@ -465,6 +478,122 @@ class PairingPageTests(Settings):
                 self.assertIn('Allow and connect', page)
                 self.assertEqual(self.connect_post(self.connect_body(page))[0].status, 200)
                 self.assertLessEqual(self.server.connected[request], time.time() + 600)
+
+    def test_each_page_shows_the_one_step_that_is_missing(self):
+        game = self.prepare_approval()
+        self.connect_path = self.start_connect()
+
+        def titles(expected):
+            for path in ('/', self.connect_path):
+                _, page = self.call('GET', path)
+                self.assertIn(f'<h1>{expected}</h1>', page, path)
+                self.assertEqual(page.count('http-equiv="refresh"'), 1, path)
+                self.assertNotRegex(page, 'Allow and connect|Get pairing code|ForeverLink Cloud will sync')
+
+        titles('The ForeverLink addon isn’t installed')
+        self.install_addon(game)
+        titles('Log in and save your character')
+        saved = game / 'WTF/Account/FixtureA/SavedVariables'
+        saved.mkdir(parents=True)
+        other = saved / 'Other.lua'
+        other.write_text('Other = {}')
+        os.utime(other, (900, 900))
+        titles('Log in and save your character')
+        os.utime(other, (1100, 1100))
+        titles('Quit WoW completely, then reopen it')
+        (saved / 'ForeverLink.lua').write_text('ForeverLinkDB = {}')
+        titles('Log in and save your character')
+        game.rename(game.with_name('moved'))
+        titles('WoW Forever wasn’t found')
+
+    def test_waiting_page_keeps_checking_while_another_page_approves(self):
+        self.install_addon(self.prepare_approval())
+        path = self.start_connect()
+        with pair_page.file_lock(self.server.settings_lock):
+            response, page = self.call('GET', path)
+        self.assertEqual(response.status, 409)
+        self.assertIn(f'content="5;url={path}"', page)
+
+    def test_allow_waits_for_another_page_that_is_loading(self):
+        game = self.prepare_approval(shortcut=False)
+        self.connect_fixture()
+        self.save_player(game, 'FixtureA', 'Demohunter', 60, 'HUNTER')
+        self.connect_path = self.start_connect()
+        body = self.connect_body(self.call('GET', self.connect_path)[1])
+        with ThreadPoolExecutor(1) as pool:
+            with pair_page.file_lock(self.server.settings_lock):
+                approval = pool.submit(self.connect_post, body)
+                time.sleep(0.3)
+                self.assertFalse(approval.done())
+            self.assertEqual(approval.result(timeout=5)[0].status, 200)
+
+    def test_damaged_settings_do_not_take_the_connect_page_down(self):
+        for damaged in ('[]', '{"wow_dir": "~nosuchuser/game"}', '{"wow_dir": 5}', '{'):
+            self.settings.write_text(damaged)
+            self.open_connect('/connect')
+
+    def test_language_follows_the_game_then_the_player_choice(self):
+        game = self.prepare_approval()
+        self.install_addon(game)
+        path = self.start_connect()
+        (game / 'WTF').mkdir()
+        (game / 'WTF/Config.wtf').write_text('SET textLocale "enUS"\n')
+        for page_path in ('/', path):
+            self.assertIn('lang="zh-CN"', self.call('GET', page_path, {'Accept-Language': 'zh-CN'})[1])
+            self.assertIn('<html lang="en">', self.call('GET', page_path, {'Accept-Language': 'en'})[1])
+        (game / 'WTF/Config.wtf').write_text('SET textLocale "zhCN"\n')
+        for page_path, switch in (('/', '/?lang='), (path, path + '&lang=')):
+            _, page = self.call('GET', page_path, {'Accept-Language': 'en'})
+            self.assertIn('<html lang="zh-CN">', page)
+            self.assertIn(f'href="{switch.replace("&", "&amp;")}en"', page)
+            response, _ = self.call('GET', switch + 'en')
+            self.assertEqual((response.status, response.getheader('Location')), (303, page_path))
+            self.assertIn('<html lang="en">', self.call('GET', page_path)[1])
+        # A second page keeps its own choice, and nothing else is accepted as a language or an address.
+        self.assertIn('<html lang="zh-CN">', self.call('GET', self.start_connect('T' * 22))[1])
+        for bad in ('&lang=fr', '&lang=en&next=//other.example', '&lang=en%0d%0aX: y'.replace(' ', '%20')):
+            self.assertEqual(self.call('GET', path + bad)[0].status, 400, bad)
+        # Without a session the public page only changes its own text.
+        response, page = self.call('GET', '/?lang=zh', {'Cookie': ''})
+        self.assertEqual(response.status, 200)
+        self.assertIn('<html lang="zh-CN">', page)
+        self.assertNotIn('<form', page)
+
+    def test_two_open_connect_pages_work_and_cannot_act_for_each_other(self):
+        game = self.prepare_approval(shortcut=False)
+        cloud = self.connect_fixture()
+        self.save_player(game, 'FixtureA', 'Demohunter', 60, 'HUNTER')
+        _, _ = self.open_connect()
+        cookie_a, start_a = self.connect_cookie, self.start_body('A' * 22)
+        _, _ = self.open_connect()
+        cookie_b, start_b = self.connect_cookie, self.start_body('B' * 22)
+        self.assertNotEqual(cookie_a.split('=')[0], cookie_b.split('=')[0])
+        # The browser sends both cookies. Each landing still opens only its own request.
+        self.connect_cookie = f'{cookie_a}; {cookie_b}'
+        path_a, path_b = (self.connect_post(body, path=CONNECT_START)[0].getheader('Location') for body in (start_a, start_b))
+        self.assertNotEqual(path_a, path_b)
+        self.assertEqual(self.connect_post(start_a.replace(b'A' * 22, b'B' * 22), path=CONNECT_START)[0].status, 403)
+        body_a, body_b = (self.connect_body(self.call('GET', path)[1]) for path in (path_a, path_b))
+        # A ticket from one page never approves the other page's request.
+        for path, body in ((path_a, body_b), (path_b, body_a)):
+            self.assertEqual(self.connect_post(body, path=path)[0].status, 403)
+        # A page also needs its own cookie, under any of the accepted names.
+        for path, body, cookie in ((path_a, body_a, cookie_b), (path_b, body_b, cookie_a)):
+            self.assertEqual(self.connect_post(body, path=path, headers={'Cookie': cookie})[0].status, 403)
+            self.assertEqual(self.call('GET', path, {'Cookie': cookie})[0].status, 403)
+        self.assertNotIn('/v1/connect/approve', [row[1] for row in cloud.calls])
+        for path, body in ((path_a, body_a), (path_b, body_b)):
+            self.assertEqual(self.connect_post(body, path=path)[0].status, 200)
+        self.assertEqual([row[3]['request_id'] for row in cloud.calls if row[1] == '/v1/connect/approve'],
+                         ['A' * 22, 'B' * 22])
+
+    def test_connect_cookies_stay_bounded(self):
+        names = set()
+        for _ in range(20):
+            self.open_connect()
+            names.add(self.connect_cookie.split('=')[0])
+        self.assertEqual(names, set(pair_page.CONNECT_COOKIES))
+        self.assertEqual(len(names), 8)
 
     def test_expired_connect_cookie_cannot_start_review_or_approve(self):
         game = self.prepare_approval(shortcut=False)
@@ -625,6 +754,7 @@ class PairingPageTests(Settings):
 
     def test_fresh_install_waits_for_a_save_then_supports_the_pairing_code_fallback(self):
         game = self.prepare_approval()
+        self.install_addon(game)
         origin = f'http://127.0.0.1:{self.port}'
         calls = []
 
@@ -646,13 +776,12 @@ class PairingPageTests(Settings):
 
         with patch('cloud_client.cloud_request', side_effect=remote), patch('pair_page.refresh', create=True, side_effect=upload):
             _, page = self.call('GET', '/')
-            self.assertIn('quit it completely and reopen it (/reload isn’t enough the first time)', page)
-            self.assertIn('After logging in, type /reload to save your character.', page)
-            self.assertIn('Checking for a save…', page)
+            self.assertIn('<h1>Log in and save your character</h1>', page)
+            self.assertIn('quit it completely and reopen it first', page)
+            self.assertNotIn('Get pairing code', page)
             _, chinese = self.call('GET', '/', {'Accept-Language': 'zh'})
-            self.assertIn('完全退出再重新启动（首次仅输入 /reload 不够）', chinese)
-            self.assertIn('登录角色后输入 /reload 保存角色信息', chinese)
-            self.assertIn('http-equiv="refresh" content="10"', page)
+            self.assertIn('<h1>登录游戏，保存角色</h1>', chinese)
+            self.assertIn('http-equiv="refresh" content="5;url=/"', page)
             self.save_player(game, 'FixtureA', 'Demohunter', 42, 'HUNTER')
             (game / 'WTF/Account/SavedVariables').mkdir()
             _, page = self.call('GET', '/')
