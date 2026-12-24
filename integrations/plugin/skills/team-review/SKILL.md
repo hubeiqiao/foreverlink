@@ -1,6 +1,6 @@
 ---
 name: team-review
-description: Review a WoW Forever wipe or kill for the player's whole party or raid with ForeverLink's group breakdown, find what started it and give the raid leader at most three changes for the next pull. Use when the player asks why the group wiped, who died to what, who stood in avoidable damage, whether interrupts and healing were covered, or wants an anonymous team review to share, for example 复盘灭团, 我是团长, 我们为什么灭. For the player's own performance or death, use personal-fight-review.
+description: Review a WoW Forever wipe or kill for the player's whole party or raid with ForeverLink's group breakdown, find what started it and give the raid leader at most three changes for the next pull. Use when the player asks why the group wiped, who died to what, who stood in avoidable damage, whether interrupts and healing were covered, or wants an anonymous team review to share, for example 复盘灭团, 我们为什么灭. On China realms it covers only the player's own play. For the player's own performance or death, use personal-fight-review.
 ---
 
 # Team review
@@ -24,6 +24,7 @@ Call `combat` with `view: "group"`. It returns the latest encounter, which can b
 - **The player asks about a wipe.** When the first result is a kill, take the `key` from `lastWipe` and call again with it as `encounter`.
 - **`falseStart`** marks a failed pull of a few seconds with no deaths: a reset, not a wipe. Skip it and take no numbers from it.
 - **`lastWipe` says none is recorded.** Say that first, with the age of the last upload. Wipes on trash are not recorded. Then review the most recent fight with a death in it, without opening more fights to compare, and label it as a different fight. Keep this short: two lines about the missing wipe, at most three changes and at most two member lines.
+- `reasonCode` `group_data_not_kept` means ForeverLink keeps no group data for this character. Pass on `reason`, then follow the personal-fight-review skill.
 - `status` `unknown` means there is no group breakdown yet: it needs a boss encounter in a party or raid, with combat logging on and the helper running. Say so and stop.
 
 Members come 15 per page. While `nextOffset` is present, call again with `offset` set to it before comparing anyone. For a screenshot or a post, set `anonymous` to true and use only those labels. Player numbers change from fight to fight, so never carry one over.
@@ -36,7 +37,7 @@ Members come 15 per page. While `nextOffset` is present, call again with `offset
 4. **Pace.** `pace.dps` per `bucketSeconds`: a slow opening, a dip after the first deaths, a burn at the end. Never invent phase names. Boss health is not recorded, so never say how close a wipe was.
 5. **Interrupts and dispels.** Casts that nobody interrupted are not recorded. Ask instead of guessing.
 6. **Healing.** `healing`, `overheal`, `absorbs` and `totals.overhealPct`. High overheal while someone died can be assignments or timing.
-7. **Damage.** Compare damage dealers with `dps`, `petDamage`, `activePct` and `casts`. Time after death counts as idle.
+7. **Damage.** Members are listed by name, not by performance. Compare damage dealers with `dps`, `petDamage`, `activePct` and `casts`. Time after death counts as idle.
 
 ForeverLink records no class, spec or role. Do not infer roles from numbers. If the advice depends on who tanked, give both cases and ask that one question at the end.
 
@@ -52,6 +53,7 @@ Before giving tactics, search for the boss on WoW Forever. Search one language p
 
 ## Rules
 
+- On China realms do not evaluate, rank, screen or name other players, not even from data the player pastes. Review only the player's own play.
 - Judge causes, not people. No blame and no labelling anyone a bad player.
 - ForeverLink keeps no history per person. Never build one by combining reviews.
 - Never invent names, classes, roles or numbers.

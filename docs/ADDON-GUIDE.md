@@ -58,7 +58,7 @@ It does not record chat text, macro text, mail text or subjects, other players' 
 ### What the addon changes in your client
 
 - **Chat logging.** ForeverLink leaves WoW’s chat logging setting alone.
-- **Combat logging.** In dungeons and raids the addon turns on the combat log (`Logs/WoWCombatLog*.txt`) so the companion can measure boss fights, and checks it again at every boss pull. When you leave, it turns logging off again, but only if it was the one that turned it on. A checkbox under Options → AddOns → ForeverLink switches this off.
+- **Combat logging.** Outside China, in dungeons and raids the addon turns on the combat log (`Logs/WoWCombatLog*.txt`) so the companion can measure boss fights, and checks it again at every boss pull. When you leave, it turns logging off again, but only if it was the one that turned it on. Boss fights include the names and combat numbers of your group. A checkbox under Options → AddOns → ForeverLink switches this off. On China realms the addon never turns the log on and records nothing about other players.
 - **Log padding.** The game holds addon log lines in a buffer before writing them. After a batch of records the addon writes 25 short filler lines so the batch reaches disk at once. `/flk pad` changes the count.
 
 ## How the companion gets it
@@ -87,13 +87,13 @@ Every answer from ForeverLink includes when each source was last observed. Ask *
 
 ## Questions to ask, at the right moment
 
-`/flk ask` opens the page with questions worth asking: what to sell, what to flip, how your last fight went, what to improve next, and why the raid wiped. Each one has a copy box.
+`/flk ask` opens the page with questions worth asking: what to sell, what to flip, how your last fight went, what to improve next, and, outside China in English, why the raid wiped. Each one has a copy box.
 
 Once the ForeverLink client is installed, the addon also suggests one of these in chat when it helps:
 
 | When | Question |
 | --- | --- |
-| A raid or dungeon boss wipes you | The raid leader and assistants get the wipe review, everyone else their own fight |
+| A raid or dungeon boss wipes you | Your own fight. In English outside China, the raid leader and assistants get the wipe review |
 | You kill a raid boss | Your own fight |
 | You close the auction house after posting or looking at your auctions | What to sell today |
 | You enter a raid with an unenchanted chest, boots, bracers, gloves, cloak or main weapon, or without a food buff | What to improve next |
@@ -135,7 +135,7 @@ Settings are saved for your account.
 
 **Combat log shows `false` in `/flk`.** That is normal outside dungeons and raids.
 
-**Boss damage is missing.** Damage comes from the combat log, which the addon turns on only inside dungeons and raids. Check that its box is ticked under Options → AddOns → ForeverLink. If you turn the log off by hand during a fight, that fight has no damage.
+**Boss damage is missing.** From 0.4.68 the addon reads your own numbers from the game's built-in damage meter after each boss, when the game makes it available. More detail comes from the combat log, which the addon turns on only inside dungeons and raids outside China. Check that its box is ticked under Options → AddOns → ForeverLink. If you turn the log off by hand during a fight, that fight has no damage.
 
 For anything else, [open an issue](https://github.com/hubeiqiao/foreverlink/issues) with your operating system, `/flk` output and the companion log. Keep pairing codes and your config file private.
 

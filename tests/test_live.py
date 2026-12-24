@@ -356,7 +356,7 @@ class LiveTest(unittest.TestCase):
         logs = game / 'Logs'
         logs.mkdir(parents=True)
         (logs / 'General.log').write_text(as_general_log([
-            f'FLK1 live 1 player 1/1 {at} {{"name":"Hunterx","zone":"Keep","instance":{{"name":"Keep","type":"raid"}}}}',
+            f'FLK1 live 1 player 1/1 {at} {{"name":"Hunterx","region":1,"zone":"Keep","instance":{{"name":"Keep","type":"raid"}}}}',
             f'FLK1 live 2 combatIdentity 1/1 {at} {{"player":"Player-1-1","instance":"Keep"}}',
         ]))
 

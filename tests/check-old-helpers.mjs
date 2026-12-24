@@ -194,6 +194,8 @@ for (const tag of ['v0.4.25', 'v0.4.2', 'v0.4.4', 'v0.4.9', 'v0.4.10', 'v0.4.31'
         expected.statistics = {rows: [[1096, 12], [1095, 0], [328, '1,234g 5s'], [60, 4300000000], [1336, 'Humanoid (45)'], [95, 12.5], [94, 7], [334, '7g 8c']]}
         assert.deepEqual(character.sections.statistics.data, expected.statistics)
       }
+      // The fixture's clock stands still, and a pull of 0 seconds is dropped. test_fights.py covers a measured one.
+      if (scenario === 'threat') expected.ownfights = {v: 1, fights: []}
       if (scenario === 'boss-health') {
         // Three wipes before the first upload. !FLK1:encounterEnd holds one and helpers from 0.4.35 drop it.
         const {data, eventTime} = character.sections.bossHealth
@@ -498,7 +500,7 @@ test('early helpers can send an owner threat reading after the combat log has al
 // new log line. From 0.4.36 it applies a live_interval wait to /live alone. The Worker's waits are in check-cloud.mjs.
 for (const tag of ['v0.4.36', 'v0.4.38', 'v0.4.44', 'v0.4.45', 'v0.4.47', 'current']) {
   test(tag + ' spaces refused live captures without pausing saves', () => {
-    const {before, conflict, paced, switched} = JSON.parse(
+    const {before, conflict, paced, switched, cnPaused} = JSON.parse(
       execFileSync('python3', ['tests/helper_refusal.py', tag], {encoding: 'utf8'}))
     assert.ok(before.pausedSeconds > 800, 'the market retry pauses every endpoint')
     assert.ok(conflict.puts > 500 && conflict.pausedSeconds > 500, 'permanent refusals exhaust the burst allowance')
@@ -506,5 +508,7 @@ for (const tag of ['v0.4.36', 'v0.4.38', 'v0.4.44', 'v0.4.45', 'v0.4.47', 'curre
     assert.equal(paced.pausedSeconds, 0)
     assert.ok(switched.accepted >= 180 && switched.accepted <= 195, 'the new character is accepted within one wait')
     assert.equal(switched.pausedSeconds, 0)
+    // One refusal of CN_SYNC_PAUSED stops every upload until its Retry-After passes.
+    assert.ok(cnPaused.puts <= 2 && cnPaused.pausedSeconds > 890, JSON.stringify(cnPaused))
   })
 }

@@ -11,6 +11,7 @@ import {falseStart, reviewFight, reviewGroup, uncountedPetDeath} from './combat-
 import {lifetimeBossKills} from './statistics.mjs'
 import {wipeHealth} from './histories.mjs'
 import {raidSupplies} from './raid-supplies.mjs'
+import {GROUP_DATA_REASONS} from './group-data.mjs'
 import {placeMatches, textMatches} from './instance-names.mjs'
 import {attacksOf, classHit, hitNeeds, unknownHit, WEAPON_SKILL_NOTE as HIT_BOSS_NOTE} from './class-hit.mjs'
 
@@ -56,9 +57,32 @@ const RAID_FIELD_GUIDE = 'One encounter, members of the player’s own party or 
   'for the enemy casts the member interrupted. The group deaths timeline rows are [at, player, spellId, name], first 10 in order. avoidable lists creature abilities that hit at least two members; a member’s ' +
   'avoidable rows are [spellId, hits] on those abilities, which may or may not be avoidable: judge per ability. activePct uses ' +
   'the same 2.5 s idle rule as the player’s own casts and counts time after death as idle. pace.dps is group damage per second ' +
-  'in each bucketSeconds window. No class or role is recorded. self marks the player. Players are ordered by damage plus pet damage, ' +
+  'in each bucketSeconds window. No class or role is recorded. self marks the player. Players are ordered by name, not by performance, ' +
   '15 per page: pass offset nextOffset for the rest.'
 const RAID_PAGE = 15
+// The addon reads these from the game's damage meter, so they need no combat log and hold the player's own numbers only.
+const METER_GUIDE = 'A fight with source damageMeter comes from the game’s damage meter, own character only. It has no idle time, mana or buffs, ' +
+  'and no split between player and pet or boss and adds: never judge those from it. taken.abilities name the creature, and avoidable is the game’s own mark. ' +
+  'A missing or null value is unknown, not zero. Per-second numbers use meterSeconds, the meter’s own length, when it is given. ' +
+  'When the combat log also recorded a pull, only the log record is listed.'
+// The two clocks can differ by seconds, and wipes on one boss can follow each other quickly, so pulls are matched by overlap.
+const samePullTime = (log, fight) => log.id === fight.id &&
+  Math.min(log.eventTime, fight.eventTime) - Math.max(log.start ?? log.eventTime - log.duration, fight.start) >= Math.min(log.duration, fight.duration) / 2
+function meterFights(c, encounters, now) {
+  const sec = c?.sections?.ownfights
+  const seen = f => (c.events ?? []).find(e => ['encounter', 'bosskill'].includes(e.kind) && e.data?.id === f.id && Math.abs(e.eventTime - f.eventTime) <= 60)?.data
+  return (sec?.data?.fights ?? []).map(f => ({id: f.id, encounter: f.name, difficulty: f.diff, success: f.ok, start: f.start, eventTime: f.start + f.secs,
+    duration: f.secs, meter: f}))
+    .filter(f => f.eventTime > now - HISTORY_SECONDS && f.eventTime <= now + 60 && !encounters.some(e => samePullTime(e, f)))
+    .map(f => ({...f, instance: seen(f)?.instance, encounter: f.encounter ?? seen(f)?.name ?? encounters.find(e => e.id === f.id)?.encounter}))
+}
+function meterNote(c, groupBlock) {
+  const data = c?.sections?.ownfights?.data
+  if (data?.status === 'unavailable') return 'The game’s damage meter is not available' + (data.reason ? ': ' + data.reason : '') + '. The addon reads the player’s own boss fights from it.'
+  if (!groupBlock) return null
+  return data ? 'The game’s damage meter holds no boss fight of this character yet.'
+    : 'Boss reviews need ForeverLink addon 0.4.68 or later. It reads the player’s own boss fights from the game’s damage meter.'
+}
 export const companionNames = new Set(companionTools.map(t => t.name))
 
 const iso = t => Number.isFinite(t) && t > 0 ? new Date(t * 1000).toISOString() : null
@@ -489,11 +513,12 @@ function pvp({snapshot, c, base}) {
     rankSource: snapshot?.knowledge?.sources?.DungeonsForeverPvP ?? null}
 }
 
-function recentDamage(c, now) {
+function recentDamage(c, now, groupBlock) {
   const sec = c?.sections?.recentDamageTaken
   const rows = (sec?.data?.rows ?? []).filter(row => row.lastAt > now - 600 && row.lastAt <= now)
   if (!rows.length) return {status: 'unknown', as_of: null, rows: [],
-    reason: 'No recent NPC hits on your character were captured outside a boss encounter. If combat logging is off, type /combatlog in game before the next fight.'}
+    reason: 'No recent NPC hits on your character were captured outside a boss encounter.' +
+      (groupBlock ? '' : ' If combat logging is off, type /combatlog in game before the next fight.')}
   return {status: 'known', src: 'combatlog/recentDamageTaken', as_of: iso(sec.eventTime), windowSeconds: 600,
     note: 'Top recorded NPC damage to your character outside bosses over roughly the last 10 minutes of the capture.',
     rows: rows.map(row => ({...row, lastAt: iso(row.lastAt)}))}
@@ -553,7 +578,7 @@ function uniqueDeaths(list) {
 // a fight cuts its log short, and then the game reports no end: such a fight is known by its start, or by a boss death.
 const HISTORY_SECONDS = 14 * 86400
 const LONGEST_FIGHT = 1800
-function unrecordedFights({c, encounters, measured = encounters, latestMeasuredAt = 0, args, now, base, db, bossName, inScope, health}) {
+function unrecordedFights({c, encounters, groupBlock, measured = encounters, latestMeasuredAt = 0, args, now, base, db, bossName, inScope, health}) {
   const seen = []
   const events = (c?.events ?? []).filter(e => Number.isFinite(e.eventTime) && placedFight(e) &&
     (e.kind === 'encounter' && e.data?.phase === 'end' || e.kind === 'bosskill'))
@@ -590,6 +615,7 @@ function unrecordedFights({c, encounters, measured = encounters, latestMeasuredA
     .sort((a, b) => b.at - a.at).slice(0, 5).map(f => {
       const loggingOn = client?.data?.combatLogging === true && client.eventTime <= f.at && f.at - client.eventTime < 12 * 3600
       const [reasonCode, reason] = f.cut ? ['cut_short', 'The record stopped before the fight ended. This happens when the player releases outside, disconnects or reloads during the fight. Staying in the instance until the boss resets keeps the next one complete.']
+        : groupBlock ? ['not_measured', 'No measured record of this fight exists.']
         : f.logged ? ['no_player_activity', 'The combat log saw this fight end but holds no complete record with this character’s activity. Releasing outside, disconnecting or reloading during the fight causes this.']
         : loggingOn ? ['log_incomplete', `Combat logging was on at ${iso(client.eventTime)}, so the log was probably turned off later, incomplete or not read yet.`]
           : ['combat_logging_off', 'Most likely combat logging was not on. Type /combatlog in game before the pull.']
@@ -617,14 +643,14 @@ function fightTally(rows, bossName, health, now) {
     if (r.success === true) row.kills++
     else if (r.success === false) row.wipes++
   }
-  return {src: 'Combat log/encounters', as_of: iso(rows[0].eventTime), from: iso(rows.at(-1).eventTime),
+  return {src: rows.every(r => r.meter) ? 'ForeverLink/ownfights' : 'Combat log/encounters', as_of: iso(rows[0].eventTime), from: iso(rows.at(-1).eventTime),
     note: 'Only fights this connection measured in the last 14 days, not a lifetime count. Use lifetimeBossKills for that.',
     bosses: [...bosses].map(([id, row]) => {
       const bestWipe = health.best(id, now - HISTORY_SECONDS)
       return {...row, ...(bestWipe ? {bestWipe} : {})}
     })}
 }
-function combat({encounters, args, snapshot, base, db, c, now, char}) {
+function combat({encounters, args, snapshot, base, db, c, now, char, groupBlock}) {
   const spellNames = {}
   const bosses = args.lang === 'en' ? {} : snapshot?.knowledge?.encountersZh || {}
   for (const row of snapshot?.knowledge?.spells || []) for (const id of row.ids) spellNames[id] = localName(row, args)
@@ -637,7 +663,8 @@ function combat({encounters, args, snapshot, base, db, c, now, char}) {
   const scope = (name, r = {instance: name}) => !term || placeMatches(args.instance, [name, instance(r), placeName(db, name, r.instanceID, 'instances')]) ||
     [r.encounter, bossName(r), byKey(db?.names?.bosses, r.encounter), snapshot?.knowledge?.encountersZh?.[r.encounter]].some(n => textMatches(args.instance, n))
   const inScope = (name, r) => Boolean(scope(name, r))
-  const available = encounters.filter(r => !blockedInstance(r.instance))
+  const metered = meterFights(c, encounters, now)
+  const available = [...encounters, ...metered].filter(r => !blockedInstance(r.instance))
   const matching = available.filter(r => inScope(r.instance, r)).sort((a, b) => b.eventTime - a.eventTime)
   // The response cuts the rows before the offset (server/evidence.mjs), so keep them here.
   const shown = (args.offset > 0 ? args.offset : 0) + Math.max(1, Math.min(args.limit || 8, 20))
@@ -646,7 +673,7 @@ function combat({encounters, args, snapshot, base, db, c, now, char}) {
   const named = a => ({...a, name: args.lang === 'en' ? english(spellNames[a.id], db?.names?.spells?.[a.id]) || a.name : spellNames[a.id] || a.name})
   const pending = c?.pendingThreat
   const match = closestEncounter(encounters, pending)
-  const recentDamageTaken = !term ? recentDamage(c, now) : null
+  const recentDamageTaken = !term ? recentDamage(c, now, groupBlock) : null
   const recentKnown = recentDamageTaken?.status === 'known'
   // The client's own death recap, so trash and open-world deaths are covered too. Newest first.
   const recap = c?.sections?.deaths
@@ -659,21 +686,25 @@ function combat({encounters, args, snapshot, base, db, c, now, char}) {
   const addon = loadedAddonVersion(c)
   const deathInfo = recentDeaths.length ? {recentDeaths, recentDeathsSource: {src: 'ForeverLink/deaths', as_of: iso(recap.eventTime)},
     recentDeathsGuide: 'Up to 8 last hits per death from the game\'s death recap, newest first. boss false means no boss fight was active. hp is health at the hit.'}
-    : addon && addon.localeCompare('0.4.51', 'en', {numeric: true}) < 0
+    : !groupBlock && addon && addon.localeCompare('0.4.51', 'en', {numeric: true}) < 0
       ? {recentDeathsNote: `The loaded ForeverLink addon is ${addon}. Version 0.4.51 or later also records the last hits before a death outside boss fights.`} : {}
   const known = rows.length || recentKnown || recentDeaths.length
   const health = wipeHealth(c, db, args.lang)
-  const missed = unrecordedFights({c, encounters, args, now, base, db, bossName, health,
+  const missed = unrecordedFights({c, encounters, measured: [...encounters, ...metered], groupBlock, args, now, base, db, bossName, health,
     inScope: (name, encounter) => inScope(name, {instance: name, encounter})})
   // Stored rows carry no key. This is how the companion builds it, and what the group view returns.
   const keyOf = r => r.key ?? `${r.id}:${r.difficulty}:${Math.round(r.start * 1000)}`
   const fight = typeof args.encounter === 'string' && args.encounter ? available.find(r => keyOf(r) === args.encounter) : rows[0]
   const families = new Map((snapshot?.knowledge?.spells ?? []).flatMap(row => row.ids.map(id => [id, row.ids[0]])))
-  const review = !fight ? null : reviewFight(fight, available, {named, bossName,
+  const review = !fight ? null : fight.meter ? {status: 'unavailable', reason: 'The damage meter does not record enough for computed findings. Read the numbers of this fight in encounters.'}
+    : reviewFight(fight, available.filter(r => !r.meter), {named, bossName,
     job: String(c?.sections?.player?.data?.class ?? char?.job ?? '').toUpperCase(), familyOf: a => families.get(a.id) ?? (normalized(a.name) || a.id)})
   return {...base, ...deathInfo, status: known ? 'known' : 'unknown', as_of: iso(rows[0]?.eventTime) ?? recentDamageTaken?.as_of ?? recentDeaths[0]?.diedAt ?? null,
     ...(recentDamageTaken ? {recentDamageTaken} : {}),
     ...(known ? {} : {reason: 'No completed measured encounter with attributable owner or pet activity.'}),
+    ...(metered.length ? {damageMeter: {src: 'ForeverLink/ownfights', as_of: iso(c.sections.ownfights.eventTime)}}
+      : available.length ? {} : meterNote(c, groupBlock) ? {damageMeterNote: meterNote(c, groupBlock)} : {}),
+    ...(groupBlock && encounters.length ? {rankNote: GROUP_DATA_REASONS[groupBlock]} : {}),
     ...missed, ...(review ? {review} : args.encounter ? {review: {status: 'unknown', reason: 'No measured fight with that encounter key in the last 14 days.'}} : {}),
     // Totals do not change from page to page.
     ...(args.offset > 0 ? {} : {lifetimeBossKills: lifetimeBossKills(c, args.lang, args.instance),
@@ -681,8 +712,24 @@ function combat({encounters, args, snapshot, base, db, c, now, char}) {
     ...(term && matching.some(r => scope(r.instance, r) === 'wing') ? {wingNote: 'The game logs both wings of Blackrock Spire under one name, so these fights can be from either wing.'} : {}),
     ...(matching.length > shown ? {olderFights: {count: matching.length - shown, nextOffset: shown}} : {}),
     ...(health.meta.src || matching.some(r => r.success === false) ? {bossHealth: health.meta} : {}),
-    ...(rows.length ? {fieldGuide: COMBAT_FIELD_GUIDE} : {}),
+    ...(rows.some(r => !r.meter) ? {fieldGuide: COMBAT_FIELD_GUIDE} : {}),
+    ...(rows.some(r => r.meter) ? {damageMeterGuide: METER_GUIDE} : {}),
     encounters: rows.map(r => {
+      if (r.meter) {
+        const {done, heal, taken, casts, interrupts, dispels, deaths, meterSecs, status, reason} = r.meter
+        const ability = ([id, total]) => ({...named({id}), total})
+        const perSecond = total => dps(total, meterSecs ?? r.duration)
+        return {key: keyOf(r), source: 'damageMeter', id: r.id, encounter: bossName(r) ?? null, difficulty: r.difficulty ?? null, ...(r.instance ? {instance: instance(r)} : {}),
+          success: r.success ?? null, start: r.start, endedAt: iso(r.eventTime), duration: r.duration, ...(meterSecs ? {meterSeconds: meterSecs} : {}),
+          ...bossesLeft(health, r.id, r.eventTime, r.success),
+          ...(status ? {status, reason: 'The game’s damage meter did not give this fight' + (reason ? ': ' + reason : '') + '.'} : {}),
+          damage: done?.total ?? null, dps: done ? perSecond(done.total) : null,
+          ...(done ? {abilities: done.spells.map(([id, damage, overkill]) => ({...named({id}), damage, ...(overkill ? {overkill} : {})}))} : {}),
+          ...(heal ? {healing: {total: heal.total, hps: perSecond(heal.total), abilities: heal.spells.map(ability)}} : {}),
+          ...(taken ? {taken: {total: taken.total, abilities: taken.spells.map(row => ({...ability(row), ...(row[2] === 1 ? {avoidable: true} : {}), ...(row[3] ? {creature: row[3]} : {})}))}} : {}),
+          ...(casts ? {casts: {abilities: casts.map(([id, count]) => ({...named({id}), casts: count}))}} : {}),
+          interrupts: interrupts ?? null, dispels: dispels ?? null, deaths: deaths ?? null}
+      }
       const petDamageObserved = r.petDamageObserved ?? (r.petDamage > 0 || r.abilities.some(a => a.pet))
       const {manaReason, raid: _raid, ...rest} = r
       const threat = r.threat ?? (r === match
@@ -693,7 +740,7 @@ function combat({encounters, args, snapshot, base, db, c, now, char}) {
         petDamageObserved, ...(!petDamageObserved ? {petDamageNote: 'No attributable pet damage was recorded for this encounter.'} : {}),
         abilities: r.abilities.map(named),
         ...(r.casts ? {casts: {...r.casts, abilities: (r.casts.abilities ?? []).map(named)},
-          mana: r.mana ?? null, ...(r.mana ? {} : {manaNote: MANA_NOTES[manaReason] ?? MANA_NOTES.advanced_log_off}),
+          mana: r.mana ?? null, ...(r.mana ? {} : {manaNote: groupBlock ? 'No mana data was recorded.' : MANA_NOTES[manaReason] ?? MANA_NOTES.advanced_log_off}),
           taken: {...r.taken, abilities: (r.taken?.abilities ?? []).map(named), killedBy: (r.taken?.killedBy ?? []).map(named)},
           rank: r.rank ?? null} : {metricsNote: 'Recorded by an older companion: no casts, mana, damage taken, boss/adds split or rank.'}),
         threat, ...(threat ? {} : {threatNote: THREAT_NOTE})}
@@ -701,7 +748,8 @@ function combat({encounters, args, snapshot, base, db, c, now, char}) {
   }
 }
 
-function raidView({raid, encounters, args, snapshot, base, db, c, now}) {
+function raidView({raid, encounters, args, snapshot, base, db, c, now, groupBlock}) {
+  if (groupBlock) return {...base, status: 'unavailable', reasonCode: 'group_data_not_kept', as_of: null, players: [], reason: GROUP_DATA_REASONS[groupBlock]}
   const spellNames = {}
   for (const row of snapshot?.knowledge?.spells || []) for (const id of row.ids) spellNames[id] = localName(row, args)
   const bosses = args.lang === 'en' ? {} : snapshot?.knowledge?.encountersZh || {}
@@ -733,8 +781,8 @@ function raidView({raid, encounters, args, snapshot, base, db, c, now}) {
   }
   const spell = spellIn(chosen)
   const rate = amount => Math.round((amount ?? 0) / duration * 10) / 10
-  const ordered = [...section.players].sort((a, b) =>
-    ((b.damage ?? 0) + (b.petDamage ?? 0)) - ((a.damage ?? 0) + (a.petDamage ?? 0)) || (b.healing ?? 0) - (a.healing ?? 0))
+  // By name, so the list is not a ranking of players. Members without a name come last.
+  const ordered = [...section.players].sort((a, b) => !a.name - !b.name || (a.name ?? '').localeCompare(b.name ?? '', 'en'))
   const anonymous = args.anonymous === true
   const label = (p, i) => anonymous || !p.name ? `Player ${i + 1}` : p.name
   const players = ordered.map((p, i) => ({name: label(p, i), ...(p.self ? {self: true} : {}),
@@ -780,8 +828,8 @@ export function companionQuery(snapshot, live, name, args = {}, now = Date.now()
   const names = itemNames(c, char, args, null,
     {...snapshot?.auctionItems?.itemNames, ...(args.lang === 'en' ? {} : snapshot?.auctionItems?.itemNamesZh)})
   const view = {tools: {}, encounters: [], ...options, snapshot, live, args, now, id, char, c, base, names}
-  if (name === 'my_combat' || name === 'raid_combat') {
-    const sync = encounterSync(view)
+  if (name === 'my_combat' || (name === 'raid_combat' && !view.groupBlock)) {
+    const sync = encounterSync(name === 'my_combat' ? {...view, encounters: [...view.encounters, ...meterFights(c, view.encounters, now)]} : view)
     if (sync) base.encounterSync = sync
   }
   if (name === 'whoami') return onboarding(view)

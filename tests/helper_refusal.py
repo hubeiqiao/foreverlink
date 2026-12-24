@@ -13,7 +13,7 @@ from legacy_addon import extract
 START = 1796400000
 
 
-def play(live, sync, directory, seconds, *, paced=True, market_wait=60, accept_at=None):
+def play(live, sync, directory, seconds, *, paced=True, market_wait=60, accept_at=None, cn_paused=False):
     """The run loop's 0.5 s cadence with a log line every second. Cloud's burst bucket is 40, then 20 a minute."""
     directory.mkdir()
     clock, bucket, puts, refused = [float(START)], [40.0, float(START)], [], [None]
@@ -36,6 +36,9 @@ def play(live, sync, directory, seconds, *, paced=True, market_wait=60, accept_a
         if accept_at is not None and now - START >= accept_at:
             puts.append((now - START, 204))
             return nullcontext(Mock(status=204, headers={'X-ForeverLink-Pull': '1', 'X-ForeverLink-Live-Interval': '600'}))
+        if cn_paused:
+            puts.append((now - START, 503))
+            refuse(request.full_url, 503, 'cn_sync_paused', 86400)
         if request.selector == '/live/market':
             puts.append((now - START, 429 if market_wait else 409))
             if market_wait:
@@ -80,4 +83,5 @@ if __name__ == '__main__':
             'before': play(live, sync, root / 'before', 900, paced=False),
             'conflict': play(live, sync, root / 'conflict', 900, paced=False, market_wait=None),
             'paced': play(live, sync, root / 'paced', 900),
-            'switched': play(live, sync, root / 'switched', 900, accept_at=180.0)}))
+            'switched': play(live, sync, root / 'switched', 900, accept_at=180.0),
+            'cnPaused': play(live, sync, root / 'cn-paused', 900, cn_paused=True)}))

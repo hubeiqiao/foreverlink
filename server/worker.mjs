@@ -7,6 +7,7 @@ import {loadArmory} from './armory.mjs'
 import {projectCatalog, projectLive, projectMarket, projectSnapshot} from './live-schema.mjs'
 import {mergeSavedBank} from './bank.mjs'
 import {readSaveClaim} from './namesakes.mjs'
+import {dropGroupData, groupDataBlock, knownRegion, regionsIn} from './group-data.mjs'
 import {feedbackName, submitFeedback} from './feedback.mjs'
 import {accountHash, byteLength, clientFamily, outcomeOf, startMetric, timeoutError, usageObject} from './usage-metrics.mjs'
 
@@ -95,6 +96,7 @@ export default {async fetch(req, env, ctx) {
       try { previous = await env.DATA.get('latest', 'json') }
       catch (error) { if (!(error instanceof SyntaxError)) throw error }
       mergeSavedBank(doc, previous)
+      if (groupDataBlock(knownRegion(...regionsIn(doc)))) dropGroupData(doc)
       const next = doc.characters[0]
       // Preserve the last pre-upgrade observation even if the first upload switches characters.
       const saved = previous?.characters?.length === 1 ? previous.characters[0] : null

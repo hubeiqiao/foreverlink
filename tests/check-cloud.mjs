@@ -293,6 +293,12 @@ const options = {
               daily: sql.exec('SELECT coalesce(sum(count),0) AS n FROM raid_event_daily').one().n}
           } finally { Date.now = epoch }
         }
+        fixtureGroupRows() {
+          const {sql} = this.ctx.storage
+          return {groups: sql.exec('SELECT count(*) AS n FROM raid_event').one().n, fights: sql.exec('SELECT count(*) AS n FROM combat_event').one().n,
+            ranks: sql.exec("SELECT count(*) AS n FROM combat_event WHERE json_type(json, '$.rank') IS NOT NULL").one().n}
+        }
+        fixturePurge(...enabled) { return new LiveState(this.ctx, {hosted: true}).purgeCnGroupRows(...enabled) }
         fixtureOldFarm(now) {
           const {sql} = this.ctx.storage
           sql.exec('CREATE TABLE farm_event (owner TEXT NOT NULL, key TEXT NOT NULL, at REAL NOT NULL, json TEXT NOT NULL, PRIMARY KEY (owner, key))')
@@ -1793,6 +1799,7 @@ await runtime(async f => {
   assert.equal(consent.status, 200)
   const consentHtml = await consent.text()
   assert.match(consentHtml, /Pairing code/)
+  assert.equal(consentHtml.split('your group’s names and combat numbers').length, 2, 'the group disclosure is shown once')
   assert.match(consentHtml, /rel="icon" href="\/favicon.png"/)
   assert.match(consent.headers.get('Content-Security-Policy'), /img-src 'self'/)
   assert.match(consent.headers.get('Content-Security-Policy'), /form-action 'self';/)
@@ -6441,7 +6448,7 @@ await test('history keys in the companion\'s own shapes are stored, and a 20-mem
   const client = await (await f.register(callbacks[0])).json()
   const tokens = await f.link(owner, client)
   const at = Math.floor(Date.now() / 1000)
-  const live = {version: 1, updatedAt: at, heartbeat: {at, gameRunning: true}, currentCharacter: 'fixture-a',
+  const live = {version: 1, region: 'US', updatedAt: at, heartbeat: {at, gameRunning: true}, currentCharacter: 'fixture-a',
     characters: {'fixture-a': {sections: {}}}}
   // companion/live.py keys a skill-up with its fractional log-line time; the timeline delta carries it to Cloud.
   const lineTime = at - 300 + 0.125
@@ -6532,7 +6539,7 @@ await test('compact combat receipts preserve live sections, ownership, retention
   const token = (await f.link(owner, client)).access_token
   const id = 'fixture-a', at = Math.floor(Date.now() / 1000)
   const end = {kind: 'encounter', key: 'end', source: 'general.log', eventTime: at - 12, data: {phase: 'end', id: 55}}
-  const capture = {version: 1, currentCharacter: id, updatedAt: at - 10, heartbeat: {gameRunning: true, at},
+  const capture = {version: 1, region: 'US', currentCharacter: id, updatedAt: at - 10, heartbeat: {gameRunning: true, at},
     characters: {[id]: {sections: {stats: {source: 'general.log', eventTime: at - 20, data: {rangedCrit: 25}}}, events: [end]}}}
   const ask = async view => (await (await f.mcp(token, 'tools/call', {name: 'combat', arguments: {view}})).json()).result.structuredContent
   const status = async () => expandResult((await (await f.mcp(token, 'tools/call',
@@ -6561,6 +6568,110 @@ await test('compact combat receipts preserve live sections, ownership, retention
   assert.equal((await upload(id)).status, 429)
 }, {CLOUD_DAILY_UPLOADS: '4'}))
 
+// Released helpers send every member of the player's group with a boss fight. The China operator forbids storing that.
+function groupFixture(region, number) {
+  const id = 'fixture-a', at = Math.floor(Date.now() / 1000)
+  const live = (ago = 0, extra) => ({version: 1, currentCharacter: id, updatedAt: at - ago, heartbeat: {gameRunning: true, at: at - ago}, ...(region ? {region} : {}),
+    characters: {[id]: {sections: {player: {source: 'general.log', eventTime: at - ago - 20, data: {class: 'HUNTER', level: 60, ...(number ? {region: number} : {})}}}}}, ...extra})
+  const fight = (key, ago) => ({id: 55, key, start: at - ago - 20, duration: 20, eventTime: at - ago, encounter: 'Fixture', damage: 20, petDamage: 0, abilities: [],
+    rank: {rank: 2, players: 2, sharePct: 40}, raid: {players: [{self: true, name: 'Fixture', damage: 20}, {name: 'Zedsynth', damage: 30}], totals: {damage: 50}}})
+  const combat = (...rows) => ({combat: {id, encounters: rows}})
+  const save = {generation: at, savedUTC: {}, markets: {}, characters: [{id, job: 'HUNTER'}], ...(region ? {region} : {})}
+  return {id, at, live, fight, combat, save, delta: rows => ({version: 1, currentCharacter: id, characters: {[id]: {sections: {}}}, ...combat(...rows)})}
+}
+// RPC results carry an extra symbol.
+const plain = value => JSON.parse(JSON.stringify(value))
+const combatReader = (f, token) => async view => (await (await f.mcp(token, 'tools/call', {name: 'combat', arguments: {view}})).json()).result.structuredContent
+
+for (const [label, region, number, kept] of [['CN as text', 'CN', undefined, false], ['CN as a number', undefined, 5, false],
+  ['CN beside a US default', 'US', 5, false], ['no region', undefined, undefined, false], ['US', 'US', 1, true]]) {
+  await test('every upload path is acknowledged and stores the group only where allowed: ' + label, () => runtime(async f => {
+    const owner = await f.signUp()
+    const token = (await f.link(owner, await (await f.register(callbacks[0])).json())).access_token
+    const {live, fight, combat, save, delta} = groupFixture(region, number)
+    const stub = await f.account(owner.account_id), ask = combatReader(f, token)
+    assert.equal((await f.put('/snapshot', owner.upload_token, save)).status, 204)
+    const sent = await f.put('/live', owner.upload_token, live(30, combat(fight('live', 300))))
+    assert.equal(sent.status, 204)
+    assert.equal(sent.headers.get('X-ForeverLink-History-Excluded'), '0')
+    const second = await f.put('/live/combat', owner.upload_token, delta([fight('delta', 200)]))
+    assert.equal(second.status, 204)
+    assert.equal(second.headers.get('X-ForeverLink-History-Excluded'), '0')
+    const {webSocket: socket} = await f.request('/live/socket', {headers: {...auth(owner.upload_token), Upgrade: 'websocket'}})
+    const acked = Promise.withResolvers()
+    socket.addEventListener('message', event => {
+      const message = JSON.parse(event.data)
+      if (message.type === 'pull') socket.send(JSON.stringify({type: 'live', id: message.id, doc: live(0, combat(fight('socket', 100)))}))
+      if (message.type === 'ack') acked.resolve(message)
+    })
+    socket.accept()
+    try {
+      const own = await ask('encounters')
+      const ack = await acked.promise
+      assert.equal(ack.retry, undefined)
+      const group = await ask('group')
+      assert.equal(own.encounters.length, 3)
+      assert.deepEqual(plain(await stub.fixtureGroupRows()), {groups: kept ? 3 : 0, fights: 3, ranks: kept ? 3 : 0})
+      assert.equal(group.players.length, kept ? 2 : 0)
+      assert.equal(/Zedsynth/.test(JSON.stringify([own, group])), kept)
+      if (!kept) assert.match(group.reason, region || number ? /China realms/ : /not known yet/)
+    } finally { socket.close() }
+  }))
+}
+
+await test('rows stored before CN was known are hidden at once, and deleted only when the purge is enabled', () => runtime(async f => {
+  const owner = await f.signUp()
+  const token = (await f.link(owner, await (await f.register(callbacks[0])).json())).access_token
+  const stub = await f.account(owner.account_id), ask = combatReader(f, token)
+  const us = groupFixture('US'), cn = groupFixture('CN', 5)
+  assert.equal((await f.put('/live', owner.upload_token, us.live(30, us.combat(us.fight('old', 300))))).status, 204)
+  assert.equal((await ask('group')).players.length, 2)
+  assert.deepEqual(plain(await stub.fixturePurge(true)), {groups: 0, ranks: 0}, 'another region is never purged')
+  assert.equal((await f.put('/snapshot', owner.upload_token, cn.save)).status, 204)
+  assert.deepEqual((await ask('group')).players, [])
+  const own = await ask('encounters')
+  assert.equal(own.encounters.length, 1)
+  assert.equal(own.encounters[0].rank ?? null, null)
+  assert.deepEqual(plain(await stub.fixturePurge()), {groups: 0, ranks: 0})
+  assert.deepEqual(plain(await stub.fixtureGroupRows()), {groups: 1, fights: 1, ranks: 1})
+  assert.deepEqual(plain(await stub.fixturePurge(true)), {groups: 1, ranks: 1})
+  assert.deepEqual(plain(await stub.fixtureGroupRows()), {groups: 0, fights: 1, ranks: 0})
+}))
+
+await test('the CN pause refuses only CN uploads, for a day, and saved data stays readable', () => runtime(async f => {
+  const connect = async () => {
+    const owner = await f.signUp()
+    return {owner, token: (await f.link(owner, await (await f.register(callbacks[0])).json())).access_token}
+  }
+  const paused = async response => {
+    assert.deepEqual([response.status, response.headers.get('Retry-After')], [503, '86400'])
+    assert.equal((await response.json()).error, 'cn_sync_paused')
+  }
+  const {owner, token} = await connect(), cn = groupFixture('CN', 5)
+  assert.equal((await f.put('/snapshot', owner.upload_token, cn.save)).status, 204)
+  assert.equal((await f.put('/live', owner.upload_token, cn.live(30, cn.combat(cn.fight('one', 300))))).status, 204)
+  await f.reconfigure({CN_SYNC_PAUSED: '1'})
+  await paused(await f.put('/live', owner.upload_token, cn.live(0)))
+  await paused(await f.put('/snapshot', owner.upload_token, cn.save))
+  // This upload names no region, so the stored one decides.
+  await paused(await f.put('/live/combat', owner.upload_token, cn.delta([cn.fight('two', 100)])))
+  await paused(await f.request('/live/socket', {headers: {...auth(owner.upload_token), Upgrade: 'websocket'}}))
+  const own = await combatReader(f, token)('encounters')
+  assert.equal(own.encounters.length, 1)
+  assert.match(JSON.stringify(own), /paused syncing for China realms/)
+  const fresh = await connect()
+  await paused(await f.put('/snapshot', fresh.owner.upload_token, cn.save))
+  assert.match(JSON.stringify(await combatReader(f, fresh.token)('encounters')), /paused syncing for China realms/)
+  for (const region of ['US', undefined]) {
+    const other = await connect(), fixture = groupFixture(region)
+    assert.equal((await f.put('/snapshot', other.owner.upload_token, fixture.save)).status, 204, String(region))
+    assert.equal((await f.put('/live', other.owner.upload_token, fixture.live(0))).status, 204, String(region))
+    assert.doesNotMatch(JSON.stringify(await combatReader(f, other.token)('encounters')), /paused syncing/)
+  }
+  await f.reconfigure({})
+  assert.equal((await f.put('/snapshot', owner.upload_token, {...cn.save, generation: cn.at + 1})).status, 204)
+}))
+
 async function latestGroupRead(f, reconnect) {
   const owner = await f.signUp()
   const client = await (await f.register(callbacks[0])).json()
@@ -6569,7 +6680,7 @@ async function latestGroupRead(f, reconnect) {
   const name = '!FLK1:encounterEnd'.padEnd(121, '_')
   const marker = {source: 'general.log', eventTime: at - 12,
     data: {profession: name, count: 1, recipes: [{name: JSON.stringify({id: 55})}]}}
-  const capture = {version: 1, currentCharacter: id, updatedAt: at, heartbeat: {gameRunning: true, at, companionVersion: '0.4.32'},
+  const capture = {version: 1, region: 'US', currentCharacter: id, updatedAt: at, heartbeat: {gameRunning: true, at, companionVersion: '0.4.32'},
     characters: {[id]: {sections: {}, recipes: {[name]: marker}}}}
   const older = {key: 'older', eventTime: at - 200, kind: 'death', data: {}}
   const fight = {id: 55, key: '55:9:1234', duration: 20, eventTime: at - 12, encounter: 'Fixture', abilities: [],

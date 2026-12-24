@@ -436,6 +436,8 @@ class State:
         if not encounter and (lt is None or not now - RECENT_SECONDS < lt <= now):
             return
         f = next(csv_reader(parts[1]))
+        # China's operator bans players for storing other players' data. An unknown region may be China.
+        self.combat.group = self.data['region'] not in (None, 'CN')
         if lt and now - FARM_DAYS * 86400 <= lt <= now + 60:
             if not encounter:
                 if self.combat.record_recent_hit(f, lt, now, stream):

@@ -340,7 +340,7 @@ export function handle(request, assets = {}) {
   if (path === '/sitemap.xml') {
     // The Windows start pages refresh into the installer download and are noindex, so they stay out.
     const pairs = [['/', '/zh'], ['/guide', '/zh/guide'], [DOWNLOAD_START.mac, '/zh' + DOWNLOAD_START.mac],
-      ...answerPages.map(({slug}) => [slug, '/zh' + slug])]
+      ...answerPages.map(({slug}) => [slug, '/zh' + slug]), ['/donate', '/zh/donate']]
     const urls = [...pairs.flatMap(([en, zh]) => {
       const alternates = sitemapAlternates(en, zh)
       return [[en, alternates], [zh, alternates]]

@@ -23,7 +23,7 @@ const sections = job => ({
   macros: sec({items: [{id: 1, name: 'Shout', body: '/cast Battle Shout'}]}),
 })
 const liveFor = job => ({currentCharacter: id, heartbeat: {at: now, gameRunning: true}, characters: {[id]: {sections: sections(job)}}})
-const snapshot = job => ({characters: [{id, job, level: 60}], knowledge})
+const snapshot = job => ({region: 'US', characters: [{id, job, level: 60}], knowledge})
 
 test('a warrior loadout audit gives no Hunter specialization or Hunter training advice', () => {
   const audit = companionQuery(snapshot('WARRIOR'), liveFor('WARRIOR'), 'loadout_audit', {}, now)

@@ -10,7 +10,7 @@ const securitySchemes = [{type: 'noauth'}]
 const live = {...data.live, heartbeat: {...data.live.heartbeat, companionVersion: helperRelease.version}}
 const demo = {
   state: assembleState(data.snapshot, mergeMarket(live, data.market), data.db, {
-    demo: true, farm: data.live.farm, combat: data.live.combat, raidPreparation: data.raidPreparation,
+    demo: true, region: 'US', farm: data.live.farm, combat: data.live.combat, raidPreparation: data.raidPreparation,
   }),
   now: data.now,
   instructions: about + ' ' + instructions,

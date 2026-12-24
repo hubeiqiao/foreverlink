@@ -12,7 +12,6 @@ local LINK = "|Haddon:ForeverLink:%s|h|cff66ccff[%s]|r|h"
 local TEXT = {
   zh = {
     prefix = "|cff88ccffForeverLink|r：", title = "问 AI", paste = "，再粘贴给 AI",
-    wipe = { "灭团了？%s，让 AI 找原因。", "点这里复制问题" },
     fight = { "这场 BOSS 战打得怎么样？%s，让 AI 帮你复盘。", "点这里复制问题" },
     sell = { "今天还能卖什么？%s，让 AI 看卖多少、挂多少钱。", "点这里复制问题" },
     improve = { "装备和补给还缺什么？%s，让 AI 算好每项花多少金。", "点这里复制问题" },
@@ -131,6 +130,8 @@ if EventRegistry then
   EventRegistry:RegisterCallback("SetItemRef", function(_, link)
     local kind = type(link) == "string" and link:match("^addon:ForeverLink:(%a+)$")
     if not kind or type(TEXT.en[kind]) ~= "table" then return end
+    -- Chat keeps old links. One may name a question this client does not offer.
+    if kind ~= "log" and not ForeverLinkGuideText().questions[kind] then return end
     local _, one = record(kind)
     one.clicks, one.ignored = one.clicks + 1, 0
     if kind == "log" then
@@ -181,7 +182,7 @@ local function reviewed(won)
     -- A boss that resets seconds after the pull is not a wipe.
     if not fight.died and GetTime() - fight.at < 20 then return end
     local leads = safe(IsInRaid) and (safe(UnitIsGroupLeader, "player") or safe(UnitIsGroupAssistant, "player"))
-    hint(leads and "wipe" or "fight")
+    hint(leads and ForeverLinkGuideText().questions.wipe and "wipe" or "fight")
   end
 end
 

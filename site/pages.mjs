@@ -1,5 +1,6 @@
 // Pages for wowforeverlink.com. Content is author-written HTML; nothing here comes from a request.
 import {css} from './style.mjs'
+import {donate, donateBody} from './donate.mjs'
 import {player, playerScript} from './player.mjs'
 import {answerBody, answerLinks, answerPages, answerPath} from './answers.mjs'
 import {CHATGPT_LISTING, appRequirement, askBlock, auctionQuestion, block, chatgptSetup, claudeFallback, claudeSteps, connectFlow, copyValue, disclosure, guideBody, guideCopy, macCommand, otherAssistants, pictureSrc, remoteAssistantSteps, uses, usesList, voiceSteps} from './guide.mjs'
@@ -247,16 +248,16 @@ const en = {
     self: 'Your own Cloudflare', selfLine: 'Workers Free works.', selfAction: 'Self-hosting in the README',
     local: 'Local only', localLine: 'For Claude Desktop, Claude Code, Codex or Cursor.', localAction: 'Local setup in the README',
   },
-  footerNav: [[`${CLOUD}/privacy`, 'Privacy'], [`${REPO}/blob/main/docs/ADDON-GUIDE.md`, 'Addon guide'], [`${CLOUD}/terms`, 'Terms'], [`${CLOUD}/support`, 'Support'], [`${REPO}/blob/main/docs/CODE-SIGNING.md`, 'Code signing policy'], [REPO, 'GitHub']],
+  footerNav: [[`${CLOUD}/privacy`, 'Privacy'], [`${REPO}/blob/main/docs/ADDON-GUIDE.md`, 'Addon guide'], [`${CLOUD}/terms`, 'Terms'], [`${CLOUD}/support`, 'Support'], [`${REPO}/blob/main/docs/CODE-SIGNING.md`, 'Code signing policy'], [REPO, 'GitHub'], ['/donate', 'Donate']],
   footer: 'Unofficial fan project by Just Joe Technologies Inc., not affiliated with or endorsed by Blizzard Entertainment. World of Warcraft names, icons and images belong to Blizzard Entertainment.',
   faqTitle: 'Questions',
   faq: [
     ['What is ForeverLink?', 'ForeverLink connects WoW Forever to AI apps. An in-game addon records your own character, the ForeverLink client on your Windows PC or Mac passes it on, and an MCP connector lets ChatGPT, Claude, Gemini, Grok and other AI assistants read your gear, bags, gold, quests, professions, auctions and raid readiness. It gives your assistant read-only access to your character.'],
     ['Why do I need the ForeverLink client?', 'WoW addons can’t go online, so your AI can’t see your character with the addon alone. The game writes what the addon records to files on your computer. The client reads those files, keeps only what your AI needs and passes it on. WeakAuras Companion and the Warcraft Logs uploader exist for the same reason. The code is open source, and you can <a href="#hosting">host all of it yourself</a>: in your own Cloudflare account, where the free plan is enough, or only on your computer. Don’t want the client? With the addon alone, type <code>/flk copy</code> in game, read the text and paste it into your AI yourself. Or your AI can use the official Armory, which shows gear, talents and professions but not bags, gold or quests.'],
-    ['Is it safe? Does it read game memory?', 'ForeverLink has nine read-only tools and one feedback tool. It never changes your character, reads game memory, presses keys, trades or posts auctions. The open-source ForeverLink client works from the log and SavedVariables files the game writes to disk. Other players are kept only for your own group’s boss fights, for 14 days, never public. Every release publishes SHA-256 checksums and GitHub build provenance, and Windows warns about it only because the file is not paid-signed. <a href="https://github.com/hubeiqiao/foreverlink/blob/main/docs/WINDOWS.md">Windows details</a> · <a href="https://github.com/hubeiqiao/foreverlink/blob/main/docs/MACOS.md">Mac details</a>, including how to verify and uninstall.'],
+    ['Is it safe? Does it read game memory?', 'ForeverLink has nine read-only tools and one feedback tool. It never changes your character, reads game memory, presses keys, trades or posts auctions. The open-source ForeverLink client works from the log and SavedVariables files the game writes to disk. The only other players it keeps are your own group in boss fights outside China, for 14 days, never public. Every release publishes SHA-256 checksums and GitHub build provenance, and Windows warns about it only because the file is not paid-signed. <a href="https://github.com/hubeiqiao/foreverlink/blob/main/docs/WINDOWS.md">Windows details</a> · <a href="https://github.com/hubeiqiao/foreverlink/blob/main/docs/MACOS.md">Mac details</a>, including how to verify and uninstall.'],
     ['Does it know what I did before installing it?', 'Yes, for what the game’s own Statistics tab counts: boss kills, deaths, gold, quests, travel, professions, reputation and PvP. The game keeps these totals for your character, so installing late or changing computers makes no difference. Ask “How many times have I killed General Drakkisath?”, “How often have I died, and from what?” or “How much gold have I earned in total?” The tab usually counts only one or two bosses per dungeon. Already have ForeverLink? Update the addon to 0.4.65 or newer. The client needs no update.'],
     ['Where is my data stored?', `On ForeverLink Cloud, which runs on Cloudflare. It keeps your latest snapshot and your activity history: play time, XP, gold, loot and wipes. Both stay while your account is active and are deleted 90 days after your last upload. You can also self-host or run everything on your computer. <a href="${CLOUD}/privacy">Privacy policy</a>.`],
-    ['Can it get my account banned?', 'ForeverLink can’t speak for Blizzard. Here is what it does: the addon uses only the standard WoW addon API, like any addon on CurseForge, and the ForeverLink client only reads files the game writes to disk. It doesn’t read game memory, inject code, press keys or play for you.'],
+    ['Can it get my account banned?', `The addon uses only the standard WoW addon API, like any addon on CurseForge. The ForeverLink client reads files on your computer: what the game saves, and data from your installed addons. It doesn’t read game memory, inject code, press keys or play for you. You install it yourself and approve each AI you connect. In China it keeps your own character’s data, not your group’s. All the code is <a href="${REPO}">public on GitHub</a> under the MIT license, so anyone can check what it reads and sends, and you can host it yourself. ForeverLink is unofficial, and Blizzard decides how its rules apply. The operator in China does penalize accounts for using some third-party apps that send game data, as ForeverLink does.`],
     ['Does it work with Claude?', 'Yes. Upload the ForeverLink plugin in Claude, or add the server URL as a custom connector. It also works with ChatGPT, Gemini, Grok, Perplexity and Le Chat.'],
     ['I already added ForeverLink to ChatGPT myself. Do I need to change anything?', 'No. It keeps working. If you want to switch to the ChatGPT plugin page, connect there first and check that it answers. Then delete the old one, so ChatGPT doesn’t show two ForeverLinks.'],
     ['Is ForeverLink free?', 'Yes. ForeverLink Cloud is free and the code is MIT licensed.'],
@@ -380,16 +381,16 @@ const zh = {
     self: '你自己的 Cloudflare', selfLine: 'Workers 免费版即可。', selfAction: '查看 README 自部署步骤',
     local: '纯本地', localLine: '适合 Claude Desktop、Claude Code、Codex 或 Cursor。', localAction: '查看本地配置和命令',
   },
-  footerNav: [['/zh/privacy', '隐私政策'], [`${REPO}/blob/main/docs/ADDON-GUIDE.zh-CN.md`, '插件指南'], ['/zh/terms', '服务条款'], ['/zh/support', '帮助'], [`${REPO}/blob/main/docs/CODE-SIGNING.md`, '代码签名政策'], [REPO, 'GitHub']],
+  footerNav: [['/zh/privacy', '隐私政策'], [`${REPO}/blob/main/docs/ADDON-GUIDE.zh-CN.md`, '插件指南'], ['/zh/terms', '服务条款'], ['/zh/support', '帮助'], [`${REPO}/blob/main/docs/CODE-SIGNING.md`, '代码签名政策'], [REPO, 'GitHub'], ['/zh/donate', '捐赠']],
   footer: 'Just Joe Technologies Inc. 的非官方玩家项目，与暴雪娱乐无关，也未获其认可。魔兽世界的名称、图标和画面归暴雪娱乐所有。',
   faqTitle: '常见问题',
   faq: [
     ['ForeverLink 是什么？', 'ForeverLink 把《魔兽世界：无限》和 AI 应用连起来：游戏插件记录你自己的角色，电脑上的 ForeverLink 客户端负责转交，MCP 连接器让 ChatGPT、豆包、Kimi 工作、Claude 等 AI 助手读取你的装备、背包、金币、任务、专业技能、拍卖行和团本准备。助手对角色数据的访问是只读的。'],
     ['为什么要装 ForeverLink 客户端？', '魔兽插件不能联网，只装插件，AI 看不到你的角色。插件记录的内容会由游戏写进你电脑上的文件，客户端读取这些文件，只挑出 AI 需要的部分交过去。WeakAuras Companion 和 Warcraft Logs 上传器也是因为这个才需要单独安装。代码全部开源，也可以<a href="#hosting">全部自己部署</a>：放在你自己的 Cloudflare 账号里（免费版就够），或者只在自己电脑上运行。不想装客户端的话，只装插件，在游戏里输入 <code>/flk copy</code>，看过内容后自己复制给 AI。也可以让 AI 看官方英雄榜，但只有装备、天赋和专业技能，没有背包、金币和任务。'],
-    ['安全吗？会读取游戏内存吗？', 'ForeverLink 有 9 个只读工具和 1 个反馈工具。它不会改变你的角色，不读游戏内存，不模拟按键，不交易，也不上架拍卖。开源的 ForeverLink 客户端用的是游戏自己写到硬盘的日志和 SavedVariables 文件。其他玩家只保留你自己队伍在首领战中的记录，存 14 天，从不公开。每个版本都公布 SHA-256 校验值和 GitHub 构建来源证明；Windows 弹出提示只是因为没有买付费签名。<a href="https://github.com/hubeiqiao/foreverlink/blob/main/docs/WINDOWS.md">Windows 说明</a> · <a href="https://github.com/hubeiqiao/foreverlink/blob/main/docs/MACOS.md">Mac 说明</a>，包括怎么校验和卸载。'],
+    ['安全吗？会读取游戏内存吗？', 'ForeverLink 有 9 个只读工具和 1 个反馈工具。它不会改变你的角色，不读游戏内存，不模拟按键，不交易，也不上架拍卖。开源的 ForeverLink 客户端用的是游戏自己写到硬盘的日志和 SavedVariables 文件。其他玩家的数据只有首领战里的队友（中国大陆除外），存 14 天，从不公开。每个版本都公布 SHA-256 校验值和 GitHub 构建来源证明；Windows 弹出提示只是因为没有买付费签名。<a href="https://github.com/hubeiqiao/foreverlink/blob/main/docs/WINDOWS.md">Windows 说明</a> · <a href="https://github.com/hubeiqiao/foreverlink/blob/main/docs/MACOS.md">Mac 说明</a>，包括怎么校验和卸载。'],
     ['装插件之前的记录也能读到吗？', '游戏自带统计面板里有的都能读到：首领击杀、死亡、金币、任务、旅行、专业、声望和 PvP。这些累计数字是游戏给你的角色记的，所以晚装插件、换电脑都不影响。可以问「我一共打过几次达基萨斯将军？」「我死过多少次，哪种最多？」「我一共赚过多少金币？」。每个副本一般只统计一两个首领。已经在用 ForeverLink 的话，把插件更新到 0.4.65 或更高版本就行，客户端不用动。'],
     ['数据存在哪里？', '存在 Cloudflare 上的 ForeverLink Cloud，包括最新一份角色快照和你的游玩记录：游玩时间、经验、金币、掉落和灭团。账号有效期间一直保留，最后一次上传 90 天后删除。你也可以部署到自己的 Cloudflare 账号，或者完全在本机运行。<a href="/zh/privacy">隐私政策</a>。'],
-    ['会不会被封号？', 'ForeverLink 无法代表暴雪表态。它做的事情是：插件只用标准的魔兽世界插件接口，和 CurseForge 上的其他插件一样；ForeverLink 客户端只读取游戏自己写到硬盘的文件。它不读游戏内存，不注入代码，不模拟按键，也不替你玩。'],
+    ['会不会被封号？', `插件只用标准的魔兽世界插件接口，和 CurseForge 上的其他插件一样。ForeverLink 客户端读取你电脑上的文件：游戏保存的内容，和你已装插件的数据。它不读游戏内存，不注入代码，不模拟按键，也不替你玩。客户端由你自己安装，每个 AI 都要你批准才能连接。在中国大陆只保留你自己角色的数据，不保留队友的。全部代码以 MIT 许可证<a href="${REPO}">在 GitHub 公开</a>，谁都可以查看它读什么、发什么，也可以自己部署。ForeverLink 是非官方项目，规则怎么适用由暴雪决定。中国大陆的运营方会处罚使用某些第三方数据 App 的账号，ForeverLink 也会发送游戏数据。`],
     ['能用 Claude 吗？', '能。在 Claude 上传 ForeverLink 插件，或把服务器地址添加为自定义连接器。ChatGPT、豆包、Kimi 工作、千问办公、WorkBuddy、Gemini、Grok、Perplexity 和 Le Chat 也都能用。'],
     ['之前自己在 ChatGPT 里添加过 ForeverLink，需要改吗？', '不用，可以继续用。想换成 ChatGPT 插件页的版本，请先在插件页连接，确认能正常回答，再删掉旧的，避免 ChatGPT 里出现两个 ForeverLink。'],
     ['ForeverLink 免费吗？', '免费。ForeverLink Cloud 不收费，代码采用 MIT 许可证开源。'],
@@ -683,6 +684,8 @@ function answerPage(t, item, lang) {
     answerBody(item, lang, tile), {path: answerPath(lang, item.slug)})
 }
 
+const donatePage = (t, d, other) => page({...t, title: d.title, description: d.description, faq: null, other: {...t.other, path: other.path}}, donateBody(d), {path: d.path})
+
 // llms.txt (https://llmstxt.org): a plain summary for AI answer engines, built from the same copy as the page.
 const plain = html => html
   .replace(/<button type="button" class="copy-button"[^>]*>.*?<\/button>/g, '')
@@ -704,10 +707,10 @@ const facts = `## Product identity and sources
 
 ## How ForeverLink reads your character
 
-- The addon uses the standard WoW addon API. It writes records about your own character to the game's General.log (through C_Log.LogMessage) and to its SavedVariables file, and turns on the game's combat log inside dungeons and raids.
+- The addon uses the standard WoW addon API. It writes records about your own character to the game's General.log (through C_Log.LogMessage) and to its SavedVariables file, and, outside China, turns on the game's combat log inside dungeons and raids.
 - Addons can't reach the internet. The ForeverLink client reads those files from disk (Logs/General.log, Logs/WoWCombatLog*.txt and SavedVariables), filters them on your computer and uploads your latest character snapshot and activity history to ForeverLink Cloud, or serves it locally.
 - It never reads game memory, injects code, presses keys, changes your character, trades or posts auctions. The MCP connector has nine read-only tools and one feedback tool.
-- Other players are kept only for your own group's boss fights, for 14 days, never public. Your latest snapshot and activity history (play time, XP, gold, loot, wipes) are kept while your account is active, deleted 90 days after your last upload.
+- Other players are kept only for your own group's boss fights outside China, for 14 days, never public. Your latest snapshot and activity history (play time, XP, gold, loot, wipes) are kept while your account is active, deleted 90 days after your last upload.
 
 ## Main pages
 
@@ -809,6 +812,8 @@ export const pages = {
   ['/zh' + DOWNLOAD_START.windows]: () => downloadPage(zh, 'windows'),
   [DOWNLOAD_START.mac]: () => downloadPage(en, 'mac'),
   ['/zh' + DOWNLOAD_START.mac]: () => downloadPage(zh, 'mac'),
+  [donate.en.path]: () => donatePage(en, donate.en, donate.zh),
+  [donate.zh.path]: () => donatePage(zh, donate.zh, donate.en),
   ...Object.fromEntries(answerPages.flatMap(item => [en, zh].map(t => {
     const lang = t === en ? 'en' : 'zh'
     return [answerPath(lang, item.slug), () => answerPage(t, item, lang)]

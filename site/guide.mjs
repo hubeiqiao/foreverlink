@@ -171,7 +171,7 @@ export const uses = {
     ['inv_misc_coin_17', '倒卖', '现在有什么值得倒卖？看走势、存量和蓝贴，告诉我买多少、跌到多少钱该停手。'],
     ['ability_marksmanship', '复盘自己', '复盘我上一场 BOSS 战：和我之前几次、和本职业的最佳打法比，手法和键位该怎么改？'],
     ['inv_chest_plate04', '提升角色', '我先补什么？各来源的 BIS 装备、附魔、食物药剂一起比，每项花多少金？'],
-    ['inv_misc_bone_humanskull_01', '灭团复盘', '我是团长，复盘刚才的灭团：第一个人怎么死的，下一把先改哪三件事？'],
+    ['inv_misc_bone_humanskull_01', '死因复盘', '我上一场 BOSS 战是怎么死的：被什么打中，下一把先改哪三件事？'],
   ],
 }
 
@@ -275,8 +275,8 @@ function chatShortcuts(lang) {
     '角色 / me → character_card {"view":"overview"}',
     '团本 / raid → character_card {"view":"raid"}',
     '今天做什么 / today → journal {"view":"next"}',
-    '复盘 / review → combat {"view":"encounters","limit":5}',
-    '灭团 / wipe → combat {"view":"group"}',
+    '复盘 / 灭团 / review → combat {"view":"encounters","limit":5}',
+    'wipe → combat {"view":"group"}',
     '提升 / improve → equipment {"view":"upgrades"} → readiness {"view":"raid"} → economy {"view":"history"} ' + (zh ? '查每件的价格' : 'for each item’s price'),
     '倒卖 / flip → economy {"view":"flips"} → economy {"view":"history"} → journal {"view":"news"}',
     '卖什么 / sell → economy {"view":"craft"} ' + (zh

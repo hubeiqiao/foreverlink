@@ -1,6 +1,6 @@
 -- Runs addon/ForeverLink/Guide.lua against stubbed WoW UI APIs.
 -- Usage: luajit tests/guide_harness.lua <Guide.lua> <locale> <state>
--- State: new | seen | oldseen | mac | helper | helperdone | reload | helperreload | unsaved | unsavedhelper
+-- State: new | cn | cnhelper | seen | oldseen | mac | helper | helperdone | reload | helperreload | unsaved | unsavedhelper
 local path, locale, state = arg[1], arg[2] or "enUS", arg[3] or "new"
 local printed, shown, timers = {}, {}, {}
 local function frame(name)
@@ -44,11 +44,11 @@ if state == "seen" or state == "helperdone" then ForeverLinkDB = { guideDone = t
 if state == "oldseen" then ForeverLinkDB = { guideSeen = true } end
 if state == "unsaved" or state == "unsavedhelper" then ForeverLinkUnsaved = true end
 if state == "mac" then function IsMacClient() return true end end
-if state == "helper" or state == "helperdone" or state == "helperreload" or state == "unsavedhelper" then ForeverLinkHelper = { installed = true } end
+if state == "helper" or state == "helperdone" or state == "helperreload" or state == "unsavedhelper" or state == "cnhelper" then ForeverLinkHelper = { installed = true } end
 local watcher
 local real = CreateFrame
 function CreateFrame(kind, name, ...) local f = real(kind, name, ...); watcher = watcher or f; return f end
-dofile(path)
+assert(loadfile(path))("ForeverLink", { china = state:match("^cn") ~= nil })
 assert(watcher.events.PLAYER_ENTERING_WORLD, "guide does not watch login")
 local api = arg[4]
 if api then

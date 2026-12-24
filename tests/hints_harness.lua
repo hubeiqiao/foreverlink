@@ -2,6 +2,8 @@
 -- Usage: luajit tests/hints_harness.lua <addon folder> <locale> <scenario>
 -- Prints every chat line and every question the box shows. All data is synthetic.
 local dir, locale, scenario = arg[1], arg[2] or "enUS", arg[3]
+local china = scenario:match("^china") ~= nil
+function GetCurrentRegion() return china and 5 or 1 end
 local printed, timers, frames = {}, {}, {}
 local clock, now, day = 1000, 1796400000, 1
 local combat, place, inRaid, leader, assistant = false, "none", true, false, false
@@ -135,8 +137,10 @@ fire("ADDON_LOADED", "ForeverLink")
 for _, slot in ipairs({ 5, 8, 9, 10, 15, 16 }) do worn[slot] = "1503" end
 buffs = { "Fixture Buff", locale == "enUS" and "Well Fed" or "进食充分" }
 enter("none", true)
-if scenario ~= "log-off" then enter("raid") else logging = false end
+if scenario ~= "log-off" and not china then enter("raid") else logging = false end
 
+-- Only the English guide outside China has a question for the raid leader.
+local LEAD = locale == "enUS" and not china and "wipe" or "fight"
 local S = {}
 function S.combat()
   boss(0, 60, true); drain()
@@ -147,12 +151,12 @@ end
 function S.leader()
   leader = true
   boss(0); peace()
-  expect("wipe")
+  expect(LEAD)
 end
 function S.assistant()
   assistant = true
   boss(0); peace()
-  expect("wipe")
+  expect(LEAD)
 end
 function S.party()
   leader, inRaid = true, false
@@ -178,25 +182,25 @@ function S.release()
   fire("ENCOUNTER_START", 1084, "Fixture", 9, 40)
   fire("PLAYER_DEAD")
   enter("none")
-  expect("wipe", "released before the client reported the end of the fight")
+  expect(LEAD, "released before the client reported the end of the fight")
   enter("raid")
   fire("ENCOUNTER_START", 1084, "Fixture", 9, 40)
   day, clock = 2, clock + 60
   enter("none")
-  expect("wipe", "leaving alive is not a wipe")
+  expect(LEAD, "leaving alive is not a wipe")
 end
 function S.limits()
   -- One line per kind and two in total a day.
   boss(0); peace(); boss(0); peace()
   expect("fight")
-  leader = true
-  boss(0); peace()
-  expect("fight wipe")
-  fire("AUCTION_HOUSE_SHOW"); fire("AUCTION_HOUSE_AUCTION_CREATED", 1); fire("AUCTION_HOUSE_CLOSED")
-  expect("fight wipe", "two a day in total")
+  worn[5] = ""; enter("none"); enter("raid")
+  expect("fight improve")
+  local function sell() fire("AUCTION_HOUSE_SHOW"); fire("AUCTION_HOUSE_AUCTION_CREATED", 1); fire("AUCTION_HOUSE_CLOSED") end
+  sell()
+  expect("fight improve", "two a day in total")
   day = 2
-  fire("AUCTION_HOUSE_SHOW"); fire("AUCTION_HOUSE_AUCTION_CREATED", 1); fire("AUCTION_HOUSE_CLOSED")
-  expect("fight wipe sell", "a new day")
+  sell()
+  expect("fight improve sell", "a new day")
 end
 function S.ignored()
   for i = 1, 8 do day = i; boss(0); peace() end
@@ -210,11 +214,11 @@ function S.clicked()
   click("addon:ForeverLink:fight")
   day = 9; boss(0); peace()
   expect("fight fight fight fight fight fight", "stops for good after two clicks")
-  leader = true; boss(0); peace()
-  expect("fight fight fight fight fight fight wipe", "another kind goes on")
+  worn[5] = ""; enter("none"); enter("raid")
+  expect("fight fight fight fight fight fight improve", "another kind goes on")
 end
 function S.box()
-  for _, kind in ipairs({ "wipe", "fight", "sell", "improve" }) do
+  for _, kind in ipairs(LEAD == "wipe" and { "wipe", "fight", "sell", "improve" } or { "fight", "sell", "improve" }) do
     local box = assert(click("addon:ForeverLink:" .. kind), "no box")
     assert(box.focused and box.selected == box.text and box.text ~= "", "question not selected")
     assert(ForeverLinkQuestion.shown)
@@ -298,6 +302,16 @@ S["log-off"] = function()
   drain()
   assert(#printed == 2, "one confirmation")
 end
+function S.china()
+  leader = true
+  click("addon:ForeverLink:log"); click("addon:ForeverLink:wipe")
+  assert(not ForeverLinkQuestion, "an old link still works")
+  enter("raid"); boss(0); peace()
+  expect("fight", "a review of the player's own play")
+  assert(not logging and #switches == 0, "the combat log was touched")
+  worn[5] = ""; enter("none"); enter("raid")
+  expect("fight improve", "no word about the combat log")
+end
 function S.relog()
   -- Switched off by hand after it was seen on: it stays off, and the player hears about it once.
   logging = false
@@ -313,10 +327,10 @@ end
 function S.ask()
   SlashCmdList.FOREVERLINK("ask")
   local guide = ForeverLinkGuide
-  assert(guide.shown and guide.tabs[5].visible ~= false)
+  assert(guide.shown and guide.tabs[4].visible ~= false)
   io.write("head\t", guide.head.text, "\n")
   assert(guide.box.text == ForeverLinkGuideText().questions.sell, "opens on the first question")
-  for i, kind in ipairs({ "sell", "flip", "fight", "improve", "wipe" }) do
+  for i, kind in ipairs({ "sell", "flip", "fight", "improve", LEAD == "wipe" and "wipe" or nil }) do
     guide.tabs[i].scripts.OnClick()
     assert(guide.box.text == ForeverLinkGuideText().questions[kind], "the page and the hint differ: " .. kind)
   end
@@ -324,6 +338,7 @@ function S.ask()
   SlashCmdList.FOREVERLINK("")
   assert(table.concat(printed, "\n", before + 1):find("| ask |", 1, true), "/flk ask is not in the help")
 end
+S["china-options"] = function() S.options() end
 function S.options()
   for i, child in ipairs(optionsPanel.children) do
     if child.kind == "CheckButton" then io.write("option\t", optionsPanel.children[i + 1].text, "\n") end

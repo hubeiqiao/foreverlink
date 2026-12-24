@@ -4,6 +4,9 @@
 -- it unset until the first upload. Before that only the player knows whether the client is
 -- installed, so the first page asks. With it installed, the guide starts at "connect your AI".
 
+local _, addon = ...
+local china = type(addon) == "table" and addon.china
+
 local SITE = "wowforeverlink.com/go"
 local MCP = "https://mcp.wowforeverlink.com/mcp"
 local CHATGPT = "https://chatgpt.com/plugins/plugin_asdk_app_6b19c25d84688191a7457cb7cdf257aa"
@@ -46,14 +49,13 @@ local QUESTIONS = {
     flip = "现在有什么值得倒卖？看走势、存量和蓝贴，告诉我买多少、跌到多少钱该停手。",
     fight = "复盘我上一场 BOSS 战：和我之前几次、和本职业的最佳打法比，手法和键位该怎么改？",
     improve = "我先补什么？各来源的 BIS 装备、附魔、食物药剂一起比，每项花多少金？",
-    wipe = "我是团长，复盘刚才的灭团：第一个人怎么死的，下一把先改哪三件事？",
   },
   en = {
     sell = "Look at my professions, my stock and both auction houses. What should I sell today, how many, and at what price?",
     flip = "What is worth flipping now? Check the trend, supply and official changes, then tell me how many to buy and when to stop.",
     fight = "Review my last boss fight. Compared with my earlier pulls and best practice for my class and role, what should I change in my play and keybinds?",
     improve = "What should I improve next? Compare BiS gear from every source, enchants, food and potions, with the gold cost of each.",
-    wipe = "I lead the raid. Review that wipe: how did the first player die, and which three things do we change next pull?",
+    wipe = not china and "I lead the raid. Review that wipe: how did the first player die, and which three things do we change next pull?" or nil,
   },
 }
 local function scenario(id, name, questions)
@@ -107,7 +109,6 @@ local TEXT = {
           "开团前看看我哪几件还没附魔，上什么最划算？材料去哪个拍卖行买最便宜？",
           "我手上的任务做到哪里了，下一步去哪里？",
         }),
-        scenario("wipe", "灭团复盘", { QUESTIONS.zh.wipe }),
       } },
       VOICE.zh,
       { id = "trouble", head = "卡住了？",
@@ -165,7 +166,7 @@ local TEXT = {
           "Which of my gear still has no enchant? Which enchants are best value, and which auction house sells the materials cheapest?",
           "How far am I in my current quests, and where do I go next?",
         }),
-        scenario("wipe", "Wipe review", { QUESTIONS.en.wipe }),
+        QUESTIONS.en.wipe and scenario("wipe", "Wipe review", { QUESTIONS.en.wipe }) or nil,
       } },
       VOICE.en,
       { id = "trouble", head = "Stuck?",

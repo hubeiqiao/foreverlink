@@ -65,7 +65,7 @@ See the [web picture guide](https://wowforeverlink.com/guide), [Windows setup](d
 
 Unofficial fan project, not affiliated with Blizzard Entertainment. See [Blizzard policies](#blizzard-policies).
 
-**Can it get me banned?** It works like a combat log uploader. The addon uses the normal addon API, and the companion reads WoW logs, SavedVariables and data catalogs from installed addons. It writes the addon's `Helper.lua` marker so the addon can recognize an installed helper. It never reads memory, injects code, sends keystrokes or plays for you. Blizzard has neither approved nor banned tools like this, so read [Blizzard policies](#blizzard-policies) before you install.
+**Can it get me banned?** The addon uses the normal addon API. The companion reads WoW logs, SavedVariables and data catalogs from installed addons, and writes the addon's `Helper.lua` marker so the addon can recognize an installed helper. It never reads memory, injects code, sends keystrokes or plays for you. You install it yourself and approve each AI you connect. On China realms it keeps your own character's data, not your group's. All the code is [public on GitHub](https://github.com/hubeiqiao/foreverlink) under the MIT license, so anyone can check what it reads and sends, and you can host it yourself. Blizzard has not approved ForeverLink and decides how its rules apply. The operator in China does penalize accounts for using some third-party apps that send game data, as ForeverLink does. More in [Blizzard policies](#blizzard-policies).
 
 ## What you can ask
 
@@ -123,6 +123,8 @@ It also reads everything in the game's own Statistics tab, over your character's
 From addon 0.4.67 it reads the rest of your character's panels too: the full character sheet, buffs, both talent specs, spellbook, action bars, reputation, currencies and their caps, Legacy rewards, titles, saved gear sets, stabled pets, mounts, companion pets, toys, appearance counts, completed quests and quest rewards, flight points, and dungeon and raid lockouts by boss.
 
 It also keeps a record of your play, so you can ask how much experience you gain per hour and how long the next level will take, where your gold came from by place and source, what a creature has dropped for you, and how close a boss wipe was.
+
+From addon 0.4.68 it also reads your own boss fights from the game's built-in damage meter, when the game makes it available: damage, healing, damage taken, casts and deaths, without a combat log.
 
 ### Addons
 
@@ -277,7 +279,7 @@ The local news refresh runs while the companion is active and Node is available.
 
 ## Privacy and limits
 
-- The companion selects one character’s records locally. Other characters’ personal captures and unrelated combat events are filtered. Raw game logs, raw SavedVariables, player GUIDs and macro bodies stay on the computer. Public AH observations and de-identified Auctionator posting summaries can be account-wide. Trade partners and mailbox senders are excluded from the exported ledger. The mailbox read never keeps letter text, subjects or other players' names. For boss encounters in a party or raid, ForeverLink keeps the names and combat numbers of members of your own group, in your account only, for 14 days. They are never public and never include players outside your group.
+- The companion selects one character’s records locally. Other characters’ personal captures and unrelated combat events are filtered. Raw game logs, raw SavedVariables, player GUIDs and macro bodies stay on the computer. Public AH observations and de-identified Auctionator posting summaries can be account-wide. Trade partners and mailbox senders are excluded from the exported ledger. The mailbox read never keeps letter text, subjects or other players' names. For boss encounters in a party or raid outside China, ForeverLink keeps the names and combat numbers of members of your own group, in your account only, for 14 days. They are never public and never include players outside your group.
 - In local mode, game files and captures stay on your computer. The optional news requests use public Blizzard forum URLs and send no player data. The stdio client receives tool results, and it may send those results to the model provider you configured.
 - Hosted data is stored on ForeverLink Cloud (Cloudflare). Established companion-backed accounts expire after 90 days without an upload. For established Armory-only accounts, successful tool calls extend the 90-day retention window. See [Support](https://mcp.wowforeverlink.com/support) for the account deletion steps. [Privacy](https://mcp.wowforeverlink.com/privacy) · [Terms](https://mcp.wowforeverlink.com/terms)
 - In Cloudflare mode, the companion uploads normalized snapshots, live observations, bounded history and parsed addon lookup data to your Worker. Its OAuth endpoints are public, and character tools require authenticated read access. To disconnect, remove the ChatGPT connection and stop the companion. Delete the Worker’s storage and OAuth KV if you want to erase the remote data.
@@ -296,7 +298,9 @@ World of Warcraft is a trademark of Blizzard Entertainment, Inc.
 
 Blizzard’s [End User License Agreement](https://www.blizzard.com/en-us/legal/08b946df-660a-40e4-a072-1fbde65173b1/blizzard-end-user-license-agreement) restricts unauthorized software that reads or collects platform data. Review the rules of the service you play on before using ForeverLink. Blizzard can change or remove the addon APIs this project relies on.
 
-Blizzard has not expressly approved companion apps that read game files. Its [Termination of Service Agreement](https://www.blizzard.com/en-gb/legal/b8a1574a-8137-44ad-acf0-11c92e90b26f/null) prohibits third-party software that “intercepts, "mines", or otherwise collects information from or through any Games.” That clause is aimed at tools that read memory or network traffic. It does not name log readers, and Blizzard decides how it applies. Use ForeverLink at your own risk. If Blizzard asks tools like this to stop, the project will comply.
+Blizzard has not expressly approved companion apps that read game files. Its [Termination of Service Agreement](https://www.blizzard.com/en-gb/legal/b8a1574a-8137-44ad-acf0-11c92e90b26f/null) prohibits third-party software that “intercepts, "mines", or otherwise collects information from or through any Games.” We read that clause as aimed at tools that read memory or network traffic, and ForeverLink reads neither. It does not name log readers, and Blizzard decides how it applies. Use ForeverLink at your own risk. If Blizzard asks tools like this to stop, the project will comply.
+
+The operator in China published a [notice on December 23, 2026](https://ds.163.com/feed/6b2b7f2587dbcb2cef22f10a/) about accounts it suspended for running third-party apps that transmit or store data during play, and for uploading logs with other players’ data. It named no app. ForeverLink transmits game data and has no authorization from the operator. For characters in the China region it stores no other players’ combat data.
 
 ## FAQ
 
@@ -330,6 +334,10 @@ Blizzard has not expressly approved companion apps that read game files. Its [Te
 ## Price data
 
 Prices come from your own auction scans and Auctionator data. On a Worker or ForeverLink Cloud, price, price history, profession and crafting answers can also show an optional region reference price from [TradeSkillMaster](https://tradeskillmaster.com) public data, beside your own price and never in place of it. Pricing data from TradeSkillMaster. ForeverLink is not affiliated with or endorsed by TradeSkillMaster.
+
+## Support the project
+
+ForeverLink is free and open source, and we pay the basic running costs of ForeverLink Cloud. You can [donate](https://wowforeverlink.com/donate) to help with them, or [host it yourself](#developers-and-self-hosting) on Cloudflare. Donating unlocks nothing: every feature is free for everyone.
 
 ## Credits
 

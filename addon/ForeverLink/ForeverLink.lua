@@ -3,7 +3,7 @@
 -- Read-only: it never acts on the character, the auction house or other players.
 
 local ADDON_NAME, addon = ...
-local VERSION = "0.4.67"
+local VERSION = "0.4.68"
 local PREFIX = "FLK1"
 local CHUNK = 800        -- characters of payload per line
 local session = string.format("%x", (time() % 1048576) * 1000 + math.random(0, 999))
@@ -221,7 +221,7 @@ local supplementFields = {
   auctionPending = {"notices", "owned", "lots"}, auctionResults = {"items", "pendingDeposits"},
   owner = {"token", "since", "siblings", "open"}, ledgerDays = {"from", "recorded", "kinds", "first", "days"},
   guideStep = {"state", "guide", "group", "step", "total", "steps"}, statistics = {"rows"},
-  bossHealth = {"file", "since", "rows"},
+  bossHealth = {"file", "since", "rows"}, ownfights = {"v", "fights"},
   timeLedger = {"file", "since", "first", "rows", "places", "quests", "levels", "gold"},
   lootLedger = {"file", "since", "rows", "names", "skipped"},
   skills = {"other", "collapsed"}, talents = {"specGroups", "unspentGroups", "unreadGroups"},
@@ -312,7 +312,7 @@ local supplementKiB = {guildbank = 32, recipeColors = 6, craftCooldowns = 16, tr
   stable = 8, gearSets = 12, titles = 8, legacyTrack = 8,
   completedQuests = 16, completedQuestsNew = 2, questDetail = 14, mountList = 12, petList = 12, toyList = 12, appearances = 4, flightMap = 12,
   lockoutDetail = 6, auctionBids = 10,
-  bossHealth = 4, timeLedger = 8, lootLedger = 8}
+  bossHealth = 4, ownfights = 16, timeLedger = 8, lootLedger = 8}
 local function supplement(kind, payload, now, targets)
   local missing = kind:match("^(.+)%.unavailable$")
   local key = missing or kind
@@ -336,7 +336,7 @@ local function supplement(kind, payload, now, targets)
     or key == "pet" or key == "pvp" or key == "group" or key == "guildbank" or key == "hello" or key == "deaths"
     or key == "bagSlots" or key == "bankSlots" or key == "owner"
     or key == "bankNames" or key == "equipQuality" or key == "ledgerDays" or key == "guideStep" or key == "statistics"
-    or key == "bossHealth" or key == "timeLedger" or key == "lootLedger"
+    or key == "bossHealth" or key == "ownfights" or key == "timeLedger" or key == "lootLedger"
     or key == "skills" or key == "talents" or key == "statsSheet" or key == "rep" or key == "currencies" or key == "spellbook" or key == "barExtras" or key == "hiddenNow"
     or key == "stable" or key == "gearSets" or key == "titles" or key == "legacyTrack" or key == "weaponEnchants" or key == "petCare"
     or key == "completedQuests" or key == "completedQuestsNew" or key == "questDetail" or key == "mountList" or key == "petList"
@@ -418,6 +418,17 @@ local function api(fn, ...)
   -- Keep nil holes, including GetItemInfo's bind type and set ID at positions 14 and 16.
   local ok, a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p = pcall(fn, ...)
   if ok then return a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p end
+end
+
+-- China realms: their operator bans players for storing or sending other players' data. Players elsewhere
+-- also use the zhCN client, so the language counts only when neither the region nor the portal can be read.
+do
+  local region = api(GetCurrentRegion)
+  local portal = api(C_CVar and C_CVar.GetCVar or GetCVar, "portal")
+  region = type(region) == "number" and region > 0 and region or nil
+  portal = isPlainString(portal) and portal ~= "" and portal:upper() or nil
+  frame.china = region == 5 or portal == "CN" or not (region or portal) and api(GetLocale) == "zhCN"
+  if type(addon) == "table" then addon.china = frame.china end
 end
 
 -- What hit the player before each death, from the client's own death recap. The client hides it until
@@ -794,8 +805,16 @@ function crafting.craftRecipes()
   return {profession = profession, rank = rank, max = maxRank, count = #recipes, recipes = recipes}, table.concat(colors)
 end
 
+-- In combat the client can hide values. One hidden value anywhere makes the whole read fail.
+local function shown(value)
+  if issecretvalue and issecretvalue(value) then error("hidden", 0) end
+  if type(value) == "table" then for _, part in pairs(value) do shown(part) end end
+  return value
+end
+
 local function collectRecipes()
   local ui = C_TradeSkillUI
+  local read = api(InCombatLockdown) and shown or function(value) return value end
   local profession, rank, maxRank, skillLine
   local recipes, listed, readable = {}, {}, false
   local foreign = crafting.foreignWindow()
@@ -803,19 +822,19 @@ local function collectRecipes()
   if crafting.craftOpen then return crafting.craftRecipes() end
   local colors, visible = {}, nil
   if ui and ui.GetAllRecipeIDs and ui.GetRecipeInfo then
-    local base = ui.GetBaseProfessionInfo and ui.GetBaseProfessionInfo()
+    local base = ui.GetBaseProfessionInfo and read(ui.GetBaseProfessionInfo())
     if type(base) == "table" then
       profession, rank, maxRank, skillLine = base.professionName, base.skillLevel, base.maxSkillLevel, base.professionID
     end
     -- Blizzard's own window skips updates while the client swaps the list between professions.
     if api(ui.IsDataSourceChanging) == true then return nil, "loading" end
-    local ids = ui.GetAllRecipeIDs()
+    local ids = read(ui.GetAllRecipeIDs())
     if not ids then return nil, "no recipe list" end
     readable = #ids > 0
     local partial = false
     for _, rid in ipairs(ids) do
       listed[rid] = true
-      local info = ui.GetRecipeInfo(rid)
+      local info = read(ui.GetRecipeInfo(rid))
       partial = partial or not info
       if not info or type(info.learned) ~= "boolean" then readable = false end
       if info and info.learned then
@@ -830,7 +849,7 @@ local function collectRecipes()
         end
         colors[#recipes + 1] = color or (visible and visible[rid]) or "?"
         local r = { id = rid, name = info.name, mats = {} }
-        local sch = ui.GetRecipeSchematic and ui.GetRecipeSchematic(rid, false)
+        local sch = ui.GetRecipeSchematic and read(ui.GetRecipeSchematic(rid, false))
         -- Every required reagent is kept; an unreadable count is sent as 0 (unknown), never dropped or guessed.
         local mats, exact = {}, true
         if type(sch) == "table" then
@@ -861,6 +880,7 @@ local function collectRecipes()
         recipes[#recipes + 1] = r
       end
     end
+    if crafting.visit then crafting.visit.ids, crafting.visit.learned = #ids, #recipes end
     -- Wait for the rest of the list, but never let one unreadable recipe hide the others.
     if partial and #recipes > 0 and (crafting.emptyReads or 0) < 3 then return nil, "loading" end
   elseif GetNumTradeSkills and GetTradeSkillInfo then
@@ -885,6 +905,7 @@ local function collectRecipes()
   end
   if not profession or profession == "" then return nil, "no open profession" end
   local data = { profession = profession, rank = rank, max = maxRank, skillLine = skillLine, count = #recipes, recipes = recipes }
+  read(data)
   -- Legacy APIs expose visible rows only. They never establish cooldown ownership.
   if skillLine then crafting.roster(data, listed, readable) end
   -- A window can open before its list loads, and a gathering journal has no recipes. Neither is a recipe list.
@@ -927,13 +948,14 @@ end
 
 -- Group status, own view only: party or raid, size, whether the player leads, the player's role,
 -- and each other member's class and level. Never names, GUIDs or anything else identifying them.
+-- On China realms nothing at all about the other members.
 local function collectGroup()
   local count = itemNumber((api(GetNumGroupMembers)), -1, 41)
   if not count then return nil end
   if count == 0 then return { inGroup = false } end
   local raid = api(IsInRaid) == true
   local members = {}
-  for i = 1, raid and math.min(count, 40) or math.min(count - 1, 4) do
+  for i = 1, frame.china and 0 or raid and math.min(count, 40) or math.min(count - 1, 4) do
     local unit = (raid and "raid" or "party") .. i
     if not (raid and api(UnitIsUnit, unit, "player")) then
       local _, class = api(UnitClass, unit)
@@ -3979,14 +4001,23 @@ local function bgBaseline()
   local honor, honorMax = pvpLog.honor()
   return { marks = marks, rep = rep, honor = honor, honorCapped = honor and honorMax and honor >= honorMax or nil, points = points and points.earned, renown = points and points.level }
 end
+-- Rows show "First", "First-Surname" or "First-Realm". A namesake's score must never be saved as the player's,
+-- so a row that names someone else is skipped, and two rows that cannot be told apart count as unknown.
 local function ownScore()
-  local me = api(UnitName, "player")
+  local me, _, surname = api(UnitName, "player"), api(UnitFullName, "player")
+  surname = isPlainString(surname) and surname:gsub("[%s%-]", "") or ""
+  local found, count = nil, 0
   for i = 1, math.min(itemNumber((api(GetNumBattlefieldScores)), -1, 200) or 0, 200) do
     local name, killingBlows, honorableKills, deaths, honorGained = api(GetBattlefieldScore, i)
-    if isPlainString(name) and me and (name == me or name:match("^([^-]+)") == me) then
-      return { killingBlows = killingBlows, honorableKills = honorableKills, deaths = deaths, honorGained = honorGained }
+    local first, rest = (isPlainString(name) and name or ""):match("^([^%s%-]+)(.*)$")
+    rest = rest and rest:gsub("[%s%-]", "")
+    if first and first == me and (rest == "" or surname == "" or rest == surname) then
+      found = { killingBlows = killingBlows, honorableKills = honorableKills, deaths = deaths, honorGained = honorGained }
+      if rest ~= "" and rest == surname then return found end
+      count = count + 1
     end
   end
+  return count == 1 and found or nil
 end
 local function finishMatch(match)
   local now, after = time(), bgBaseline()
@@ -4187,7 +4218,9 @@ local function collectCombatIdentity()
   local player = api(UnitGUID, "player")
   if type(player) ~= "string" then return nil, "no player GUID API" end
   local instance, kind = api(GetInstanceInfo)
-  return { player = player, pet = api(UnitGUID, "pet"), instance = (kind == "raid" or kind == "party") and instance or nil }
+  -- Helpers record a fight, group included, only when the instance is named. China realms never name it.
+  return { player = player, pet = api(UnitGUID, "pet"),
+    instance = not frame.china and (kind == "raid" or kind == "party") and instance or nil }
 end
 
 local collectors = {
@@ -4235,7 +4268,7 @@ local function run(kind)
   end
   if kind == "legacyChallenges" then pending[kind] = nil end
   if kind == "legacy" then schedule("legacyChallenges", 5) end
-  if (kind == "talents" or kind == "stats" or kind == "auras" or kind == "recipes" or kind == "craftCooldowns" or kind == "spellbook" or kind == "travel" or kind == "actionbars" or kind == "macros"
+  if (kind == "talents" or kind == "stats" or kind == "auras" or kind == "craftCooldowns" or kind == "spellbook" or kind == "travel" or kind == "actionbars" or kind == "macros"
     or kind == "skills" or kind == "rep" or kind == "meta" or kind == "pvp")
     and api(InCombatLockdown) then
     pending[kind] = true
@@ -4245,6 +4278,10 @@ local function run(kind)
   if kind == "skills" then crafting.ready = false end
   if kind == "bags" then crafting.dirtyBags = true end
   local ok, data, reason = pcall(collectors[kind])
+  if kind == "recipes" then
+    if not ok and api(InCombatLockdown) then ok, data, reason, pending.recipes = true, nil, "combat", true end
+    crafting.result(data, reason)
+  end
   if kind == "bank" and (not ok or not data) then
     -- Older helpers can clear the last bank on bank.unavailable. Leave both sinks untouched.
     if bankRetries > 0 then bankRetries = bankRetries - 1; schedule("bank", 1) end
@@ -4283,6 +4320,8 @@ local function run(kind)
     -- The list can load after the window opens without another event.
     crafting.emptyReads = data == nil and (reason == "no learned recipes" or reason == "loading") and (crafting.emptyReads or 0) + 1 or nil
     if crafting.emptyReads and crafting.emptyReads <= 3 then schedule("recipes", 2 ^ (crafting.emptyReads - 2)); return end
+    -- crafting.watch goes on reading and says once why no list came.
+    if data == nil and crafting.visit and (crafting.emptyReads or reason == "combat") then return end
   end
   if data == nil then
     if reason == "hidden" then
@@ -4302,6 +4341,7 @@ local function run(kind)
     chardb.recipes = chardb.recipes or {}
     chardb.recipes[data.profession] = data
     crafting.publishRecipes(data, reason) -- successful collector returns the color vector second
+    if api(InCombatLockdown) then pending.prices = true; return end
     schedule("prices", 2) -- reagent and product prices for the recipes just read
     return
   end
@@ -4349,6 +4389,76 @@ schedule = function(kind, delay)
   C_Timer.After(delay or 0.5, collect)
 end
 
+-- One visit per profession shown in the window. The events of the old and the new side tab can come in any order and a
+-- list can load late, so for 20 seconds compare the open profession with the one that was read.
+crafting.captured = {}
+function crafting.openProfession()
+  local base = api(C_TradeSkillUI and C_TradeSkillUI.GetBaseProfessionInfo)
+  if type(base) ~= "table" then return end
+  return itemNumber(base.professionID, 0, 2^31), boundedText(base.professionName, 60)
+end
+
+-- One record per profession and session. Every helper keeps the last good list when it reads this kind.
+function crafting.missed(visit, reason)
+  local key = visit.id or "unknown"
+  if visit.read or crafting.captured[key] or visit.reason == "no trade skill API" then return end
+  crafting.captured[key] = true
+  emit("error", { kind = "recipes", err = "no_list", professionID = visit.id, name = visit.name, ids = visit.ids, learned = visit.learned,
+    reason = visit.combat and "combat" or reason, last = visit.reason, changing = api(C_TradeSkillUI and C_TradeSkillUI.IsDataSourceChanging) == true,
+    seconds = math.floor((api(GetTime) or 0) - visit.at), events = table.concat(visit.events, " ") }, true)
+end
+
+function crafting.watch(visit)
+  C_Timer.After(1, function()
+    if crafting.visit ~= visit then return end
+    local id = crafting.openProfession()
+    if id and id ~= visit.id then crafting.visited("poll"); run("recipes"); return end
+    -- Values hidden in combat stay hidden until it ends. PLAYER_REGEN_ENABLED goes on from here.
+    visit.waiting = visit.combat and api(InCombatLockdown) or nil
+    if visit.waiting then return end
+    visit.tries = visit.tries + 1
+    if id and id ~= visit.read and not scheduled.recipes then run("recipes") end
+    if visit.tries >= 20 then return crafting.missed(visit, "timeout") end
+    crafting.watch(visit)
+  end)
+end
+
+function crafting.visited(event)
+  local id, name = crafting.openProfession()
+  local visit = crafting.visit
+  if event == "TRADE_SKILL_SHOW" or not visit or (id and id ~= visit.id) then
+    local other = visit and visit.id ~= id and visit or nil
+    if other then crafting.missed(other, "switched") end
+    visit = { id = id, name = name, at = api(GetTime) or 0, tries = 0, events = {}, replaces = other ~= nil }
+    crafting.visit = visit
+    crafting.watch(visit)
+  end
+  if #visit.events < 12 then visit.events[#visit.events + 1] = (event:gsub("^TRADE_SKILL_", "")) end
+end
+
+function crafting.result(data, reason)
+  local visit = crafting.visit
+  if data then crafting.captured[data.skillLine or data.profession] = true end
+  if not visit then return end
+  if data then visit.read = data.skillLine or data.profession
+  elseif reason == "linked" or reason == "guild" or reason == "npc" then visit.read = visit.id or reason -- not the player's own
+  end
+  visit.reason, visit.combat = reason and not data and reason or nil, reason == "combat" or nil
+end
+
+-- True when the window really closed, not when the close of the previous side tab came after the new one opened.
+function crafting.closed()
+  local visit = crafting.visit
+  if not visit then return true end
+  if visit.replaces and (api(GetTime) or 0) - visit.at < 1 and crafting.openProfession() then
+    visit.replaces, visit.read = false, nil
+    return false
+  end
+  crafting.visit, pending.recipes = nil, nil
+  C_Timer.After(1, function() crafting.missed(visit, "closed") end) -- a read that was due may still bring the list
+  return true
+end
+
 local honorFrames = {}
 local function hookHonorFrames()
   for _, name in ipairs({"HonorFrame", "PVPFrame", "PVPUIFrame", "PVPPlayerFrame", "CharacterHonorFrame", "PVPRankFrame"}) do
@@ -4368,7 +4478,7 @@ local events = {
   QUEST_LOG_UPDATE = "quests", QUEST_ACCEPTED = "quests", QUEST_REMOVED = "quests",
   QUEST_TURNED_IN = "quests", UNIT_QUEST_LOG_CHANGED = "quests",
   SKILL_LINES_CHANGED = "skills", CHAT_MSG_SKILL = "skills",
-  TRADE_SKILL_SHOW = "recipes", TRADE_SKILL_LIST_UPDATE = "recipes", TRADE_SKILL_UPDATE = "recipes",
+  TRADE_SKILL_SHOW = "recipes", TRADE_SKILL_LIST_UPDATE = "recipes", TRADE_SKILL_DATA_SOURCE_CHANGED = "recipes", TRADE_SKILL_UPDATE = "recipes",
   NEW_RECIPE_LEARNED = "recipes", CRAFT_SHOW = "recipes", CRAFT_UPDATE = "recipes",
   BAG_UPDATE_DELAYED = "bags", PLAYER_MONEY = "bags",
   GUILDBANKFRAME_OPENED = "guildbank", GUILDBANKFRAME_CLOSED = "guildbank",
@@ -4430,7 +4540,7 @@ function combatLog.update(recheck)
   if not (has("LoggingCombat") and has("IsInInstance")) then return end
   local _, itype = api(IsInInstance)
   if type(itype) ~= "string" then return end
-  local want = db.combatlog and (itype == "party" or itype == "raid") or false
+  local want = not frame.china and db.combatlog and (itype == "party" or itype == "raid") or false
   if (combatLog.settled == want or combatLog.retrying) and not recheck then return end
   combatLog.settled = nil
   combatLog.check()
@@ -4457,7 +4567,7 @@ function combatLog.update(recheck)
   combatLog.settled = want
 end
 
-if type(addon) == "table" then
+if type(addon) == "table" and not frame.china then
   function addon.combatLogEnabled(value)
     if value ~= nil then
       db.combatlog, combatLog.announce = value and true or false, value or nil
@@ -4832,6 +4942,121 @@ function frame.bossHealth(id, difficulty, units)
   end
   while #rows > 40 or #table.concat(rows, ";") > 3000 do table.remove(rows, 1) end
   if rows[1] then frame.sendHistory("bossHealth", { file = saved.file, since = saved.since, rows = table.concat(rows, ";") }) end
+end
+
+-- The player's own boss fights, from the game's damage meter. It is asked for the player alone: the calls that list
+-- every source are never made, and a source of damage is named only when the game says it is a creature. The numbers
+-- are hidden in combat, so they are read after it, before the next combat replaces them. The meter is never switched on.
+do
+  local TOP, KEEP, TRIES, HIDDEN = 12, 10, 6, {}
+  local function seen(value)
+    if issecretvalue and issecretvalue(value) then error(HIDDEN) end
+    return value
+  end
+  local function whole(value)
+    value = itemNumber(seen(value), -1, 2^53)
+    return value and math.floor(value + 0.5)
+  end
+  local function biggest(rows, limit)
+    table.sort(rows, function(a, b) if a[2] ~= b[2] then return a[2] > b[2] end return a[1] < b[1] end)
+    while #rows > limit do table.remove(rows) end
+    return rows
+  end
+
+  -- The player's total, with the top spells when extra adds their third and fourth value. Nil without a row of the player.
+  local function meter(kind, extra)
+    local guid = seen(UnitGUID("player"))
+    if type(guid) ~= "string" then return end
+    local source = seen(C_DamageMeter.GetCombatSessionSourceFromType(Enum.DamageMeterSessionType.Current, Enum.DamageMeterType[kind], guid))
+    if type(source) ~= "table" then return end
+    local owner = seen(source.sourceGUID)
+    if owner ~= nil and owner ~= guid or seen(source.isLocalPlayer) == false then return end
+    local total = whole(source.totalAmount)
+    if not total or not extra then return total end
+    local spells = {}
+    for _, spell in ipairs(seen(source.combatSpells) or {}) do
+      local row = { whole(spell.spellID), whole(spell.totalAmount) }
+      if row[1] and row[2] then
+        row[3], row[4] = extra(spell)
+        spells[#spells + 1] = row
+      end
+    end
+    return { total = total, spells = biggest(spells, TOP) }
+  end
+  local function overkill(spell) return whole(spell.overkillAmount) end
+  local function avoidable(spell)
+    local from = seen(spell.combatSpellDetails)
+    return seen(spell.isAvoidable) == true and 1 or 0,
+      type(from) == "table" and seen(from.isMob) == true and boundedText(seen(from.unitName), 40) or nil
+  end
+
+  local function readMeter()
+    local data = { done = meter("DamageDone", overkill), heal = meter("HealingDone", overkill), taken = meter("DamageTaken", avoidable),
+      interrupts = meter("Interrupts"), dispels = meter("Dispels") }
+    data.meterSecs = whole(C_DamageMeter.GetSessionDurationSeconds(Enum.DamageMeterSessionType.Current))
+    -- A meter that measured nothing also answers 0 for everything. Only a measured fight makes a zero a fact.
+    local measured = (data.meterSecs or 0) > 0 and (data.done or data.heal or data.taken)
+    for _, key in ipairs({ "done", "heal", "taken" }) do measured = measured or data[key] and data[key].total > 0 end
+    return measured and data or nil
+  end
+
+  function frame.sendFights()
+    local rows, fights = frame.history("ownfights").rows, {}
+    if not rows[1] then return end
+    for i = #rows, 1, -1 do fights[#fights + 1] = rows[i] end
+    while #json(fights) > 11000 do table.remove(fights) end
+    frame.sendHistory("ownfights", { v = 1, fights = fights })
+  end
+
+  local function finish(fight, data, reason)
+    frame.fight = nil
+    local row, casts = data or { status = "unavailable", reason = reason }, {}
+    for id, count in pairs(fight.casts or {}) do casts[#casts + 1] = { id, count } end
+    row.id, row.name, row.diff, row.ok, row.start, row.secs = fight.id, fight.name, fight.diff, fight.ok, fight.start, fight.secs
+    row.casts, row.deaths = fight.casts and biggest(casts, 40), fight.deaths
+    local rows = frame.history("ownfights").rows
+    rows[#rows + 1] = row
+    while #rows > KEEP do table.remove(rows, 1) end
+    frame.sendFights()
+  end
+
+  local function poll(fight)
+    if frame.fight ~= fight then return end
+    local usable, why = api(C_DamageMeter and C_DamageMeter.IsDamageMeterAvailable)
+    if usable ~= true then return finish(fight, nil, boundedText(why, 80) or "no damage meter") end
+    local ok, data = pcall(readMeter)
+    if ok then return finish(fight, data, "no data") end
+    fight.tries = fight.tries + 1
+    if fight.tries >= TRIES then return finish(fight, nil, data == HIDDEN and "hidden" or "unreadable") end
+    C_Timer.After(1.5, function() poll(fight) end)
+  end
+  local function calm(fight)
+    if fight.calm then return end
+    fight.calm = true
+    C_Timer.After(1, function() poll(fight) end)
+  end
+
+  function frame.fightEvent(event, id, name, difficulty, success)
+    local fight = frame.fight
+    if event == "ENCOUNTER_START" then
+      if fight and fight.secs then finish(fight, nil, "next combat") end
+      id, difficulty = itemNumber(id, 0, 2^31), itemNumber(difficulty, -1, 1000)
+      frame.fight = id and { id = id, name = boundedText(name, 80), diff = difficulty, start = time(), casts = {}, deaths = 0, tries = 0 } or nil
+    elseif not fight then return
+    elseif event == "PLAYER_LOGOUT" then
+      if fight.secs then finish(fight, nil, "logout") end
+    elseif not fight.secs then
+      if event == "ENCOUNTER_END" and id == fight.id then
+        fight.ok, fight.secs = success == 1, time() - fight.start
+        if not api(InCombatLockdown) then calm(fight) end -- the player died before the end
+      elseif event == "PLAYER_DEAD" then fight.deaths = fight.deaths + 1
+      elseif event == "UNIT_SPELLCAST_SUCCEEDED" and fight.casts then
+        -- One hidden cast would make the counts look complete.
+        if itemNumber(id, 0, 2^31) then fight.casts[id] = (fight.casts[id] or 0) + 1 else fight.casts = nil end
+      end
+    elseif event == "PLAYER_REGEN_ENABLED" then calm(fight)
+    elseif event == "PLAYER_REGEN_DISABLED" and fight.calm then finish(fight, nil, "next combat") end
+  end
 end
 
 -- Time ledger: online time, experience and gold per hour, zone and level, from the 15-second ticker. The tick only adds up
@@ -6049,6 +6274,8 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     crafting.synced = nil
     combatLog.update(true)
     hookHonorFrames()
+    -- Helpers keep the last identity in a checkpoint. A repeated one without the instance replaces an older one with it.
+    if frame.china then lastHash.combatIdentity = nil end
     run("combatIdentity")
     if RequestRaidInfo then RequestRaidInfo() end
     pcall(rememberCharacters)
@@ -6067,7 +6294,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
       C_Timer.After(8, function() frame.readJournalator() end)
       C_Timer.NewTicker(300, function() frame.readJournalator() end)
       C_Timer.After(8, function() frame.readGuideStep() end)
-      C_Timer.After(8, function() pcall(frame.bossHealth) end)
+      C_Timer.After(8, function() pcall(frame.bossHealth); pcall(frame.sendFights) end)
       pcall(frame.ledgerTick)
       pcall(frame.lootTick)
       C_Timer.After(8, function() pcall(frame.sendLedger); pcall(frame.sendLoot) end)
@@ -6088,8 +6315,11 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     end
   elseif event == "PLAYER_REGEN_DISABLED" then
     achievementCombat = true
+    pcall(frame.fightEvent, event)
   elseif event == "PLAYER_REGEN_ENABLED" then
     achievementCombat = false
+    pcall(frame.fightEvent, event)
+    if crafting.visit and crafting.visit.waiting then crafting.watch(crafting.visit) end
     for kind in pairs(pending) do
       pending[kind] = nil
       schedule(kind, 0.2)
@@ -6101,12 +6331,14 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     if crafting.craftOpen then scheduled.recipes, pending.recipes = nil, nil end
     crafting.craftOpen = nil
   elseif event == "TRADE_SKILL_CLOSE" then
+    if not crafting.closed() then crafting.window = nil; return end
     crafting.opening, crafting.window = nil, nil
     if crafting.emptyReads then crafting.emptyReads, scheduled.recipes = nil, nil end
   elseif event == "UNIT_SPELLCAST_SUCCEEDED" and arg1 == "player" then
     local _, id = ...
     if not api(issecretvalue, id) and api(crafting.used, id) then schedule("craftCooldowns", 1) end
     pcall(frame.gatherCast, id)
+    pcall(frame.fightEvent, event, id)
   elseif event == "UNIT_INVENTORY_CHANGED" and arg1 == "player" then
     schedule("equip", 1)
     schedule("stats", 1)
@@ -6138,6 +6370,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
   elseif event == "PLAYER_DEAD" then
     emit("death", { at = time() }, true)
     pcall(recordDeath)
+    pcall(frame.fightEvent, event)
   elseif event == "CHAT_MSG_MONEY" then
     local copper = ownLootMoney(arg1)
     if copper then
@@ -6184,6 +6417,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
       supplement("encounterEnd", {id = arg1}, time(), activeSinks())
       if success == 0 then pcall(frame.bossHealth, arg1, difficulty, units) end
     end
+    if instanceType == "raid" or instanceType == "party" then pcall(frame.fightEvent, event, arg1, name, difficulty, success) end
     if event == "ENCOUNTER_END" then frame.statisticsDue = time() + 3; schedule("lockouts", 2); if RequestRaidInfo then RequestRaidInfo() end end
     if event == "ENCOUNTER_START" then
       -- A refused call can leave the log off. A boss pull is the last chance.
@@ -6235,6 +6469,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     bankOpen, scheduled.bank, pending.bank = false, nil, nil
     if event == "PLAYER_LOGOUT" then
       pcall(combatLog.check)
+      pcall(frame.fightEvent, event)
       -- Logout can precede the delayed cooldown read after a successful cast.
       local due = scheduled.craftCooldowns or pending.craftCooldowns or crafting.dirtyBags
       scheduled.craftCooldowns, pending.craftCooldowns = nil, nil
@@ -6289,6 +6524,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
         end
       end
       schedule(kind, event == "ACHIEVEMENT_EARNED" and 5 or kind == "legacyChallenges" and 30 or kind == "exploration" and 2 or kind == "recipes" and (event == "TRADE_SKILL_SHOW" and 0.2 or 1) or 0.5)
+      if event:find("^TRADE_SKILL_") then crafting.visited(event) end
       if event == "PLAYER_EQUIPMENT_CHANGED" then schedule("stats", 1); schedule("bags", 1) end
       if event == "CURRENCY_DISPLAY_UPDATE" then
         schedule("legacy")

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import {verifySiteDownloads} from '../server/deploy.mjs'
 import {spawnSync} from 'node:child_process'
 import {createHash} from 'node:crypto'
-import {existsSync, mkdtempSync, rmSync, statSync} from 'node:fs'
+import {existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync} from 'node:fs'
 import {readFile} from 'node:fs/promises'
 import {createRequire} from 'node:module'
 import {tmpdir} from 'node:os'
@@ -357,7 +357,7 @@ for (const [lang, html] of [['en', guideEn], ['zh', guideZh]]) {
   assert.match(text, /ForeverLink/)
   for (const [words, tool, view, more] of [
     ['卖什么 / sell', 'economy', 'craft'], ['倒卖 / flip', 'economy', 'flips'],
-    ['复盘 / review', 'combat', 'encounters', {limit: 5}], ['灭团 / wipe', 'combat', 'group'], ['提升 / improve', 'equipment', 'upgrades'], ['今天做什么 / today', 'journal', 'next'],
+    ['复盘 / 灭团 / review', 'combat', 'encounters', {limit: 5}], ['wipe', 'combat', 'group'], ['提升 / improve', 'equipment', 'upgrades'], ['今天做什么 / today', 'journal', 'next'],
     ['角色 / me', 'character_card', 'overview'], ['团本 / raid', 'character_card', 'raid'],
   ]) assert.ok(text.includes(words + ' → ' + tool + ' ' + JSON.stringify({view, ...more})), words)
   assert.match(text, /upgrades"\} → readiness \{"view":"raid"\} → economy \{"view":"history"\}/, 'improve also prices enchants and consumables')
@@ -1198,6 +1198,20 @@ for (const variant of [macStart, '/zh' + macStart]) {
   assert.ok(item?.includes(`hreflang="en" href="https://wowforeverlink.com${macStart}"`), variant)
   assert.ok(item.includes(`hreflang="zh-CN" href="https://wowforeverlink.com/zh${macStart}"`), variant)
 }
+// Donations: the site and GitHub only. Blizzard's addon policy keeps requests for donations out of the game.
+for (const [path, other] of [['/donate', '/zh/donate'], ['/zh/donate', '/donate']]) {
+  const response = await get(path)
+  assert.equal(response.status, 200, path)
+  const html = await response.text()
+  assert.equal(html.split('https://donate.stripe.com/14A28rgIxbfO4iu2RfcQU03').length, 2, path)
+  assert.match(html, /Cloudflare/)
+  assert.ok(html.includes(`hreflang="${other === '/donate' ? 'en' : 'zh-CN'}" href="https://wowforeverlink.com${other}"`), path)
+  assert.ok(sitemap.includes(`<loc>https://wowforeverlink.com${path}</loc>`), path)
+  assert.ok((await (await get(path === '/donate' ? '/' : '/zh')).text()).includes(`href="${path}"`), path)
+}
+for (const file of readdirSync(new URL('../addon/ForeverLink/', import.meta.url)).filter(name => /\.(lua|toc)$/.test(name))) {
+  assert.doesNotMatch(readFileSync(new URL('../addon/ForeverLink/' + file, import.meta.url), 'utf8'), /donat|捐|stripe/i, file)
+}
 // The Windows start pages refresh into the installer download: noindex and out of the sitemap.
 for (const variant of [windowsStart, '/zh' + windowsStart]) assert.ok(!sitemap.includes(`<loc>https://wowforeverlink.com${variant}</loc>`), variant)
 for (const html of [downloadWinEn, downloadWinZh]) assert.ok(html.includes('<meta name="robots" content="noindex, follow">'))
@@ -1462,6 +1476,7 @@ eval "$(cat)"
     answers[path] = await response.text()
   }
   Object.assign(indexable, answers)
+  for (const path of ['/donate', '/zh/donate']) indexable[path] = await (await get(path)).text()
   const all = {...indexable, [windowsStart]: downloadWinEn, ['/zh' + windowsStart]: downloadWinZh}
   const attr = (html, re) => html.match(re)?.[1]
   const alternatesOf = html => Object.fromEntries([...html.matchAll(/<link rel="alternate" hreflang="([^"]+)" href="([^"]+)">/g)].map(([, lang, href]) => [lang, href]))

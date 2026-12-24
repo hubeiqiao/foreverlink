@@ -15,7 +15,7 @@ snapshot.auctionItems.vendor[2453][0] = 300
 db.quests[90001].rp = [[529, 250]]
 const [encounter] = live.combat.encounters
 const raid = {id, encounters: [{...encounter, raid: {players: [{self: true, damage: 12000}]}}]}
-const input = assembleState(snapshot, mergeMarket(live, market), db, {combat: live.combat, raid})
+const input = assembleState({...snapshot, region: 'US'}, mergeMarket(live, market), db, {combat: live.combat, raid})
 const empty = assembleState(null, null)
 
 async function rpc(method, params, state = input) {

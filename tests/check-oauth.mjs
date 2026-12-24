@@ -387,7 +387,7 @@ try {
   assert.deepEqual([audit.missing.map(s => s.id), audit.castRecentlyButNotSeenOnBars.map(s => s.id)], [[136], [5384]])
   assert.ok(!/Groupmate|Fixtureowner|"raid"/.test(JSON.stringify(fights)), 'owner summaries never carry the group section')
   const group = (await call('combat', {view: 'group'})).structuredContent
-  assert.deepEqual(group.players.map(p => [p.name, p.dps, p.self ?? false]), [['Groupmate', 150, false], ['Fixtureowner', 75, true]])
+  assert.deepEqual(group.players.map(p => [p.name, p.dps, p.self ?? false]), [['Fixtureowner', 75, true], ['Groupmate', 150, false]])
   assert.deepEqual(group.deaths, [[12.5, 'Groupmate', 15847, 'Tail Sweep']])
   assert.equal(group.encounter.key, '1:9:123')
   assert.ok(!/Player-1-|"guid"/i.test(JSON.stringify(group)), 'no GUID leaves the account')
