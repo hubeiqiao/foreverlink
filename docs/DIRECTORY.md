@@ -98,7 +98,7 @@ The companion commits owner event deltas to a local SQLite queue before advancin
 
 | UTC daily default | Setting |
 | --- | --- |
-| Per account, 600 tool calls, 8,192 uploads, and 448 MiB upload bytes | `CLOUD_DAILY_QUESTIONS`, `CLOUD_DAILY_UPLOADS`, `CLOUD_DAILY_BYTES` |
+| Per account, 1,200 tool calls, 8,192 uploads, and 448 MiB upload bytes | `CLOUD_DAILY_QUESTIONS`, `CLOUD_DAILY_UPLOADS`, `CLOUD_DAILY_BYTES` |
 | Service-wide, 36,000 tool calls, 300,000 uploads, and 64 GiB upload bytes | `CLOUD_GLOBAL_DAILY_QUESTIONS`, `CLOUD_GLOBAL_DAILY_UPLOADS`, `CLOUD_GLOBAL_DAILY_BYTES` |
 | MCP protocol setup, 2,000 per account and 36,000 service-wide | `CLOUD_DAILY_PROTOCOL`, `CLOUD_GLOBAL_DAILY_PROTOCOL` |
 | Status checks, 1,024 per account and 120,000 service-wide | `CLOUD_GLOBAL_DAILY_STATUS` sets the service-wide limit |

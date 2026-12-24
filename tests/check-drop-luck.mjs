@@ -54,3 +54,16 @@ test('a boss without its own counter is unknown, with the way to work out the od
     assert.doesNotMatch(dropOdds, /\d+(\.\d+)?%/, 'no hosted drop rate')
   }
 })
+
+test('the encounter list says where ordinary kills can be found', () => {
+  const kills = [[107, 5120], [1096, 34]], input = state([], kills)
+  const out = args => ask('combat', {view: 'encounters', ...args}, input).structuredContent
+  assert.match(out({}).ordinaryKills, /not recorded one by one.*statistics\.Creatures/)
+  assert.doesNotMatch(out({}).ordinaryKills, /section loot/)
+  assert.equal(out({instance: 'Blackrock Spire'}).ordinaryKills, undefined)
+  const {statistics} = ask('character', {view: 'detail', section: 'statistics.Creatures'}, input).structuredContent
+  assert.deepEqual(Object.values(statistics.groups['Kills / Creatures']), [5120])
+  const bare = assembleState(null, {currentCharacter: id, updatedAt: now, heartbeat: {at: now, gameRunning: true}, characters: {[id]: {events: [],
+    client: {eventTime: now, data: {version: '0.4.65'}}, sections: {player: sec({level: 60, zone: 'Winterspring'})}}}})
+  assert.equal(ask('combat', {view: 'encounters'}, bare).structuredContent.ordinaryKills, undefined)
+})

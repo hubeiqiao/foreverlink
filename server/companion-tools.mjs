@@ -34,6 +34,13 @@ export const companionTools = [
       anonymous: {type: 'boolean', description: 'Replace member names with Player 1..N by damage, for screenshots and sharing.'}}),
   tool('pvp_status', 'PvP status', 'Read the owner’s honorable kills, current rank, progress, honor and Forever rank thresholds.'),
 ]
+// Only boss fights are encounters. Point a question about ordinary kills at what is recorded.
+const ordinaryKills = c => {
+  const loot = c?.sections?.lootLedger?.data, totals = c?.sections?.statistics?.data
+  return loot || totals ? {ordinaryKills: ['Encounters are boss fights. Kills of ordinary creatures are not recorded one by one or by time. Closest, in character view detail:',
+    loot && 'section loot has the corpses this player looted per creature since recording began, which is fewer than the kills.',
+    totals && 'section statistics.Creatures has the game’s lifetime creature kill totals, not split by creature name.'].filter(Boolean).join(' ')} : {}
+}
 const COMBAT_FIELD_GUIDE = 'Times are seconds from the pull. In encounters, dps is the player alone, petDps the pet and totalDps both; dps in review is both. casts: total and perMinute count the player’s successful casts; ' +
   'activePct is the share of the fight not idle, where idle is any gap beyond 2.5 s between the player’s casts, cast starts, swings ' +
   'or shots (a cast start to its own cast success counts as active; channels and movement can read as idle). ' +
@@ -710,6 +717,7 @@ function combat({encounters, args, snapshot, base, db, c, now, char, groupBlock}
     ...(groupBlock && encounters.length ? {rankNote: GROUP_DATA_REASONS[groupBlock]} : {}),
     ...missed, ...(review ? {review} : args.encounter ? {review: {status: 'unknown', reason: 'No measured fight with that encounter key in the last 14 days.'}} : {}),
     // Totals do not change from page to page.
+    ...(args.offset > 0 || args.instance || args.encounter ? {} : ordinaryKills(c)),
     ...(args.offset > 0 ? {} : {lifetimeBossKills: lifetimeBossKills(c, args.lang, args.instance),
       ...(matching.length ? {measuredFights: fightTally(matching, bossName, health, now)} : {})}),
     ...(term && matching.some(r => scope(r.instance, r) === 'wing') ? {wingNote: 'The game logs both wings of Blackrock Spire under one name, so these fights can be from either wing.'} : {}),
