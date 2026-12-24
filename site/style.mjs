@@ -366,7 +366,7 @@ ${tabRules('os', ['windows', 'mac'])}
 .narrow { max-width: 48rem; }
 .faq { box-shadow: 0 -1px 0 var(--hair); }
 .faq details { box-shadow: 0 1px 0 var(--hair); }
-.faq summary { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 60px; padding: 0 4px; cursor: pointer; list-style: none; font-weight: 600; font-size: 1.0625rem; color: var(--ink); }
+.faq summary { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 60px; padding: 12px 4px; cursor: pointer; list-style: none; font-weight: 600; font-size: 1.0625rem; color: var(--ink); }
 .faq summary::-webkit-details-marker { display: none; }
 .faq summary::after { content: "+"; flex: none; color: var(--gold); font-size: 1.375rem; font-weight: 400; transition: rotate .2s var(--ease); }
 .faq details[open] summary::after { rotate: 45deg; }
