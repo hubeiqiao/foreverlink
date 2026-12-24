@@ -38,19 +38,25 @@ function eligibleForFallback(name, args, out, input, saved) {
   return [args.item, out.name, catalogName(input, id), saved?.savedRecipes?.itemNamesZh?.[id]].some(isEnchantQuery)
 }
 
+// The client keeps recipes that no vendor sells: at launch players could not buy two schematics that databases listed.
+const SCHEMATIC_NOTE = 'A recipe in the game data does not prove that its schematic can be bought or found now, and database vendor lists can be wrong. ' +
+  'Before advising the player to spend gold or a currency on it, cite a dated WoW Forever player report that it is on sale, or have the player look at the vendor first.'
+
 function availability(recipe, live, sets, lang, db) {
   const {profession, skillLine} = recipe
   const skills = live?.sections?.skills?.data?.skills
   const known = Object.entries(sets).some(([name, set]) => set.data.skillLine === skillLine || profName(name, {lang: 'zh'}) === profession)
   const skill = skills?.find(row => row.skillLine === skillLine || profName(row.name, {lang: 'zh'}) === profession)
   const label = profName(profession, {lang}, db, skillLine)
+  const unproven = recipe.schematic ? {schematicNote: SCHEMATIC_NOTE} : {}
   if (!known && skills && !skill) return {canCraft: false, craftNote: enchants(skillLine)
     ? 'Player cannot craft: needs an enchanter.' : 'Player cannot craft: needs a player with ' + label + '.'}
   if (skill && recipe.skillLevels.learn && skill.rank < recipe.skillLevels.learn) {
-    return {canCraft: false, craftNote: 'Player cannot craft: profession skill is below the learning requirement.'}
+    return {canCraft: false, craftNote: 'Player cannot craft: profession skill is below the learning requirement.', ...unproven}
   }
   return {canCraft: null, craftNote: known || skill ? 'This recipe was not captured as learned.'
-    : 'Profession and learned recipe are unobserved. Ask a crafter to confirm.'}
+    : 'Profession and learned recipe are unobserved. Ask a crafter to confirm.',
+    ...unproven}
 }
 
 function craftDetails(recipe, sets, live, saved, input, args, now) {
@@ -180,6 +186,7 @@ export async function withForeverRecipe(call, load, name, args, input, now = Dat
   details.siblings = siblings
   if (known) {
     details.canCraft = null
+    delete details.schematicNote
     details.craftNote = 'This recipe is present in the owner’s capture. Check skill and materials before crafting.'
   }
   if (craft) return buildCompactResult({

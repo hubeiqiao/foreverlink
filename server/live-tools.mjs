@@ -558,6 +558,11 @@ export function characterCash(snapshot, char, c) {
   return [cash, asOf]
 }
 
+// ForeverLink reads the balance only. Players spent this one on schematics that no vendor sold.
+const MERCHANTS_FAVOR = 3402
+const FAVOR_NOTE = 'Merchant\'s Favor: only the balance is read here, not what the vendors sell or which crates pay it. Before a plan, confirm in dated WoW Forever sources that each reward is on sale now, ' +
+  'since databases also list schematics no vendor sells, or have the player look at the vendor first. Compare every crate, and count crafting its items from own recipes as well as buying them.'
+
 export function characterCurrencies(c) {
   const sec = c?.sections?.meta
   if (!Array.isArray(sec?.data?.currencies)) return undefined
@@ -569,6 +574,7 @@ export function characterCurrencies(c) {
       ...(details.has(id) ? (({max, weekEarned, weekMax, accountWide}) => ({...(max ? {max} : {}),
         ...(weekMax ? {thisWeek: {earned: weekEarned ?? null, max: weekMax}} : {}), ...(accountWide ? {accountWide} : {})}))(details.get(id)) : {})}))
   return {list, source: sec.source || 'ForeverLink', as_of: iso(sec.eventTime),
+    ...(list.some(row => row.id === MERCHANTS_FAVOR) ? {favorNote: FAVOR_NOTE} : {}),
     ...(currencyCollapsed ? {} : {capsAndHiddenGroups: unread(panelNeeds(c, 'meta'))}),
     ...(currencyCollapsed?.length ? {collapsedGroups: currencyCollapsed, note: 'Currencies inside these groups are hidden because the group is collapsed in the Currency tab. Expand it in game to include them.'} : {})}
 }

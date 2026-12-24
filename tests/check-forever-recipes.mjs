@@ -159,6 +159,22 @@ test('a learned recipe uses the owner capture without an upstream request', asyn
   assert.deepEqual(f.calls, [])
 })
 
+test('an unlearned recipe with a schematic warns that it may not be on sale', async () => {
+  const recipe = {recipeId: 9001, spell: 9002, name: '样例装置', nameEn: 'Fixture Gadget', profession: '工程学', skillLine: 202, effectText: null,
+    reagents: [{item: 11174, name: '样例材料', qty: 1}], schematic: {item: 9003, name: '结构图：样例装置', url: 'https://wuxianwow.com/item/9003'},
+    skillLevels: {learn: 100, yellow: null, green: null, grey: null}, product: {item: 9004, name: '样例装置'},
+    source: {name: 'fixture', url: 'https://wuxianwow.com/recipe/9001', clientBuild: '1.60.1'}, forever_verified: true}
+  const engineer = rank => { const state = input(); state.live.characters[owner].sections.skills.data.skills.push({name: 'Engineering', skillLine: 202, rank}); return state }
+  const ask = async (row, state = engineer(300)) => (await withForeverRecipe(callTool, async () => ({recipe: row}),
+    ...(args => [resolveTool('economy', args), args])({view: 'craft', focus: 'cost', item: 'Fixture Gadget', lang: 'en'}), state, now, {})).structuredContent
+  const out = await ask(recipe)
+  assert.equal(out.recipeId, 9001, JSON.stringify(out).slice(0, 400))
+  assert.match(out.schematicNote, /does not prove.*look at the vendor first/)
+  assert.match((await ask(recipe, engineer(50))).schematicNote, /does not prove/)
+  const {schematic, ...plain} = recipe
+  assert.equal((await ask(plain)).schematicNote, undefined)
+})
+
 test('the catalog and recipe pages coalesce, survive cache recreation and obey the shared Beijing-day limit', async () => {
   const f = fixture()
   await Promise.all(Array.from({length: 4}, () => f.run({view: 'craft', recipe: '附魔披风 - 次级敏捷'})))
