@@ -101,6 +101,7 @@ test('the Legacy block has the reward track and the maximum from the game', () =
   assert.deepEqual(rewardTrack.rewards[0].rewards.map(row => [row.kind, row.id, row.name, row.collected]), [['item', 9902453, 'Fixture Tabard', true]])
   assert.equal(rewardTrack.rewards[1].rewards[1].name, 'Fixture Helm', 'an item the client had not loaded gets its name here')
   assert.equal(rewardTrack.rewards[1].rewards[1].collected, undefined, 'unknown is not "no"')
+  assert.match(rewardTrack.note, /collected .*does not follow reached/)
   assert.match(sources(out), /general\.log\/legacyTrack/)
   const done = ask('character', {view: 'talents'}, live({legacyTrack: {...sample.legacyTrack, level: 12}})).legacy.rewardTrack
   assert.equal(done.next, undefined)

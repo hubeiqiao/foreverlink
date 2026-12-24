@@ -122,9 +122,9 @@ It also reads everything in the game's own Statistics tab, over your character's
 
 From addon 0.4.67 it reads the rest of your character's panels too: the full character sheet, buffs, both talent specs, spellbook, action bars, reputation, currencies and their caps, Legacy rewards, titles, saved gear sets, stabled pets, mounts, companion pets, toys, appearance counts, completed quests and quest rewards, flight points, and dungeon and raid lockouts by boss.
 
-It also keeps a record of your play, so you can ask how much experience you gain per hour and how long the next level will take, where your gold came from by place and source, what a creature has dropped for you, and how close a boss wipe was.
+It also keeps a record of your play, so you can ask how much experience you gain per hour and how long the next level will take, where your gold came from by place and source, and what a creature has dropped for you.
 
-From addon 0.4.68 it also reads your own boss fights from the game's built-in damage meter, when the game makes it available: damage, healing, damage taken, casts and deaths, without a combat log.
+From addon 0.4.68 it also reads your own boss fights from the game's built-in damage meter, when the game makes it available: damage, healing, damage taken, casts and deaths, without a combat log. Damage includes your pet's; damage taken is yours alone.
 
 ### Addons
 

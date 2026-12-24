@@ -60,8 +60,10 @@ const RAID_FIELD_GUIDE = 'One encounter, members of the player’s own party or 
   'in each bucketSeconds window. No class or role is recorded. self marks the player. Players are ordered by name, not by performance, ' +
   '15 per page: pass offset nextOffset for the rest.'
 const RAID_PAGE = 15
-// The addon reads these from the game's damage meter, so they need no combat log and hold the player's own numbers only.
-const METER_GUIDE = 'A fight with source damageMeter comes from the game’s damage meter, own character only. It has no idle time, mana or buffs, ' +
+// The addon reads these from the game's damage meter, so they need no combat log and hold no other player's numbers.
+// Checked live against a combat log (Hunter, 2026-12-24): damage was player plus pet to the point, and the hits on the pet were not in damage taken.
+const METER_GUIDE = 'A fight with source damageMeter comes from the game’s damage meter, own character only. Its damage and dps include the pet’s, ' +
+  'so never call them the player’s alone, and damage taken leaves out hits on the pet. It has no idle time, mana or buffs, ' +
   'and no split between player and pet or boss and adds: never judge those from it. taken.abilities name the creature, and avoidable is the game’s own mark. ' +
   'A missing or null value is unknown, not zero. Per-second numbers use meterSeconds, the meter’s own length, when it is given. ' +
   'When the combat log also recorded a pull, only the log record is listed.'

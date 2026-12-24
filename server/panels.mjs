@@ -76,7 +76,9 @@ export function rewardTrack(c, nameOf) {
     rewards: levels.map(({level, rewards}) => ({at: level, reached: level <= points, rewards: rewards.map(row => {
       const name = row.name ?? (row.kind === 'item' ? nameOf(row.id) : null)
       return {...row, ...(name ? {name} : {})}
-    })}))}
+    })})),
+    // Seen live: a reward of level 40 collected at 15 points, and the reward of level 15 not.
+    note: 'reached says whether the points are enough. collected is the game’s own flag for the reward and does not follow reached, so never say that a reward was claimed or is waiting because of it.'}
 }
 
 // How long ago the coats were read, or null when they cannot be counted down: whether the game stops the timer while

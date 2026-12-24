@@ -58,7 +58,7 @@ for (const region of ['US', 'CN', null]) test(`a fight without a log record is s
   assert.deepEqual(fight.abilities.map(a => [a.id, a.name, a.damage, a.overkill]), [[75, 'Auto Shot', 30000, undefined], [14281, 'Arcane Shot', 20000, 150]])
   assert.deepEqual([fight.taken.abilities[0].creature, fight.taken.abilities[0].avoidable], ['Fixture Drake', true])
   assert.deepEqual(fight.casts.abilities.map(a => [a.name, a.casts]), [['Auto Shot', 40], ['Arcane Shot', 12]])
-  assert.match(out.damageMeterGuide, /the game’s damage meter, own character only.*no idle time, mana or buffs/)
+  assert.match(out.damageMeterGuide, /the game’s damage meter, own character only.*dps include the pet’s.*leaves out hits on the pet.*no idle time, mana or buffs/)
   assert.equal(out.fieldGuide, undefined)
   assert.equal(out.damageMeter.src, 'ForeverLink/ownfights')
   assert.equal(out.review.status, 'unavailable')
