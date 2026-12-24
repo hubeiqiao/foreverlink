@@ -331,15 +331,16 @@ function hitComponents(data) {
   const rangedHitRatingBonus = Number.isFinite(data?.ratingBonus?.rangedHit) ? data.ratingBonus.rangedHit : null
   const itemHitPercent = Number.isFinite(data?.itemHitPercent) ? data.itemHitPercent : null
   // Forever's PaperDollFrame_SetHitChance adds the ranged modifier and rating conversion.
-  // Use the legacy estimate only for clients or captures without the ranged API.
+  // Captures without the ranged API use the melee modifier. The equip lines repeat what the rating bonus already holds
+  // (5.7 and 5.7 on a real character), so they count only when the rating is missing.
   const native = rangedHitModifier !== null
-  const parts = native ? [rangedHitModifier, rangedHitRatingBonus] : [hitModifier, rangedHitRatingBonus, itemHitPercent]
+  const parts = native ? [rangedHitModifier, rangedHitRatingBonus] : [hitModifier, rangedHitRatingBonus ?? itemHitPercent]
   if (parts.every(value => value === null)) return null
-  const partial = parts.includes(null)
+  const partial = rangedHitRatingBonus === null || parts.includes(null)
   const totalPercent = Math.round(parts.reduce((sum, value) => sum + (value ?? 0), 0) * 100) / 100
   const components = native
     ? 'Character sheet: GetRangedHitModifier() (non-rating) + GetCombatRatingBonus(CR_HIT_RANGED). Melee and direct equip hit shown for reference.'
-    : 'Legacy estimate: GetHitModifier() (melee non-rating) + ranged rating % + direct physical equip effects. Capture ranged modifier for the sheet total.'
+    : 'Legacy estimate: GetHitModifier() (melee non-rating) + ranged rating %. Direct physical equip effects replace a missing rating and are otherwise shown for reference. Capture ranged modifier for the sheet total.'
   return {partial, hit: {hitModifier, rangedHitRatingBonus, itemHitPercent, totalPercent,
     ...(native ? {rangedHitModifier} : {}), totalBasis: native ? 'forever_character_sheet' : 'legacy_estimate',
     note: components + ' ' + (partial ? 'Available subtotal. ' : '') + HIT_BOSS_NOTE}}

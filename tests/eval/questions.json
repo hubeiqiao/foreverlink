@@ -1282,7 +1282,7 @@
     "facts": [
       {
         "path": "totalPercent",
-        "equals": 6.5
+        "equals": 4.5
       }
     ]
   },
@@ -1301,7 +1301,7 @@
     "facts": [
       {
         "path": "totalPercent",
-        "equals": 6.5
+        "equals": 4.5
       }
     ]
   },

@@ -116,7 +116,7 @@ const cases = [
   }],
   ['Hit', 'readiness', hit, 1500, () => [['readiness', {view: 'raid'}]], (data, isDemo) => {
     stamp(data)
-    assert.equal(data.totalPercent, isDemo ? 5 : 6.5)
+    assert.equal(data.totalPercent, isDemo ? 5 : 4.5)
     assert.equal(data.hitModifier, isDemo ? 5 : 3)
     assert.equal(data.rangedHitRatingBonus, isDemo ? null : 1.5)
     assert.equal(data.itemHitPercent, isDemo ? null : 2)

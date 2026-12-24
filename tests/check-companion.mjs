@@ -72,7 +72,7 @@ function raidReadinessUsesDatedCaptures() {
   assert.equal(raid(offline, ratingOnly).hit.hitModifier, 0)
   assert.equal(raid(snapshot, ratingOnly).hit.rangedHitRatingBonus, 1)
   assert.equal(raid(snapshot, ratingOnly).hit.totalPercent, 1)
-  assert.equal(raid(snapshot, {...live, characters: {[id]: {sections: {...c.sections, stats: sec({hitModifier: 2, ratingBonus: {rangedHit: 1.8999999761581}, itemHitPercent: 1})}}}}).hit.totalPercent, 4.9)
+  assert.equal(raid(snapshot, {...live, characters: {[id]: {sections: {...c.sections, stats: sec({hitModifier: 2, ratingBonus: {rangedHit: 1.8999999761581}, itemHitPercent: 1})}}}}).hit.totalPercent, 3.9)
   assert.equal(raid(snapshot, null).hit, null)
   const equipment = {...snapshot, savedUTC: {'synthetic-BagBrother': stamp(now - 100)},
     characters: [{...char, equipment: [{slot: 3, id: 12, cur: 4, max: 20}]}]}
@@ -86,10 +86,12 @@ function raidReadinessUsesDatedCaptures() {
   const full = raid(snapshot, completeLive).hit
   const compact = companionQuery(snapshot, completeLive, 'raid_ready', {focus: 'hit'}, now)
   for (const hit of [full, compact]) {
-    assert.equal(hit.totalPercent, 9.8)
+    assert.equal(hit.totalPercent, 3.9, 'the equip lines repeat the rating bonus')
     assert.equal(hit.totalBasis, 'legacy_estimate')
     assert.match(hit.note, /GetHitModifier\(\).*melee.*rating.*direct.*equip effects/i)
   }
+  const withoutRating = {...live, characters: {[id]: {sections: {...c.sections, stats: sec({hitModifier: 2, itemHitPercent: 5.7})}}}}
+  assert.equal(raid(snapshot, withoutRating).hit.totalPercent, 7.7, 'the equip lines stand in for a missing rating')
   for (const [modifier, expected] of [[6.9, 8.8], [0, 1.9]]) {
     const native = projectLive({...live, characters: {[id]: {sections: {...c.sections,
       stats: sec({...complete, rangedHitModifier: modifier})}}}})
