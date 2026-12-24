@@ -15,6 +15,7 @@ import {herbs, priceEvents, recipeKey, reviewRecipes} from './market-impact.mjs'
 import {knownRecipeName} from './wuxian-recipes.mjs'
 import {companionReleaseVersion, playerName} from './live-schema.mjs'
 import {partialBank, readableBank, savedBank, savedBankAt} from './bank.mjs'
+import {lifetimeBossKills} from './statistics.mjs'
 import {legacyChallengeProgress} from './legacy-challenges.mjs'
 import {auctionDeposit, depositNote, saleCutPercent} from './auction-deposits.mjs'
 import {atRecentPrice, dailyDrops, expectedSales, listingUnitPrice, ownOutcomes, recentChange, round2, UNCOUNTED_DAILY_CAP, weekStats} from './auction-economics.mjs'
@@ -285,11 +286,12 @@ const addonUpdates = [
   ['0.4.60', 'recipe lists sent again at login, bank item names, item quality, unspent talents and rested XP'],
   ['0.4.61', 'daily gold totals from Journalator'],
   ['0.4.63', 'the step on screen in RestedXP Guides'],
+  ['0.4.65', 'lifetime boss kills and other counts from the game\'s Statistics tab'],
 ]
 
 // Sections only a newer addon writes. The saved hello record can predate the running addon (the helper
 // restarted and read an old SavedVariables copy), so a section written by a newer addon raises the version.
-const sectionAddonVersion = {legacy: '0.4.28', exploration: '0.4.28', legacyChallenges: '0.4.29', guideStep: '0.4.63'}
+const sectionAddonVersion = {legacy: '0.4.28', exploration: '0.4.28', legacyChallenges: '0.4.29', guideStep: '0.4.63', statistics: '0.4.65'}
 
 export function loadedAddonVersion(c) {
   let version = companionReleaseVersion(c?.client?.data?.version)
@@ -1607,7 +1609,7 @@ function dungeonLog(live, snapshot, args, now, db) {
     location.zone = location.zone === rawName ? location.name : placeName(db, location.zone)
   }
   const lockouts = lock?.data.lockouts?.map(r => zh(args) ? r : {...r, name: placeName(db, r.name, r.instanceID, 'instances')})
-  return {character: id, feed, location: location ? {...location, ...sectionMeta(player, now)} : null,
+  return {character: id, feed, lifetimeBossKills: lifetimeBossKills(c, args.lang), location: location ? {...location, ...sectionMeta(player, now)} : null,
     position: pos ? {...(zh(args) ? pos.data : locationNames(db, pos.data)), ...sectionMeta(pos, now)} : null,
     events, lockouts: lock ? {...sectionMeta(lock, now), list: lockouts} : missing(c, 'lockouts', 'No lockout list received yet.'),
     coverage: 'Encounters come from the addon and, when combat logging is on, the combat log. Loot is only the player\'s own. Trash kills are not tracked.'}

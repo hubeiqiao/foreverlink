@@ -118,6 +118,8 @@ The count is every distinct synced field in the [capability reference](CAPABILIT
 
 **You sell to a vendor with Journalator installed.** Journalator records the sale. Within 5 minutes ForeverLink adds up Journalator's entries for this character by UTC day and type, for up to 30 days, and sends the totals if they changed. It sends no item, single transaction or other player. `economy` → `income` uses them when the helper could not match Journalator's saved entries, and never adds the two together.
 
+**You log in, or a boss fight ends.** ForeverLink reads everything in the game's own Statistics tab, such as how often your character killed each boss, deaths and gold earned. It reads them again every half hour and at logout, never during combat, and sends them only if they changed. `character` → `detail` → `statistics` shows them, and `combat` → `encounters` shows the boss kills.
+
 **You reach the next step in RestedXP Guides.** Within 15 seconds, and once combat ends, ForeverLink reads the steps on your screen and sends the guide's name, the step number and the step text if they changed. It sends neither the other steps nor the steps of party members. `journal` → `quests` shows the step. Without RestedXP it sends nothing, and the answer names the addon to install.
 
 **You die.** Once combat ends, ForeverLink reads the game's own death recap and sends up to eight last hits: spell, amount, health and the creature's name. A hit from another player is marked "a player", without the name. The latest 10 deaths are kept.

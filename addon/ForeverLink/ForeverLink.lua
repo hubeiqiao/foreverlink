@@ -3,7 +3,7 @@
 -- Read-only: it never acts on the character, the auction house or other players.
 
 local ADDON_NAME, addon = ...
-local VERSION = "0.4.64"
+local VERSION = "0.4.65"
 local PREFIX = "FLK1"
 local CHUNK = 800        -- characters of payload per line
 local session = string.format("%x", (time() % 1048576) * 1000 + math.random(0, 999))
@@ -50,7 +50,7 @@ encode = function(v, out)
   elseif t == "boolean" then out[#out + 1] = v and "true" or "false"
   elseif t == "number" then
     if v ~= v or v == math.huge or v == -math.huge then out[#out + 1] = "null"
-    elseif v % 1 == 0 and math.abs(v) < 2^53 then out[#out + 1] = string.format("%d", v)
+    elseif v % 1 == 0 and math.abs(v) < 2^53 then out[#out + 1] = v == 0 and "0" or string.format("%.0f", v) -- not "%d", which can stop at 2^31
     else out[#out + 1] = string.format("%.4f", v) end
   elseif t == "string" then out[#out + 1] = '"' .. esc(v) .. '"'
   elseif t == "table" then
@@ -220,7 +220,7 @@ local supplementFields = {
   exploration = {"zones"}, legacyChallenges = {"items"}, achievements = {"open", "openTruncated"},
   auctionPending = {"notices", "owned", "lots"}, auctionResults = {"items", "pendingDeposits"},
   owner = {"token", "since", "siblings", "open"}, ledgerDays = {"from", "recorded", "kinds", "first", "days"},
-  guideStep = {"state", "guide", "group", "step", "total", "steps"},
+  guideStep = {"state", "guide", "group", "step", "total", "steps"}, statistics = {"rows"},
 }
 local packSupplement
 do
@@ -295,7 +295,7 @@ end
 
 -- Maximum encoded recipe bytes by kind. Never send a partial JSON record.
 local supplementKiB = {guildbank = 32, recipeColors = 6, craftCooldowns = 16, travel = 8, achievements = 32, legacyChallenges = 16, exploration = 8,
-  auctionPending = 4, auctionResults = 8, gearAdvice = 8, actionbars = 16, pet = 8, pvp = 12, group = 4, deaths = 16, bankNames = 4, ledgerDays = 4, guideStep = 4}
+  auctionPending = 4, auctionResults = 8, gearAdvice = 8, actionbars = 16, pet = 8, pvp = 12, group = 4, deaths = 16, bankNames = 4, ledgerDays = 4, guideStep = 4, statistics = 16}
 local function supplement(kind, payload, now, targets)
   local missing = kind:match("^(.+)%.unavailable$")
   local key = missing or kind
@@ -318,7 +318,7 @@ local function supplement(kind, payload, now, targets)
   local second = key == "recipeColors" or key == "bank" or key == "craftCooldowns" or key == "gearAdvice" or key == "actionbars"
     or key == "pet" or key == "pvp" or key == "group" or key == "guildbank" or key == "hello" or key == "deaths"
     or key == "bagSlots" or key == "bankSlots" or key == "owner"
-    or key == "bankNames" or key == "equipQuality" or key == "ledgerDays" or key == "guideStep"
+    or key == "bankNames" or key == "equipQuality" or key == "ledgerDays" or key == "guideStep" or key == "statistics"
   local name = (second and "!FLK2:" or "!FLK1:") .. key
   name = name .. string.rep("_", 121 - #name)
   -- A separate key per window prevents another profession from overwriting it.
@@ -4507,6 +4507,48 @@ frame.readGuideStep = (function()
   end
 end)()
 
+-- The game's own Statistics tab: lifetime counts such as boss kills. It never expires, unlike the combat log.
+-- Read at login, after a boss, every half hour and at logout. Rows are {id, value} for everything the
+-- tab lists: a number ("--" is zero) or the game's own text, such as gold or a creature type.
+frame.readStatistics = function()
+  if achievementLocked() then return end
+  -- Once more soon after login, in case the client was still loading the counts.
+  frame.statisticsDue = time() + (lastHash.statistics and 1800 or 60)
+  if type(GetStatistic) ~= "function" or type(GetCategoryNumAchievements) ~= "function" then return end
+  local categories = api(GetStatisticsCategoryList)
+  if not readableAchievementValue(categories, "table") then return end
+  local rows, seen, any = {}, {}, false
+  local function read(value)
+    if readableAchievementValue(value, "number") then return value end
+    if not isPlainString(value) then return end
+    if value == "--" then return 0 end
+    local number = value:match("^%-?[%d,]+%.?%d*$") and tonumber((value:gsub(",", "")))
+    if number then return number end
+    value = value:gsub("|A([^|]*)|a", "|T%1|t"):gsub("%s*|T[^|]-[Gg]old[^|]-|t", "g"):gsub("%s*|T[^|]-[Ss]ilver[^|]-|t", "s"):gsub("%s*|T[^|]-[Cc]opper[^|]-|t", "c")
+      :gsub("|T.-|t", ""):gsub("|H.-|h(.-)|h", "%1"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|cn[%w_]+:", "")
+      :gsub("|r", ""):gsub("|n", " "):gsub("[%c|]", " "):gsub("%s+", " ")
+    return boundedText(value:match("^%s*(.-)%s*$"), 96)
+  end
+  for _, category in ipairs(categories) do
+    local count = achievementNumber(category) and api(GetCategoryNumAchievements, category)
+    for i = 1, achievementNumber(count) and math.min(count, 256) or 0 do
+      local value, skip, id = api(GetStatistic, category, i)
+      -- "skip" marks the ones the game's own tab hides.
+      if achievementNumber(id) and id > 0 and not seen[id] and not skip and #rows < 512 then
+        seen[id] = true
+        value = read(value)
+        if value then rows[#rows + 1], any = { id, value }, any or value ~= 0 end
+      end
+    end
+  end
+  if not any then return end
+  local payload = { rows = rows }
+  local body = json(payload)
+  if lastHash.statistics == body then return end
+  lastHash.statistics = body
+  supplement("statistics", payload, time(), activeSinks())
+end
+
 -- Match the installed locale's own-loot templates. Missing/empty templates match nothing.
 local function lootPattern(template, token, capture)
   if type(template) ~= "string" then return end
@@ -4668,7 +4710,10 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
       C_Timer.After(8, function() frame.readJournalator() end)
       C_Timer.NewTicker(300, function() frame.readJournalator() end)
       C_Timer.After(8, function() frame.readGuideStep() end)
-      C_Timer.NewTicker(15, function() frame.readGuideStep() end)
+      C_Timer.NewTicker(15, function()
+        frame.readGuideStep()
+        if time() >= (frame.statisticsDue or 0) then pcall(frame.readStatistics) end
+      end)
     end
   elseif event == "PLAYER_REGEN_DISABLED" then
     achievementCombat = true
@@ -4759,7 +4804,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     if event == "ENCOUNTER_END" and (instanceType == "raid" or instanceType == "party") and type(arg1) == "number" then
       supplement("encounterEnd", {id = arg1}, time(), activeSinks())
     end
-    if event == "ENCOUNTER_END" then schedule("lockouts", 2); if RequestRaidInfo then RequestRaidInfo() end end
+    if event == "ENCOUNTER_END" then frame.statisticsDue = time() + 3; schedule("lockouts", 2); if RequestRaidInfo then RequestRaidInfo() end end
     if event == "ENCOUNTER_START" then
       -- A refused call can leave the log off. A boss pull is the last chance.
       combatLog.announce = true
@@ -4778,6 +4823,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
   elseif event == "UNIT_THREAT_LIST_UPDATE" or event == "UNIT_THREAT_SITUATION_UPDATE" then
     if threat then readThreat() end
   elseif event == "BOSS_KILL" then
+    frame.statisticsDue = time() + 3
     emit("bosskill", { id = arg1, name = ..., at = time(), instance = select(1, GetInstanceInfo()) }, true)
   elseif event == "TAXIMAP_OPENED" then
     local ok, captured = pcall(recordFlights)
@@ -4813,6 +4859,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
       pcall(auctionScan.logout)
       pcall(frame.readJournalator, true)
       pcall(frame.readGuideStep)
+      pcall(frame.readStatistics)
     end
   else
     local kind = events[event]
