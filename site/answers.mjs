@@ -98,6 +98,7 @@ export const answerPages = [
           'Upgrades your class and level can use, from dungeons, quests, vendors, PvP and professions',
           'Bind-on-equip pieces on the auction house, by item levels gained per gold',
           'Missing or weaker enchants',
+          'Your hit chance against the cap for your class',
         ]],
         ['Pre-raid BiS', 'Tell it your spec and role, and ask it to compare your gear with a current BiS guide for your class. ForeverLink supplies your side, and your AI looks up the guide. Installing <a href="https://www.curseforge.com/wow/addons/dungeonsforever">DungeonsForever</a> adds its gear ranks and item sources.'],
         ['Check before you buy', 'ForeverLink ranks its own suggestions by item level. The better stats for your spec can sit on a lower item, so ask why a piece wins, and check it is still for sale.'],
@@ -116,6 +117,7 @@ export const answerPages = [
           '你的职业和等级能用的提升，来自地下城、任务、商人、PvP 和专业',
           '拍卖行上的装绑装备，按每金提升多少装等来排',
           '还没附魔，或者附魔偏弱的部位',
+          '你的命中离本职业的上限还差多少',
         ]],
         ['团本前毕业装怎么问', '告诉它你的天赋和职责，让它拿你的装备和本职业最新的毕业装攻略对比。ForeverLink 提供你的现状，AI 去查攻略。装上 <a href="https://www.curseforge.com/wow/addons/dungeonsforever">DungeonsForever</a>，还能多出装备排名和来源。'],
         ['买之前看一眼', 'ForeverLink 自己的推荐按物品等级排序。装等低一点的装备，属性可能更适合你的天赋，所以要问清楚为什么选它，也要确认东西还在卖。'],
@@ -136,6 +138,7 @@ export const answerPages = [
           'Damage taken, healing and overhealing for each group member',
           'Interrupts and dispels',
           'Boss abilities that hit several people',
+          'How much health the boss had left on each wipe',
         ]],
         ['For your own play', [
           'Damage per second, casts and idle time',
@@ -160,6 +163,7 @@ export const answerPages = [
           '每个队员承受的伤害、治疗和过量治疗',
           '打断和驱散',
           '同时打中好几个人的首领技能',
+          '每次灭团时首领还剩多少血',
         ]],
         ['自己能看到', [
           '每秒伤害、施法次数和空档时间',
