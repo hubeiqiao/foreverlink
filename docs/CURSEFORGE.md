@@ -25,7 +25,7 @@ CurseForge ships only the in-game addon (`addon/ForeverLink`). The companion and
 >
 > It also reads the game's own Statistics tab: boss kills, deaths, gold earned and more. The game keeps these totals for your character, so they include what you did before installing ForeverLink. Ask "How many times have I killed General Drakkisath?" The tab usually counts only one or two bosses per dungeon.
 >
-> From addon 0.4.67 it keeps a record of your play as well: XP and gold by hour and place, level-ups, quests handed in, and loot by creature. Ask "How long until my next level?" or "Where did my gold come from this week?" The record starts when you install that version.
+> From addon 0.4.67 it keeps a record of your play as well: XP and gold by hour and place, and loot by creature. Ask "How long until my next level?" or "Where did my gold come from this week?" The record starts when you install that version.
 >
 > If you use RestedXP Guides (optional), your assistant also sees the guide step you are on.
 >
@@ -37,4 +37,4 @@ CurseForge ships only the in-game addon (`addon/ForeverLink`). The companion and
 >
 > Type `/flk` in game to check that it's recording.
 >
-> Never reads memory, never automates play, never searches the auction house on its own, keeps other players only for your own group's boss fights. Free and open source, built with AI coding tools. Unofficial fan project, not affiliated with Blizzard Entertainment.
+> Never reads memory, never automates play, never searches the auction house on its own, keeps other players only for your own group's boss fights. Free and open source, built with AI coding tools. We pay the basic running costs of the hosted service. If ForeverLink helps you, you can donate at https://wowforeverlink.com/donate. Donating unlocks nothing: every feature is free for everyone. Unofficial fan project, not affiliated with Blizzard Entertainment.
