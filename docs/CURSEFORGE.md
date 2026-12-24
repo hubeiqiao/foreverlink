@@ -21,7 +21,7 @@ CurseForge ships only the in-game addon (`addon/ForeverLink`). The companion and
 >
 > "Am I ready for Onyxia's Lair, Hyjal Summit and Barrow Deeps?" "Which quests can I turn in?" "What should I craft this week?" ForeverLink lets ChatGPT, Claude and other AI assistants answer from your real gear, bags, bank, quests, professions and your own auction scans. Asked about Onyxia, it found 0 → 41 fire resistance on the author's Hunter, 26 of it from items already in the bags and bank.
 >
-> It reads the rest of your character too: stats, buffs, both talent specs, skills, spellbook, action bars, reputation, currencies, Legacy rewards, titles, gear sets, mounts, pets, toys, completed quests, flight points, raid lockouts by boss and, for Hunters, the stable.
+> It reads the rest of your character too: stats, buffs, both talent specs, skills, spellbook, action bars, reputation, currencies, Legacy reward tiers, titles, mounts, pets, toys, completed quests, flight points and raid lockouts.
 >
 > It also reads the game's own Statistics tab: boss kills, deaths, gold earned and more. The game keeps these totals for your character, so they include what you did before installing ForeverLink. Ask "How many times have I killed General Drakkisath?" The tab usually counts only one or two bosses per dungeon.
 >

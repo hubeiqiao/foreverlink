@@ -210,7 +210,6 @@ const en = {
       ['When you open it', [
         ['trade_engraving', 'Profession recipes'], ['inv_misc_lockbox_1', 'Bank'],
         ['inv_letter_15', 'Mailbox'], ['inv_misc_coin_01', 'Your auctions and bids'],
-        ['ability_hunter_beasttaming', 'Hunter stable'],
       ]],
       ['After the fight', [['inv_sword_04', 'Boss fights: damage and deaths']]],
       ['At login and as you play', [
@@ -330,7 +329,6 @@ const zh = {
       ['打开时更新', [
         ['trade_engraving', '专业配方'], ['inv_misc_lockbox_1', '银行'],
         ['inv_letter_15', '邮箱'], ['inv_misc_coin_01', '拍卖和出价'],
-        ['ability_hunter_beasttaming', '猎人兽栏'],
       ]],
       ['打完后更新', [['inv_sword_04', '首领战：伤害和死亡']]],
       ['登录时和游玩中更新', [
