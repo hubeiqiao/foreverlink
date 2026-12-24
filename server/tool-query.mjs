@@ -27,6 +27,7 @@ import {achievementDetail, isAchievementSection} from './achievements.mjs'
 import {eveningPlan} from './evening-plan.mjs'
 import {isPanelSection, panelDetail, panelSections, weaponEnchants} from './panels.mjs'
 import {isStatisticsSection, statisticsDetail} from './statistics.mjs'
+import {isVendorSection, vendorsDetail} from './vendors.mjs'
 import {isHistorySection, isLootSection, lootDetail, paceSummary, progressDetail} from './histories.mjs'
 import {currenciesDetail, skillsDetail} from './character-panels.mjs'
 import {containerName} from './bag-layout.mjs'
@@ -500,6 +501,7 @@ function queryTool(name, args, input, now, reference = null) {
     if (isExplorationSection(field)) return {id, exploration: explorationDetail(liveChar, field, args.lang)}
     if (isStatisticsSection(field)) return {id, statistics: statisticsDetail(liveChar, field, args.lang)}
     if (isLootSection(field)) return {id, loot: lootDetail(liveChar, cached, d, db, args.lang, field)}
+    if (isVendorSection(field)) return {id, vendors: vendorsDetail(liveChar, db, args.lang, field, inventoryNames(d, cached, liveChar, db, args.lang).name, args.offset)}
     if (isHistorySection(field)) return {id, progress: progressDetail(liveChar, db, args.lang, now)}
     if (['skills', 'skill', 'weaponskills'].includes(field)) return {id, skills: skillsDetail(liveChar, args.lang, db)}
     if (['currencies', 'currency'].includes(field)) return {id, currencies: currenciesDetail(liveChar)}

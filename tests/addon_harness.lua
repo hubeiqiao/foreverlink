@@ -2912,6 +2912,180 @@ if scenario == "loot-ledger" then
   eq(body, "false")
   return
 end
+-- What a vendor sells, from the window the player opened.
+if scenario == "vendors" or scenario == "vendors-old-api" then
+  local secret = {}
+  function issecretvalue(v) return v == secret end
+  local npc, vendorName, slots, filter, combat, calls, ruled = 700, "Fixture | Trader; Oak", {}, 1, false, {}, false
+  LE_LOOT_FILTER_ALL = 1
+  Enum = Enum or {}; Enum.GameRule = { MerchantFilterDisabled = 77 }
+  C_GameRules = { IsGameRuleActive = function(rule) return rule == 77 and ruled end }
+  GetMerchantFilter = function() return filter end
+  -- The addon never buys, sells, turns a page or touches the filter.
+  for _, name in ipairs({ "SetMerchantFilter", "ResetSetMerchantFilter", "BuyMerchantItem", "PickupMerchantItem", "MerchantNextPageButton_OnClick", "BuybackItem" }) do
+    _G[name] = function() calls[#calls + 1] = name end
+  end
+  hooksecurefunc = function(name, fn) local old = _G[name]; _G[name] = function(...) if old then old(...) end fn(...) end end
+  InCombatLockdown = function() return combat end
+  UnitGUID = function(unit) if unit == "npc" then return type(npc) == "number" and ("Creature-0-1465-0-2105-%d-0000ABCD"):format(npc) or npc end return "Player-1-ABC" end
+  local unitName = UnitName
+  UnitName = function(unit) if unit == "npc" then return vendorName end return unitName(unit) end
+  GetMerchantNumItems = function() return #slots end
+  GetMerchantItemID = function(i) return slots[i].id end
+  GetMerchantItemLink = function(i) return slots[i].id and slots[i].name and "|Hitem:" .. tostring(slots[i].id) .. "::|h[x]|h" or nil end
+  GetMerchantItemCostInfo = function(i) return #(slots[i].cost or {}) end
+  GetMerchantItemCostItem = function(i, j)
+    local cost = (slots[i].cost or {})[j]
+    if cost then return 1, cost[3], cost[1] and "|H" .. cost[1] .. ":" .. cost[2] .. "::|h[y]|h" or nil, "y" end
+  end
+  local function value(slot, key, default) if slot[key] == nil then return default end return slot[key] end
+  if scenario == "vendors" then
+    C_MerchantFrame = { GetItemInfo = function(i)
+      local s = slots[i]
+      return { name = s.name, texture = 1, price = value(s, "price", 0), stackCount = value(s, "stack", 1), numAvailable = value(s, "stock", -1), isPurchasable = value(s, "buy", true),
+        isUsable = value(s, "use", true), hasExtendedCost = value(s, "extended", s.cost ~= nil), currencyID = s.currency }
+    end }
+  else
+    GetMerchantItemInfo = function(i)
+      local s = slots[i]
+      return s.name, 1, value(s, "price", 0), value(s, "stack", 1), value(s, "stock", -1), value(s, "buy", true), value(s, "use", true), value(s, "extended", s.cost ~= nil), s.currency
+    end
+  end
+  C_Item = C_Item or {}
+  C_Item.GetItemInfoInstant = function(id) return id, "", "", "", 1, id >= 9000 and id < 9100 and 9 or 0 end
+  local s = ledgerSession("vendors")
+  local function eq(a, b) if a ~= b then error("got " .. tostring(a) .. ", expected " .. tostring(b), 2) end end
+  -- Run timers only for the given number of steps: the window stays open meanwhile.
+  local function settle() drain() end
+  local function open() fire("MERCHANT_SHOW"); settle() end
+  local function close() fire("MERCHANT_CLOSED") end
+  local function tick(seconds)
+    s.clear()
+    for _ = 1, (seconds or 15) / 15 do now = now + 15; for _, fn in ipairs(s.ticks) do fn() end end
+    drain()
+    local sent = s.sent()
+    return sent[#sent], #sent
+  end
+  local function row(body, id) return body and body:match("%[" .. id .. ",[^%]]*%]") end
+  local goods = {
+    { id = 159, name = "Fixture Water", price = 25, stack = 5 },
+    { id = 9001, name = "Schematic: Fixture, \"Gadget\"", cost = { { "currency", 3402, 40 } }, stock = 1, use = false },
+    { id = 4306, name = "Fixture Silk", price = 1200, stock = 3, cost = { { "item", 2589, 10 }, { "currency", 3402, 2 } }, buy = false },
+    { currency = 3402, name = "Merchant's Favor", price = 100 },
+  }
+  local cells = "159,5,25;9001,,0,1,1,1,3402,40;4306,,1200,3,2,2,2589,10,1,3402,2;3402,,100,,8"
+  ForeverLinkDB, ForeverLinkCharDB = {}, {}
+  local start = now
+  s.login(); eq(#s.sent(), 0); eq(tick(600), nil)
+  slots = goods
+  open()
+  eq(#s.sent(), 0)
+  local at = now
+  local body = tick()
+  local want = '[700,' .. at .. ',0,4,1,'
+  assert(body and body:find(want, 1, true), body)
+  assert(body:find(',"Fixture   Trader  Oak",', 1, true), body)
+  assert(body:find('"' .. cells .. '","9001 Schematic: Fixture   Gadget ;4306 Fixture Silk"]', 1, true), body)
+  assert(body:find('"since":' .. start, 1, true) and body:find('"skipped":0', 1, true) and not body:find('"more"', 1, true), body)
+  assert(not body:find("Creature", 1, true) and not body:find("Player", 1, true))
+  if arg[3] == "capture" then s.capture(); return end
+  -- The same list is not sent again, by the clock, by an event or by another visit.
+  eq(tick(1200), nil); fire("MERCHANT_UPDATE"); settle(); eq(tick(600), nil)
+  close(); open(); eq(tick(600), nil)
+  -- A change waits for the interval and for the end of combat.
+  goods[1].price = 30; fire("MERCHANT_UPDATE"); settle()
+  combat = true; eq(tick(600), nil); combat = false
+  body = tick(); assert(body:find("159,5,30;", 1, true), body)
+  goods[1].price = 35; fire("MERCHANT_UPDATE"); settle(); eq(tick(150), nil)
+  body = tick(300); assert(body:find("159,5,35;", 1, true), body)
+  close()
+  -- Item data arrive after the window opens: nothing of the unfinished read is sent while it loads.
+  npc, vendorName = 701, "Late Trader"
+  slots = { { id = 160, name = nil, price = 5 }, { id = nil, name = nil, price = 7 } }
+  fire("MERCHANT_SHOW"); for _ = 1, #timers do table.remove(timers, 1)() end
+  s.clear(); now = now + 600; for _, fn in ipairs(s.ticks) do fn() end; eq(#s.sent(), 0)
+  eq(ForeverLinkCharDB.vendors.rows[701].full, nil)
+  slots[1].name, slots[2].id, slots[2].name = "One", 161, "Two"
+  timers = {}; fire("MERCHANT_CLOSED"); fire("MERCHANT_SHOW"); fire("ITEM_DATA_LOAD_RESULT", 161, true); settle()
+  body = tick(600); assert(row(body, 701):find(',0,2,0,', 1, true) and row(body, 701):find('"160,,5;161,,7"', 1, true), body)
+  close()
+  -- The client never gives one item: the list is marked incomplete.
+  npc = 702; slots = { { id = 160, name = "One" }, { id = secret, name = secret, price = secret } }
+  open(); body = tick(600); assert(row(body, 702):find(',2,2,0,', 1, true) and row(body, 702):find('"160,,0"', 1, true), row(body, 702))
+  close()
+  -- An unreadable price or cost marks its slot only.
+  npc = 703; slots = { { id = 170, name = "One", price = secret }, { id = 171, name = "Two", cost = { { nil, 1, 5 } } }, { id = 172, name = "Three", extended = secret } }
+  open(); body = tick(600); assert(row(body, 703):find('"170,,,,4;171,,0,,4;172,,0,,4"', 1, true), row(body, 703))
+  close()
+  -- The class filter hides items: marked, and the last complete list stays beside it.
+  npc, vendorName, slots, filter = 700, "Trader", { goods[1] }, 4
+  open(); body = tick(600)
+  assert(row(body, 700):find('159,5,35"', 1, true) and body:find('[700,' .. at, 1, true) == nil, body)
+  local full, part = 0, 0
+  for state in body:gmatch("%[700,%d+,(%d),") do if state == "0" then full = full + 1 elseif state == "1" then part = part + 1 end end
+  assert(full == 1 and part == 1, body)
+  -- Everything is shown again: only the complete list is left.
+  slots, filter = goods, 1; SetMerchantFilter(1); settle()
+  calls = {}
+  eq(ForeverLinkCharDB.vendors.rows[700].part, nil); body = tick(600)
+  assert(row(body, 700):find(',0,4,1,', 1, true) and not body:find("%[700,%d+,1,"), body)
+  close()
+  -- A hidden filter is not "all". A client without the filter shows everything.
+  npc = 704; slots = { { id = 180, name = "One" } }; filter = secret; open(); body = tick(600); assert(row(body, 704):find(',1,1,0,', 1, true), row(body, 704)); close()
+  npc = 705; filter = 4; ruled = true; open(); body = tick(600); assert(row(body, 705):find(',0,1,0,', 1, true), row(body, 705)); close()
+  ruled, filter = false, 1
+  -- A window without a vendor's ID stores no list, and the record says that one was left out.
+  npc = "GameObject-0-1-0-2-500-0000000001"; open(); body = tick(600); assert(body:find('"skipped":1', 1, true), body); close()
+  npc = secret; open(); close(); body = tick(600); assert(body:find('"skipped":2', 1, true), body)
+  -- /reload with the window open sends the list. The next login repeats it once.
+  npc = 706; slots = { { id = 190, name = "One" } }; open(); s.clear(); fire("PLAYER_LOGOUT"); drain()
+  assert(row(s.sent()[1], 706)); s.login(); drain(); eq(#s.sent(), 1); eq(tick(600), nil)
+  -- Many vendors: the record stays small, names what it left out, and keeps vendors with recipes or other costs.
+  for i = 1, 90 do
+    npc, slots = 1000 + i, {}
+    for j = 1, 20 do slots[j] = { id = 30000 + i * 20 + j, name = "Item", price = 12345 } end
+    if i <= 5 then slots[1] = goods[2] end
+    open(); close(); now = now + 5
+  end
+  body = tick(15); if not body then body = tick(300) end
+  assert(#body < 8 * 1024 and #body > 5 * 1024, #body)
+  assert(row(body, 1001) and row(body, 1005) and row(body, 1090) and not row(body, 1006), "wrong vendors first")
+  -- What had no room follows in later records, five minutes apart, and then it is quiet again.
+  local arrived, records = {}, 1
+  local first = body
+  while body do
+    for id in body:gmatch("%[(%d+),%d+,%d,%d+,%d,") do arrived[tonumber(id)] = true end
+    local count; body, count = tick(300); records = records + (count or 0)
+  end
+  for id in pairs(ForeverLinkCharDB.vendors.rows) do assert(arrived[id], "never sent " .. id) end
+  assert(records <= 7, records); eq(tick(1200), nil)
+  body = first
+  local more = body:match('"more":%[([%d,]+)%]'); assert(("," .. more .. ","):find(",1006,", 1, true), body:sub(1, 400))
+  local kept = 0; for _ in pairs(ForeverLinkCharDB.vendors.rows) do kept = kept + 1 end
+  eq(kept, 60); assert(ForeverLinkCharDB.vendors.rows[1001] and ForeverLinkCharDB.vendors.rows[700])
+  -- One huge vendor is cut and says so.
+  npc, slots = 2000, {}
+  for j = 1, 600 do slots[j] = { id = 200000 + j, name = "Item", price = 12345 } end
+  open(); body = tick(600); assert(row(body, 2000):find(",2,600,0,", 1, true) and #body < 8 * 1024, #body); close()
+  if arg[3] == "size" then
+    ForeverLinkDB, ForeverLinkCharDB = {}, {}; s.login()
+    npc, slots = 3000, {}
+    for j = 1, 20 do slots[j] = { id = 230000 + j, name = "Schematic: Fixture Gadget " .. j, price = 0, cost = { { "currency", 3402, 40 } } } end
+    open(); local special = #tick(600)
+    npc, slots = 3001, {}
+    ForeverLinkDB, ForeverLinkCharDB = {}, {}; close(); s.login()
+    for j = 1, 20 do slots[j] = { id = 2300 + j, name = "Item", price = 1250 } end
+    open(); io.write("vendor record: 20 plain items ", #tick(600), " bytes, 20 schematics for a currency ", special, " bytes, full ", #body, " bytes\n")
+  end
+  -- An old client without these functions, or one that fails, records nothing and breaks nothing.
+  local before = #ForeverLinkCharDB.vendors.rows
+  C_MerchantFrame, GetMerchantItemInfo = { GetItemInfo = function() error("restricted") end }, nil
+  npc = 4000; open(); close(); eq(ForeverLinkCharDB.vendors.rows[4000], nil)
+  C_MerchantFrame, GetMerchantNumItems, GetMerchantItemID, GetMerchantItemLink, GetMerchantFilter = nil, nil, nil, nil, nil
+  open(); close(); eq(ForeverLinkCharDB.vendors.rows[4000], nil)
+  eq(#calls, 0)
+  return
+end
 -- Edges of the time and loot ledgers. Every check runs, so one failure does not hide the next.
 if scenario == "ledger-edges" then
   local failed, clock, slots, dead = {}, 5000, {}, nil

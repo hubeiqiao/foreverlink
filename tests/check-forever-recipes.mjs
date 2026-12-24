@@ -171,8 +171,13 @@ test('an unlearned recipe with a schematic warns that it may not be on sale', as
   assert.equal(out.recipeId, 9001, JSON.stringify(out).slice(0, 400))
   assert.match(out.schematicNote, /does not prove.*look at the vendor first/)
   assert.match((await ask(recipe, engineer(50))).schematicNote, /does not prove/)
+  assert.match(out.schematicVendors.needs, /open that vendor/)
   const {schematic, ...plain} = recipe
   assert.equal((await ask(plain)).schematicNote, undefined)
+  const seller = engineer(300)
+  seller.live.characters[owner].sections.vendors = {eventTime: now - 60, data: {files: [[7, now - 900, null, 0]], since: now - 900, more: [],
+    rows: [[700, now - 100, 0, 1, 1, 0, -1, -1, 'Fixture Trader', '', '9003,,0,,,1,3402,40', '', 7]]}}
+  assert.equal((await ask(recipe, seller)).schematicVendors.seenSelling[0].vendor.name, 'Fixture Trader')
 })
 
 test('the catalog and recipe pages coalesce, survive cache recreation and obey the shared Beijing-day limit', async () => {

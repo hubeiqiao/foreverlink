@@ -18,6 +18,7 @@ import {partialBank, readableBank, savedBank, savedBankAt} from './bank.mjs'
 import {DROP_ODDS, lifetimeBossKills} from './statistics.mjs'
 import {panelNeeds, professionsLoading, unread, unreadStats} from './character-panels.mjs'
 import {rewardTrack, withPetCare} from './panels.mjs'
+import {currencyVendors} from './vendors.mjs'
 import {auctionBids, completedSummary, lockoutDetails, newerCounts, questDetails} from './journals.mjs'
 import {legacyChallengeProgress} from './legacy-challenges.mjs'
 import {auctionDeposit, depositNote, saleCutPercent} from './auction-deposits.mjs'
@@ -304,6 +305,7 @@ const addonUpdates = [
   ['0.4.67', 'time played, experience and gold by hour and place, what each creature dropped for you, and the health a boss had left at a wipe'],
   ['0.4.68', 'your own boss fights from the game\'s damage meter, and recipe lists opened during combat'],
   ['0.4.69', 'which bag and slot holds each item'],
+  ['0.4.70', 'what each vendor you open sells, with prices and other costs'],
 ]
 
 // Sections only a newer addon writes. The saved hello record can predate the running addon (the helper
@@ -313,7 +315,7 @@ const sectionAddonVersion = {legacy: '0.4.28', exploration: '0.4.28', legacyChal
   completedQuests: '0.4.66', questDetail: '0.4.66', mountList: '0.4.66', petList: '0.4.66', toyList: '0.4.66', appearances: '0.4.66', flightMap: '0.4.66',
   lockoutDetail: '0.4.66', auctionBids: '0.4.66',
   bossHealth: '0.4.67', timeLedger: '0.4.67', lootLedger: '0.4.67', ownfights: '0.4.68',
-  bagLayout: '0.4.69', bankLayout: '0.4.69'}
+  bagLayout: '0.4.69', bankLayout: '0.4.69', vendors: '0.4.70'}
 
 // The same for a field that a newer addon added to an older section.
 const fieldAddonVersion = {skills: ['other', '0.4.66'], talents: ['specGroups', '0.4.66'], stats: ['dodge', '0.4.66'], rep: ['flags', '0.4.66'],
@@ -560,7 +562,7 @@ export function characterCash(snapshot, char, c) {
 
 // ForeverLink reads the balance only. Players spent this one on schematics that no vendor sold.
 const MERCHANTS_FAVOR = 3402
-const FAVOR_NOTE = 'Merchant\'s Favor: only the balance is read here, not what the vendors sell or which crates pay it. Before a plan, confirm in dated WoW Forever sources that each reward is on sale now, ' +
+const FAVOR_NOTE = 'Merchant\'s Favor: only the balance is read here, not which crates pay it. favorVendors names vendors seen taking it. Before a plan, confirm in dated WoW Forever sources that each reward is on sale now, ' +
   'since databases also list schematics no vendor sells, or have the player look at the vendor first. Compare every crate, and count crafting its items from own recipes as well as buying them.'
 
 export function characterCurrencies(c) {
@@ -574,7 +576,7 @@ export function characterCurrencies(c) {
       ...(details.has(id) ? (({max, weekEarned, weekMax, accountWide}) => ({...(max ? {max} : {}),
         ...(weekMax ? {thisWeek: {earned: weekEarned ?? null, max: weekMax}} : {}), ...(accountWide ? {accountWide} : {})}))(details.get(id)) : {})}))
   return {list, source: sec.source || 'ForeverLink', as_of: iso(sec.eventTime),
-    ...(list.some(row => row.id === MERCHANTS_FAVOR) ? {favorNote: FAVOR_NOTE} : {}),
+    ...(list.some(row => row.id === MERCHANTS_FAVOR) ? {favorNote: FAVOR_NOTE, favorVendors: currencyVendors(c, MERCHANTS_FAVOR)} : {}),
     ...(currencyCollapsed ? {} : {capsAndHiddenGroups: unread(panelNeeds(c, 'meta'))}),
     ...(currencyCollapsed?.length ? {collapsedGroups: currencyCollapsed, note: 'Currencies inside these groups are hidden because the group is collapsed in the Currency tab. Expand it in game to include them.'} : {})}
 }

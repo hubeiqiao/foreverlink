@@ -455,6 +455,27 @@ old counter and adds it to the new one once. An upload with an earlier start cha
 
 `false` means that the client has no `GetLootSourceInfo` or `GetNumLootItems`. The answer then says that loot sources cannot be read.
 
+## What vendors sell
+
+`!FLK2:vendors` is a standalone record from addon 0.4.70: `file`, `since`, `skipped` (vendor windows whose NPC had no readable ID),
+`rows` and `more` (IDs of vendors seen whose list had no room). A row has the NPC ID, the time, the list state (0 complete, 1 may be
+filtered, 2 incomplete), the number of slots shown, 1 when the vendor has recipes or costs other than gold, map ID, position in tenths of a
+percent (-1 unknown), NPC name, zone, the slots and the names of the recipes and items with other costs (`id name;id name`).
+
+A slot is `item,stack,price,stock,flags` and then kind, ID and amount for each other cost (kind 1 is a currency, 2 an item). Empty
+cells at the end are left out. Empty means a stack of 1, an unknown price, unlimited stock or no flag. Flags: 1 not usable by this
+character, 2 not purchasable, 4 not fully read, 8 the slot sells a currency.
+
+The addon reads only the open window: it buys nothing, turns no page and leaves the class filter alone. Items load after the window
+opens, so it reads again when their data arrive, up to 12 times. A slot without a readable ID makes the list incomplete. Any filter
+other than "all", or one that cannot be read, marks it as possibly filtered. Such a list is kept beside the last complete one and never
+replaces it. The server refuses a complete list with fewer entries than slots.
+
+The 15-second ticker sends it outside combat, only when a list changed and at most every five minutes, plus login and logout. The
+record is at most 8 KiB. Lists not sent yet go first, then vendors with recipes or other costs, then the newest. The rest follow in later
+records. The addon keeps 60 vendors. The server keeps 60 too, at most 48,000 characters of lists. A vendor with 20 plain items takes about 350 bytes in
+all, one with 20 schematics for a currency about 1,300. `false` means the record did not fit.
+
 ## Current step in RestedXP Guides
 
 No released helper has a field for the guide step, so the standalone `!FLK2:guideStep` record carries it in every version.

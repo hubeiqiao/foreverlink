@@ -21,7 +21,7 @@ const experience = pet => pet.xpNeeded ? {experience: {have: pet.xp, need: pet.x
 export const isPanelSection = section => typeof section === 'string' && ['stable', 'gearsets', 'titles'].includes(section.toLowerCase())
 export const panelSections = c => [['statistics', 'statistics'], ...(c?.sections?.skills?.data?.other ? [['skills', 'skills']] : []),
   ...(c?.sections?.meta?.data?.currencyDetails ? [['meta', 'currencies']] : []), ['stable', 'stable'], ['gearSets', 'gearsets'], ['titles', 'titles'],
-  ['completedQuests', 'completedQuests'], ['flightMap', 'flights'], [['mountList', 'petList', 'toyList', 'appearances'], 'collections']]
+  ['completedQuests', 'completedQuests'], ['flightMap', 'flights'], [['mountList', 'petList', 'toyList', 'appearances'], 'collections'], ['vendors', 'vendors']]
   .filter(([kinds]) => [kinds].flat().some(kind => c?.sections?.[kind])).map(([, section]) => section)
 
 export function panelDetail(c, section, {db, lang, nameOf}) {

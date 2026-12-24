@@ -92,6 +92,8 @@ for (const [i, kind] of ['bagLayout', 'bankLayout'].entries()) {
   layout.push(...rows.map(line => line.replace(seqs[0], full[0][0].split(' ').slice(0, 2).join(' ') + ` ${90002 + i} `)))
 }
 console.log({layoutBytes})
+// The largest vendor record is one record in the login of a player who opens many vendors.
+console.log(capture('size', 'vendors').split('\n').find(line => line.startsWith('vendor record')))
 assert.ok(layoutBytes.bagLayout < 2 * 1024, 'a full set of bags')
 assert.ok(layoutBytes.bankLayout < 12 * 1024, 'nine full bank tabs')
 const places = [[...full[0], ...layout], ...full.slice(1)]

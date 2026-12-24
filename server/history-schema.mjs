@@ -30,7 +30,40 @@ const ownFile = (data, ...extra) => {
   delete data.file
   return row => [...row, file]
 }
+// A vendor's list stays compact text: one entry per slot, "item,stack,price,stock,flags" and then kind, ID and amount of
+// each other cost. Trailing empty cells are left out. Reads null when any slot is malformed.
+export function vendorSlots(text) {
+  if (typeof text !== 'string' || !text || text.length > 6000) return null
+  const slots = []
+  for (const entry of text.split(';')) {
+    const parts = entry.split(',')
+    if (!parts.every(cell => /^\d{0,16}$/.test(cell))) return null
+    const [item, stack, price, stock, flags, ...rest] = parts.map(cell => cell === '' ? null : Number(cell))
+    const costs = Array.from({length: Math.ceil(rest.length / 3)}, (_, i) => rest.slice(i * 3, i * 3 + 3))
+    if (!id(item) || !optional(id)(stack ?? null) || !optional(whole)(price ?? null) || !optional(amount)(stock ?? null) || (flags ?? 0) > 15 ||
+      costs.length > 20 || !costs.every(cost => cost.length === 3 && [1, 2].includes(cost[0]) && id(cost[1]) && id(cost[2]))) return null
+    slots.push({id: item, stack: stack ?? 1, price: price ?? null, stock: stock ?? null, costs,
+      unusable: Boolean(flags & 1), unavailable: Boolean(flags & 2), unread: Boolean(flags & 4), currency: Boolean(flags & 8)})
+  }
+  return slots.length <= 1000 ? slots : null
+}
+export function vendorNames(text) {
+  const names = {}
+  if (typeof text !== 'string' || text.length > 2000) return null
+  for (const entry of text ? text.split(';') : []) {
+    const [, key, name] = /^(\d{1,10}) ([^|\p{Cc}]{1,160})$/u.exec(entry) ?? []
+    if (!name) return null
+    names[key] = name
+  }
+  return names
+}
 export const unpackHistory = {
+  vendors(data) {
+    const own = ownFile(data, data.skipped)
+    delete data.skipped
+    data.rows = Array.isArray(data.rows) ? data.rows.map(row => Array.isArray(row) ? own(row) : row) : null
+    data.more ??= []
+  },
   bossHealth(data) {
     const {file} = data
     ownFile(data)
@@ -82,7 +115,22 @@ export function addLoot(a, b) {
   const listed = [...items.values()]
   return [Math.min(a[0], b[0]), a[1] + b[1], a[2] + b[2], a[3] || b[3] || listed.length > CLOSED_ITEMS ? 1 : 0, listed.slice(0, CLOSED_ITEMS)]
 }
+const VENDORS = 60, VENDOR_TEXT = 48_000
+const label = value => typeof value === 'string' && value.length <= 160 && !/[\p{Cc}|]/u.test(value)
+const tenth = n => n === -1 || whole(n) && n <= 1000
 export const historySections = {
+  // files: also the windows that named no vendor. rows: vendor, when, list state (0 complete, 1 may be filtered,
+  // 2 incomplete), slots shown, 1 with recipes or other costs, map, position in tenths, name, zone, slots, item names,
+  // file. more: vendors seen whose list had no room.
+  vendors(value) {
+    const files = fileList(value?.files, [amount]), more = value?.more
+    if (!files || !Array.isArray(more) || more.length > 200 || !more.every(id)) return
+    const rows = table(value.rows, VENDORS * 2, id, time, n => [0, 1, 2].includes(n), n => id(n) && n <= 10_000, n => n === 0 || n === 1, amount, tenth, tenth, label, label,
+      text => vendorSlots(text) !== null, text => vendorNames(text) !== null, file => files.some(row => row[0] === file))
+    // A list with fewer entries than the window had slots is never a whole one.
+    if (!rows || !rows.every(row => { const read = vendorSlots(row[10]).length; return row[2] === 2 ? read < row[3] : read === row[3] })) return
+    return rows.length || files.some(row => row[3]) ? {files, since: sinceOf(files), rows, more: [...more]} : undefined
+  },
   bossHealth(value) {
     const files = fileList(value?.files), rows = value?.rows
     if (!files || !Array.isArray(rows) || rows.length > 120) return
@@ -150,6 +198,29 @@ function mergeCounter(old, row) {
   return [creature, file, start, counts, closed ?? addLoot(old[4], old[3])]
 }
 const merges = {
+  // The newest complete list of a vendor stays, and a partial one only while it is newer.
+  vendors(prior, next, files, now) {
+    const known = new Map()
+    for (const row of [...prior.rows, ...next.rows]) {
+      if (row[1] > now + DAY) continue // a wrong clock must not outlive every later visit
+      const old = known.get(row[0]) ?? {}, kind = row[2] === 0 ? 'full' : 'part'
+      if (!old[kind] || row[1] >= old[kind][1]) known.set(row[0], {...old, [kind]: row})
+    }
+    const vendors = [...known.values()].map(({full, part}) => [full, part].filter(row => row && !(row === part && full && full[1] >= part[1])))
+    const newest = lists => Math.max(...lists.map(row => row[1])), special = lists => Math.max(...lists.map(row => row[4]))
+    vendors.sort((a, b) => special(b) - special(a) || newest(b) - newest(a))
+    const rows = [], left = [...next.more, ...prior.more]
+    let size = 0, count = 0
+    for (const lists of vendors) {
+      const bytes = lists.reduce((sum, row) => sum + row[10].length + row[11].length, 0)
+      if (count >= VENDORS || size + bytes > VENDOR_TEXT) { left.unshift(lists[0][0]); continue }
+      size += bytes
+      count++
+      rows.push(...lists)
+    }
+    const held = new Set(rows.map(row => row[0]))
+    return {files, rows, more: [...new Set(left)].filter(npc => !held.has(npc)).slice(0, 200)}
+  },
   bossHealth(prior, next, files, now) {
     const rows = new Map([...prior.rows, ...next.rows].map(row => [`${row.at}:${row.id}`, row]))
     return {files, rows: [...rows.values()].filter(row => row.at > now - 14 * DAY).sort((a, b) => a.at - b.at).slice(-120)}
@@ -185,7 +256,7 @@ const merges = {
     return {files, rows, names: Object.fromEntries(rows.filter(row => names[row[0]]).map(row => [row[0], names[row[0]]]))}
   },
 }
-const fileOf = {bossHealth: row => row.file, timeLedger: row => row.at(-1), lootLedger: row => row[1]}
+const fileOf = {bossHealth: row => row.file, timeLedger: row => row.at(-1), lootLedger: row => row[1], vendors: row => row.at(-1)}
 // Keep the rows of these files only.
 function ofFiles(kind, data, files) {
   const kept = new Set(files.map(row => row[0])), out = {...data, files}

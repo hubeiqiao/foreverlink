@@ -617,7 +617,7 @@ const supplements = {
   ledgerDays: ['from', 'recorded', 'kinds', 'first', 'days'],
   guideStep: ['state', 'guide', 'group', 'step', 'total', 'steps'], statistics: ['rows'],
   bossHealth: ['file', 'since', 'rows'], timeLedger: ['file', 'since', 'first', 'rows', 'places', 'quests', 'levels', 'gold'],
-  lootLedger: ['file', 'since', 'rows', 'names', 'skipped'],
+  lootLedger: ['file', 'since', 'rows', 'names', 'skipped'], vendors: ['file', 'since', 'rows', 'more', 'skipped'],
   skills: ['other', 'collapsed'], talents: ['specGroups', 'unspentGroups', 'unreadGroups'],
   statsSheet: ['dodge', 'parry', 'block', 'blockValue', 'defense', 'spellPower', 'spellHealing', 'spellCrit', 'hit', 'haste', 'expertise',
     'armorPenetration', 'spellPenetration', 'mainDamage', 'offDamage', 'itemLevel', 'attributeBuffs'],
@@ -631,13 +631,13 @@ const supplements = {
   flightMap: ['total', 'rows'], lockoutDetail: ['rows', 'world'], auctionBids: ['own', 'bids'],
 }
 const standalone = new Set(['travel', 'exploration', 'legacyChallenges', 'auctionPending', 'gearAdvice', 'guildbank', 'deaths', 'ledgerDays', 'guideStep', 'statistics', 'hiddenNow',
-  'stable', 'gearSets', 'titles', 'legacyTrack', 'weaponEnchants', 'petCare', ...Object.keys(journals), 'bossHealth', 'timeLedger', 'lootLedger'])
+  'stable', 'gearSets', 'titles', 'legacyTrack', 'weaponEnchants', 'petCare', ...Object.keys(journals), 'bossHealth', 'timeLedger', 'lootLedger', 'vendors'])
 const header = shape(capture)
 // No released helper keeps gear advice or key bindings natively, so 0.4.35+ must not strip them.
 const secondCarrier = new Set(['gearAdvice', 'actionbars', 'pet', 'pvp', 'group', 'bank', 'guildbank', 'hello', 'deaths',
   'bagSlots', 'bankSlots', 'bankNames', 'equipQuality', 'ledgerDays', 'guideStep', 'statistics',
   'skills', 'talents', 'statsSheet', 'rep', 'currencies', 'spellbook', 'barExtras', 'hiddenNow',
-  'stable', 'gearSets', 'titles', 'legacyTrack', 'weaponEnchants', 'petCare', ...Object.keys(journals), 'bossHealth', 'timeLedger', 'lootLedger'])
+  'stable', 'gearSets', 'titles', 'legacyTrack', 'weaponEnchants', 'petCare', ...Object.keys(journals), 'bossHealth', 'timeLedger', 'lootLedger', 'vendors'])
 // A carrier that extends another kind's native record.
 const carrierSection = {group: 'player', bagSlots: 'bags', bankSlots: 'bank', bankNames: 'bank', equipQuality: 'equip',
   statsSheet: 'stats', currencies: 'meta', barExtras: 'actionbars'}

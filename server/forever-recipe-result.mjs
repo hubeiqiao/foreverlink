@@ -7,6 +7,7 @@ import {factMarketLimits, factRequest, withClientFacts} from './forever-facts.mj
 import {levelingRequest, levelingShortlist} from './leveling.mjs'
 import {enchantRequest} from './enchant-options.mjs'
 import {isEnchantQuery} from './wuxian-recipes.mjs'
+import {schematicVendors} from './vendors.mjs'
 
 const fold = value => String(value ?? '').normalize('NFKC').trim().toLowerCase()
 const itemIdOf = value => /^(?:item:)?\d{1,9}$/.test(fold(value)) && validAuctionItem(Number(fold(value).replace('item:', '')))
@@ -48,7 +49,7 @@ function availability(recipe, live, sets, lang, db) {
   const known = Object.entries(sets).some(([name, set]) => set.data.skillLine === skillLine || profName(name, {lang: 'zh'}) === profession)
   const skill = skills?.find(row => row.skillLine === skillLine || profName(row.name, {lang: 'zh'}) === profession)
   const label = profName(profession, {lang}, db, skillLine)
-  const unproven = recipe.schematic ? {schematicNote: SCHEMATIC_NOTE} : {}
+  const unproven = recipe.schematic ? {schematicNote: SCHEMATIC_NOTE, schematicVendors: schematicVendors(live, recipe.schematic.item, lang, db)} : {}
   if (!known && skills && !skill) return {canCraft: false, craftNote: enchants(skillLine)
     ? 'Player cannot craft: needs an enchanter.' : 'Player cannot craft: needs a player with ' + label + '.'}
   if (skill && recipe.skillLevels.learn && skill.rank < recipe.skillLevels.learn) {
@@ -187,6 +188,7 @@ export async function withForeverRecipe(call, load, name, args, input, now = Dat
   if (known) {
     details.canCraft = null
     delete details.schematicNote
+    delete details.schematicVendors
     details.craftNote = 'This recipe is present in the owner’s capture. Check skill and materials before crafting.'
   }
   if (craft) return buildCompactResult({

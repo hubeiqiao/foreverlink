@@ -178,6 +178,7 @@ test('the server keeps hours that the addon had to drop or lost in a crash', () 
 test('the addon counts loot by creature and leaves unclear windows out', () => { harness('loot-ledger') })
 
 const today = Math.floor(now / 86400)
+const vendors = {since: now - 5000, skipped: 0, rows: [[700, now - 900, 0, 1, 0, 0, -1, -1, 'Fixture Trader', '', '159,,25', '']]}
 const lootLedger = {since: now - 5 * 86400, skipped: 2,
   rows: `11502,4,${today - 1},40,10,0,2589,12,30,17204,1,1;300,1,${today - 4},250,0,1,2589,100,180;400,9,${today},3,0,0`, names: '300 Fixture Wolf;400 样例狼'}
 const items = {2589: {n: 'Fixture Cloth', zn: '样例布'}, 17204: {n: 'Fixture Eye', zn: '样例之眼'}}
@@ -293,7 +294,7 @@ test('the number of files and rows stays bounded', () => {
 })
 
 test('a header without data is a missing history and never refuses an upload', () => {
-  for (const [kind, body] of [['bossHealth', health], ['timeLedger', ledger], ['lootLedger', lootLedger]]) {
+  for (const [kind, body] of [['bossHealth', health], ['timeLedger', ledger], ['lootLedger', lootLedger], ['vendors', vendors]]) {
     const good = () => live({[kind]: body}).characters[id]
     for (const empty of [{eventTime: now - 20}, {eventTime: now - 20, data: null}, {eventTime: now - 20, data: {rows: 5}}]) {
       const next = good()
@@ -315,9 +316,10 @@ test('a header without data is a missing history and never refuses an upload', (
   }
   // The readers see the header too, when no merge came first.
   const state = live({}, {player})
-  for (const kind of ['bossHealth', 'timeLedger', 'lootLedger']) state.characters[id].sections[kind] = {eventTime: now - 20, source: 'general.log'}
+  for (const kind of ['bossHealth', 'timeLedger', 'lootLedger', 'vendors']) state.characters[id].sections[kind] = {eventTime: now - 20, source: 'general.log'}
   const row = {characters: {[id]: state.characters[id]}}
   for (const [tool, args] of [['combat', {view: 'encounters'}], ['combat', {view: 'group'}], ['character', {view: 'detail', section: 'progress'}], ['character', {view: 'detail', section: 'loot'}],
+    ['character', {view: 'detail', section: 'vendors'}], ['character', {view: 'detail', section: 'currencies'}],
     ['character', {view: 'overview'}], ['economy', {view: 'income'}], ['activity', {view: 'farm'}]]) {
     const result = callTool(resolveTool(tool, args), args, {...assembleState(null, state), db, ...fights}, now)
     assert.ok(!result.isError && row, tool + JSON.stringify(args) + JSON.stringify(result.content))
@@ -353,7 +355,8 @@ test('shortened loot lists say how much is missing', () => {
 test('a merged history gives up the file of an unproven login, and only that one', () => {
   const uncertain = at => at >= now - 500 && at < now - 400
   for (const [kind, one, two] of [['lootLedger', wolves(40)[1], wolves(9, {file: 8, since: now - 900})[1]],
-    ['timeLedger', ledger, {...ledger, file: 8}], ['bossHealth', health, {...health, file: 8, rows: `${now - 450},700,9,11502,50`}]]) {
+    ['timeLedger', ledger, {...ledger, file: 8}], ['bossHealth', health, {...health, file: 8, rows: `${now - 450},700,9,11502,50`}],
+    ['vendors', vendors, {...vendors, file: 8, rows: [[701, ...vendors.rows[0].slice(1)]]}]]) {
     const mine = {file: 7, ...one}
     // Unproven in the middle: the newest capture is proven, so the section's own time looks fine.
     const middle = withoutUncertain(arrive([kind, mine, now - 600], [kind, two, now - 450], [kind, mine, now - 100]), uncertain).sections[kind]

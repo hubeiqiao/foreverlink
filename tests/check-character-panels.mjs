@@ -170,6 +170,7 @@ test('currencies: caps, weekly limits and collapsed groups', () => {
   assert.match(before.capsAndHiddenGroups.needs, NEW)
   assert.equal(before.list.length, 3)
   assert.equal(out.favorNote, undefined)
+  assert.equal(out.favorVendors, undefined)
   const favor = live({meta: {currencies: [{id: 3402, name: 'Merchant\'s Favor', quantity: 60}]}})
   for (const args of [{view: 'detail', section: 'currencies'}, {view: 'overview'}]) {
     assert.match(JSON.stringify(ask('character', args, favor)), /on sale now.*look at the vendor first/)

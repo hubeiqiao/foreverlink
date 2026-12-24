@@ -223,7 +223,7 @@ local supplementFields = {
   guideStep = {"state", "guide", "group", "step", "total", "steps"}, statistics = {"rows"},
   bossHealth = {"file", "since", "rows"}, ownfights = {"v", "fights"}, bagLayout = {"slots"}, bankLayout = {"slots"},
   timeLedger = {"file", "since", "first", "rows", "places", "quests", "levels", "gold"},
-  lootLedger = {"file", "since", "rows", "names", "skipped"},
+  lootLedger = {"file", "since", "rows", "names", "skipped"}, vendors = {"file", "since", "rows", "more", "skipped"},
   skills = {"other", "collapsed"}, talents = {"specGroups", "unspentGroups", "unreadGroups"},
   statsSheet = {"dodge", "parry", "block", "blockValue", "defense", "spellPower", "spellHealing", "spellCrit", "hit", "haste", "expertise",
     "armorPenetration", "spellPenetration", "mainDamage", "offDamage", "itemLevel", "attributeBuffs"},
@@ -312,7 +312,7 @@ local supplementKiB = {guildbank = 32, recipeColors = 6, craftCooldowns = 16, tr
   stable = 8, gearSets = 12, titles = 8, legacyTrack = 8,
   completedQuests = 16, completedQuestsNew = 2, questDetail = 14, mountList = 12, petList = 12, toyList = 12, appearances = 4, flightMap = 12,
   lockoutDetail = 6, auctionBids = 10,
-  bossHealth = 4, ownfights = 16, bagLayout = 4, bankLayout = 12, timeLedger = 8, lootLedger = 8}
+  bossHealth = 4, ownfights = 16, bagLayout = 4, bankLayout = 12, timeLedger = 8, lootLedger = 8, vendors = 8}
 local function supplement(kind, payload, now, targets)
   local missing = kind:match("^(.+)%.unavailable$")
   local key = missing or kind
@@ -336,7 +336,7 @@ local function supplement(kind, payload, now, targets)
     or key == "pet" or key == "pvp" or key == "group" or key == "guildbank" or key == "hello" or key == "deaths"
     or key == "bagSlots" or key == "bankSlots" or key == "owner"
     or key == "bankNames" or key == "equipQuality" or key == "ledgerDays" or key == "guideStep" or key == "statistics"
-    or key == "bossHealth" or key == "ownfights" or key == "bagLayout" or key == "bankLayout" or key == "timeLedger" or key == "lootLedger"
+    or key == "bossHealth" or key == "ownfights" or key == "bagLayout" or key == "bankLayout" or key == "timeLedger" or key == "lootLedger" or key == "vendors"
     or key == "skills" or key == "talents" or key == "statsSheet" or key == "rep" or key == "currencies" or key == "spellbook" or key == "barExtras" or key == "hiddenNow"
     or key == "stable" or key == "gearSets" or key == "titles" or key == "legacyTrack" or key == "weaponEnchants" or key == "petCare"
     or key == "completedQuests" or key == "completedQuestsNew" or key == "questDetail" or key == "mountList" or key == "petList"
@@ -5570,6 +5570,182 @@ function frame.lootTick()
   if frame.lootDirty and (api(GetTime) or 0) >= frame.lootDue and not api(InCombatLockdown) then frame.sendLoot() end
 end
 
+-- What vendors sell, from the vendor window that the player opened. Nothing is bought, clicked or turned, and the
+-- window's filter stays as it is. One line per slot: item, stack, price, stock, flags, then kind, ID and amount of each
+-- other cost (kind 1 is a currency, 2 an item). An empty cell is a stack of 1, an unknown price, an unlimited stock or
+-- no flag. Flags: 1 not usable by this character, 2 not for sale to it, 4 not fully read, 8 the slot sells a currency.
+function frame.vendorSlot(slot)
+  local info
+  if C_MerchantFrame and C_MerchantFrame.GetItemInfo then info = C_MerchantFrame.GetItemInfo(slot)
+  elseif GetMerchantItemInfo then
+    local name, _, price, stack, stock, purchasable, usable, extended, currency = GetMerchantItemInfo(slot)
+    info = { name = name, price = price, stackCount = stack, numAvailable = stock, isPurchasable = purchasable, isUsable = usable,
+      hasExtendedCost = extended, currencyID = currency }
+  end
+  if type(info) ~= "table" then return end
+  local function flag(value)
+    if not api(issecretvalue, value) and type(value) == "boolean" then return value end
+  end
+  local link = api(GetMerchantItemLink, slot)
+  local id, flags = itemNumber(api(GetMerchantItemID, slot), 0, 2^31) or isPlainString(link) and itemIDFromLink(link) or nil, 0
+  if not id then id, flags = itemNumber(info.currencyID, 0, 2^31), 8 end
+  if not id then return end
+  local name = boundedText(info.name, 60)
+  local price, stack, stock = itemNumber(info.price, -1, 2^53), itemNumber(info.stackCount, 0, 1e6), itemNumber(info.numAvailable, -2, 1e9)
+  -- Only the loaded item knows whether the character can use it.
+  if name and flag(info.isUsable) == false then flags = flags + 1 end
+  if name and flag(info.isPurchasable) == false then flags = flags + 2 end
+  local extended, costs, found = flag(info.hasExtendedCost), {}, 0
+  local unread = not (name and price and stack and stock) or extended == nil and info.hasExtendedCost ~= nil
+  if extended then
+    local count = itemNumber(api(GetMerchantItemCostInfo, slot), 0, 20)
+    for i = 1, math.max(count or 0, 3) do
+      local _, amount, cost = api(GetMerchantItemCostItem, slot, i)
+      amount = itemNumber(amount, 0, 2^31)
+      local kind, costID = (isPlainString(cost) and cost or ""):match("|H(%a+):(%d+)")
+      kind = kind == "currency" and 1 or kind == "item" and 2
+      if kind and amount then
+        found = found + 1
+        costs[#costs + 1], costs[#costs + 2], costs[#costs + 3] = kind, tonumber(costID), amount
+      end
+    end
+    unread = unread or found ~= count
+  end
+  if unread then flags = flags + 4 end
+  local cells = { id, stack and stack > 1 and stack or "", price and ("%.0f"):format(price) or "", stock and stock >= 0 and stock or "", flags > 0 and flags or "" }
+  for _, value in ipairs(costs) do cells[#cells + 1] = value end
+  local special = costs[1] ~= nil or flags < 8 and select(6, api(C_Item and C_Item.GetItemInfoInstant or GetItemInfoInstant, id)) == 9
+  return (table.concat(cells, ","):gsub(",+$", "")), special and name and id .. " " .. name:gsub('[|;,"\\%c]', " ") or nil, not unread, special
+end
+
+-- The window can show only what fits a class. Without "All" the list may be shorter than what the vendor sells.
+function frame.vendorFiltered()
+  if type(GetMerchantFilter) ~= "function" then return false end
+  local rule = Enum and Enum.GameRule and Enum.GameRule.MerchantFilterDisabled
+  if rule and api(C_GameRules and C_GameRules.IsGameRuleActive, rule) == true then return false end
+  local filter = itemNumber(api(GetMerchantFilter), -1, 1000)
+  return not filter or filter ~= LE_LOOT_FILTER_ALL
+end
+
+function frame.vendorSoon(delay)
+  local visit = frame.vendor
+  if not visit or visit.queued then return end
+  visit.queued = true
+  C_Timer.After(delay, function()
+    if frame.vendor ~= visit then return end
+    visit.queued = nil
+    pcall(frame.readVendor, visit)
+  end)
+end
+
+function frame.vendorOpened()
+  local guid = api(UnitGUID, "npc")
+  guid = isPlainString(guid) and guid or ""
+  local npc = (guid:find("^Creature%-") or guid:find("^Vehicle%-")) and tonumber(guid:match("^%a+%-%d+%-%d+%-%d+%-%d+%-(%d+)%-"))
+  if not npc then
+    local saved = frame.history("vendors")
+    saved.skipped, frame.vendorDirty = (saved.skipped or 0) + 1, true
+    return
+  end
+  local ok, pos = pcall(collectPos)
+  pos = ok and type(pos) == "table" and pos or {}
+  local function text(value) value = boundedText(value, 40); return value and value:gsub('[|;,"\\%c]', " ") or "" end
+  local function tenths(value) return value and math.floor(value * 10 + 0.5) or -1 end
+  frame.vendor = { tries = 0, loading = true, npc = npc, name = text(api(UnitName, "npc")), zone = text(pos.zone or pos.instance or pos.map),
+    map = pos.mapID or 0, x = tenths(pos.x), y = tenths(pos.y) }
+  if not frame.vendorHooked and type(hooksecurefunc) == "function" then
+    frame.vendorHooked = true
+    for _, name in ipairs({ "SetMerchantFilter", "ResetSetMerchantFilter" }) do
+      if type(_G[name]) == "function" then pcall(hooksecurefunc, name, function() frame.vendorSoon(0.2) end) end
+    end
+  end
+  frame.vendorSoon(0.2)
+end
+
+function frame.readVendor(visit)
+  local total = itemNumber(api(GetMerchantNumItems), -1, 1e4)
+  local filtered = frame.vendorFiltered()
+  local cells, names, loaded, missing, special, size, nameSize = {}, {}, true, 0, false, 0, 0
+  for slot = 1, total or 0 do
+    local ok, cell, name, ready, costly = pcall(frame.vendorSlot, slot)
+    if ok and cell and size + #cell < 5000 then
+      cells[#cells + 1], size = cell, size + #cell + 1
+      special = special or costly
+      if name and nameSize + #name < 1500 then names[#names + 1], nameSize = name, nameSize + #name + 1 end
+    else missing = missing + 1 end
+    loaded = loaded and ok and ready
+  end
+  visit.tries = visit.tries + 1
+  -- The client loads the items after it opens the window.
+  visit.loading = (not loaded or not cells[1]) and visit.tries < 12
+  if visit.loading then frame.vendorSoon(visit.tries < 4 and 0.3 or 1) end
+  if not cells[1] then return end
+  local saved, now = frame.history("vendors"), time()
+  local row = saved.rows[visit.npc] or {}
+  saved.rows[visit.npc] = row
+  for _, key in ipairs({ "npc", "name", "zone", "map", "x", "y" }) do row[key] = visit[key] end
+  row.special = special or row.special
+  -- A list that may be incomplete is kept beside the last full one and never replaces it.
+  local state = missing > 0 and 2 or filtered and 1 or 0
+  local kind = state == 0 and "full" or "part"
+  local list = { at = now, state = state, total = total, cells = table.concat(cells, ";"), names = table.concat(names, ";"), unsent = true }
+  local old = row[kind]
+  -- An earlier visit read this list in full detail. Wait for the same detail before replacing it.
+  if visit.loading and old and missing > 0 == (old.state == 2) then return end
+  if old and old.state == state and old.total == total and old.cells == list.cells and old.names == list.names then
+    old.at = now
+  else row[kind], frame.vendorDirty = list, true end
+  -- The complete list is the newest again. Its new date has to arrive, or the partial one would still look newer.
+  if kind == "full" and row.part then row.part, row.full.unsent, frame.vendorDirty = nil, true, true end
+  local order = {}
+  for _, other in pairs(saved.rows) do order[#order + 1] = other end
+  local function rank(other) return (other == row and 2 or other.special and 1 or 0) * 1e12 + math.max(other.full and other.full.at or 0, other.part and other.part.at or 0) end
+  table.sort(order, function(a, b) return rank(a) > rank(b) end)
+  for i = 61, #order do
+    saved.gone = saved.gone or {}
+    table.insert(saved.gone, order[i].npc)
+    if #saved.gone > 100 then table.remove(saved.gone, 1) end
+    saved.rows[order[i].npc] = nil
+  end
+end
+
+-- Lists that were never sent go first, then vendors with recipes or other costs, then the newest. The record names every
+-- vendor it has no room for.
+function frame.sendVendors(leaving)
+  local now = time()
+  if not frame.vendorDirty then return end
+  if not leaving then
+    if api(InCombatLockdown) or frame.vendor and frame.vendor.loading then return end
+    if frame.vendorSent and now >= frame.vendorSent and now - frame.vendorSent < 300 then return end
+  end
+  local saved, lists = frame.history("vendors"), {}
+  for _, row in pairs(saved.rows) do
+    for _, kind in ipairs({ "full", "part" }) do if row[kind] then lists[#lists + 1] = { row = row, list = row[kind] } end end
+  end
+  if not lists[1] and not saved.skipped then return end
+  local function rank(entry) return (entry.list.unsent and 2 or 0) * 1e12 + (entry.row.special and 1 or 0) * 1e12 + entry.list.at end
+  table.sort(lists, function(a, b) return rank(a) > rank(b) end)
+  local rows, more, waiting, size, left = {}, {}, false, 0, {}
+  for _, entry in ipairs(lists) do
+    local row, list = entry.row, entry.list
+    local body = { row.npc, list.at, list.state, list.total, row.special and 1 or 0, row.map, row.x, row.y, row.name, row.zone, list.cells, list.names }
+    local bytes = #json(body) + 20
+    if size + bytes <= 6800 then
+      rows[#rows + 1], size = body, size + bytes
+      list.unsent = nil
+    else
+      waiting = waiting or list.unsent
+      if not left[row.npc] and #more < 100 then left[row.npc], more[#more + 1] = true, row.npc end
+    end
+  end
+  for i = #(saved.gone or {}), 1, -1 do
+    local npc = saved.gone[i]
+    if not saved.rows[npc] and #more < 100 then more[#more + 1] = npc end
+  end
+  frame.sendHistory("vendors", { file = saved.file, since = saved.since, skipped = saved.skipped or 0, rows = rows, more = more[1] and more or nil })
+  frame.vendorSent, frame.vendorDirty = now, waiting or nil
+end
+
 -- Panels the client can read at any time, and the stable while it is open. Each has its own small record. One value
 -- that is missing, restricted or of the wrong type drops the whole record, so a partial list is never sent as complete.
 -- Counts the hunter's pets as they change. The GUID only tells two pets with one name apart here and is never sent.
@@ -6389,7 +6565,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "CHAT_MSG_LOOT", "CHAT_MSG_MONEY", "CHAT_MSG_SYSTEM", "PLAYER_DEAD",
       "UNIT_AURA", "UNIT_INVENTORY_CHANGED", "GET_ITEM_INFO_RECEIVED", "UNIT_PET", "UNIT_HAPPINESS", "UNIT_LEVEL", "UNIT_MAXHEALTH",
       "MAJOR_FACTION_RENOWN_LEVEL_CHANGED", "UPDATE_BATTLEFIELD_STATUS", "UPDATE_BATTLEFIELD_SCORE",
-      "MERCHANT_SHOW", "MERCHANT_CLOSED", "LOOT_READY", "LOOT_OPENED", "LOOT_CLOSED", "TAXIMAP_OPENED", "TIME_PLAYED_MSG", "BANKFRAME_CLOSED", "UI_INFO_MESSAGE",
+      "MERCHANT_SHOW", "MERCHANT_UPDATE", "MERCHANT_FILTER_ITEM_UPDATE", "MERCHANT_CLOSED", "LOOT_READY", "LOOT_OPENED", "LOOT_CLOSED", "TAXIMAP_OPENED", "TIME_PLAYED_MSG", "BANKFRAME_CLOSED", "UI_INFO_MESSAGE",
       "ENCOUNTER_START", "ENCOUNTER_END", "BOSS_KILL", "PLAYER_LOGOUT",
       "GOSSIP_SHOW", "QUEST_GREETING", "QUEST_DETAIL", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "REPLICATE_ITEM_LIST_UPDATE", "TRADE_SKILL_CLOSE", "CRAFT_CLOSE",
       "OWNED_AUCTIONS_UPDATED", "AUCTION_OWNED_LIST_UPDATE", "MAIL_SHOW", "MAIL_INBOX_UPDATE", "MAIL_CLOSED",
@@ -6434,7 +6610,8 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
       C_Timer.After(8, function() pcall(frame.bossHealth); pcall(frame.sendFights) end)
       pcall(frame.ledgerTick)
       pcall(frame.lootTick)
-      C_Timer.After(8, function() pcall(frame.sendLedger); pcall(frame.sendLoot) end)
+      frame.vendorDirty = next(frame.history("vendors").rows) ~= nil
+      C_Timer.After(8, function() pcall(frame.sendLedger); pcall(frame.sendLoot); pcall(frame.sendVendors) end)
       -- Two reads per tick, so a login never does them all at once. Lockouts wait for the game's own answer.
       frame.journalStart = time()
       for i, key in ipairs(frame.journalOrder) do
@@ -6447,6 +6624,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
         pcall(frame.lootTick)
         if time() >= (frame.statisticsDue or 0) then pcall(frame.readStatistics) end
         pcall(frame.sendLayouts)
+        pcall(frame.sendVendors)
         pcall(frame.readPanels)
         pcall(frame.readJournals)
       end)
@@ -6484,6 +6662,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
   elseif event == "GET_ITEM_INFO_RECEIVED" then
     if containerUse.names[arg1] == false and ... == true then schedule("bags") end
     if bankOpen and containerUse.bankNames[arg1] == false and ... == true then schedule("bank") end
+    if frame.vendor and frame.vendor.loading then frame.vendorSoon(0.2) end
   elseif event == "MAJOR_FACTION_RENOWN_LEVEL_CHANGED" then
     if arg1 == PVP_RANK_FACTION then schedule("pvp") end
   elseif event == "UNIT_AURA" and arg1 == "player" then
@@ -6499,9 +6678,13 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     frame.window = nil
   elseif event == "MERCHANT_CLOSED" then
     if frame.moneyWindow == "vendor" then frame.moneyWindow = nil end
+    frame.vendor = nil
+  elseif event == "MERCHANT_UPDATE" or event == "MERCHANT_FILTER_ITEM_UPDATE" then
+    frame.vendorSoon(0.2)
   elseif event == "MERCHANT_SHOW" then
-    frame.moneyWindow = "vendor"
+    frame.moneyWindow, frame.vendor = "vendor", nil
     run("repair") -- read while the quote is available; never query from a deferred combat retry
+    pcall(frame.vendorOpened)
   elseif event == "TIME_PLAYED_MSG" then
     local level = ...
     if type(arg1) == "number" and type(level) == "number" then emit("played", { totalSeconds = arg1, levelSeconds = level }) end
@@ -6623,6 +6806,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
       pcall(frame.sendLedger)
       pcall(frame.sendLoot)
       pcall(frame.sendLayouts, true)
+      pcall(frame.sendVendors, true)
       pcall(frame.readPanels)
     end
   else

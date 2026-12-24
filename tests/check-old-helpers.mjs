@@ -11,7 +11,7 @@ import worker from '../server/worker.mjs'
 
 const scenarios = ['bag-layout', 'guildbank', 'guildbank-full', 'recipe-colors', 'craft-cooldowns', 'travel-flights', 'basic', 'legacy-state-apis', 'no-state-apis', 'hearthstone', 'travel-mage',
   'ah', 'pet-modern', 'travel-engineer', 'bags-forever', 'pvp-location', 'feedback', 'sales', 'owned-prices', 'mail', 'replicate', 'replicate-logout', 'summary', 'deaths',
-  'threat', 'heavy', 'gear-advice', 'warlock-pet', 'party', 'bank-readability', 'namesake', 'recipes-replay', 'traits', 'journalator', 'guide-step', 'statistics', 'character-panels', 'hidden-reads', 'panels', 'journals', 'boss-health', 'time-ledger', 'loot-ledger']
+  'threat', 'heavy', 'gear-advice', 'warlock-pet', 'party', 'bank-readability', 'namesake', 'recipes-replay', 'traits', 'journalator', 'guide-step', 'statistics', 'character-panels', 'hidden-reads', 'panels', 'journals', 'boss-health', 'time-ledger', 'loot-ledger', 'vendors']
 const logs = Object.fromEntries(scenarios.map(name => [name,
   execFileSync('luajit', ['tests/addon_harness.lua', 'addon/ForeverLink/ForeverLink.lua', name, 'capture'],
     {encoding: 'utf8'}).split('\n').filter(line => /^FLK1 \S+ \d+ /.test(line))]))
@@ -243,6 +243,16 @@ for (const tag of ['v0.4.25', 'v0.4.2', 'v0.4.4', 'v0.4.9', 'v0.4.10', 'v0.4.31'
         assert.deepEqual([wolf[3].slice(1), data.names, data.files[0][3]], [[6, 1, 0, [[2589, 2, 3], [2592, 3, 3]]], {100: 'Fixture   Wolf'}, 6])
         const local = assembleState(null, structuredClone(requests['/live'])).live.characters.fixture
         assert.deepEqual(local.sections.lootLedger.data, data)
+      }
+      if (scenario === 'vendors') {
+        // No released helper has this kind either. The list has to arrive whole, with its other costs.
+        const {data} = character.sections.vendors
+        expected.vendors = data
+        assert.deepEqual(data.rows.map(row => [row[0], row[2], row[3], row[8], row[10]]), [[700, 0, 4, 'Fixture   Trader  Oak',
+          '159,5,25;9001,,0,1,1,1,3402,40;4306,,1200,3,2,2,2589,10,1,3402,2;3402,,100,,8']])
+        const local = assembleState(null, structuredClone(requests['/live'])).live.characters.fixture
+        assert.deepEqual(local.sections.vendors.data, data)
+        assert.equal(local.recipes['!FLK2:vendors'.padEnd(121, '_')], undefined)
       }
       if (scenario === 'hidden-reads') {
         // The game hid stats and buffs after one good read. Every helper keeps that read.

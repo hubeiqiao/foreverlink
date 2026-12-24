@@ -48,6 +48,7 @@ Everything is about your own character. Records update when the game reports a c
 | Deaths, played time and repair cost | You die, type `/played`, or open a merchant |
 | Time played, experience and gold by hour and place | Added up every 15 seconds while you play, sent outside combat at most every 10 minutes and at login and logout |
 | What each creature dropped for you | You loot a corpse |
+| What a vendor sells | You open the vendor |
 | Boss encounters | A boss pull starts and ends. A wipe also keeps the health each boss had left |
 | Auction house | You open and close the auction house, your own auctions update, or auction mail arrives. Prices come from scans you ran with Auctionator or DungeonsForeverProf; ForeverLink never searches the auction house itself |
 
