@@ -4875,7 +4875,7 @@ if scenario == "recipes-tabs" then
   show(165); advance(0.5); close(); advance(30)
   found = missed()
   assert(#found == 5, #found)
-  assert(found[3]:find('"professionID":164', 1, true) and found[3]:find('"ids":2', 1, true) and found[3]:find('"learned":0', 1, true), found[3])
+  assert(found[3]:find('"professionID":164', 1, true) and found[3]:find('"ids":2', 1, true) and not found[3]:find('"learned"', 1, true), found[3])
   assert(found[4]:find('"professionID":182', 1, true) and found[4]:find('"ids":0', 1, true), found[4])
   assert(found[5]:find('"professionID":165', 1, true) and found[5]:find('"reason":"closed"', 1, true), found[5])
   assert(not book.recipes.Blacksmithing and not book.recipes.Herbalism and not book.recipes.Leatherworking)
