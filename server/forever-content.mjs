@@ -47,8 +47,10 @@ export const dungeonSource = sourceMatcher(ofKind('dungeon'), ['Scholomance', 'D
 export const unconfirmedRaid = sourceMatcher(entries.filter(row => row.status === 'unconfirmed'), ["Ahn'Qiraj", '安其拉'])
 export const blockedQuest = (value, name) => removedQuest.get(String(value)) ?? blockedInstance(name)
 
-// Quests in the Forever quest data that the game does not offer: their content is not open, or Forever replaced them.
-const closedQuests = new Map([...questRegistry.replaced.map(id => [id, {status: 'replaced_in_forever'}]),
+// Quests in the Forever quest data that the game does not offer: their content is not open, Forever replaced them, or
+// nobody ever finished them (test quests and duplicates).
+const closedQuests = new Map([...questRegistry.unused.map(id => [id, {status: 'not_in_forever'}]),
+  ...questRegistry.replaced.map(id => [id, {status: 'replaced_in_forever'}]),
   ...questRegistry.notOpen.flatMap(({quests, content, contentZh}) => quests.map(id => [id, {status: 'not_open_in_forever', content, contentZh}]))])
 export const closedQuest = id => closedQuests.get(Number(id))
 const notOpenNames = zh => questRegistry.notOpen.map(row => zh ? row.contentZh : row.content).join(zh ? '、' : ', ')
@@ -63,6 +65,7 @@ export const questOrigin = (db, seen) => seen ? {origin: 'live-game', forever_ve
 export const closedQuestAnswer = (id, name, row) => ({quest: Number(id), ...(name ? {name} : {}), status: row.status, ...(row.content ? {content: row.content} : {}),
   forever_verified: false, checked_at: questRegistry.verified_at, source: questRegistry.source,
   reason: row.content ? `This quest belongs to ${row.content}, which is not open in ${forever}. Do not suggest it or its materials.`
+    : row.status === 'not_in_forever' ? `This is an unused entry in the quest data. No player can get it in ${forever}. Do not suggest it.`
     : `${forever} replaced this quest with a new one of its own. Search the quest by name for the current version.`})
 
 export function unavailableInstance(row) {

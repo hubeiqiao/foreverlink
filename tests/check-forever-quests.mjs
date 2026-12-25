@@ -32,11 +32,14 @@ const ids = out => out.factions[0].quests.map(row => row.quest)
 test('the list is sourced, has no duplicates and names what is closed', () => {
   assert.match(registry.verified_at, /^\d{4}-\d{2}-\d{2}$/)
   assert.ok(registry.source.every(url => new URL(url).protocol === 'https:'))
-  const all = [...registry.replaced, ...registry.notOpen.flatMap(row => row.quests)]
+  const all = [...registry.replaced, ...registry.unused, ...registry.notOpen.flatMap(row => row.quests)]
   assert.equal(new Set(all).size, all.length)
   assert.ok(all.every(Number.isSafeInteger))
   // The six turn-ins an assistant once recommended on Forever.
   for (const quest of [9125, 9127, 9129, 9132, 9137, 9141, 9124, 9126, 9128, 9131, 9136]) assert.equal(closedQuest(quest).status, 'not_open_in_forever')
+  // Questie keeps the Scourge Invasion and the war effort in lists of their own.
+  for (const quest of [9085, 9153, 9341, 8492, 8811, 8530]) assert.equal(closedQuest(quest).status, 'not_open_in_forever')
+  assert.equal(closedQuest(73).status, 'not_in_forever')
   assert.equal(closedQuest(5942), undefined)
 })
 

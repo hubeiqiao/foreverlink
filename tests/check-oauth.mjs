@@ -313,7 +313,7 @@ try {
   const quests = await (await post('/mcp', {jsonrpc:'2.0', id:3, method:'tools/call', params:{name:'quests', arguments:{}}}, authHeaders)).json()
   assert.equal(quests.result.structuredContent.count, 0)
   assert.equal(quests.result.structuredContent.status, 'known')
-  const questdb = {source: 't', generation: Date.now(), quests: {1: {n: 'Only Quest', l: 10}}, npcs: {}, objects: {}, items: {},
+  const questdb = {source: 't', generation: Date.now(), quests: {90001: {n: 'Only Quest', l: 10}}, npcs: {}, objects: {}, items: {},
     gear: {version: 1, items: {9: ['测试项链', 3, 61, 1, 4, 0, 'Neck', '任务奖励|海加尔山', 1, 0]}, rank: {}}}
   assert.equal((await post('/questdb', questdb, authHeaders, 'PUT')).status, 401)
   assert.equal((await post('/questdb', {x: 1}, {Authorization: 'Bearer ' + write}, 'PUT')).status, 400)
@@ -323,7 +323,7 @@ try {
   const gearOut = await (await post('/mcp', {jsonrpc:'2.0', id:5, method:'tools/call', params:{name:'gear_upgrades', arguments:{id: 'test'}}}, authHeaders)).json()
   assert.equal(gearOut.result.structuredContent.status, 'unknown') // gear stored, but no equipment for this character
   assert.match(gearOut.result.structuredContent.reason, /equipment/)
-  const nx = {...questdb, generation: questdb.generation + 1, gear: null, quests: {1: {n: 'New Only Quest', l: 10}}}
+  const nx = {...questdb, generation: questdb.generation + 1, gear: null, quests: {90001: {n: 'New Only Quest', l: 10}}}
   assert.equal((await post('/questdb', nx, writeHeaders, 'PUT')).status, 204)
   assert.equal((await post('/questdb', questdb, writeHeaders, 'PUT')).status, 409)
   const at = Math.floor(Date.now() / 1000) - 10
