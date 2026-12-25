@@ -47,14 +47,6 @@ const PROCEDURES = {
     ['The ForeverLink helper starts by itself, with no window or icon. There is nothing to click or download.', 'ForeverLink 客户端会自己启动，没有窗口也没有图标，不用点击或下载。'],
     ['Start the game and log in to your character.', '启动游戏，登录你的角色。']],
   wait: minute, worked: ['Ask again. It worked if the answer gives a time from the last few minutes.', '再问一次。答案里的数据时间是最近几分钟，就说明好了。']}),
-  helper_update: () => ({goal: ['Update the ForeverLink helper', '更新 ForeverLink 客户端'], steps: [
-    ['Finish what you are doing, then close the game.', '先把游戏里手头的事做完，然后关掉游戏。'],
-    ['On a Mac, sign out and sign in again, then go to the last step. The next three steps are for Windows.', '如果是 Mac，注销后重新登录，然后直接看最后一步。下面三步是给 Windows 的。'],
-    ['Open https://wowforeverlink.com/download/windows in your browser. It downloads ForeverLinkSetup.exe.', '用浏览器打开 https://wowforeverlink.com/download/windows ，会下载 ForeverLinkSetup.exe。'],
-    ['Open that file. If Windows shows “Windows protected your PC”, check that the file is ForeverLinkSetup.exe, click More info, then Run anyway.', '打开这个文件。如果弹出「Windows 已保护你的电脑」，先确认文件名是 ForeverLinkSetup.exe，再点击「更多信息」→「仍要运行」。'],
-    ['Wait until setup says it is complete. It updates the helper and the addon and starts the helper. Your AI stays connected.', '等到提示安装完成。它会更新客户端和插件，并启动客户端。你的 AI 不用重新连接。'],
-    ['Start the game and log in to your character.', '启动游戏，登录你的角色。']],
-  wait: minute, worked: ['Ask again. It worked if the answer gives a time from the last few minutes.', '再问一次。答案里的数据时间是最近几分钟，就说明好了。']}),
   login: () => ({goal: ['Let ForeverLink read your character', '让 ForeverLink 读取你的角色'], steps: [
     ['On the character selection screen, press Esc and click AddOns. Tick ForeverLink, then click Okay.', '在选择角色的界面按 Esc，点击「插件」，勾选 ForeverLink，点击「确定」。'],
     ['Enter the world with this character and stay out of combat.', '用这个角色进入游戏，不要进入战斗。']],
@@ -206,8 +198,7 @@ export function withPlayerSteps(data, lang, first) {
   if (clean.demo) return clean
   if (first && found.size) found.set(first, new Set())
   // What must be repeated anyway: a login after new files, or a read after a restart, already does these.
-  if (found.has('helper_install')) for (const id of ['helper_update', 'helper_restart', 'login', 'update_addon', 'reload', 'save']) found.delete(id)
-  if (found.has('helper_update')) for (const id of ['helper_restart', 'login', 'update_addon', 'restart_game', 'reload', 'save']) found.delete(id)
+  if (found.has('helper_install')) for (const id of ['helper_restart', 'login', 'update_addon', 'reload', 'save']) found.delete(id)
   if (['login', 'helper_restart', 'update_addon', 'restart_game'].some(id => found.has(id))) found.delete('reload')
   if (found.has('update_addon')) found.delete('restart_game')
   if (found.has('helper_restart')) found.delete('login'), found.delete('save')

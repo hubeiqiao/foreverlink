@@ -6309,19 +6309,6 @@ await test('a helper that vanished mid-game is named with the time of its last c
     if (data.notLive) assert.equal(data.notLive.lastCaptureAt, new Date(old * 1000).toISOString())
   }
 
-  // A helper that could stop by itself is named with its version and the update. A fixed one is not.
-  for (const [at, version, wanted, other] of [[old + 1, '0.4.61', 'helper_update', 'helper_restart'], [old + 2, '0.4.72', 'helper_restart', 'helper_update']]) {
-    const body = capture(at, true)
-    body.heartbeat = {...body.heartbeat, companionVersion: version}
-    assert.equal((await put(body)).status, 204)
-    await stub.expire('usage', {lastLive: 0, lastSocketAt: 0})
-    for (const [tool, args] of [['combat', {view: 'encounters', limit: 41}], ['character', {view: 'status'}], ['character', {view: 'detail', lang: 'zh'}]]) {
-      const {text, ids} = await asked(tool, {...args, ...(args.limit ? {limit: 41 + ++n} : {})})
-      assert.deepEqual([ids.filter(id => id === wanted).length, ids.includes(other)], [1, false], version + text)
-      assert.equal(text.includes('This helper is version ' + version), version === '0.4.61')
-    }
-  }
-
   // The game was closed normally.
   await lost(old + 60, false)
   await silent()

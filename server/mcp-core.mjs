@@ -433,7 +433,7 @@ export function notLiveNotice(name, out, input, now) {
       ? (helperReporting(input.live, now)
         ? 'The helper is running and reports that the game is not running, so this is from the last play session.'
         : lastClosedReport)
-      : gone ? helperGoneMessage(input.live) : 'The ForeverLink helper is not reporting, so nothing has updated since then.' + steps('helper_restart')) +
+      : (gone ? helperGoneMessage(input.live) : 'The ForeverLink helper is not reporting, so nothing has updated since then.') + steps('helper_restart')) +
       ' Open the answer with this, then give the values with their time. For the fix, ' +
       (feed.status === 'game_closed' ? 'read character status.' : 'use playerSteps.')}
 }
