@@ -182,6 +182,16 @@ test('Cloud answers the second character with the first one’s scan, and each k
   // Asked about the first character, the newer scan is now the second one's.
   assert.match(await price(owner), /"copper":90/)
   assert.match(await price(owner), /another of your characters/)
+  // The first character plays and scans again. What was remembered about its older scan must not hide the new one.
+  const later = async id => copperOf(await f.ask(T0 + 900, 'price', {item: '2589', lang: 'en', ...(id ? {id} : {})}))
+  stored(await f.save(saveOf(owner, T0 + 500), T0 + 500))
+  stored(await f.live(login({id: owner, since: T0 + 505, at: T0 + 510})))
+  stored(await f.market(marketOf(owner, T0 + 520, 55), T0 + 520))
+  assert.match(await later(other), /"copper":55/)
+  stored(await f.save(saveOf(other, T0 + 600), T0 + 600))
+  stored(await f.live(login({id: other, since: T0 + 605, at: T0 + 610})))
+  assert.match(await later(), /"copper":55/)
+  assert.match(await later(), /"copper":55/)
 })
 
 test('A local server shares the scan the same way', async () => {

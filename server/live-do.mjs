@@ -710,6 +710,27 @@ export class LiveState extends DurableObject {
     return {snapshot, state: state && {...state, archived: true}}
   }
 
+  // A character's scans, when one is newer than the asking character's own. A saved record can take megabytes, and most
+  // price questions need none of it, so this object remembers when each was made until that record is written again.
+  #altScans(id, index, identity, own) {
+    if (!own) return null
+    const read = () => {
+      const {snapshot, state} = this.#alt(id, true)
+      return archiveScans(id, snapshot, state, identity)
+    }
+    this.altScanTimes ??= new Map()
+    let known = this.altScanTimes.get(id), scans
+    if (known?.index !== index) {
+      scans = read()
+      known = {index, row: scans && {...scans, faction: {at: scans.faction?.at ?? 0}, neutral: {at: scans.neutral?.at ?? 0}}}
+      this.altScanTimes.set(id, known)
+    }
+    const {row} = known
+    if (!row || row.auctionMarket !== own.auctionMarket || row.market !== own.market ||
+        !['faction', 'neutral'].some(house => row[house].at > (own[house]?.at ?? 0))) return null
+    return scans ?? read()
+  }
+
   officialNews() {
     return this.read('n*')
   }
@@ -820,6 +841,7 @@ export class LiveState extends DurableObject {
     // Prices can come from another character's scan of the same auction house.
     const scanRows = market || name === 'whoami' ? [] : null
     if (scanRows && alt) scanRows.push(archiveScans(current, activeSnapshot, this.get(true), this.#identity(current)))
+    const ownScans = scanRows && archiveScans(owner, snapshot, state, this.#identity(owner))
     if (list || otherNames || altStock || scanRows) {
       for (const {v} of this.ctx.storage.sql.exec("SELECT v FROM live_meta WHERE k GLOB 'alt:*' ORDER BY k").toArray()) {
         const {observedName, identity: prior, identityConflict, ...record} = JSON.parse(v)
@@ -828,8 +850,8 @@ export class LiveState extends DurableObject {
           altStock.push(archiveStock(record.id, old.snapshot, old.state, prior))
         }
         if (scanRows && record.id !== owner && this.hasAlt(record.id)) {
-          const old = this.#alt(record.id, true)
-          scanRows.push(archiveScans(record.id, old.snapshot, old.state, prior))
+          const scans = this.#altScans(record.id, v, prior, ownScans)
+          if (scans) scanRows.push(scans)
         }
         if (list) {
           const warning = identityWarning(known(prior))
@@ -1215,6 +1237,7 @@ export class LiveState extends DurableObject {
 
   replace(prefix, json) {
     const {sql} = this.ctx.storage
+    if (prefix.startsWith('z')) this.altScanTimes = undefined
     const old = new Map(sql.exec('SELECT k, v FROM live WHERE k GLOB ?', prefix + '*').toArray().map(({k, v}) => [k, v]))
     let changed = false
     // 32K UTF-16 code units fit under 128 KiB even in UTF-8. Keep surrogate pairs together.
