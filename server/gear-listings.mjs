@@ -3,7 +3,8 @@
 import {primaryStat} from './enchant-effects.mjs'
 import {steps} from './player-steps.mjs'
 
-export const GEAR_LISTINGS_ADDON = '0.4.71'
+// 0.4.71 has it too, but loses the gear when DungeonsForeverProf reads the same scan first.
+export const GEAR_LISTINGS_ADDON = '0.4.74'
 const DAY = 86400, MOST_BYTES = 10_000
 const PLACES = ['HEAD', 'NECK', 'SHOULDER', 'CLOAK', 'CHEST', 'WAIST', 'LEGS', 'FEET', 'WRIST', 'HAND', 'FINGER', 'TRINKET', 'WEAPON',
   'WEAPONMAINHAND', 'WEAPONOFFHAND', '2HWEAPON', 'HOLDABLE', 'SHIELD', 'RANGED', 'RELIC']

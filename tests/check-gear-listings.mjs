@@ -30,7 +30,7 @@ const owned = [
 const body = (rows = listed, own = owned, more = {}) => ({v: 1, at, level: 40, seen: 9, beaten: 4, more: 0, unread: 1, stats: STATS.join(','), texts: TEXTS,
   rows: rows.map(row => row[1]).join(';'), names: rows.map(row => row[0]).join(';'), own: own.map(row => row[1]).join(';'), ownNames: own.map(row => row[0]).join(';'), ...more})
 const fire = {active: 1, groups: [{group: 1, trees: [{points: 0}, {points: 31}, {points: 0}]}]}
-function live(record, {version = '0.4.71', job = 'MAGE', talents = fire, equip = [[16, 50001, {equipLoc: 'INVTYPE_2HWEAPON', subclass: 10}]], sections = {}} = {}) {
+function live(record, {version = '0.4.74', job = 'MAGE', talents = fire, equip = [[16, 50001, {equipLoc: 'INVTYPE_2HWEAPON', subclass: 10}]], sections = {}} = {}) {
   const head = {eventTime: at, lineTime: at, observedAt: at, source: 'general.log'}, recipes = {}
   if (record) {
     const profession = '!FLK2:gearListings'.padEnd(121, '_'), parts = JSON.stringify(record).match(/.{1,400}/gsu)
@@ -127,7 +127,9 @@ test('rings are measured against the weaker one, and gear changed after the scan
 
 test('missing stats name one next step in game', () => {
   const old = ask(live(null, {version: '0.4.70'}))
-  assert.match(old.reason, /0\.4\.71 or later \(loaded: 0\.4\.70\).*Update the addon, restart the game, then run a full scan/)
+  assert.match(old.reason, /0\.4\.74 or later \(loaded: 0\.4\.70\).*Update the addon, restart the game, then run a full scan/)
+  // 0.4.71 to 0.4.73 lose the gear to DungeonsForeverProf, so without data they are told to update too.
+  assert.match(ask(live(null, {version: '0.4.73'})).reason, /loaded: 0\.4\.73.*Update the addon/)
   assert.equal(old.auctionGear, undefined)
   assert.equal(old.addonHint, undefined)
   const head = {eventTime: at, lineTime: at, observedAt: at, source: 'general.log'}
@@ -137,7 +139,7 @@ test('missing stats name one next step in game', () => {
   // Without any scan, the scan itself is the step.
   const none = ask(live(null))
   assert.match(none.reason, /full scan/)
-  assert.doesNotMatch(JSON.stringify(none), /DungeonsForeverGear|0\.4\.71/)
+  assert.doesNotMatch(JSON.stringify(none), /DungeonsForeverGear|0\.4\.74/)
   const stale = ask(live(body(listed, owned, {at: now - 90000})))
   assert.equal(stale.status, 'unknown')
   assert.match(stale.reason, /scan/i)

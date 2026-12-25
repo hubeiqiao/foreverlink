@@ -339,6 +339,7 @@ const addonUpdates = [
   ['0.4.70', 'what each vendor you open sells, with prices and other costs'],
   ['0.4.71', 'item stats and random suffixes of the gear in your auction house scan, and the reason when a recipe list or full scan could not be read'],
   ['0.4.72', 'the pet abilities you have learned, from the Beast Training window'],
+  ['0.4.74', 'item stats from an auction scan that DungeonsForeverProf reads at the same time'],
 ]
 
 // Sections only a newer addon writes. The saved hello record can predate the running addon (the helper

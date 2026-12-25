@@ -112,7 +112,7 @@ test('equipment value needs an addon update, not a gear catalog, when the scan i
   delete input.db.gear
   assert.equal(value().status, 'unknown')
   assert.equal(value().addonHint, undefined)
-  assert.match(value().reason, /ForeverLink addon 0\.4\.71 or later.*run a full scan/)
+  assert.match(value().reason, /ForeverLink addon 0\.4\.74 or later.*run a full scan/)
   // The ranking in the upgrades view still comes from that catalog.
   const hint = () => read('gear_upgrades').addonHint
   assert.equal(hint()?.addon, 'DungeonsForeverGear')
