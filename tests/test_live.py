@@ -1057,11 +1057,12 @@ class LiveTest(unittest.TestCase):
             self.assertEqual(sec[key]['data']['items'][0], [18334, price, 2, 55, 231111, [[price, 2], [price + 300, 53]]])
 
     def test_scan_written_at_logout_reaches_market_history(self):
-        # /reload at an open auction house with a batch that DungeonsForeverProf has just completed: the addon writes it at logout.
+        # /reload at an open auction house with a batch that DungeonsForeverProf has just completed (204), then with the
+        # addon's own read of the listings under way (206): the addon writes both at logout.
         st = self.state_from(as_general_log(addon_lines('replicate-logout')), chunks=5, now=lambda: 1796401200)
         market = st.market_snapshot()
-        self.assertEqual(market['scans']['id-Hunterx']['ahScan']['data']['items'], [[204, 200, 2, 2, 200, [[200, 2]]]])
-        self.assertEqual(set(market['priceHistory']['id-Hunterx']['faction']), {204})
+        self.assertEqual(market['scans']['id-Hunterx']['ahScan']['data']['items'], [[206, 50, 1000, 1000, 50, [[50, 1000]]]])
+        self.assertEqual(set(market['priceHistory']['id-Hunterx']['faction']), {204, 206})
 
     def test_passive_full_scans_reach_market_history(self):
         lines = addon_lines('replicate')
@@ -1089,7 +1090,7 @@ class LiveTest(unittest.TestCase):
         st = self.state_from(as_general_log(addon_lines('summary')), chunks=9, now=lambda: 1796410000)
         market = st.market_snapshot()
         scans = market['scans']['id-Hunterx']
-        self.assertEqual(scans['ahScan']['data']['items'], [[301, 95, 0, 2, 95, []]])
+        self.assertEqual(scans['ahScan']['data']['items'], [[303, 95, 0, 2, 95, []]])
         self.assertEqual(len(scans['ahScanNeutral']['data']['items']), 5000)
         history = market['priceHistory']['id-Hunterx']['faction']
         self.assertEqual(history[201][0][1:], [80, 80, 7])

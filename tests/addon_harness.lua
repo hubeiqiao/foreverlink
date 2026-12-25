@@ -1324,6 +1324,12 @@ end
 chunk("ForeverLink", addon)
 local function fire(event, ...) for _, h in ipairs(handlers) do h(nil, event, ...) end end
 local function drain() while #timers > 0 do local t = table.remove(timers, 1); t() end end
+-- The newest reason record, with the carrier's escapes removed: which list or scan was read and not kept.
+local function readFailures()
+  local found
+  for _, line in ipairs(lines) do found = line:match("^FLK1 %S+ %d+ recipes 1/1 %d+ (.*!FLK2:readFailures.*)$") or found end
+  return found and found:gsub('\\"', '"')
+end
 if scenario == "recipes-replay" then
   -- Every window was opened while no helper followed the log. The account save keeps only the last one.
   local function saved(profession, line, id)
@@ -3169,9 +3175,14 @@ if scenario == "gear-listings" or scenario == "gear-quick" then
     GetNumReplicateItems = function() return quick and 0 or #rows end,
     GetReplicateItemInfo = function(i)
       local r = rows[i + 1]
-      return "Fixture", nil, r.count or 1, nil, r.usable, nil, nil, nil, nil, r.price, nil, "PrivateBidder", nil, "PrivateSeller", "PrivateSeller-Full", nil, r.id, true
+      return "Fixture", nil, r.count or 1, nil, r.usable, nil, nil, nil, nil, r.price, nil, "PrivateBidder", nil, "PrivateSeller", "PrivateSeller-Full", nil, r.id, not r.cold
     end,
-    GetReplicateItemLink = function(i) local r = rows[i + 1]; if not r.nolink then return link(r.id, r.suffix, i) end end }
+    GetReplicateItemLink = function(i)
+      local r = rows[i + 1]
+      if not r or r.nolink then return end
+      if r.cold then r.cold = r.cold - 1; if r.cold >= 0 then return end end
+      return link(r.id, r.suffix, i)
+    end }
   Auctionator = { IncrementalScan = { Events = { ScanComplete = "done" } }, EventBus = { Register = function(_, l) bus[#bus + 1] = l end } }
   local s = ledgerSession("gearListings")
   local function eq(a, b) if a ~= b then error("got " .. tostring(a) .. ", expected " .. tostring(b), 2) end end
@@ -3244,6 +3255,17 @@ if scenario == "gear-listings" or scenario == "gear-quick" then
   eq(#s.sent(), 0); combat = false; drain(); fire("AUCTION_HOUSE_CLOSED"); drain(); eq(select(2, sent()), 1)
   -- A listing without a readable link is counted, never sent as the plain item.
   if not quick then rows = { { id = 50002, nolink = true, price = 5 } }; scan(); drain(); body = sent(); eq(field(body, "rows"), ""); eq(field(body, "unread"), "1") end
+  if not quick then
+    -- The price is there before the item: its link comes later, and "usable" is false until then.
+    rows = { { id = 50002, suffix = 101, price = 70000, cold = 2, usable = false }, { id = 50002, suffix = 101, price = 60000 }, { id = 50004, price = 20000, cold = 1, usable = false } }
+    scan(); drain(); body = sent()
+    assert(row(body, 50002, 101):find("^50002,101,60000,2,"), row(body, 50002, 101)); assert(row(body, 50004), "gear that loaded late was lost"); eq(field(body, "unread"), "0")
+    -- A new list can take the place of the old one before the link is there. Its items never get an old price.
+    rows = { { id = 50002, suffix = 101, price = 70000, cold = 9 }, { id = 50004, price = 20000 } }
+    scan(); while rows[1].cold > 8 do table.remove(timers, 1)() end
+    rows = { { id = 50003, price = 1 } }; drain(); body = sent()
+    eq(row(body, 50003), nil); eq(row(body, 50002, 101), nil); eq(field(body, "unread"), "1")
+  end
   -- Logging out at the open auction house still sends it, without a timer.
   rows = { { id = 50003, price = 30000 } }; scan()
   for _ = 1, 40 do if timers[1] and not s.sent()[1] then local n = #timers; table.remove(timers, 1)(); if C_AuctionHouse and #timers == n and n == 1 then break end end end
@@ -4239,6 +4261,7 @@ if scenario == "summary" then
   local expected = '{"at":' .. now .. ',"items":[[201,80,0,7,80,[]],[202,15,0,1,15,[]]],"market":"faction","ref":[]}'
   assert(#records() == 1 and records()[1] == expected, records()[1])
   fire("AUCTION_HOUSE_CLOSED"); finish()
+  now = now + 60
   complete(rows); finish()
   assert(#records() == 1, "read a scan outside a visit")
   open("Tanaris", 1446)
@@ -4267,6 +4290,21 @@ if scenario == "summary" then
   complete({row(301, 95, 2)}); finish()
   scans = records()
   assert(#scans == 4 and scans[4]:find("[301,95,0,2,95,[]]", 1, true), "a later quick scan was dropped")
+  -- Auctionator reports the end only after it has stored every price. A window closed meanwhile loses nothing.
+  fire("AUCTION_HOUSE_CLOSED"); finish()
+  open("Elwynn Forest", 1429)
+  fire("AUCTION_HOUSE_CLOSED"); finish()
+  now = now + 3
+  complete({row(302, 95, 2)}); finish()
+  scans = records()
+  assert(#scans == 5 and scans[5]:find("[302,95,0,2,95,[]]", 1, true) and scans[5]:find('"market":"faction"', 1, true), "a scan that ended at the close was lost")
+  -- /reload before the next frame.
+  open("Elwynn Forest", 1429)
+  complete({row(303, 95, 2)})
+  fire("PLAYER_LOGOUT")
+  assert(#records() == 6 and records()[6]:find("[303,95,", 1, true), "/reload lost a finished quick scan")
+  finish(); assert(#records() == 6, "sent again after the logout")
+  assert(not readFailures(), "a kept scan was reported as a failure")
   assert(requests == 0, "ForeverLink queried the auction house")
   assert(not table.concat(lines):find("Private", 1, true))
   io.write(table.concat(lines, "\n"), "\n")
@@ -4290,8 +4328,10 @@ if scenario == "replicate" or scenario == "replicate-size" or scenario == "repli
       if row.fail then error("buffer closed") end
       row.reads = (row.reads or 0) + 1
       local ready = row.hidden and secret or row.reads > (row.wait or 0)
-      -- Forever returns count, total buyout, itemID and hasAllInfo at 3, 10, 17 and 18.
-      return "Fixture", nil, row[2], nil, nil, nil, nil, nil, nil, row[3], nil, "PrivateBidder",
+      -- Forever returns count, total buyout, itemID and hasAllInfo at 3, 10, 17 and 18. An uncached item has the first
+      -- three already (priced). Without that mark the row waits for its price too.
+      local price = (ready or row.priced) and row[3] or nil
+      return "Fixture", nil, row[2], nil, nil, nil, nil, nil, nil, price, nil, "PrivateBidder",
         nil, "PrivateSeller", "PrivateSeller-Full", nil, row[1], ready
     end,
     GetReplicateItemLink = function(i) return rows[i + 1].link end,
@@ -4369,6 +4409,26 @@ if scenario == "replicate" or scenario == "replicate-size" or scenario == "repli
     assert(ForeverLinkDB.lastAuctionScanAt == now, "logout scan did not advance the timestamp")
     fire("PLAYER_LOGOUT")
     assert(#records() == 1, "logout repeated a written scan")
+    -- /reload while our own read of a large list is under way.
+    now = now + 1000
+    close(); open(false)
+    rows = {}
+    for i = 1, 1000 do rows[i] = {206, 1, 50} end
+    now = now + 1; update()
+    table.remove(timers, 1)()
+    assert(#records() == 1)
+    fire("PLAYER_LOGOUT")
+    assert(#records() == 2 and records()[2]:find('[206,50,1000,1000,50,', 1, true), "/reload lost the scan being read")
+    -- A list that no longer matches is not guessed at. The reason goes out instead.
+    timers = {}
+    now = now + 1000
+    close(); open(false)
+    now = now + 1; update()
+    table.remove(timers, 1)()
+    count = 5
+    fire("PLAYER_LOGOUT")
+    assert(#records() == 2, "a partial scan was sent at logout")
+    assert(readFailures():find('"reason":"changed"', 1, true), readFailures())
   elseif scenario == "replicate-batch" then
     -- DungeonsForeverProf completes a scan while the auction house stays open.
     local tickers = {}
@@ -4491,7 +4551,21 @@ if scenario == "replicate" or scenario == "replicate-size" or scenario == "repli
       assert(#scans == 1, "expected only the 95% capture, got " .. #scans .. " at " .. resolved .. "%")
       assert(scans[1]:find('"unresolved":5', 1, true) and scans[1]:find('[701,100,190,190,100,[[100,190]]]', 1, true))
       assert(ForeverLinkDB.lastAuctionScanAt == 1796400010, "rejected scan advanced the timestamp")
+      local failed = readFailures()
+      if resolved == 95 then assert(not failed, failed)
+      else
+        assert(failed:find('"house":"faction"', 1, true) and failed:find('"kind":"scan"', 1, true) and failed:find('"listed":100', 1, true)
+          and failed:find('"read":94', 1, true) and failed:find('"reason":"unreadable"', 1, true), failed)
+      end
     end
+    -- hasAllInfo waits for the item's name. Count, buyout and ID are there at once, so such a row counts on its first read.
+    open(true)
+    rows = {}
+    for i = 1, 100 do rows[i] = {702, 2, 200, wait = i > 80 and 100 or 0, priced = true} end
+    update(); close()
+    local scans = records()
+    assert(rows[100].reads == 1 and #scans == 2, "uncached items cost the whole scan")
+    assert(scans[2]:find('[702,100,200,200,100,[[100,200]]]', 1, true) and not scans[2]:find("unresolved", 1, true), scans[2])
   elseif scenario == "replicate-size" then
     for i = 1, 20000 do rows[i] = {100000 + i, 3, 300000000 + 3 * i} end
     open(true)
@@ -4515,7 +4589,7 @@ if scenario == "replicate" or scenario == "replicate-size" or scenario == "repli
       {101, 1, 30}, {101, 1, 40}, {101, 1, 50}, {101, 1, 60}, {102, 2, 15},
       {103, 1, 0}, {104, 2}, {105, 0, 5}, {secret, 2, 2}, {106, secret, 2}, {107, 1, secret},
       {nil, 2, 200, link = "|Hitem:108:0|h[Fixture]|h"}, {110, 2, 100, hidden = true},
-      {111, 2, 0, wait = 100}}
+      {111, 2, 0, wait = 100, priced = true}}
     update(); finish()
     assert(reads == 0, "read outside a visit")
     open(false)
@@ -4785,6 +4859,13 @@ if scenario == "recipes-tabs" then
   assert(found[4]:find('"professionID":182', 1, true) and found[4]:find('"ids":0', 1, true), found[4])
   assert(found[5]:find('"professionID":165', 1, true) and found[5]:find('"reason":"closed"', 1, true), found[5])
   assert(not book.recipes.Blacksmithing and not book.recipes.Herbalism and not book.recipes.Leatherworking)
+  -- Every helper cuts the text of an error record. The carrier has the newest reason per profession, as codes and counts.
+  local reasons = readFailures()
+  for id, expected in pairs({[333] = "combat", [197] = "combat", [164] = "timeout", [182] = "timeout", [165] = "closed"}) do
+    local row = reasons:match('{[^{}]-"id":' .. id .. '[,}][^{}]*') or ""
+    assert(row:find('"reason":"' .. expected .. '"', 1, true), id .. ": " .. reasons)
+  end
+  assert(reasons:find('"listed":2', 1, true) and not reasons:find("Blacksmithing", 1, true), reasons)
   return
 end
 if scenario == "pvp-location" then

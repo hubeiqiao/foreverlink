@@ -229,7 +229,7 @@ local supplementFields = {
   statsSheet = {"dodge", "parry", "block", "blockValue", "defense", "spellPower", "spellHealing", "spellCrit", "hit", "haste", "expertise",
     "armorPenetration", "spellPenetration", "mainDamage", "offDamage", "itemLevel", "attributeBuffs"},
   rep = {"flags"}, currencies = {"currencyDetails", "currencyCollapsed"}, spellbook = {"passive", "lowRanks", "future", "futureTotal"},
-  barExtras = {"other", "stances"}, hiddenNow = {"kinds"},
+  barExtras = {"other", "stances"}, hiddenNow = {"kinds"}, readFailures = {"rows"},
   stable = {"readAt", "slots", "maxSlots", "nextCost", "pets"}, gearSets = {"usable", "sets"}, titles = {"current", "known"},
   legacyTrack = {"level", "levels"}, weaponEnchants = {"readAt", "rows"}, petCare = {"name", "level", "xp", "xpNeeded", "foods", "changed"},
   completedQuests = {"base", "gaps"}, completedQuestsNew = {"base", "gaps"}, questDetail = {"logged", "read", "collapsed", "rows"},
@@ -312,7 +312,7 @@ local supplementKiB = {guildbank = 32, recipeColors = 6, craftCooldowns = 16, tr
   skills = 6, statsSheet = 2, rep = 4, currencies = 10, spellbook = 24, barExtras = 4,
   stable = 8, gearSets = 12, titles = 8, legacyTrack = 8,
   completedQuests = 16, completedQuestsNew = 2, questDetail = 14, mountList = 12, petList = 12, toyList = 12, appearances = 4, flightMap = 12,
-  lockoutDetail = 6, auctionBids = 10,
+  lockoutDetail = 6, auctionBids = 10, readFailures = 2,
   bossHealth = 4, ownfights = 16, bagLayout = 4, bankLayout = 12, timeLedger = 8, lootLedger = 8, vendors = 8, gearListings = 16}
 local function supplement(kind, payload, now, targets)
   local missing = kind:match("^(.+)%.unavailable$")
@@ -338,7 +338,7 @@ local function supplement(kind, payload, now, targets)
     or key == "bagSlots" or key == "bankSlots" or key == "owner"
     or key == "bankNames" or key == "equipQuality" or key == "ledgerDays" or key == "guideStep" or key == "statistics"
     or key == "bossHealth" or key == "ownfights" or key == "bagLayout" or key == "bankLayout" or key == "timeLedger" or key == "lootLedger" or key == "vendors" or key == "gearListings"
-    or key == "skills" or key == "talents" or key == "statsSheet" or key == "rep" or key == "currencies" or key == "spellbook" or key == "barExtras" or key == "hiddenNow"
+    or key == "skills" or key == "talents" or key == "statsSheet" or key == "rep" or key == "currencies" or key == "spellbook" or key == "barExtras" or key == "hiddenNow" or key == "readFailures"
     or key == "stable" or key == "gearSets" or key == "titles" or key == "legacyTrack" or key == "weaponEnchants" or key == "petCare"
     or key == "completedQuests" or key == "completedQuestsNew" or key == "questDetail" or key == "mountList" or key == "petList"
     or key == "toyList" or key == "appearances" or key == "flightMap" or key == "lockoutDetail" or key == "auctionBids"
@@ -400,6 +400,18 @@ local function emit(kind, payload, force)
   if kind == "meta" then supplement("currencies", payload, now, targets) end
   if kind == "actionbars" then supplement("barExtras", payload, now, targets) end
   return now
+end
+
+-- The last recipe list or full scan that was read and not kept, per profession or house. Released helpers drop the text of
+-- an "error" record, so a carrier brings the reason: codes and counts, no names.
+frame.failures = {}
+function frame.readFailed(row)
+  local rows = {row}
+  for _, old in ipairs(frame.failures) do
+    if #rows < 8 and (old.kind ~= row.kind or old.id ~= row.id or old.house ~= row.house) then rows[#rows + 1] = old end
+  end
+  frame.failures = rows
+  supplement("readFailures", {rows = rows}, row.at, activeSinks())
 end
 
 ---------------------------------------------------------------------------
@@ -2712,7 +2724,7 @@ end
 -- buffer (or any of the original auction tuples) to SavedVariables' ahVisits.
 local auctionScan = {}
 do
-  local visit
+  local visit, closed
   local busy = {} -- work spread over frames. Logout runs the rest of it at once.
   local function secret(v)
     return issecretvalue and issecretvalue(v)
@@ -2860,12 +2872,36 @@ do
     v.ready = nil
     if v.close and visit == v then visit = nil end
     local ok, batch = pcall(newestBatch, v, scan)
+    if scan or ok and batch then v.failed = nil
+    elseif v.failed and (v.close or now) then frame.readFailed(v.failed); v.failed = nil end
     if not ok or not batch then publish(v, scan, now); return end
     copyBatch(v, batch, function(copy, hurry)
       if copy then v.fullAt = math.max(v.fullAt or 0, copy.at) end
       publish(v, copy or scan, hurry)
       finish(v, hurry) -- the window may have closed, or another scan ended, during the copy
     end, now)
+  end
+
+  local function lost(v, scan, reason, read)
+    if scan and scan.listed then
+      v.failed = {kind = "scan", house = v.market, at = time(), listed = scan.listed, read = read or 0, reason = v.close and reason == "changed" and "closed" or reason}
+    end
+  end
+
+  -- Runs slice once per frame, or after the delay it returns. At logout scan.hurry does the rest at once.
+  local function read(v, scan, slice)
+    local function step(now)
+      if v.reading ~= scan then return end
+      local ok, delay, reason, count = pcall(slice, now)
+      while now and ok and delay do ok, delay, reason, count = pcall(slice, now) end
+      if ok and delay then C_Timer.After(delay, function() step() end); return end
+      if not scan.at then lost(v, scan, ok and reason or "changed", count) end
+      v.reading = nil
+      pcall(finish, v, now)
+    end
+    v.reading = scan -- a replacement list invalidates every queued slice of the old one
+    function scan.hurry() step(true) end
+    C_Timer.After(0, function() step() end)
   end
 
   -- A batch comes without an event, so the timer of an open window looks for one.
@@ -2914,7 +2950,8 @@ do
       if secret(link) then return end
       id = itemIDFromLink(link)
     end
-    if ready == false or not positive(id) or not count then
+    -- hasAllInfo is false until the client has cached the item's name. Its ID, count and buyout are already there.
+    if not positive(id) or not count or (ready == false and not positive(buyout)) then
       if positive(id) then
         local exists = api(C_Item and C_Item.DoesItemExistByID, id)
         if not secret(exists) and exists == false then return end
@@ -2922,6 +2959,7 @@ do
       scan.pending[#scan.pending + 1] = i -- let the scanning addon warm the item cache
     elseif positive(count) and positive(buyout) then
       add(scan, id, count, buyout / count)
+      if ready == false then usable = nil end -- not known before the item is loaded
       pcall(frame.gearSeen, scan, id, count, buyout / count, usable, i)
     end
   end
@@ -2929,7 +2967,7 @@ do
   function auctionScan.update()
     if not openAuction then
       -- A notification after close can replace a buffer even at the same size.
-      if visit then visit.reading = nil; finish(visit) end
+      if visit then lost(visit, visit.reading, "closed"); visit.reading = nil; finish(visit) end
       return
     end
     if not db.sinks.clog or not (C_Log and C_Log.LogMessage and C_AuctionHouse) then return end
@@ -2939,25 +2977,24 @@ do
     if not positive(n) or n % 1 ~= 0 or at <= (db.lastAuctionScanAt or 0) then return end
     local v = visit
     if (v.ready and at <= v.ready.at) or (v.writing and at <= v.writing) then return end
-    local scan = {items = {}, ref = {}, byID = {}, pending = {}, listing = true, began = at}
-    v.reading = scan -- a replacement list invalidates every queued slice of the old one
+    local scan = {items = {}, ref = {}, byID = {}, pending = {}, listing = true, began = at, listed = n}
     local indices, index, limit, retries = nil, 1, n, 0
-    local function slice()
+    local function slice(now)
       local current = C_AuctionHouse.GetNumReplicateItems()
-      if secret(current) or current ~= n then return end
+      if secret(current) or current ~= n then return nil, "changed" end
       for i = index, math.min(index + 249, limit) do
-        if readRow(scan, indices and indices[i] or i - 1) == false then return end
+        if readRow(scan, indices and indices[i] or i - 1) == false then return nil, "changed" end
         index = i + 1
       end
       if index <= limit then return 0 end
       local unresolved = #scan.pending
-      if unresolved > 0 and retries < 8 then
+      if unresolved > 0 and retries < (now and 1 or 8) then
         indices, index, limit, retries = scan.pending, 1, unresolved, retries + 1
         scan.pending = {}
         return 0.25
       end
       -- At least 95% of the original listings must resolve, including late cache hits.
-      if unresolved * 100 > n * 5 then return end
+      if unresolved * 100 > n * 5 then return nil, "unreadable", n - unresolved end
       if #scan.items > 0 then
         scan.unresolved = unresolved > 0 and unresolved or nil
         scan.at, scan.byID, scan.pending = time(), nil, nil
@@ -2966,29 +3003,19 @@ do
         pcall(frame.gearStart, scan, v.market)
       end
     end
-    local function step()
-      if v.reading ~= scan then return end
-      local ok, delay = pcall(slice)
-      if ok and delay then
-        C_Timer.After(delay, step)
-      else
-        v.reading = nil
-        pcall(finish, v)
-      end
-    end
-    C_Timer.After(0, step)
+    read(v, scan, slice)
   end
 
   -- Auctionator's default full scan browses every item instead of downloading every listing. Its completed
   -- result has the lowest unit price and total quantity per item, so slot 3 (units at the lowest price) is
   -- 0 for unknown and there are no price levels. A listing scan from the last 15 minutes says more: keep it.
   function auctionScan.summary(rows)
-    local v = visit
-    if not openAuction or not v or v.reading or type(rows) ~= "table" then return end
+    -- Auctionator reports the end after it has stored every price, some frames later. The window can be closed by then.
+    local v = visit or closed and time() - closed.close <= 30 and closed
+    if not v or v.reading or type(rows) ~= "table" then return end
     if not db.sinks.clog or not (C_Log and C_Log.LogMessage) then return end
     if v.fullAt and time() - v.fullAt < 900 then return end
     local scan, byID, index, total = {items = {}, ref = {}, began = time()}, {}, 1, #rows
-    v.reading = scan
     local function slice()
       for i = index, math.min(index + 499, total) do
         local row = rows[i]
@@ -3007,24 +3034,14 @@ do
         end
         index = i + 1
       end
-      if index <= total then return true end
+      if index <= total then return 0 end
       if #scan.items > 0 then
         scan.at = time()
         v.ready = scan
         pcall(frame.gearStart, scan, v.market, true)
       end
     end
-    local function step()
-      if v.reading ~= scan then return end
-      local ok, more = pcall(slice)
-      if ok and more then
-        C_Timer.After(0, step)
-      else
-        v.reading = nil
-        pcall(finish, v)
-      end
-    end
-    C_Timer.After(0, step)
+    read(v, scan, slice)
   end
 
   -- Listen once for the end of that scan. An error here would interrupt Auctionator, so none may escape.
@@ -3041,6 +3058,7 @@ do
   function auctionScan.open(v)
     pcall(listen)
     if visit then -- a new visit cannot safely resume an earlier visit's buffer
+      lost(visit, visit.reading, "closed")
       visit.reading = nil
       if visit.ticker then visit.ticker:Cancel() end
       finish(visit)
@@ -3054,7 +3072,7 @@ do
 
   function auctionScan.close(at)
     if visit.ticker then visit.ticker:Cancel() end
-    visit.close = at
+    visit.close, closed = at, visit
     finish(visit)
   end
 
@@ -3065,6 +3083,7 @@ do
     local rest = {}
     for hurry in pairs(busy) do rest[#rest + 1] = hurry end
     for _, hurry in ipairs(rest) do hurry() end
+    for _, v in ipairs({visit or closed}) do if v.reading then pcall(v.reading.hurry) end end
     if visit then finish(visit, true) end
     -- The padding timer would never run: push the client's log buffer to disk now.
     if db.lastAuctionScanAt ~= before then flushPad() end
@@ -4516,6 +4535,10 @@ function crafting.missed(visit, reason)
   emit("error", { kind = "recipes", err = "no_list", professionID = visit.id, name = visit.name, ids = visit.ids, learned = visit.learned,
     reason = visit.combat and "combat" or reason, last = visit.reason, changing = api(C_TradeSkillUI and C_TradeSkillUI.IsDataSourceChanging) == true,
     seconds = math.floor((api(GetTime) or 0) - visit.at), events = table.concat(visit.events, " ") }, true)
+  if visit.id then
+    frame.readFailed({ kind = "recipes", id = visit.id, at = time(), listed = visit.ids or 0, read = visit.learned or 0,
+      reason = visit.combat and "combat" or reason })
+  end
 end
 
 function crafting.watch(visit)
@@ -5785,10 +5808,17 @@ function frame.gearKey(link)
   return table.concat(key, ":"), suffix
 end
 
+function frame.gearAdd(gear, key, new)
+  local row = gear.byKey[key]
+  if row then row.price, row.count = math.min(row.price, new.price), row.count + new.count; return row end
+  gear.byKey[key], gear.list[#gear.list + 1] = new, new
+  return new
+end
+
 -- One listing of the scan that is being read. The caller already has its price, so this adds a link read for gear only.
 function frame.gearSeen(scan, id, count, price, usable, index, itemKey)
   local gear = scan.gear
-  if not gear then gear = { kinds = {}, byKey = {}, list = {}, unread = 0 }; scan.gear = gear end
+  if not gear then gear = { kinds = {}, byKey = {}, list = {}, late = {} }; scan.gear = gear end
   local kind = gear.kinds[id]
   if kind == nil then kind = frame.gearKind(id); gear.kinds[id] = kind end
   if not kind or not api(issecretvalue, usable) and usable == false then return end
@@ -5797,14 +5827,12 @@ function frame.gearSeen(scan, id, count, price, usable, index, itemKey)
     key = table.concat({ id, itemNumber(itemKey.itemLevel, 0, 1e4) or 0, itemNumber(itemKey.itemSuffix, -2^31, 2^31) or 0 }, ":")
   else
     link = api(C_AuctionHouse.GetReplicateItemLink, index)
-    if not isPlainString(link) then gear.unread = gear.unread + 1; return end
+    -- A row can have its price before the client has loaded the item and its link.
+    if not isPlainString(link) then gear.late[#gear.late + 1] = { id = id, count = count, price = price, index = index }; return end
     key = frame.gearKey(link)
   end
-  local row = gear.byKey[key]
-  if row then row.price, row.count = math.min(row.price, price), row.count + count; return end
-  row = { id = id, link = link, price = price, count = count, kind = kind }
+  local row = frame.gearAdd(gear, key, { id = id, link = link, price = price, count = count, kind = kind })
   if itemKey then row.level, row.suffix = itemNumber(itemKey.itemLevel, 0, 1e4) or 0, itemNumber(itemKey.itemSuffix, -2^31, 2^31) or 0 end
-  gear.byKey[key], gear.list[#gear.list + 1] = row, row
 end
 
 -- Fills in one row: "wait" while the client loads the item, false when this character cannot wear it, true when read.
@@ -5994,11 +6022,34 @@ end
 function frame.gearStep(job, now)
   if not now and api(InCombatLockdown) then return 3 end
   local began, done = api(debugprofilestop), 0
-  local function busy()
+  local function busy(most)
     done = done + 1
     if now then return true end
     local clock = began and api(debugprofilestop)
-    return done <= 10 and not (clock and clock - began > 4)
+    return done <= (most or 10) and not (clock and clock - began > 4)
+  end
+  while job.stage == "links" do
+    local gear, late = job.gear, job.gear.late[job.next]
+    if not late then
+      if job.waiting[1] and not now and job.tries < 4 then
+        gear.late, job.waiting, job.next, job.tries = job.waiting, {}, 1, job.tries + 1
+        return 1
+      end
+      job.unread = #job.waiting
+      for _, row in ipairs(gear.list) do job.queue[#job.queue + 1] = row end
+      job.stage, job.next, job.tries, job.waiting, job.gear = "read", 1, 0, {}, nil
+    else
+      if not busy(100) then return 0 end
+      job.next = job.next + 1
+      -- The game can have replaced the list by now. Then another item is at this place.
+      local link = api(C_AuctionHouse.GetReplicateItemLink, late.index)
+      if isPlainString(link) and itemIDFromLink(link) == late.id then
+        frame.gearAdd(gear, (frame.gearKey(link)), { id = late.id, link = link, price = late.price, count = late.count, kind = gear.kinds[late.id] })
+      else
+        job.waiting[#job.waiting + 1] = late
+        if not job.asked[late.id] and not now then job.asked[late.id] = true; api(C_Item and C_Item.RequestLoadItemDataByID, late.id) end
+      end
+    end
   end
   while job.stage == "read" do
     local row = job.queue[job.next]
@@ -6041,15 +6092,14 @@ end
 
 -- The rows were copied while the list was read, so this may go on after the window closed.
 function frame.gearStart(scan, market, quick)
-  local gear = scan.gear or { list = {}, unread = 0 }
+  local gear = scan.gear or { list = {}, late = {} }
   scan.gear = nil
   local level = itemNumber(api(UnitLevel, "player"), 0, 1000)
   if market ~= "faction" or not level then return end
-  local job = { at = scan.at, quick = quick, level = level, stage = "read", queue = frame.gearOwn(), next = 1, tries = 0, waiting = {},
-    unread = gear.unread, seen = 0, beaten = 0, listed = {}, groups = {}, kept = {} }
+  local job = { at = scan.at, quick = quick, level = level, stage = "links", gear = gear, asked = {}, queue = frame.gearOwn(), next = 1, tries = 0, waiting = {},
+    unread = 0, seen = 0, beaten = 0, listed = {}, groups = {}, kept = {} }
   job.own = {}
   for i, row in ipairs(job.queue) do job.own[i] = row end
-  for _, row in ipairs(gear.list) do job.queue[#job.queue + 1] = row end
   frame.gearJob = job -- a newer scan replaces an unfinished one
   local function step()
     if frame.gearJob ~= job then return end

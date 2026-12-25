@@ -244,6 +244,14 @@ for (const tag of ['v0.4.25', 'v0.4.2', 'v0.4.4', 'v0.4.9', 'v0.4.10', 'v0.4.31'
         const local = assembleState(null, structuredClone(requests['/live'])).live.characters.fixture
         assert.deepEqual(local.sections.lootLedger.data, data)
       }
+      if (scenario === 'replicate' || scenario === 'replicate-logout') {
+        // The reason a scan was not kept reaches the server through every helper, in whole.
+        const key = '!FLK2:readFailures'.padEnd(121, '_')
+        assert.deepEqual(advice(requests['/live'].characters.fixture.recipes[key].data), character.sections.readFailures.data)
+        assert.deepEqual(character.sections.readFailures.data.rows.map(row => [row.kind, row.reason]),
+          [['scan', scenario === 'replicate' ? 'closed' : 'changed']])
+        expected.readFailures = character.sections.readFailures.data
+      }
       if (scenario === 'vendors') {
         // No released helper has this kind either. The list has to arrive whole, with its other costs.
         const {data} = character.sections.vendors
@@ -406,7 +414,7 @@ for (const tag of ['v0.4.25', 'v0.4.2', 'v0.4.4', 'v0.4.9', 'v0.4.10', 'v0.4.31'
         assert.equal(ahScanNeutral.data.items.length, 5000)
         assert.deepEqual(ahScanNeutral.data.items.at(-1), [8000, 5000, 0, 2, 5000, []])
       }
-      if (scenario === 'replicate-logout') assert.deepEqual(market.scans.fixture.ahScan.data.items.map(row => row[0]), [204])
+      if (scenario === 'replicate-logout') assert.deepEqual(market.scans.fixture.ahScan.data.items.map(row => row[0]), [206])
       if (scenario === 'ah') assert.equal(market.scans.fixture.ahScanNeutral.data.market, 'neutral')
     }
     // Require positive evidence for every release, even if the harness changes.
