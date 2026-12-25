@@ -13,7 +13,7 @@ import urllib.request
 
 from forever_config import cloud_interval, cloud_origin
 import processes
-from state_files import NoRedirect, file_lock, read_json
+from state_files import NoRedirect, file_lock, read_json, retry_sharing
 from sync import UPLOAD_ERRORS, http_detail, retry_after, upload_status
 
 PAIR_PATTERN = re.compile(r'[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{8}')
@@ -56,7 +56,7 @@ def write_private_bytes(path, contents):
                            '/grant:r', f'*{sid}:(F)'], check=True,
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         temp.write_bytes(contents)
-        temp.replace(path)
+        retry_sharing(temp.replace, path)
     finally:
         temp.unlink(missing_ok=True)
 

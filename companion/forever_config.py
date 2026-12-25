@@ -10,7 +10,7 @@ import sys
 import unicodedata
 
 from wow_paths import UnsafeLink, read_save_bytes, redirected, save_folder, save_info
-from state_files import file_lock, read_json
+from state_files import file_lock, read_json, retry_sharing
 
 from character_context import character_id, number, realm_key, split_character_key, table, text
 
@@ -95,7 +95,7 @@ class Config:
 
 def load_config(path=DEFAULT_CONFIG, *, local=False, game=None, origin=None, legacy=False):
     path = Path(path).expanduser().resolve()
-    data = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
+    data = json.loads(retry_sharing(path.read_bytes).decode('utf-8')) if path.is_file() else {}
     character = data.get('character') or {}
     state_dir = Path(data.get('state_dir') or '.forever-state').expanduser()
     if legacy and not path.is_file() and sys.platform == 'darwin':

@@ -2,6 +2,7 @@
 import json
 from queue import Empty, SimpleQueue
 import random
+import subprocess
 import threading
 import time
 from urllib.error import HTTPError
@@ -84,8 +85,8 @@ class LiveSocket:
                 retry.headers = {key.title(): value for key, value in retry.headers.items()}
                 note_pause(self.pause, retry)
                 retry.close()
-            except (OSError, websocket.WebSocketException, ValueError):
-                pass
+            except (OSError, websocket.WebSocketException, ValueError, subprocess.SubprocessError):
+                pass  # Saving a renewed credential runs icacls on Windows.
             finally:
                 self.connected = False
                 if sock is not None:

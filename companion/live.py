@@ -31,7 +31,7 @@ from forever_config import (DEFAULT_CONFIG, REGIONS, bag_keys, discover, discove
                             player_body, saved_body, saved_records)
 import processes
 from live_schema import DROP, FARM_DAYS, NATIVE_SUPPLEMENTS, SECTIONS, THREAT, project, project_market, project_upload
-from state_files import NoRedirect, read_json, write_json
+from state_files import NoRedirect, log_fault, read_json, retry_sharing, write_json
 RECORD = re.compile(r'FLK1 (\S+) (\d+) (\S+) (\d+)/(\d+) (\d+) (.*)$')
 PROBE = re.compile(r'FLK1 PROBE (\S+) sink=(\S+) t=(\d+)')
 SKILL = re.compile(r'\[Console\] Skill (\d+) increased from (\d+) to (\d+)')
@@ -104,6 +104,7 @@ class Tail:
         self.has_more = False
 
     def read(self):
+        before = dict(vars(self))
         try:
             with self.path.open('rb') as f:
                 return self._read(f)
@@ -113,6 +114,9 @@ class Tail:
                 self.offset, self.ident = None, None
                 self.resets += 1
             return []
+        except OSError:
+            vars(self).update(before)  # Never move past lines that were not returned.
+            raise
 
     def matches(self, f, stat):
         if self.offset is None or (stat.st_ino, stat.st_dev) != self.ident or stat.st_size < self.offset:
@@ -379,10 +383,10 @@ class State:
             try:
                 with gzip.open(tmp, 'wt', compresslevel=3) as f:
                     json.dump(self.history, f, separators=(',', ':'))
-                tmp.replace(self.history_path)
+                retry_sharing(tmp.replace, self.history_path)
                 self.history_dirty = False
-            except OSError:
-                print('could not save local auction history; will retry', file=sys.stderr)
+            except OSError as error:
+                log_fault(error)
         return self.market
 
     def reset_sessions(self):
@@ -893,7 +897,7 @@ class Uploader:
             tmp = self.market_ack.with_suffix('.sent.tmp')
             try:
                 tmp.write_text(market_digest)
-                tmp.replace(self.market_ack)
+                retry_sharing(tmp.replace, self.market_ack)
             except OSError:
                 print('could not save local market upload receipt', file=sys.stderr, flush=True)
 
@@ -1181,7 +1185,7 @@ class CloudUploader(Uploader):
             temporary = self.usage_path.with_name(self.usage_path.name + '.tmp')
             try:
                 temporary.write_text(json.dumps(self.usage))
-                temporary.replace(self.usage_path)
+                retry_sharing(temporary.replace, self.usage_path)
             except OSError:
                 print('could not save the Cloud upload tally', file=sys.stderr, flush=True)
 
@@ -1373,12 +1377,25 @@ def run(game, origin, state_file, interval=0.5, once=False, *, player=None, toke
     selected_mtime = None
     saved_player_at = 0
     checked_identity = None
+    apply_error = None
+    upload_due = unsaved = market_unsaved = False
+    save_delay = save_at = 0
+
+    def read_tail(tail):
+        try:
+            return tail.read()
+        except OSError as error:
+            if once:
+                raise
+            log_fault(error, tail.path)
+            return []  # The cursor did not move, so the next pass reads the same lines.
+
     try:
         while True:
             if stop_capture and stop_capture():
                 return None
             resets = general.resets
-            lines = general.read()
+            lines = read_tail(general)
             if general.resets != resets:
                 state.reset_sessions()
                 checked_identity = None
@@ -1434,11 +1451,14 @@ def run(game, origin, state_file, interval=0.5, once=False, *, player=None, toke
                 if saved_stat and saved_stat.st_mtime != saved_mtime:
                     apply_saved(state, saved_file)
                     saved_mtime = saved_stat.st_mtime
+                    apply_error = None
             except FileNotFoundError:
                 pass
             except Exception as e:
-                reason = e if isinstance(e, UnsafeLink) else type(e).__name__
-                print(f'could not read ForeverLink SavedVariables ({reason})', file=sys.stderr, flush=True)
+                reason = str(e) if isinstance(e, UnsafeLink) else type(e).__name__
+                if reason != apply_error:
+                    print(f'could not read ForeverLink SavedVariables ({reason})', file=sys.stderr, flush=True)
+                    apply_error = reason
             initial = not combat
             fresh = []
             for p in logs.glob('WoWCombatLog*.txt'):
@@ -1451,7 +1471,7 @@ def run(game, origin, state_file, interval=0.5, once=False, *, player=None, toke
                 combat[p] = Tail(p, from_end=(initial and i > 0) or time.time() - modified > 3600)
             for p, tail in list(combat.items()):
                 resets = tail.resets
-                lines = tail.read()
+                lines = read_tail(tail)
                 if tail.resets != resets:
                     state.combat.active.pop(p, None)
                     state.combat.boss_streams.pop(p, None)
@@ -1477,6 +1497,9 @@ def run(game, origin, state_file, interval=0.5, once=False, *, player=None, toke
                         # Give this receipt a chance to arrive before spending another upload.
                         uploader.next_combat = time.monotonic() + COMBAT_PUSH_SECONDS
             if state.changed:
+                # An upload that is not due yet must not rewrite unchanged files on every pass.
+                state.changed = False
+                upload_due = unsaved = True
                 snap = state.snapshot(include_market=False)
                 market = state.market_snapshot()
                 if market is not last_market:
@@ -1493,10 +1516,7 @@ def run(game, origin, state_file, interval=0.5, once=False, *, player=None, toke
                         except (ValueError, UnicodeError):
                             pass
                     if body != market_body:
-                        tmp = market_file.with_suffix('.tmp')
-                        tmp.write_bytes(body)
-                        tmp.replace(market_file)
-                        market_body = body
+                        market_body, market_unsaved = body, True
                     market_digest = hashlib.sha256((origin or '').encode() + b'\0' + market_body).hexdigest()
                     last_market = market
                 if not uploader:
@@ -1504,17 +1524,37 @@ def run(game, origin, state_file, interval=0.5, once=False, *, player=None, toke
                     local_picture = snap
                     state.farm_events.clear()
                     state.combat.pending.clear()
-                write_json(state_file, {**snap, 'cloudTarget': target} if outbox else snap)
             cursors = {tail.path.name: tail.checkpoint() for tail in (general, *combat.values())
                        if tail.ident is not None}
-            if cursors != last_cursors or saved_mtime != previous_mtime or heartbeat:
-                # Store parser state with its cursors before uploading. A retry can resend unacknowledged
-                # farm/combat rows because the Worker deduplicates them by owner and event key.
-                write_json(checkpoint_path, {'version': CHECKPOINT_VERSION, 'companionVersion': COMPANION_VERSION,
-                                             'scope': scope, 'tails': cursors, 'state': state.checkpoint(),
-                                             'savedMtime': saved_mtime}, compressed=True)
-                last_cursors = cursors
-            if state.changed or (outbox and not once):
+            moved = cursors != last_cursors or saved_mtime != previous_mtime or heartbeat
+            if (unsaved or moved) and time.monotonic() >= save_at:
+                try:
+                    if market_unsaved:
+                        tmp = market_file.with_suffix('.tmp')
+                        tmp.write_bytes(market_body)
+                        retry_sharing(tmp.replace, market_file)
+                        market_unsaved = False
+                    if unsaved:
+                        write_json(state_file, {**snap, 'cloudTarget': target} if outbox else snap)
+                        unsaved = False
+                    if moved:
+                        # Store parser state with its cursors before uploading. A retry can resend unacknowledged
+                        # farm/combat rows because the Worker deduplicates them by owner and event key.
+                        write_json(checkpoint_path, {'version': CHECKPOINT_VERSION, 'companionVersion': COMPANION_VERSION,
+                                                     'scope': scope, 'tails': cursors, 'state': state.checkpoint(),
+                                                     'savedMtime': saved_mtime}, compressed=True)
+                        last_cursors = cursors
+                    save_delay = 0
+                except OSError as error:
+                    if once:
+                        raise
+                    # Memory stays ahead of the files. A restart reads the older cursors and repeats
+                    # rows the Worker already deduplicates, so uploads can continue meanwhile.
+                    log_fault(error)
+                    last_cursors = None
+                    save_delay = min(60, 2 * save_delay or 1)
+                    save_at = time.monotonic() + save_delay
+            if upload_due or (outbox and not once):
                 if uploader and time.monotonic() >= backoff:
                     if backoff and retry and retry.delay:
                         # urllib captured the system proxy at opener construction, possibly before sign-in finished.
@@ -1548,7 +1588,7 @@ def run(game, origin, state_file, interval=0.5, once=False, *, player=None, toke
                             state.farm_events.clear()
                             state.combat.pending.clear()
                         if sent or (cloud_interval is not None and sent is None):
-                            state.changed = False
+                            upload_due = False
                     except (*UPLOAD_ERRORS, OSError, ValueError, subprocess.CalledProcessError) as e:
                         if once:
                             raise
@@ -1572,11 +1612,11 @@ def run(game, origin, state_file, interval=0.5, once=False, *, player=None, toke
                         if cloud_interval is not None and isinstance(e, urllib.error.HTTPError):
                             e.close()
                         if permanent(e):
-                            state.changed = code == 413
+                            upload_due = code == 413
                         elif cloud_interval is None or code not in (429, 503):
                             backoff = time.monotonic() + (retry.delay or 15)
                 elif not uploader:
-                    state.changed = False
+                    upload_due = False
             if once:
                 return state
             if live_socket:

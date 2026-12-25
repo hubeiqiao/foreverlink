@@ -20,7 +20,7 @@ import urllib.request
 from forever_config import DEFAULT_CONFIG, discover, load_config
 from snapshot import snapshot
 from wow_paths import addons_path, UnsafeLink
-from state_files import NoRedirect, file_lock, read_json, write_json
+from state_files import NoRedirect, file_lock, read_json, retry_sharing, write_json
 import questdb
 
 SERVICE = 'Forever MCP snapshot upload'
@@ -210,7 +210,7 @@ def store_pause(path, delay=None):
             until = max(stored.get('until', 0), now + delay)
             temporary = path.with_name(path.name + '.tmp')
             temporary.write_text(json.dumps({'until': until, 'failures': failures}))
-            temporary.replace(path)
+            retry_sharing(temporary.replace, path)
         if until > now:
             print(resume_message(until), file=sys.stderr, flush=True)
         return until - now
@@ -317,7 +317,7 @@ def publish_locked(origin, state, get_token, opener, path, build, attempts, gzip
     failure.clear()
     temporary = state.with_name(state.name + '.tmp')
     temporary.write_text(digest)
-    temporary.replace(state)
+    retry_sharing(temporary.replace, state)
     return True
 
 
