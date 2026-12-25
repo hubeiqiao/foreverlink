@@ -1,31 +1,40 @@
 -- One chat line at the moment a question to the AI helps. Its link opens a small box with the question
 -- selected, ready to copy. Everything here is local: nothing is logged or sent.
--- Never in combat, one line per kind and two in total a day, and nothing before the client is installed.
+-- A moment is worth a line when the player has a question right then, has their hands free, and can still act on the answer.
+-- Never in combat, and nothing before the client is installed.
 
 local _, addon = ...
 if type(addon) ~= "table" or not addon.newBox then return end
 
-local PER_DAY, MAX_CLICKS, MAX_IGNORED = 2, 2, 5
-local ORDER = { "log", "wipe", "fight", "improve", "sell" } -- when two wait for the end of combat, the first wins
+-- PER_DAY is for the quiet moments together, one of each. A wipe has its own limit: the first and the third on a boss.
+-- A click shows that a line helps, so only ignoring one, on MAX_IGNORED days in a row, ends it.
+local PER_DAY, WIPES_PER_DAY, MAX_IGNORED = 2, 3, 5
+local ORDER = { "log", "wipe", "lost", "fight", "improve", "sell" } -- when two wait for the end of combat, the first wins
+local COUNTED = { lost = "wipe" } -- the leader's line and a member's are one kind
+local QUESTION = { lost = "fight" } -- a member asks about their own play
 local ONCE = { log = true } -- the combat log may be off on purpose: say it a single time
 local LINK = "|Haddon:ForeverLink:%s|h|cff66ccff[%s]|r|h"
 local TEXT = {
   zh = {
     prefix = "|cff88ccffForeverLink|r：", title = "问 AI", paste = "，再粘贴给 AI",
-    fight = { "这场 BOSS 战打得怎么样？%s，让 AI 帮你复盘。", "点这里复制问题" },
-    sell = { "今天还能卖什么？%s，让 AI 看卖多少、挂多少钱。", "点这里复制问题" },
+    lost = { "灭团了？%s，让 AI 复盘这一把，看你能改什么。", "点这里复制问题" },
+    fight = { "团打完了，哪里还能打得更好？%s，让 AI 复盘。", "点这里复制问题" },
+    sell = { "今天卖什么划算？%s，让 AI 看卖多少、挂多少钱。", "点这里复制问题" },
     improve = { "要打团了，装备补给还缺什么？%s，让 AI 算好每项花多少金。", "点这里复制问题" },
     log = { "战斗记录没开，AI 没法复盘 BOSS 战。%s", "点这里打开" },
+    off = "不想看这类提醒，可以在 /flk settings 里关掉。",
     logOn = "战斗记录刚才关着，已经打开。",
     logOff = "战斗记录已被关掉，不会再自动打开。想再开，去 /flk settings。",
   },
   en = {
     prefix = "|cff88ccffForeverLink|r: ", title = "Ask your AI", paste = ", then paste it into your AI",
     wipe = { "Wiped? %s and let your AI find out why.", "Copy the question" },
-    fight = { "How did that boss fight go? %s and let your AI review it.", "Copy the question" },
-    sell = { "What else can you sell today? %s and let your AI pick amounts and prices.", "Copy the question" },
+    lost = { "Wiped? %s and let your AI review what you can change.", "Copy the question" },
+    fight = { "Raid done. What could go better? %s and let your AI review it.", "Copy the question" },
+    sell = { "What is worth selling today? %s and let your AI pick amounts and prices.", "Copy the question" },
     improve = { "Is your gear and food ready? %s and let your AI price what is missing.", "Copy the question" },
     log = { "Combat logging is off, so your AI can’t review boss fights. %s", "Turn it on" },
+    off = "To turn these suggestions off: /flk settings.",
     logOn = "Combat logging was off. It is on now.",
     logOff = "Combat logging was switched off, so ForeverLink will leave it off. To turn it back on: /flk settings.",
   },
@@ -40,7 +49,11 @@ local function secret(value) return issecretvalue and issecretvalue(value) end
 
 local function enabled() return type(ForeverLinkDB) == "table" and not ForeverLinkDB.hintsOff end
 function addon.hintsEnabled(value)
-  if value ~= nil then ForeverLinkDB.hintsOff = not value or nil end
+  if value ~= nil then
+    ForeverLinkDB.hintsOff = not value or nil
+    -- Switched on by hand: lines that had stopped after being ignored come back.
+    if value and type(ForeverLinkDB.hints) == "table" then ForeverLinkDB.hints.kinds = nil end
+  end
   return enabled()
 end
 
@@ -58,8 +71,9 @@ local function record(kind)
   local today = date("%Y-%m-%d")
   if all.day ~= today then all.day, all.today = today, 0 end
   all.kinds = all.kinds or {}
+  kind = COUNTED[kind] or kind
   local one = all.kinds[kind]
-  if not one then one = { ignored = 0, clicks = 0 }; all.kinds[kind] = one end
+  if not one then one = { ignored = 0 }; all.kinds[kind] = one end
   return all, one
 end
 
@@ -67,11 +81,22 @@ local waiting, notices, noticed = {}, {}, {}
 
 local function show(kind)
   local all, one = record(kind)
-  if all.today >= PER_DAY or one.day == all.day or one.clicks >= MAX_CLICKS
-    or one.ignored >= (ONCE[kind] and 1 or MAX_IGNORED) then return end
-  all.today, one.day, one.ignored = all.today + 1, all.day, one.ignored + 1
+  local wipe = (COUNTED[kind] or kind) == "wipe"
+  local again = one.day == all.day
+  if one.ignored >= (ONCE[kind] and 1 or MAX_IGNORED) and not again then return end
+  if wipe then
+    one.shown = again and one.shown or 0
+    if one.shown >= WIPES_PER_DAY then return end
+    one.shown = one.shown + 1
+  elseif again or not ONCE[kind] and all.today >= PER_DAY then return
+  elseif not ONCE[kind] then all.today = all.today + 1 end
+  if not again then one.day, one.ignored = all.day, one.ignored + 1 end
   local t = words()
   print(t.prefix .. string.format(t[kind][1], string.format(LINK, kind, t[kind][2])))
+  if not all.told and not ONCE[kind] then
+    all.told = true
+    print(t.prefix .. t.off)
+  end
   return true
 end
 
@@ -115,7 +140,7 @@ local function open(kind)
     addon.newBox(window, window, 396):SetPoint("TOPLEFT", 22, -40)
     window.hint:SetText(guide.copy .. t.paste)
   end
-  window.box.value = guide.questions[kind]
+  window.box.value = guide.questions[QUESTION[kind] or kind]
   window.box:SetText(window.box.value)
   window:Show()
   window:Raise()
@@ -131,9 +156,9 @@ if EventRegistry then
     local kind = type(link) == "string" and link:match("^addon:ForeverLink:(%a+)$")
     if not kind or type(TEXT.en[kind]) ~= "table" then return end
     -- Chat keeps old links. One may name a question this client does not offer.
-    if kind ~= "log" and not ForeverLinkGuideText().questions[kind] then return end
+    if kind ~= "log" and not ForeverLinkGuideText().questions[QUESTION[kind] or kind] then return end
     local _, one = record(kind)
-    one.clicks, one.ignored = one.clicks + 1, 0
+    one.ignored = 0
     if kind == "log" then
       noticed.logOn = nil
       if addon.combatLogEnabled then addon.combatLogEnabled(true) end
@@ -158,18 +183,31 @@ end
 local function place() return select(2, safe(GetInstanceInfo)) end
 
 local pull
+local wipes, raided = {}, nil -- wipes on each boss since login, and whether this raid has a kill to look back on
 local function reviewed(won)
   local fight = pull
   pull = nil
   local kind = fight and fight.place or place()
-  if won then
-    if kind == "raid" then hint("fight") end
+  -- After a kill the group moves on at once. The look back waits until the raid is over.
+  if won then raided = raided or kind == "raid"
   elseif fight and (kind == "raid" or kind == "party") then
     -- A boss that resets seconds after the pull is not a wipe.
     if not fight.died and GetTime() - fight.at < 20 then return end
+    local count = (wipes[fight.boss] or 0) + 1
+    wipes[fight.boss] = count
+    -- The first wipe raises the question. By the third the group is stuck, and there are pulls to compare.
+    if count ~= 1 and count ~= 3 then return end
     local leads = safe(IsInRaid) and (safe(UnitIsGroupLeader, "player") or safe(UnitIsGroupAssistant, "player"))
-    hint(leads and ForeverLinkGuideText().questions.wipe and "wipe" or "fight")
+    hint(leads and ForeverLinkGuideText().questions.wipe and "wipe" or "lost")
   end
+end
+
+-- After the raid: out of it alive, and in a city, in an inn or without the group. A ghost on the way back is still raiding.
+local function afterRaid()
+  if not raided or place() ~= "none" or safe(UnitIsDeadOrGhost, "player") then return end
+  if safe(IsInRaid) and not safe(IsResting) then return end
+  raided = nil
+  hint("fight")
 end
 
 -- Before the raid, while an enchanter and the auction house are still near: grouped up, in a city or an inn.
@@ -196,7 +234,7 @@ local function watchOwnAuctions()
 end
 
 local on = {}
-function on.ENCOUNTER_START() pull = { at = GetTime(), place = place() } end
+function on.ENCOUNTER_START(id) pull = { at = GetTime(), place = place(), boss = not secret(id) and id or 0 } end
 function on.ENCOUNTER_END(_, _, _, _, success) reviewed(success == 1) end
 function on.PLAYER_DEAD() if pull then pull.died = true end end
 function on.PLAYER_REGEN_ENABLED() C_Timer.After(1, flush) end
@@ -210,13 +248,16 @@ function on.AUCTION_HOUSE_CLOSED()
   auction = nil
   if used then hint("sell") end
 end
-on.GROUP_ROSTER_UPDATE, on.PLAYER_UPDATE_RESTING = beforeRaid, beforeRaid
+-- A finished scan is the best moment: the prices are new and the auction house is still open. ForeverLink.lua calls this.
+function addon.scanned() if auction then hint("sell") end end
+local function moved() afterRaid(); beforeRaid() end
+on.GROUP_ROSTER_UPDATE, on.PLAYER_UPDATE_RESTING = moved, moved
 function on.PLAYER_ENTERING_WORLD()
   local here = place()
   -- Releasing outside after a wipe takes the player away before the client reports the end of the fight.
   if pull and pull.died and here == "none" then reviewed(false) end
   pull = nil
-  if here ~= "raid" then beforeRaid(); return end
+  if here ~= "raid" then C_Timer.After(3, afterRaid); beforeRaid(); return end
   prepared = true -- back in the city with the same group, the raid is over
   C_Timer.After(5, function()
     if place() ~= "raid" then return end

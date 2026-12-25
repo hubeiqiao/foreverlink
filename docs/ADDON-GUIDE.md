@@ -95,14 +95,14 @@ Once the ForeverLink client is installed, the addon also suggests one of these i
 
 | When | Question |
 | --- | --- |
-| A raid or dungeon boss wipes you | Your own fight. In English outside China, the raid leader and assistants get the wipe review |
-| You kill a raid boss | Your own fight |
-| You close the auction house after posting or looking at your auctions | What to sell today |
+| A raid or dungeon boss wipes you, the first and the third time on that boss | Your own fight. In English outside China, the raid leader and assistants get the wipe review |
+| The raid is over and killed a boss: you are back in a city or an inn, or have left the group | Your own fight |
+| A full auction scan is done, or you close the auction house after posting or looking at your auctions | What to sell today |
 | You are in a raid group in a city or an inn, before the raid, with an unenchanted chest, boots, bracers, gloves, cloak or main weapon | What to improve next |
 
 Click the link and a small box opens with the question selected. Copy it and paste it into your AI. Nothing is sent by the click.
 
-Hints never appear in combat. You get at most two a day and one of each kind. A kind stops after you have clicked it twice, or after five that you ignored. To turn hints off, untick the box under Options → AddOns → ForeverLink.
+Hints never appear in combat. You get at most three a day about wipes, and two about everything else. A kind stops after five days in a row without a click. Hints are on by default. To turn them off, untick the box under Options → AddOns → ForeverLink.
 
 ## Commands
 

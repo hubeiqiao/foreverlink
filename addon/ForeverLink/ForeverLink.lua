@@ -2834,6 +2834,7 @@ do
       db.lastAuctionScanAt = math.max(db.lastAuctionScanAt or 0, scan.at)
       v.sent = {at = scan.at, total = total, rows = encoded}
       sent()
+      if not now and type(addon) == "table" and addon.scanned then pcall(addon.scanned) end
     end
     sliced(step, function(hurry)
       local queued = v.queued

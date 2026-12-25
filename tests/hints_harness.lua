@@ -7,7 +7,7 @@ function GetCurrentRegion() return china and 5 or 1 end
 local printed, timers, frames = {}, {}, {}
 local clock, now, day = 1000, 1796400000, 1
 local combat, place, inRaid, leader, assistant = false, "none", true, false, false
-local resting = false
+local resting, ghost = false, false
 local logging, refused, switches = false, false, {}
 local class = "HUNTER"
 local worn, buffs = {}, {}
@@ -65,6 +65,7 @@ function GetInstanceInfo() return "Fixture", place, 0, "", 40, 0, false, 249 end
 function IsInInstance() return place ~= "none", place end
 function IsInRaid() return inRaid end
 function IsResting() return resting end
+function UnitIsDeadOrGhost() return ghost end
 function UnitIsGroupLeader() return leader end
 function UnitIsGroupAssistant() return assistant end
 function GetInventoryItemLink(_, slot) return worn[slot] and "|Hitem:100:" .. worn[slot] .. ":::|h[Item]|h" end
@@ -125,8 +126,8 @@ local function click(link)
   return box
 end
 local function enter(to, login, reload) place = to; fire("PLAYER_ENTERING_WORLD", login or false, reload or false); drain(); drain() end
-local function boss(success, seconds, dead)
-  fire("ENCOUNTER_START", 1084, "Fixture", 9, 40)
+local function boss(success, seconds, dead, id)
+  fire("ENCOUNTER_START", id or 1084, "Fixture", 9, 40)
   combat = true
   clock = clock + (seconds or 60)
   if dead then fire("PLAYER_DEAD") end
@@ -143,13 +144,13 @@ enter("none", true)
 if scenario ~= "log-off" and not china then enter("raid") else logging = false end
 
 -- Only the English guide outside China has a question for the raid leader.
-local LEAD = locale == "enUS" and not china and "wipe" or "fight"
+local LEAD = locale == "enUS" and not china and "wipe" or "lost"
 local S = {}
 function S.combat()
   boss(0, 60, true); drain()
   expect("", "never in combat")
   peace()
-  expect("fight", "a member reviews their own fight after combat")
+  expect("lost", "a member reviews their own fight after combat")
 end
 function S.leader()
   leader = true
@@ -167,18 +168,49 @@ function S.party()
   boss(1); peace()
   expect("", "a dungeon kill is nothing to stop for")
   boss(0); peace()
-  expect("fight", "a five-player group has no raid leader")
+  expect("lost", "a five-player group has no raid leader")
 end
 function S.kill()
-  leader = true
-  boss(1); peace()
-  expect("fight", "a kill is personal, also for the leader")
+  boss(1); peace(); boss(1); peace()
+  expect("", "after a kill the raid moves on")
+  ghost = true; enter("none"); resting = true; fire("PLAYER_UPDATE_RESTING"); drain()
+  expect("", "a ghost is on the way back")
+  ghost, resting = false, false; fire("PLAYER_UPDATE_RESTING"); drain()
+  expect("", "still outside with the group")
+  resting = true; fire("PLAYER_UPDATE_RESTING"); drain()
+  expect("fight", "home after the raid, also for the leader")
+  fire("PLAYER_UPDATE_RESTING"); drain()
+  day = 2; fire("PLAYER_UPDATE_RESTING"); drain()
+  expect("fight", "once for each raid")
+  enter("raid"); boss(1); peace(); resting = false; enter("none"); expect("fight", "the group is still together outside")
+  gather(false, false)
+  expect("fight fight", "left the group")
+  day = 3; enter("raid"); gather(true); boss(0); peace(); enter("none"); drain()
+  expect("fight fight lost", "a raid without a kill had its line at the wipe")
+end
+function S.wipes()
+  for i = 1, 5 do boss(0); peace() end
+  expect("lost lost", "the first and the third wipe on a boss")
+  boss(0, 60, false, 1085); peace()
+  expect("lost lost lost", "another boss")
+  boss(0, 60, false, 1086); peace()
+  expect("lost lost lost", "three a day")
+  fire("AUCTION_HOUSE_SHOW"); fire("AUCTION_HOUSE_AUCTION_CREATED", 1); fire("AUCTION_HOUSE_CLOSED")
+  expect("lost lost lost sell", "wipes leave the quiet moments their own two")
+end
+function S.scan()
+  shared.scanned()
+  expect("", "a scan that is sent after the visit")
+  fire("AUCTION_HOUSE_SHOW"); drain(); shared.scanned()
+  expect("sell", "new prices, and the auction house is open")
+  fire("AUCTION_HOUSE_AUCTION_CREATED", 1); fire("AUCTION_HOUSE_CLOSED")
+  expect("sell", "once a day")
 end
 function S.reset()
   boss(0, 2); peace()
   expect("", "a boss that resets at once is not a wipe")
   boss(0, 2, true); peace()
-  expect("fight", "a quick death is")
+  expect("lost", "a quick death is")
 end
 function S.release()
   leader = true
@@ -193,35 +225,43 @@ function S.release()
   expect(LEAD, "leaving alive is not a wipe")
 end
 function S.limits()
-  -- One line per kind and two in total a day.
-  boss(0); peace(); boss(0); peace()
-  expect("fight")
-  worn[5] = ""; enter("none"); gather(false); gather(true)
-  expect("fight improve")
+  -- One line per quiet kind and two of them a day.
   local function sell() fire("AUCTION_HOUSE_SHOW"); fire("AUCTION_HOUSE_AUCTION_CREATED", 1); fire("AUCTION_HOUSE_CLOSED") end
+  boss(1); peace(); enter("none"); gather(false)
+  expect("fight")
+  worn[5] = ""; gather(true)
+  expect("fight improve")
   sell()
   expect("fight improve", "two a day in total")
   day = 2
-  sell()
+  sell(); sell()
   expect("fight improve sell", "a new day")
 end
 function S.ignored()
-  for i = 1, 8 do day = i; boss(0); peace() end
-  expect("fight fight fight fight fight", "stops after five without a click")
+  for i = 1, 8 do day = i; boss(0, 60, false, i); peace(); boss(0, 60, false, 100 + i); peace() end
+  expect("lost lost lost lost lost lost lost lost lost lost", "stops after five days without a click")
+  shared.hintsEnabled(false); shared.hintsEnabled(true)
+  boss(0, 60, false, 200); peace()
+  expect("lost lost lost lost lost lost lost lost lost lost lost", "switched on by hand")
 end
 function S.clicked()
-  boss(0); peace()
-  click("addon:ForeverLink:fight")
-  for i = 2, 6 do day = i; boss(0); peace() end
-  expect("fight fight fight fight fight fight", "one click starts the five again")
-  click("addon:ForeverLink:fight")
-  day = 9; boss(0); peace()
-  expect("fight fight fight fight fight fight", "stops for good after two clicks")
-  worn[5] = ""; enter("none"); gather(false); gather(true)
-  expect("fight fight fight fight fight fight improve", "another kind goes on")
+  -- Records of 0.4.74 and before counted clicks and stopped after two.
+  ForeverLinkDB.hints = { day = "day 0", today = 2, kinds = { wipe = { ignored = 0, clicks = 2 } } }
+  local want = {}
+  for i = 1, 9 do
+    day = i; boss(0, 60, false, i); peace(); click("addon:ForeverLink:lost")
+    want[i] = "lost"
+  end
+  expect(table.concat(want, " "), "a line that is used stays")
+end
+function S.told()
+  boss(0); peace(); day = 2; boss(0, 60, false, 1085); peace()
+  local n = 0
+  for _, line in ipairs(printed) do if line:find("/flk settings", 1, true) then n = n + 1 end end
+  assert(n == 1, "where to switch it off is said once, not " .. n)
 end
 function S.box()
-  for _, kind in ipairs(LEAD == "wipe" and { "wipe", "fight", "sell", "improve" } or { "fight", "sell", "improve" }) do
+  for _, kind in ipairs(LEAD == "wipe" and { "wipe", "lost", "fight", "sell", "improve" } or { "lost", "fight", "sell", "improve" }) do
     local box = assert(click("addon:ForeverLink:" .. kind), "no box")
     assert(box.focused and box.selected == box.text and box.text ~= "", "question not selected")
     assert(ForeverLinkQuestion.shown)
@@ -259,8 +299,8 @@ function S.off()
   boss(0); peace()
   expect("", "switched off")
   boxes[2].checked = true; boxes[2].scripts.OnClick(boxes[2])
-  boss(0); peace()
-  expect("fight", "switched on again")
+  boss(0, 60, false, 1085); peace()
+  expect("lost", "switched on again")
   assert(logging)
   boxes[1].checked = false; boxes[1].scripts.OnClick(boxes[1])
   assert(ForeverLinkDB.combatlog == false and not logging, "the combat log box did not switch it off")
@@ -315,10 +355,10 @@ function S.china()
   click("addon:ForeverLink:log"); click("addon:ForeverLink:wipe")
   assert(not ForeverLinkQuestion, "an old link still works")
   enter("raid"); boss(0); peace()
-  expect("fight", "a review of the player's own play")
+  expect("lost", "a review of the player's own play")
   assert(not logging and #switches == 0, "the combat log was touched")
   worn[5] = ""; enter("none"); gather(false); gather(true)
-  expect("fight improve", "no word about the combat log")
+  expect("lost improve", "no word about the combat log")
 end
 function S.relog()
   -- Switched off by hand after it was seen on: it stays off, and the player hears about it once.
