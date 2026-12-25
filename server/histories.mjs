@@ -51,8 +51,8 @@ export function wipeHealth(c, db, lang) {
           note: 'otherWipes ended with a different set of bosses or difficulty and are not compared.'} : {})}
     },
     meta: section ? {...source(section, 'bossHealth'), since: iso(section.data.since),
-      note: 'Boss health left at each wipe, as the game reported it when the pull ended. A wipe without it was not recorded.'}
-      : unread(historyNeeds(c, 'the first wipe on a boss in a dungeon or raid')),
+      note: 'Boss health left at each wipe, as the game reported it when the pull ended. The game reports none for many bosses, so a wipe without it is unknown.'}
+      : unread(historyNeeds(c, 'nothing the player can do: the game reported no boss health for the wipes so far. How close they came is unknown')),
   }
 }
 

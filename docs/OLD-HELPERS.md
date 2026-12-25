@@ -411,7 +411,7 @@ the answer names what is missing. An empty journal is sent only after a second r
 carries the newest 40 wipes instead: `file` and `since` (see below) and `rows`, one text with
 `time,encounterID,difficulty` and then `creatureID,percent` for each boss, rows separated by `;`. The values come from the
 sixth value of `ENCOUNTER_END`, only in a dungeon or raid. A pull with a restricted, missing or impossible value is left out
-whole, and an `error` line with `kind` `bossHealth` in the local log gives the reason. A living boss is never sent as 0. Creature names stay in the game. The limit is 3,000 bytes and the oldest pulls go first.
+whole, and an `error` line with `kind` `bossHealth` in the local log gives the reason (`empty list` on every wipe seen so far). A living boss is never sent as 0. Creature names stay in the game. The limit is 3,000 bytes and the oldest pulls go first.
 
 The list lives in the character's SavedVariables, which a crashed client never writes. The server therefore merges each
 record with the one it already has (`mergeHistories` in `server/history-schema.mjs`), so a pull that arrived once stays for 14 days.

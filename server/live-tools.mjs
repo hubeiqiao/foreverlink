@@ -302,7 +302,7 @@ const addonUpdates = [
   ['0.4.66', 'weapon and defense skills, both talent groups, the full character sheet, PvP season limits, currency caps, action bars 6 to 8, ' +
     'stabled pets, pet XP and diet, saved gear sets, titles, Legacy rewards, poisons or oils on your weapons, ' +
     'completed quests, quest rewards, mount, pet and toy lists, undiscovered flight points, bosses left in a lockout and auction bids'],
-  ['0.4.67', 'time played, experience and gold by hour and place, what each creature dropped for you, and the health a boss had left at a wipe'],
+  ['0.4.67', 'time played, experience and gold by hour and place, and what each creature dropped for you'],
   ['0.4.68', 'your own boss fights from the game\'s damage meter, and recipe lists opened during combat'],
   ['0.4.69', 'which bag and slot holds each item'],
   ['0.4.70', 'what each vendor you open sells, with prices and other costs'],
