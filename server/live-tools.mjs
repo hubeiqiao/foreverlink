@@ -226,7 +226,16 @@ export const lastClosedReport = 'The game was closed at the helper’s last repo
 export const reconnectMessage = 'Saved data only. The ForeverLink helper was connected recently and may be reconnecting. Try again in a few seconds.'
 
 export const helperGoneMessage = live => 'The ForeverLink helper on the computer where the player plays is not connected, so nothing newer than ' +
-  `${iso(live.updatedAt) ?? 'the last capture'} can be read. The reason is not known: the helper may have stopped, or the computer may be asleep, offline or switched off.`
+  `${iso(live.updatedAt) ?? 'the last capture'} can be read. The reason is not known: the helper may have stopped, or the computer may be asleep, offline or switched off.` + helperFix(live)
+
+// Windows helpers before 0.4.72 could exit when another program held a file for a moment, and did not start again.
+// Only a new helper fixes that, so this is the one case that names an update: the helper is gone while the game runs.
+const helperFix = live => {
+  const version = companionReleaseVersion(live.heartbeat?.companionVersion)
+  return version && versionOrder(version, '0.4.72') < 0
+    ? ` This helper is version ${version}. On Windows, versions before 0.4.72 can stop by themselves while the game runs, so that may be the cause. Updating it fixes that.` + steps('helper_update')
+    : steps('helper_restart')
+}
 
 export function recentGameClose(live, now) {
   const hb = live?.heartbeat
@@ -251,7 +260,7 @@ export function feedStatus(live, c, now) {
     explain = reconnectMessage
   } else if (live.helperGone && hb?.gameRunning === true) {
     status = 'companion_offline'
-    explain = helperGoneMessage(live) + steps('helper_restart')
+    explain = helperGoneMessage(live)
   } else if (hbAge !== null && hbAge > HEARTBEAT_OK && hb.gameRunning === false) {
     // The companion's last report said the game had closed. Cloud uploads stop then to save quota, so the
     // heartbeat ages without anything being wrong.
