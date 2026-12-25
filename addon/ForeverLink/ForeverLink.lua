@@ -6372,7 +6372,8 @@ frame.readPanels = (function()
       if not plain(GetTrainerServiceTypeFilter(kind), "boolean") then hidden[#hidden + 1] = kind end
     end
     local count = whole(GetNumTrainerServices())
-    if count > 400 then return end
+    -- The window can open before the client has filled the list. No rows is no reading, and an event follows when they come.
+    if count == 0 or count > 400 then return end
     for i = 1, count do
       local name, kind, _, level, subtext = GetTrainerServiceInfo(i)
       name = label(name) -- nil until the client has loaded it: an event follows then
@@ -6414,7 +6415,7 @@ frame.readPanels = (function()
     end
     local steady = json(out)
     out.readAt = now
-    return out, count == 0 and 2, steady, STABLE_WAIT
+    return out, nil, steady, STABLE_WAIT
   end
   -- The names and ranks arrive after the window, each with an event. Read once they have settled.
   local function trainerEvent(event)

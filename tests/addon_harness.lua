@@ -4363,8 +4363,11 @@ if scenario == "beast-training" then
   world(); filters.used = SECRET; boot(); open(); none()
   world(); services[2][6] = SECRET; boot(); open(); has("1,2,8,25,56,,") -- the number of the spell is an extra
   world(); boot(); combat = true; open(); tick(); none(); combat = false; tick(); has("990302")
-  -- An empty list needs a second read.
-  world(); services = {}; boot(); open(); none(); tick(); has('"rows":""')
+  -- The window can open before the list is there. No rows is no reading: the last one stays, and the rows are read when they come.
+  world(); boot(); open(); has("990302"); kept = ForeverLinkCharDB; before = kept.beastTraining.rows
+  world(); local late = services; services = {}; boot(kept); tick(); lines = {}
+  open(); none(); tick(); none(); assert(kept.beastTraining.rows == before, "an empty list replaced a reading")
+  clock = clock + 5; services = late; services[2][2] = "used"; fire("TRAINER_UPDATE"); drain(); has("1,1,8,25,56,990302,")
   -- The record stays whole within its limit.
   world(); services = {}
   for i = 1, 300 do services[i] = { "Fixture Ability " .. math.ceil(i / 10), "available", 10 + i % 50, "Rank " .. i % 10 + 1, 20, 990300 + i } end
