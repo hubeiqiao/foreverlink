@@ -133,6 +133,7 @@ local function boss(success, seconds, dead, id)
   if dead then fire("PLAYER_DEAD") end
   fire("ENCOUNTER_END", 1084, "Fixture", 9, 40, success)
 end
+local function later() clock = clock + 601 end
 local function gather(raid, rest) inRaid, resting = raid, rest ~= false; fire("GROUP_ROSTER_UPDATE"); drain(); drain() end
 local function peace() combat = false; fire("PLAYER_REGEN_ENABLED"); drain() end
 local function expect(want, why) assert(hints() == want, (why or "hints") .. ": wanted '" .. want .. "', got '" .. hints() .. "'") end
@@ -183,7 +184,7 @@ function S.kill()
   day = 2; fire("PLAYER_UPDATE_RESTING"); drain()
   expect("fight", "once for each raid")
   enter("raid"); boss(1); peace(); resting = false; enter("none"); expect("fight", "the group is still together outside")
-  gather(false, false)
+  later(); gather(false, false)
   expect("fight fight", "left the group")
   day = 3; enter("raid"); gather(true); boss(0); peace(); enter("none"); drain()
   expect("fight fight lost", "a raid without a kill had its line at the wipe")
@@ -195,8 +196,61 @@ function S.wipes()
   expect("lost lost lost", "another boss")
   boss(0, 60, false, 1086); peace()
   expect("lost lost lost", "three a day")
-  fire("AUCTION_HOUSE_SHOW"); fire("AUCTION_HOUSE_AUCTION_CREATED", 1); fire("AUCTION_HOUSE_CLOSED")
-  expect("lost lost lost sell", "wipes leave the quiet moments their own two")
+  later(); fire("AUCTION_HOUSE_SHOW"); fire("AUCTION_HOUSE_AUCTION_CREATED", 1); fire("AUCTION_HOUSE_CLOSED")
+  expect("lost lost lost sell", "wipes leave the quiet moments their own three")
+end
+function S.reward()
+  enter("none")
+  function GetNumQuestChoices() return 1 end
+  fire("QUEST_COMPLETE"); expect("", "nothing to choose")
+  function GetNumQuestChoices() return 3 end
+  fire("QUEST_COMPLETE"); expect("reward")
+end
+function S.quests()
+  enter("none")
+  fire("QUEST_ACCEPTED", 1); fire("QUEST_ACCEPTED", 2); drain(); expect("", "two are easy to order")
+  later(); fire("QUEST_ACCEPTED", 3); clock = clock + 5; fire("QUEST_ACCEPTED", 4); drain(); expect("", "two in ten minutes")
+  clock = clock + 5; fire("QUEST_ACCEPTED", 5); fire("QUEST_REMOVED", 5); drain(); expect("quests")
+end
+function S.stuck()
+  enter("none")
+  fire("PLAYER_DEAD"); clock = clock + 1000; fire("PLAYER_DEAD"); expect("", "one death at a time")
+  clock = clock + 300; fire("PLAYER_DEAD"); expect("stuck")
+  day = 2; later(); enter("pvp"); fire("PLAYER_DEAD"); fire("PLAYER_DEAD"); expect("stuck", "dying is part of a battleground")
+end
+function S.bags()
+  ERR_INV_FULL = "Fixture full"
+  fire("UI_ERROR_MESSAGE", 1, "Out of range"); expect("", "another message")
+  combat = true; fire("UI_ERROR_MESSAGE", 3, "Fixture full"); fire("UI_ERROR_MESSAGE", 3, "Fixture full"); expect("", "in combat")
+  peace(); expect("bags")
+end
+function S.level()
+  fire("PLAYER_LEVEL_UP", 9); expect("", "no talents yet")
+  combat = true; fire("PLAYER_LEVEL_UP", 23); expect(""); peace(); expect("level")
+  later(); fire("PLAYER_LEVEL_UP", 24); expect("level", "once a day")
+  fire("PLAYER_LEVEL_UP", 60); expect("level cap")
+end
+function S.craft()
+  local rank, id, linked = 100, 171, false
+  C_TradeSkillUI = { GetBaseProfessionInfo = function() return { skillLevel = rank, professionID = id } end,
+    IsTradeSkillLinked = function() return linked end, IsTradeSkillGuild = function() return false end }
+  local function visit(to) fire("TRADE_SKILL_LIST_UPDATE"); rank = to; fire("TRADE_SKILL_LIST_UPDATE"); fire("TRADE_SKILL_CLOSE") end
+  visit(100); expect("", "only looking")
+  fire("TRADE_SKILL_LIST_UPDATE"); id, rank = 164, 140; fire("TRADE_SKILL_LIST_UPDATE"); fire("TRADE_SKILL_CLOSE"); expect("", "another profession")
+  linked = true; visit(200); expect("", "someone else's")
+  linked = false; rank = 299; visit(300); expect("", "finished")
+  rank = 100; visit(103); expect("craft")
+end
+function S.week()
+  local left = 5000
+  C_DateAndTime = { GetSecondsUntilWeeklyReset = function() return left end }
+  function UnitLevel() return 60 end
+  enter("none", true); expect("", "the first login only notes the week")
+  now, left = now + 4000, 1003; enter("none", true); expect("", "the same week")
+  now, left = now + 2000, 603800; enter("none", false, true); expect("", "a reload")
+  function UnitLevel() return 40 end; enter("none", true); expect("", "still leveling")
+  function UnitLevel() return 60 end; enter("none", true); expect("week")
+  enter("none", true); expect("week", "once")
 end
 function S.scan()
   shared.scanned()
@@ -230,12 +284,16 @@ function S.limits()
   boss(1); peace(); enter("none"); gather(false)
   expect("fight")
   worn[5] = ""; gather(true)
+  expect("fight", "not right after another line")
+  later(); gather(false); gather(true)
   expect("fight improve")
-  sell()
-  expect("fight improve", "two a day in total")
+  later(); sell()
+  expect("fight improve sell")
+  later(); fire("PLAYER_LEVEL_UP", 60)
+  expect("fight improve sell", "three a day in total")
   day = 2
-  sell(); sell()
-  expect("fight improve sell", "a new day")
+  sell(); later(); sell()
+  expect("fight improve sell sell", "a new day")
 end
 function S.ignored()
   for i = 1, 8 do day = i; boss(0, 60, false, i); peace(); boss(0, 60, false, 100 + i); peace() end
@@ -261,7 +319,8 @@ function S.told()
   assert(n == 1, "where to switch it off is said once, not " .. n)
 end
 function S.box()
-  for _, kind in ipairs(LEAD == "wipe" and { "wipe", "lost", "fight", "sell", "improve" } or { "lost", "fight", "sell", "improve" }) do
+  for _, kind in ipairs(LEAD == "wipe" and { "wipe", "lost", "fight", "sell", "improve", "reward", "quests", "stuck", "bags", "level", "cap", "craft", "week" }
+    or { "lost", "fight", "sell", "improve", "reward", "quests", "stuck", "bags", "level", "cap", "craft", "week" }) do
     local box = assert(click("addon:ForeverLink:" .. kind), "no box")
     assert(box.focused and box.selected == box.text and box.text ~= "", "question not selected")
     assert(ForeverLinkQuestion.shown)
@@ -327,9 +386,9 @@ function S.improve()
   expect("improve", "grouped up in a city with no enchant on the chest")
   day = 2; gather(true); enter("none"); fire("GROUP_ROSTER_UPDATE"); drain()
   expect("improve", "said once for each raid group")
-  gather(false); gather(true)
+  later(); gather(false); gather(true)
   expect("improve improve", "a new raid group on another day")
-  day = 3; gather(false); gather(true, false); enter("raid"); resting = true; enter("none"); fire("PLAYER_UPDATE_RESTING"); drain()
+  day = 3; later(); gather(false); gather(true, false); enter("raid"); resting = true; enter("none"); fire("PLAYER_UPDATE_RESTING"); drain()
   expect("improve improve", "home after the raid, still in the group")
   worn[5], buffs = "1503", {}; gather(false); gather(true)
   expect("improve improve", "enchanted: food in the city is no reason")
@@ -357,7 +416,7 @@ function S.china()
   enter("raid"); boss(0); peace()
   expect("lost", "a review of the player's own play")
   assert(not logging and #switches == 0, "the combat log was touched")
-  worn[5] = ""; enter("none"); gather(false); gather(true)
+  later(); worn[5] = ""; enter("none"); gather(false); gather(true)
   expect("lost improve", "no word about the combat log")
 end
 function S.relog()

@@ -6,12 +6,14 @@
 local _, addon = ...
 if type(addon) ~= "table" or not addon.newBox then return end
 
--- PER_DAY is for the quiet moments together, one of each. A wipe has its own limit: the first and the third on a boss.
+-- PER_DAY is for the quiet moments together, one of each and GAP seconds apart. A wipe has its own limit: the first and the third on a boss.
 -- A click shows that a line helps, so only ignoring one, on MAX_IGNORED days in a row, ends it.
-local PER_DAY, WIPES_PER_DAY, MAX_IGNORED = 2, 3, 5
-local ORDER = { "log", "wipe", "lost", "fight", "improve", "sell" } -- when two wait for the end of combat, the first wins
+local PER_DAY, WIPES_PER_DAY, MAX_IGNORED, GAP = 3, 3, 5, 600
+local MAX_LEVEL, MAX_SKILL = 60, 300
+-- When two wait for the end of combat, the first wins: what holds the player up now goes before what can wait.
+local ORDER = { "log", "wipe", "lost", "reward", "bags", "stuck", "fight", "improve", "sell", "cap", "level", "quests", "craft", "week" }
 local COUNTED = { lost = "wipe" } -- the leader's line and a member's are one kind
-local QUESTION = { lost = "fight" } -- a member asks about their own play
+local QUESTION = { lost = "fight", cap = "improve" } -- a member asks about their own play
 local ONCE = { log = true } -- the combat log may be off on purpose: say it a single time
 local LINK = "|Haddon:ForeverLink:%s|h|cff66ccff[%s]|r|h"
 local TEXT = {
@@ -21,6 +23,14 @@ local TEXT = {
     fight = { "团打完了，哪里还能打得更好？%s，让 AI 复盘。", "点这里复制问题" },
     sell = { "今天卖什么划算？%s，让 AI 看卖多少、挂多少钱。", "点这里复制问题" },
     improve = { "要打团了，装备补给还缺什么？%s，让 AI 算好每项花多少金。", "点这里复制问题" },
+    reward = { "奖励选哪个？%s，让 AI 和你身上的装备比。", "点这里复制问题" },
+    quests = { "接了不少任务，先做哪个？%s，让 AI 排条顺路的路线。", "点这里复制问题" },
+    stuck = { "连死两次了？%s，让 AI 看怎么打，或者换哪里。", "点这里复制问题" },
+    bags = { "背包满了？%s，让 AI 看哪些能卖、能扔、该留。", "点这里复制问题" },
+    level = { "升级了，天赋点哪里？%s，让 AI 看接下来怎么练。", "点这里复制问题" },
+    cap = { "满级了！接下来先补什么？%s，让 AI 排个顺序。", "点这里复制问题" },
+    craft = { "专业怎么练最省钱？%s，让 AI 算好要买多少材料。", "点这里复制问题" },
+    week = { "新的一周开始了，先做什么？%s，让 AI 排好。", "点这里复制问题" },
     log = { "战斗记录没开，AI 没法复盘 BOSS 战。%s", "点这里打开" },
     off = "不想看这类提醒，可以在 /flk settings 里关掉。",
     logOn = "战斗记录刚才关着，已经打开。",
@@ -33,6 +43,14 @@ local TEXT = {
     fight = { "Raid done. What could go better? %s and let your AI review it.", "Copy the question" },
     sell = { "What is worth selling today? %s and let your AI pick amounts and prices.", "Copy the question" },
     improve = { "Is your gear and food ready? %s and let your AI price what is missing.", "Copy the question" },
+    reward = { "Which reward? %s and let your AI compare them with your gear.", "Copy the question" },
+    quests = { "New quests: which first? %s and let your AI plan a route.", "Copy the question" },
+    stuck = { "Died twice? %s and let your AI find a better way, or place.", "Copy the question" },
+    bags = { "Bags full? %s and let your AI sort what to sell, drop or keep.", "Copy the question" },
+    level = { "Level up. Where does the point go? %s and let your AI plan ahead.", "Copy the question" },
+    cap = { "Max level! What comes first? %s and let your AI set the order.", "Copy the question" },
+    craft = { "Cheapest way to level this? %s and let your AI list the materials.", "Copy the question" },
+    week = { "A new week. What comes first? %s and let your AI plan it.", "Copy the question" },
     log = { "Combat logging is off, so your AI can’t review boss fights. %s", "Turn it on" },
     off = "To turn these suggestions off: /flk settings.",
     logOn = "Combat logging was off. It is on now.",
@@ -78,6 +96,7 @@ local function record(kind)
 end
 
 local waiting, notices, noticed = {}, {}, {}
+local lastAt
 
 local function show(kind)
   local all, one = record(kind)
@@ -88,8 +107,9 @@ local function show(kind)
     one.shown = again and one.shown or 0
     if one.shown >= WIPES_PER_DAY then return end
     one.shown = one.shown + 1
-  elseif again or not ONCE[kind] and all.today >= PER_DAY then return
+  elseif again or not ONCE[kind] and (all.today >= PER_DAY or lastAt and GetTime() - lastAt < GAP) then return
   elseif not ONCE[kind] then all.today = all.today + 1 end
+  if not ONCE[kind] then lastAt = GetTime() end
   if not again then one.day, one.ignored = all.day, one.ignored + 1 end
   local t = words()
   print(t.prefix .. string.format(t[kind][1], string.format(LINK, kind, t[kind][2])))
@@ -234,9 +254,73 @@ local function watchOwnAuctions()
 end
 
 local on = {}
+
+-- Which reward: the window is open and the choice is final.
+function on.QUEST_COMPLETE() if (safe(GetNumQuestChoices) or 0) > 1 then hint("reward") end end
+
+-- Several quests from one place, and no more for a moment: the player is about to walk off.
+local accepted = {}
+function on.QUEST_ACCEPTED()
+  local at = GetTime()
+  accepted[#accepted + 1] = at
+  C_Timer.After(20, function()
+    if accepted[#accepted] ~= at then return end
+    local recent = 0
+    for _, t in ipairs(accepted) do if at - t < 600 then recent = recent + 1 end end
+    if recent < 3 then return end
+    accepted = {}
+    if place() == "none" then hint("quests") end
+  end)
+end
+
+function on.UI_ERROR_MESSAGE(_, message)
+  if type(message) == "string" and not secret(message) and message == ERR_INV_FULL then hint("bags") end
+end
+
+function on.PLAYER_LEVEL_UP(level)
+  if type(level) ~= "number" or secret(level) or level < 10 then return end -- no talents before 10
+  hint(level >= MAX_LEVEL and "cap" or "level")
+end
+
+-- A skill that rose while the window was open: this player is leveling the profession now.
+local function craftSkill()
+  local ui = C_TradeSkillUI
+  if not ui or safe(ui.IsTradeSkillLinked) or safe(ui.IsTradeSkillGuild) then return end
+  local base = safe(ui.GetBaseProfessionInfo)
+  local rank = type(base) == "table" and base.skillLevel
+  if type(rank) == "number" and not secret(rank) and rank > 0 then return rank, base.professionID end
+end
+local craft
+function on.TRADE_SKILL_LIST_UPDATE()
+  local rank, id = craftSkill()
+  if not rank then return end
+  if not craft or craft.id ~= id then craft = { id = id, from = rank } end
+  craft.rank = rank
+end
+function on.TRADE_SKILL_CLOSE()
+  local seen = craft
+  craft = nil
+  if seen and seen.rank > seen.from and seen.rank < MAX_SKILL then hint("craft") end
+end
+
+-- The first login after the weekly reset: lockouts and weekly quests are open again.
+local function newWeek()
+  local left = safe(C_DateAndTime and C_DateAndTime.GetSecondsUntilWeeklyReset)
+  if type(left) ~= "number" or secret(left) or left <= 0 or (safe(UnitLevel, "player") or 0) < MAX_LEVEL then return end
+  local all, resets = record("week"), time() + left
+  local before = all.week
+  all.week = resets
+  if before and resets - before > 86400 then hint("week") end
+end
 function on.ENCOUNTER_START(id) pull = { at = GetTime(), place = place(), boss = not secret(id) and id or 0 } end
 function on.ENCOUNTER_END(_, _, _, _, success) reviewed(success == 1) end
-function on.PLAYER_DEAD() if pull then pull.died = true end end
+local deaths = {}
+function on.PLAYER_DEAD()
+  if pull then pull.died = true; return end
+  if place() ~= "none" then return end
+  local at = GetTime()
+  if deaths[1] and at - deaths[1] < 900 then deaths = {}; hint("stuck") else deaths = { at } end
+end
 function on.PLAYER_REGEN_ENABLED() C_Timer.After(1, flush) end
 function on.AUCTION_HOUSE_SHOW()
   auction = auction or {}
@@ -252,7 +336,8 @@ end
 function addon.scanned() if auction then hint("sell") end end
 local function moved() afterRaid(); beforeRaid() end
 on.GROUP_ROSTER_UPDATE, on.PLAYER_UPDATE_RESTING = moved, moved
-function on.PLAYER_ENTERING_WORLD()
+function on.PLAYER_ENTERING_WORLD(login)
+  if login then C_Timer.After(30, newWeek) end -- after the greetings of every other addon
   local here = place()
   -- Releasing outside after a wipe takes the player away before the client reports the end of the fight.
   if pull and pull.died and here == "none" then reviewed(false) end

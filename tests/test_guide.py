@@ -479,6 +479,9 @@ class GuideTest(unittest.TestCase):
         self.assertEqual(run('enUS', 'new', 'none'), '')
 
 
+HINT_ONLY = ('reward', 'quests', 'stuck', 'bags', 'level', 'craft', 'week')
+
+
 def play(locale, scenario):
     result = subprocess.run(['luajit', str(ROOT / 'tests/hints_harness.lua'), str(ADDON), locale, scenario],
                             capture_output=True, encoding='utf-8', stdin=subprocess.DEVNULL)
@@ -491,7 +494,7 @@ def play(locale, scenario):
 class HintTest(unittest.TestCase):
     def test_moments_limits_and_links(self):
         for scenario in ('combat', 'leader', 'assistant', 'party', 'kill', 'reset', 'release', 'limits', 'ignored',
-                         'clicked', 'wipes', 'scan', 'told', 'links', 'no-client', 'no-registry', 'off', 'auction', 'improve', 'log-off',
+                         'clicked', 'wipes', 'scan', 'told', 'reward', 'quests', 'stuck', 'bags', 'level', 'craft', 'week', 'links', 'no-client', 'no-registry', 'off', 'auction', 'improve', 'log-off',
                          'china', 'relog', 'ask'):
             for locale in ('enUS', 'zhCN'):
                 with self.subTest(scenario=scenario, locale=locale):
@@ -502,10 +505,13 @@ class HintTest(unittest.TestCase):
             for scenario, key in (('box', 'Ctrl+C'), ('mac', 'Command+C'), ('priest', 'Ctrl+C')):
                 with self.subTest(locale=locale, scenario=scenario):
                     boxes = [row[1:] for row in play(locale, scenario) if row[0] == 'box']
-                    self.assertEqual([row[0] for row in boxes], ['wipe'] * (lang == 'en') + ['lost', 'fight', 'sell', 'improve'])
+                    self.assertEqual([row[0] for row in boxes], ['wipe'] * (lang == 'en') + ['lost', 'fight', 'sell', 'improve', *HINT_ONLY[:4], 'level', 'cap', 'craft', 'week'])
                     for kind, width, height, hint, question in boxes:
-                        wanted = MAIN_QUESTIONS[lang]['fight' if kind == 'lost' else kind]
-                        self.assertEqual(question, wanted)
+                        if kind in HINT_ONLY:
+                            self.assertTrue(question)
+                        else:
+                            wanted = MAIN_QUESTIONS[lang][{'lost': 'fight', 'cap': 'improve'}.get(kind, kind)]
+                            self.assertEqual(question, wanted)
                         self.assertIn(key, hint)
                         # 40 px above the question, 36 px below it for the copy key.
                         self.assertLessEqual(body_lines(question, int(width)) * LINE_HEIGHT, int(height) - 76, question)
@@ -513,7 +519,7 @@ class HintTest(unittest.TestCase):
     def test_every_hint_is_one_short_line_with_one_link(self):
         for locale, limit in (('enUS', 110), ('zhCN', 50)):
             seen = set()
-            for scenario in ('leader', 'combat', 'kill', 'auction', 'improve', 'log-off'):
+            for scenario in ('leader', 'combat', 'kill', 'auction', 'improve', 'log-off', 'reward', 'quests', 'stuck', 'bags', 'level', 'craft', 'week'):
                 for row in play(locale, scenario):
                     kinds = re.findall(r'\|Haddon:ForeverLink:(\w+)\|h', row[1]) if row[0] == 'chat' else []
                     if kinds:
@@ -522,7 +528,7 @@ class HintTest(unittest.TestCase):
                         plain = re.sub(r'\|H.*?\|h|\|h|\|c\w{8}|\|r', '', row[1])
                         self.assertNotIn('|', plain)
                         self.assertLessEqual(len(plain), limit, plain)
-            self.assertEqual(seen, {'lost', 'fight', 'sell', 'improve', 'log'} | ({'wipe'} if locale == 'enUS' else set()))
+            self.assertEqual(seen, {'lost', 'fight', 'sell', 'improve', 'log', 'cap', *HINT_ONLY} | ({'wipe'} if locale == 'enUS' else set()))
 
     def test_settings_name_both_switches_and_fit(self):
         for locale in ('enUS', 'zhCN'):
