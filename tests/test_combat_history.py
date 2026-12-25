@@ -65,6 +65,7 @@ OWNER_UNIT = [OWNER, 'Own', '0x511', '0x0']
 
 def history():
     combat = CombatHistory()
+    combat.group = True
     combat.mark(START - 5, OWNER, PET, 'Onyxia’s Lair')
     return combat
 
@@ -158,6 +159,20 @@ class CombatMetricsTest(unittest.TestCase):
         split = self.report(rows)['split']
         self.assertEqual(split['owner'], {'boss': 1300, 'adds': 0})
 
+    def test_no_group_totals_in_china_or_an_unknown_region(self):
+        combat = history()
+        combat.group = False
+        rows = fight_rows()
+        feed(combat, rows[:-1])
+        self.assertEqual([fight['players'] for fight in combat.active.values()], [{}])
+        feed(combat, rows[-1:])
+        record, = combat.pending.values()
+        self.assertIsNone(record['rank'])
+        # The player's own numbers and the boss split stay the same.
+        both = self.report()
+        for key in ('damage', 'petDamage', 'split', 'casts', 'mana', 'taken'):
+            self.assertEqual(record[key], both[key], key)
+
     def test_anonymous_rank(self):
         record = self.report()
         # Owner 1300 + pet 200 against 5000, 100 and another player's pet 50 (attributed to its owner).
@@ -175,6 +190,7 @@ class CombatMetricsTest(unittest.TestCase):
         for secret in (OTHER_A, OTHER_B, OTHER_C, 'Alpha', 'Bravo'):
             self.assertNotIn(secret, json.dumps(saved))
         resumed = CombatHistory()
+        resumed.group = True
         resumed.restore(saved, {Stream.name: Stream})
         feed(resumed, rows[10:])
         record, = resumed.pending.values()
@@ -188,6 +204,7 @@ class CombatMetricsTest(unittest.TestCase):
             for key in ('casts', 'mana', 'taken', 'targets', 'bossKeys', 'offTarget', 'players', 'salt'):
                 del encounter[key]
         resumed = CombatHistory()
+        resumed.group = True
         resumed.restore(saved, {Stream.name: Stream})
         feed(resumed, fight_rows()[5:])
         record, = resumed.pending.values()
@@ -233,7 +250,7 @@ class CombatMetricsTest(unittest.TestCase):
     def test_companion_reads_new_events_from_log_lines(self):
         at = 1796400000
         st = live.State(lambda name, realm: 'id-' + name, now=lambda: at + 120, farm_owner='id-Fixture')
-        st.feed_general('FLK1 fake 1 player 1/1 %s {"name":"Fixture","realm":"R"}' % at)
+        st.feed_general('FLK1 fake 1 player 1/1 %s {"name":"Fixture","realm":"R","region":1}' % at)
         st.feed_general('FLK1 fake 2 combatIdentity 1/1 %s {"player":"%s","pet":"%s","instance":"Lair"}' % (at, OWNER, PET))
         for offset, row in fight_rows():
             stamp = time.strftime('%-m/%-d/%Y %H:%M:%S.000', time.localtime(at + 1 + int(offset)))
@@ -273,6 +290,7 @@ class CombatMetricsTest(unittest.TestCase):
         self.assertFalse(early.add_threat(dict(summary)))
         saved = json.loads(json.dumps(early.checkpoint()))
         resumed = CombatHistory()
+        resumed.group = True
         resumed.restore(saved, {})
         resumed.mark(START - 5, OWNER, PET, 'Onyxia’s Lair')
         self.assertEqual(self.report(combat=resumed)['threat'], {'maxPct': 100, 'aggroCount': 2, 'samples': 40})
@@ -290,7 +308,7 @@ class CombatMetricsTest(unittest.TestCase):
     def test_companion_takes_threat_from_the_addon_log(self):
         at = 1796400000
         st = live.State(lambda name, realm: 'id-' + name, now=lambda: at + 120, farm_owner='id-Fixture')
-        st.feed_general('FLK1 fake 1 player 1/1 %s {"name":"Fixture","realm":"R"}' % at)
+        st.feed_general('FLK1 fake 1 player 1/1 %s {"name":"Fixture","realm":"R","region":1}' % at)
         st.feed_general('FLK1 fake 2 combatIdentity 1/1 %s {"player":"%s","pet":"%s","instance":"Lair"}' % (at, OWNER, PET))
         st.feed_general('FLK1 fake 3 threat 1/1 %s {"aggroCount":2,"at":%s,"id":1084,"maxPct":97.5,"samples":40}'
                         % (at + 21, at + 21))

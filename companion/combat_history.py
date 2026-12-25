@@ -146,7 +146,7 @@ def top_casts(casts):
             for spell, (name, count, first) in rows]
 
 
-def summarize(encounter, end, duration):
+def summarize(encounter, end, duration, ranked):
     """Turn the in-memory accumulators into the compact record fields. Nothing per-player survives."""
     start = encounter['start']
     casts = encounter['casts']
@@ -202,7 +202,7 @@ def summarize(encounter, end, duration):
 
     own_total = encounter['damage'] + encounter['petDamage']
     rank = None
-    if own_total > 0:
+    if ranked and own_total > 0:
         others = list(encounter['players'].values())
         everyone = own_total + sum(others)
         rank = {'rank': 1 + sum(1 for total in others if total > own_total), 'players': len(others) + 1,
@@ -225,7 +225,7 @@ class CombatHistory:
         self.boss_streams = {}
         self.recent_hits = {}
         self.pending = {}
-        self.group = False  # keep rows for the other group members; live.py sets it from the region
+        self.group = False  # keep rows and damage totals of the other group members; live.py sets it from the region
         self.threat = []  # addon threat summaries waiting for their combat-log encounter
 
     def checkpoint(self):
@@ -373,7 +373,7 @@ class CombatHistory:
             key = f"{encounter['id']}:{encounter['difficulty']}:{round(encounter['start'] * 1000)}"
             self.pending[key] = {**{k: encounter[k] for k in RECORD_FIELDS}, 'key': key, 'eventTime': at,
                                  'duration': duration, 'success': row[5] == '1', 'abilities': abilities,
-                                 **summarize(encounter, at, duration),
+                                 **summarize(encounter, at, duration, self.group),
                                  'threat': self.take_threat(encounter['id'], at)}
             raid = self.group and raid_history.summarize(encounter['raid'], at, duration)
             if raid:
@@ -413,7 +413,7 @@ class CombatHistory:
         ) or own_pet_flags(source, row[3])
         owner = source == player
         if amount is not None:
-            self.raid_damage(encounter, row, amount, owner, pet_source, block, player)
+            self.raid_damage(encounter, row, amount, owner, pet_source, block, player, self.group)
         if dest == player and kind in TAKEN:
             self.damage_taken(encounter, row, kind, amount, at)
         if kind in ENERGIZE:
@@ -528,8 +528,8 @@ class CombatHistory:
         taken['last'] = [spell, name, at]
 
     @staticmethod
-    def raid_damage(encounter, row, amount, owner, pet_source, block, player):
-        """Whole-raid damage per creature (to find the boss) and per player (for the anonymous rank)."""
+    def raid_damage(encounter, row, amount, owner, pet_source, block, player, group):
+        """Whole-raid damage per creature (to find the boss) and, where group rows are kept, per player (for the anonymous rank)."""
         source = row[1]
         raid = owner or pet_source or source.startswith(('Player-', 'Pet-'))
         if not raid:
@@ -547,7 +547,7 @@ class CombatHistory:
                 encounter['bossKeys'].append(key)
         elif owner or pet_source:
             encounter['offTarget'][0 if owner else 1] += amount
-        if owner or pet_source:
+        if owner or pet_source or not group:
             return
         if source.startswith('Player-'):
             other = source

@@ -1,0 +1,37 @@
+// Data the addon starts to record must be named on both privacy pages in the same change.
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+import {test} from 'node:test'
+import {historySections} from '../server/history-schema.mjs'
+
+const read = path => readFileSync(new URL('../' + path, import.meta.url), 'utf8')
+const en = read('cloud/privacy.html'), zh = read('site/privacy-zh.mjs')
+
+// The words on each page that name what a play record holds. Add a row here, and the sentence there, for a new record.
+const NAMED = {
+  vendors: [/vendors whose window you open/, /打开过窗口的商人/],
+  bossHealth: [/health bosses had left/, /首领的剩余血量/],
+  timeLedger: [/how long you played/, /在线和离开时间/],
+  lootLedger: [/creatures you looted/, /拾取过的怪物/],
+}
+test('every play record is named on both privacy pages', () => {
+  assert.deepEqual(Object.keys(NAMED).sort(), Object.keys(historySections).sort())
+  for (const [key, [english, chinese]] of Object.entries(NAMED)) {
+    assert.match(en, english, key)
+    assert.match(zh, chinese, key)
+  }
+})
+test('slots, scanned gear and failed reads are named too', () => {
+  for (const [english, chinese] of [[/bag or bank slot/, /背包或银行的哪一格/], [/gear listed in your own auction house scans/, /扫描拍卖行时列出的装备/],
+    [/could not be read/, /读取失败/]]) {
+    assert.match(en, english)
+    assert.match(zh, chinese)
+  }
+})
+test('both pages cover the same addon versions and carry the same date', () => {
+  const versions = page => [...page.matchAll(/0\.4\.\d+/g)].map(m => m[0])
+  assert.deepEqual(versions(zh), versions(en))
+  const [, month, day, year] = en.match(/Effective (\w+) (\d+), (\d+)\./)
+  const at = new Date(`${month} ${day}, ${year} UTC`)
+  assert.ok(zh.includes(`生效日期：${year} 年 ${at.getUTCMonth() + 1} 月 ${day} 日`))
+})
