@@ -71,8 +71,8 @@ class FakeWindows:
         if self.task is None and action != '/Create':
             status = 0x80070002
         elif action == '/End':
-            status = self.end_status or (0 if self.task == 'running' else 0x8004130B)
-            if not status:
+            status = self.end_status or 0  # Real Windows also answers 0 for a task that has already ended.
+            if not status and self.task == 'running':
                 self.task = 'stopped'
                 if self.on_end:
                     self.on_end()

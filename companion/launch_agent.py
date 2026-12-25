@@ -323,22 +323,18 @@ def windows_task_exists(call):
 
 
 def end_windows_task(call):
-    """End the launcher and wait up to five seconds until it is gone. Return whether it was running."""
-    deadline, running = time.monotonic() + 5, False
-    while True:
-        status = call('/End', '/HRESULT', allowed=None).returncode & 0xffffffff
-        if status == TASK_NOT_RUNNING or status in TASK_MISSING:
-            return running
-        if status:
-            if not windows_task_exists(call):
-                return running
-            raise InstallError(f'schtasks /End failed ({status})')
-        running = True
-        # The scheduler accepts the request before the launcher has exited, so ask until none is left.
-        # After the deadline go on: the caller ends the helper and looks again whether it came back.
-        if time.monotonic() >= deadline:
-            return running
-        time.sleep(0.25)
+    """End the launcher. Return whether it may have been running."""
+    status = call('/End', '/HRESULT', allowed=None).returncode & 0xffffffff
+    if status == TASK_NOT_RUNNING or status in TASK_MISSING:
+        return False
+    if status:
+        if not windows_task_exists(call):
+            return False
+        raise InstallError(f'schtasks /End failed ({status})')
+    # Windows also answers 0 for a task that has already ended, so this proves nothing. On a real system the
+    # launcher was gone within a second. The caller looks again whether the helper came back.
+    time.sleep(1)
+    return True
 
 
 def stop_windows_helper(call, program):

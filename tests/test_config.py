@@ -476,7 +476,7 @@ class AutostartInstallTests(unittest.TestCase):
         payloads = []
         old_xml = '<Task><Settings><Enabled>true</Enabled></Settings><Actions/></Task>'
         next_xml = '<Task><Settings><Enabled>true</Enabled></Settings><Triggers/></Task>'
-        run = self.runner([(0, old_xml.encode('utf-16'), b''), (0, b'', b''), (0x8004130B, b'', b''), (0x8004130B, b'', b''), (0, b'', b''),
+        run = self.runner([(0, old_xml.encode('utf-16'), b''), (0, b'', b''), (0, b'', b''), (0, b'', b''),
                            (1, b'', b'failed'), (0, b'', b''), (0, b'', b'')])
 
         def record(command, **options):
@@ -489,7 +489,7 @@ class AutostartInstallTests(unittest.TestCase):
                 self.assertRaisesRegex(InstallError, '/Run.*restored'):
             install_windows_task('Fixture Task', next_xml, 'ForeverLink.exe', run=record)
         self.assertEqual(payloads, [next_xml, old_xml])
-        self.assertEqual([cmd[1] for cmd in self.calls], ['/Query', '/End', '/End', '/End', '/Create', '/Run', '/Create', '/Run'])
+        self.assertEqual([cmd[1] for cmd in self.calls], ['/Query', '/End', '/End', '/Create', '/Run', '/Create', '/Run'])
 
     def test_schtasks_reinstall_over_a_stopped_task_on_a_localized_windows(self):
         from launch_agent import install_windows_task

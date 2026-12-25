@@ -317,7 +317,7 @@ class StopHelperTest(unittest.TestCase):
                 with self.assertRaises(launch_agent.HelperRunning):
                     self.stop(windows)
                 self.assertEqual(windows.alive(denied), [denied])
-                self.assertEqual(windows.log.count('/End'), 2)
+                self.assertEqual(windows.log.count('/End'), 1)
 
     def test_a_process_that_ends_by_itself_is_not_an_error(self):
         windows = self.windows(task='stopped')
@@ -453,9 +453,9 @@ time.sleep(600)
         call('/Run')
         pids = self.wait_for_probe(exe)
         self.assertTrue(launch_agent.end_windows_task(call))
-        # A numeric answer in every display language: nothing of this task runs any more.
-        status = call('/End', '/HRESULT', allowed=None).returncode & 0xffffffff
-        self.assertEqual(hex(status), hex(launch_agent.TASK_NOT_RUNNING))
+        # The launcher is gone, or the program file could be started again. The helper it started is not.
+        processes_left = processes.check_output([processes.windows_utility('tasklist'), '/fo', 'csv', '/nh', '/fi', 'imagename eq wscript.exe'])
+        self.assertNotIn(b'wscript.exe', processes_left)
         self.assertEqual(sorted(self.wait_for_probe(exe)), sorted(pids))
         self.check_stopped(exe, call)
 
