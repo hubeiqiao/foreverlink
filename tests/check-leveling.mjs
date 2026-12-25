@@ -105,13 +105,13 @@ test('old, missing, stale and mismatched windows request new colors and never in
   delete state.live.characters[owner].recipes
   assert.ok(read(state).structuredContent.leveling.needsFreshCapture)
 })
-test('unknown spells use only the observed color, avoid grey and prefer orange then yellow then cheapest green', () => {
+test('unknown spells use only the observed color, avoid grey, take the cheaper of orange and yellow, and green only without them', () => {
   const state = fixture()
   const r = window(state).data
   r.recipes = [10, 20, 2, 1].map((n, i) => ({id: 888100 + i, name: 'Test ' + i, mats: [[2589, n]]}))
   const scan = state.live.characters[owner].sections.ahScan.data
   scan.items = [[2589, 100, 1000, 1000, 100, [[100, 1000]]]]
-  for (const [colors, id, crafts, cost] of [['yogg', 1, 10, 19400], ['ytgg', 0, 15, 14400], ['gtgg', 3, 30, 2400]]) {
+  for (const [colors, id, crafts, cost] of [['yogg', 0, 15, 14400], ['tygg', 1, 15, 29400], ['oogg', 0, 10, 9400], ['ytgg', 0, 15, 14400], ['gtgg', 3, 30, 2400]]) {
     r.colors = colors
     const {leveling, shoppingList} = read(state).structuredContent
     assert.deepEqual(leveling.steps.map(s => [s.recipeId, s.crafts]), [[888100 + id, crafts]])
@@ -125,6 +125,20 @@ test('unknown spells use only the observed color, avoid grey and prefer orange t
   r.colors = 'gttt'
   r.recipes[0].mats[0][1] = 0
   assert.equal(read(state).structuredContent.leveling.steps.length, 0)
+})
+test('a runed rod is a tool to make once, never a leveling recipe', () => {
+  for (const rod of [{item: 6218}, {item: 999999, name: 'Runed Test Rod'}, {item: 999999, name: 'x', nameZh: '符文测试棒'}]) {
+    const state = fixture()
+    const r = window(state).data
+    r.recipes = [{id: 888100, name: 'Rod', ...rod, mats: [[2589, 1]]}, {id: 888101, name: 'Other', mats: [[2589, 2]]}]
+    r.colors = 'oy'
+    assert.equal(read(state).structuredContent.leveling.steps[0].recipeId, 888101)
+    r.recipes.pop()
+    r.colors = 'o'
+    const only = read(state).structuredContent.leveling
+    assert.equal(only.status, 'route_incomplete')
+    assert.deepEqual(only.steps, [])
+  }
 })
 test('owned intermediates, stale quotes, limited depth and training caps', () => {
   const state = fixture()

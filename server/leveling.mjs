@@ -6,6 +6,10 @@ import {WUXIAN_SOURCE} from './wuxian-client.mjs'
 const encoder = new TextEncoder()
 const brackets = [75, 150, 225, 300]
 const factors = {orange: 1, yellow: 1.5, green: 3}
+// An enchanter keeps one of each rod, so making dozens of them is no way to level.
+const rods = new Set([6218, 6339, 11130, 11145, 16207])
+const rodName = /^Runed .+ Rod$|^符文.+棒$/i
+const isRod = row => rods.has(row.item) || [row.name, row.nameZh].some(name => rodName.test(name ?? ''))
 const freshWindow = 'Open your own profession window with ForeverLink enabled to refresh learned recipes, colors and reagent counts.'
 // These rise by use. They have no recipe window, crafting route or shopping list.
 const gathering = {Fishing: 'fishing', Herbalism: 'picking herbs', Skinning: 'skinning beasts', Lockpicking: 'picking locks'}
@@ -159,7 +163,7 @@ export function levelingPlan({args, prof, skill, roster, review, timers, stock, 
   }
   const rows = roster.data.recipes
   if (!rows.length) return stop('route_incomplete', 'No learned recipes were captured.', training)
-  const eligible = rows.filter(r => !review.outdated.has(recipeKey(r)) &&
+  const eligible = rows.filter(r => !isRod(r) && !review.outdated.has(recipeKey(r)) &&
     r.mats?.length && r.mats.every(m => m?.[0] > 0 && Number.isSafeInteger(m[1]) && m[1] > 0) &&
     !timers.recipe(r, prof).lastSeen)
   const ranges = new Map((catalog?.ranges ?? []).map(r => [r.spell, r]))
@@ -211,17 +215,18 @@ export function levelingPlan({args, prof, skill, roster, review, timers, stock, 
   const stopAt = preferred ? [guided.until ?? Infinity, band.to]
     : candidates.filter(r => factors[r.color] === tier && r.until).map(r => r.until)
   const to = Math.min(target, bracket, max || 300, ...stopAt)
-  const crafts = Math.ceil((to - from) * tier)
+  const craftsOf = r => Math.ceil((to - from) * factors[r.color])
   const prices = planBook(book, publicPrices)
-  const basket = r => craftShopping({mats: r.mats, quantity: crafts, basketOnly: true,
+  const basket = r => craftShopping({mats: r.mats, quantity: craftsOf(r), basketOnly: true,
     stockIncomplete, makers, stock, itemName, recipeName, recipeStamp, book: prices, auctionCost,
     vendorPrice: item => facts[item]?.buy, vendorStamp: item => facts[item].buyStamp ?? {src: 'DungeonsForeverProf vendor catalog (unverified for Forever)', as_of: null}})
-  // Compare complete baskets at the best current color, including owned
-  // intermediates and actual depth. An unpriced basket never costs zero.
+  // Compare complete baskets, including owned intermediates and actual depth. An unpriced basket never costs zero.
+  // Yellow competes with orange at its extra crafts. Green gains are too uncertain, so it counts only without them.
+  const widest = Math.max(tier, factors.yellow)
   let best, chosen
   const alternatives = new Set()
-  for (const r of candidates) {
-    if (factors[r.color] !== tier || (r.until && r.until < to)) continue
+  for (const r of candidates.toSorted((a, b) => factors[a.color] - factors[b.color])) {
+    if (factors[r.color] > widest || (r.until && r.until < to)) continue
     const candidate = basket(r)
     const {items, unpriced} = candidate.shoppingList
     for (const row of [...(unpriced ?? []), ...items]) {
@@ -242,7 +247,7 @@ export function levelingPlan({args, prof, skill, roster, review, timers, stock, 
   if (!publicPrices && chosen.shoppingList.totalCopper !== 0) alternativeItems.set(leveling, alternatives)
   Object.assign(leveling, {to, status: partial ? 'route_incomplete' : 'estimate',
     steps: [{from, to, recipeId: best.id ?? best.spell ?? null, name: recipeName(best) || itemName(best.item),
-      learned: true, color: best.color, colorSource: best.colorSource, crafts,
+      learned: true, color: best.color, colorSource: best.colorSource, crafts: craftsOf(best),
       ...(best === guided ? {guideCheck: {url: guide.url, as_of: guide.as_of, recipeId: band.recipeId,
         from: band.from, to: band.to, color: band.color, agrees}} : {}),
       ...(best.range ? {range: best.range} : {colorAsOf: best.colorAsOf})}], trainAt: partial && max === to ? [to] : [],
