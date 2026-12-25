@@ -362,6 +362,7 @@ No released helper has a field for these, so each has its own standalone `!FLK2:
 
 | Record | Contents | Limit |
 |---|---|---|
+| `beastTraining` | From 0.4.72: `readAt`, `pet` (`name`, `family`, `level`), `names`, `rows`, `hidden` (service types the filter leaves out), `earlier` | 16 KiB |
 | `stable` | `readAt`, `slots`, `maxSlots`, `nextCost` and `pets`: `slot` (1 is the current pet), `name`, `level`, `family`, `loyalty`, `loyaltyLevel`, `happiness`, `xp`, `xpNeeded`, `abilities`, `foods` | 8 KiB |
 | `gearSets` | `usable` and `sets`: `name`, `worn`, `lost`, `items` as `[slot, itemID]`, `ignored` slots | 12 KiB |
 | `titles` | `current` (0 when none is shown) and `known` as `[titleID, name]` | 8 KiB |
@@ -374,6 +375,13 @@ complete. The addon tries again after five minutes. An empty list is sent only a
 reward, or a reward without a name, is sent only when a second read a minute later is equal. A record
 above its limit is sent as `false`. The cloud checks each record again and rejects it whole.
 
+A `beastTraining` row is `name,state,rank,cost,level,spell,needs`, rows joined by `;`. `name` and `needs` (joined by `.`) count from 1
+in `names`, `state` is 1 `used`, 2 `available` or 3 `unavailable`, and an empty cell was not given by the game. `earlier` has at most
+eight groups with `at`, `family` and `rows` as `name,state,rank,spell`: abilities that an earlier read showed as used or available and the
+newest one does not show as strongly. Teaching an ability turns it from available to used, so the proof that it could be taught stays.
+The addon reads the list 0.3 seconds after the last trainer event, only while the trainer type is Pet, and drops the whole read when a
+name has not loaded. From 0.4.72 the abilities in `stable` also have their `rank`.
+
 The addon reads the stable while its window is open, keeps the last read in its own per-character save, and sends it again
 after login with the old `readAt`. The other records are read on the shared 15-second tick after a matching event, outside
 combat, and only a change is sent. Pet XP alone is sent at most every 2 minutes and weapon charges alone at most every
@@ -382,7 +390,7 @@ combat, and only a change is sent. Pet XP alone is sent at most every 2 minutes 
 while the feed is live and no login came after the read. Otherwise it gives the time left when read.
 Two pets can share a name. When another pet comes out, `petCare` first becomes `{"changed":true}`, before the pet's own
 record, until the new pet is read. The addon tells pets apart by GUID, which never leaves the game.
-`tests/check-old-helpers.mjs` replays all six records through every pinned helper.
+`tests/check-old-helpers.mjs` replays all of these records through every pinned helper.
 
 ## The game's journals and logs in 0.4.66
 

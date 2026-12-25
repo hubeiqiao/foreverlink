@@ -126,6 +126,8 @@ export default {
   'C_Timer.NewTicker': 'cbObject',
   'C_TooltipInfo.GetHyperlink': 'data',
   'C_TooltipInfo.GetItemKey': 'data',
+  'C_TooltipInfo.GetTrainerService': 'data',
+  'C_Trainer.GetTrainerType': 'trainerType',
   'C_TradeSkillUI.GetBaseProfessionInfo': 'info',
   'C_TradeSkillUI.GetRecipeInfo': 'recipeInfo',
   'C_TradeSkillUI.GetRecipeSchematic': 'schematic',

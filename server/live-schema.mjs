@@ -244,10 +244,22 @@ const label = value => typeof value === 'string' ? playerName(value.replace(/\p{
 const within = (min, max) => value => Number.isInteger(value) && value >= min && value <= max ? value : undefined
 const foods = every(label, 16, 1)
 const gearSlot = within(1, 19)
+// One text of rows and cells, with names by number. A row that does not fit makes the whole record wrong.
+const trainingRow = /^\d{1,3},[123],\d{0,3},\d{1,5},\d{0,3},\d{0,9},(\d{1,3}(\.\d{1,3}){0,3})?$/, provenRow = /^\d{1,3},[12],\d{0,3},\d{0,9}$/
+const rowText = pattern => value => typeof value === 'string' && value.length <= 16384 && (value === '' || value.split(';').every(row => pattern.test(row))) ? value : undefined
+const trainingFields = strict({readAt: positive, pet: strict({family: label, level: positive}, {name: label}), names: every(label, 800), rows: rowText(trainingRow)},
+  {hidden: every(oneOf('available', 'unavailable', 'used'), 3, 1), earlier: every(strict({at: positive, family: label, rows: rowText(provenRow)}), 8, 1)})
+const beastTraining = value => {
+  const data = trainingFields(value), named = at => at >= 1 && at <= data.names.length
+  const cells = text => text ? text.split(';').map(row => row.split(',')) : []
+  return data && cells(data.rows).every(row => named(row[0]) && (!row[6] || row[6].split('.').every(named))) &&
+    (data.earlier ?? []).every(group => cells(group.rows).every(row => named(row[0]))) ? data : undefined
+}
 const panels = {
+  beastTraining,
   stable: strict({readAt: positive, slots: whole, pets: every(strict({slot: positive, name: label, level: whole, family: label},
     {loyalty: label, loyaltyLevel: whole, happiness: within(1, 3), xp: whole, xpNeeded: positive, foods,
-      abilities: every(strict({spell: positive}, {name: label}), 32)}), 32)}, {maxSlots: positive, nextCost: positive}),
+      abilities: every(strict({spell: positive}, {name: label, rank: positive}), 32)}), 32)}, {maxSlots: positive, nextCost: positive}),
   gearSets: value => value?.usable === false ? {usable: false} : strict({usable: boolean, sets: every(strict({name: label, worn: boolean, lost: whole,
     items: every(pair(gearSlot, positive), 19)}, {ignored: every(gearSlot, 19)}), 64)})(value),
   titles: strict({current: whole, known: every(pair(positive, label), 1024)}),
@@ -635,6 +647,7 @@ const supplements = {
     'armorPenetration', 'spellPenetration', 'mainDamage', 'offDamage', 'itemLevel', 'attributeBuffs'],
   rep: ['flags'], currencies: ['currencyDetails', 'currencyCollapsed'], spellbook: ['passive', 'lowRanks', 'future', 'futureTotal'],
   barExtras: ['other', 'stances'], hiddenNow: ['kinds'], readFailures: ['rows'],
+  beastTraining: ['readAt', 'pet', 'hidden', 'names', 'rows', 'earlier'],
   stable: ['readAt', 'slots', 'maxSlots', 'nextCost', 'pets'], gearSets: ['usable', 'sets'], titles: ['current', 'known'],
   legacyTrack: ['level', 'levels'], weaponEnchants: ['readAt', 'rows'], petCare: ['name', 'level', 'xp', 'xpNeeded', 'foods', 'changed'],
   completedQuests: ['base', 'gaps'], completedQuestsNew: ['base', 'gaps'], questDetail: ['logged', 'read', 'collapsed', 'rows'],
@@ -644,13 +657,13 @@ const supplements = {
   flightMap: ['total', 'rows'], lockoutDetail: ['rows', 'world'], auctionBids: ['own', 'bids'],
 }
 const standalone = new Set(['travel', 'exploration', 'legacyChallenges', 'auctionPending', 'gearAdvice', 'guildbank', 'deaths', 'ledgerDays', 'guideStep', 'statistics', 'hiddenNow', 'readFailures',
-  'stable', 'gearSets', 'titles', 'legacyTrack', 'weaponEnchants', 'petCare', ...Object.keys(journals), 'bossHealth', 'timeLedger', 'lootLedger', 'vendors'])
+  'beastTraining', 'stable', 'gearSets', 'titles', 'legacyTrack', 'weaponEnchants', 'petCare', ...Object.keys(journals), 'bossHealth', 'timeLedger', 'lootLedger', 'vendors'])
 const header = shape(capture)
 // No released helper keeps gear advice or key bindings natively, so 0.4.35+ must not strip them.
 const secondCarrier = new Set(['gearAdvice', 'actionbars', 'pet', 'pvp', 'group', 'bank', 'guildbank', 'hello', 'deaths',
   'bagSlots', 'bankSlots', 'bankNames', 'equipQuality', 'ledgerDays', 'guideStep', 'statistics',
   'skills', 'talents', 'statsSheet', 'rep', 'currencies', 'spellbook', 'barExtras', 'hiddenNow', 'readFailures',
-  'stable', 'gearSets', 'titles', 'legacyTrack', 'weaponEnchants', 'petCare', ...Object.keys(journals), 'bossHealth', 'timeLedger', 'lootLedger', 'vendors'])
+  'beastTraining', 'stable', 'gearSets', 'titles', 'legacyTrack', 'weaponEnchants', 'petCare', ...Object.keys(journals), 'bossHealth', 'timeLedger', 'lootLedger', 'vendors'])
 // A carrier that extends another kind's native record.
 const carrierSection = {group: 'player', bagSlots: 'bags', bankSlots: 'bank', bankNames: 'bank', equipQuality: 'equip',
   statsSheet: 'stats', currencies: 'meta', barExtras: 'actionbars'}

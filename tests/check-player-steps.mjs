@@ -21,7 +21,7 @@ function base() {
     skills: sec({skills: [['Alchemy', 171], ['Mining', 186], ['Cooking', 185]].map(([name, skillLine]) => ({name, rank: 100, max: 150, kind: 'profession', skillLine}))}),
     meta: sec({currencies: [{id: 1792, name: 'Honor', quantity: 50}], bindLocation: 'Fixture Inn', ridingRank: 75}),
   })
-  c.client = sec({version: '0.4.71', caps: {[AUCTIONATOR]: true}})
+  c.client = sec({version: '0.4.72', caps: {[AUCTIONATOR]: true}})
   return {...f, live, c, char: f.snapshot.characters[0]}
 }
 
@@ -38,7 +38,7 @@ for (const kind of Object.keys(base().c.sections)) {
     delete s.c.sections[kind]
   }
 }
-for (const version of ['0.4.30', '0.4.47', '0.4.50', '0.4.65', '0.4.67', '0.4.70', undefined]) states['addon ' + version] = s => {
+for (const version of ['0.4.30', '0.4.47', '0.4.50', '0.4.65', '0.4.67', '0.4.70', '0.4.71', undefined]) states['addon ' + version] = s => {
   s.c.client.data.version = version
   const {player, bags, equip, skills} = s.c.sections
   s.c.sections = {player, bags, equip, skills}

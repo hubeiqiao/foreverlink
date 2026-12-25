@@ -1,3 +1,4 @@
+import {withPetRoster} from './pet-roster.mjs'
 import {panelNeeds, unread} from './character-panels.mjs'
 import {byKey, english, placeName, spellName} from './name-catalog.mjs'
 import {blockedInstance, classicOrigin, foreverRaids, gateBeforeOpen, instanceInfo, raidSummary, unavailableInstance} from './forever-content.mjs'
@@ -441,7 +442,7 @@ function raidReady({snapshot, live, c, char, id, args, now, base, names, db, gea
     level, meets_level: meetsLevel, attunement, ammo, hit,
     durability: durability && {...durability, as_of: durability.asOf,
       repairQuote: state?.repair?.copper != null ? state.repair : null},
-    pet: pet && {...pet, ...(abilities?.length ? {possibleAbilities: abilities.slice(0, 8).map(a => ({name: a.name, ...classicOrigin}))} : {})},
+    pet: pet && withPetRoster({...pet, ...(abilities?.length ? {possibleAbilities: abilities.slice(0, 8).map(a => ({name: a.name, ...classicOrigin}))} : {})}, c, args.lang === 'en' ? db : null),
     as_of: latest([asOf(c, 'bags', 'auras', 'rep', 'lockouts'), durability?.asOf, pet?.asOf, hit?.asOf, stats?.asOf]),
     resistances: stats?.resistances ?? null, buffs: state?.auras?.buffs ?? null,
     ...(state?.auras?.reason || state?.auras?.state === 'as_of' && state.auras.explain ? {buffsNote: state.auras.reason ?? state.auras.explain} : {}),

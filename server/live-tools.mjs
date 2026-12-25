@@ -19,6 +19,7 @@ import {partialBank, readableBank, savedBank, savedBankAt} from './bank.mjs'
 import {DROP_ODDS, lifetimeBossKills} from './statistics.mjs'
 import {panelNeeds, professionsLoading, unread, unreadStats} from './character-panels.mjs'
 import {rewardTrack, withPetCare} from './panels.mjs'
+import {withPetRoster} from './pet-roster.mjs'
 import {currencyVendors} from './vendors.mjs'
 import {auctionBids, completedSummary, lockoutDetails, newerCounts, questDetails} from './journals.mjs'
 import {legacyChallengeProgress} from './legacy-challenges.mjs'
@@ -328,6 +329,7 @@ const addonUpdates = [
   ['0.4.69', 'which bag and slot holds each item'],
   ['0.4.70', 'what each vendor you open sells, with prices and other costs'],
   ['0.4.71', 'item stats and random suffixes of the gear in your auction house scan, and the reason when a recipe list or full scan could not be read'],
+  ['0.4.72', 'the pet abilities you have learned, from the Beast Training window'],
 ]
 
 // Sections only a newer addon writes. The saved hello record can predate the running addon (the helper
@@ -337,7 +339,7 @@ const sectionAddonVersion = {legacy: '0.4.28', exploration: '0.4.28', legacyChal
   completedQuests: '0.4.66', questDetail: '0.4.66', mountList: '0.4.66', petList: '0.4.66', toyList: '0.4.66', appearances: '0.4.66', flightMap: '0.4.66',
   lockoutDetail: '0.4.66', auctionBids: '0.4.66',
   bossHealth: '0.4.67', timeLedger: '0.4.67', lootLedger: '0.4.67', ownfights: '0.4.68',
-  bagLayout: '0.4.69', bankLayout: '0.4.69', vendors: '0.4.70', gearListings: '0.4.71', readFailures: '0.4.71'}
+  bagLayout: '0.4.69', bankLayout: '0.4.69', vendors: '0.4.70', gearListings: '0.4.71', readFailures: '0.4.71', beastTraining: '0.4.72'}
 
 // The same for a field that a newer addon added to an older section.
 const fieldAddonVersion = {skills: ['other', '0.4.66'], talents: ['specGroups', '0.4.66'], stats: ['dodge', '0.4.66'], rep: ['flags', '0.4.66'],
@@ -527,7 +529,7 @@ export function characterState(live, id, now = Date.now() / 1000, includeLoadout
     ? `${out.actionbars.slots.length} buttons with a spell, item or macro, from slots 1-120 and bars 6 to 8 (145-180). ` + 'other lists buttons that hold something else, such as a mount or a spell menu.' +
       (out.actionbars.stances ? '' : ' The stance bar was not read.')
     : `Only spells, items and macros in slots 1-120. Bars 6 to 8, the stance bar and other buttons need ${panelNeeds(c, 'actionbars')}.`
-  if (out.pet) out.pet = withPetCare(out.pet, c)
+  if (out.pet) out.pet = withPetRoster(withPetCare(out.pet, c), c, local?.db)
   const bags = c.sections?.bags
   if (bags?.data?.ammo) out.ammo = {...bags.data.ammo, ...sectionMeta(bags, now), ...sectionFreshness(c, 'bags', out.feed.confirmedAt)}
   return out
@@ -1974,7 +1976,7 @@ function talents(live, snapshot, args, now, db) {
     })} : missing(c, 'legacy', 'No legacy tree received yet.')
   legacy.challenges = legacyChallengeProgress(c, zh(args) ? 'zh' : 'en', job)
   legacy.rewardTrack = rewardTrack(c, inventoryNames(snapshot, snapshot?.characters?.find(x => x.id === id), c, db, zh(args) ? 'zh' : 'en').name)
-  const pet = petTalents(c, args, now, db)
+  const pet = withPetRoster(petTalents(c, args, now, db), c, zh(args) ? null : db)
   if (!sec) return {character: id, ...missing(c, 'talents', 'No talents received yet.'), legacy, ...(pet ? {pet} : {})}
   const d = sec.data
   // Combined trait trees have no tree boundaries we can trust: sort talents into their class tree by name

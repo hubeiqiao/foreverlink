@@ -132,6 +132,8 @@ From addon 0.4.70 it remembers what each vendor you open sells and what it costs
 
 From addon 0.4.71 it compares gear in your auction house scan by its real stats, random suffixes included.
 
+From addon 0.4.72 it knows which pet abilities a hunter has learned, once you open Beast Training, and checks your stabled pets before suggesting a new one.
+
 ### Addons
 
 | Addon | | Unlocks |

@@ -123,6 +123,11 @@ const PROCEDURES = {
     ['Click the tab of the set you are not using, Primary or Secondary, then click Activate.', '点击没在用的那一套，「主要」或「次要」，再点击「启用」。'],
     ['Wait 10 seconds, then switch back the same way.', '等 10 秒，再用同样的方法换回来。']], wait: now, worked: askAgain}),
   pet: () => ({goal: ['Read your pet', '读取你的宠物'], steps: [['Summon your pet and leave combat.', '召唤你的宠物，脱离战斗。']], wait: minute, worked: askAgain}),
+  beast_training: () => ({goal: ['Read the pet abilities you have learned', '读取你学会的宠物技能'], steps: [['Summon your pet and leave combat.', '召唤你的宠物，脱离战斗。'],
+    ['Click the Spellbook button in the row of small menu buttons.', '点击屏幕上那排小菜单按钮里的「法术书」。'],
+    ['Find Beast Training and click it. A window opens with your pet’s abilities.', '找到「训练野兽」并点击，会打开一个列出宠物技能的窗口。'],
+    ['Click Filters in that window. Available, Unavailable and Already Known must all be ticked.', '点击那个窗口里的「过滤器」。「可用」「不可用」「已经学会」都要勾选。'],
+    ['You do not have to train anything. Wait until the names show, keep the window open for 5 more seconds, then close it.', '不用训练任何技能。等技能名字显示出来，再等 5 秒，然后关掉窗口。']], wait: now, worked: askAgain}),
   played: () => ({goal: ['Read your time played', '读取游戏时间'], steps: [['Press Enter, type /played and press Enter again.', '按回车，输入 /played，再按回车。']],
     wait: now, worked: ['The chat shows your total time played. Ask again.', '聊天框会显示总游戏时间。再问一次。']}),
   combat_log: () => ({goal: ['Record your next fights', '记录接下来的战斗'], steps: [

@@ -11,7 +11,7 @@ import worker from '../server/worker.mjs'
 
 const scenarios = ['bag-layout', 'guildbank', 'guildbank-full', 'recipe-colors', 'craft-cooldowns', 'travel-flights', 'basic', 'legacy-state-apis', 'no-state-apis', 'hearthstone', 'travel-mage',
   'ah', 'pet-modern', 'travel-engineer', 'bags-forever', 'pvp-location', 'feedback', 'sales', 'owned-prices', 'mail', 'replicate', 'replicate-logout', 'summary', 'deaths',
-  'threat', 'heavy', 'gear-advice', 'warlock-pet', 'party', 'bank-readability', 'namesake', 'recipes-replay', 'traits', 'journalator', 'guide-step', 'statistics', 'character-panels', 'hidden-reads', 'panels', 'journals', 'boss-health', 'time-ledger', 'loot-ledger', 'vendors', 'gear-listings', 'gear-quick']
+  'threat', 'heavy', 'gear-advice', 'warlock-pet', 'party', 'bank-readability', 'namesake', 'recipes-replay', 'traits', 'journalator', 'guide-step', 'statistics', 'character-panels', 'hidden-reads', 'panels', 'beast-training', 'journals', 'boss-health', 'time-ledger', 'loot-ledger', 'vendors', 'gear-listings', 'gear-quick']
 const logs = Object.fromEntries(scenarios.map(name => [name,
   execFileSync('luajit', ['tests/addon_harness.lua', 'addon/ForeverLink/ForeverLink.lua', name, 'capture'],
     {encoding: 'utf8'}).split('\n').filter(line => /^FLK1 \S+ \d+ /.test(line))]))
@@ -308,6 +308,17 @@ for (const tag of ['v0.4.25', 'v0.4.2', 'v0.4.4', 'v0.4.9', 'v0.4.10', 'v0.4.31'
           assert.deepEqual(local.sections[kind].data, expected[kind])
           assert.equal(local.recipes[('!FLK2:' + kind).padEnd(121, '_')], undefined)
         }
+      }
+      if (scenario === 'beast-training') {
+        // The list of learned pet abilities is new in 0.4.72. Every released helper must carry it whole.
+        const key = '!FLK2:beastTraining'.padEnd(121, '_'), {data, eventTime} = character.sections.beastTraining
+        expected.beastTraining = advice(requests['/live'].characters.fixture.recipes[key].data)
+        assert.deepEqual(data, {readAt: eventTime, pet: {family: 'Cat', level: 59, name: 'Fixture Lynx'},
+          names: ['Fixture Claw', 'Fixture Bite', 'Fixture Bite Rank 7', 'Fixture Prowl'],
+          rows: '1,1,7,21,0,990301,;1,2,8,25,56,990302,;2,3,8,26,60,990303,3;4,2,,15,30,990304,'})
+        const local = assembleState(null, structuredClone(requests['/live'])).live.characters.fixture
+        assert.deepEqual(local.sections.beastTraining.data, data)
+        assert.equal(local.recipes[key], undefined)
       }
       if (scenario === 'guide-step') {
         const key = '!FLK2:guideStep'.padEnd(121, '_')

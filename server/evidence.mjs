@@ -73,6 +73,7 @@ export function evidenceFor(name, out, inputs, id, args, now = Date.now() / 1000
   if (kind && c?.sections?.[kind]) put((c.sections[kind].source || 'ForeverLink') + '/' + kind, c.sections[kind].eventTime, freshness(kind))
   const panelCapture = panel ? out.stable ?? out.gearSets ?? out.titles : null
   if (panelCapture?.as_of) put(panelCapture.src, panelCapture.as_of)
+  for (const pet of [out.pet, out.live?.pet]) for (const list of [pet?.stabledPets, pet?.learnedAbilities]) if (list?.as_of) put(list.src, list.as_of)
   const inventory = name === 'gear_upgrades' ? out.sources : ['character', 'craft_plan'].includes(name) ? out : null
   for (const kind of ['bank', 'bags', 'mail', 'guildbank']) {
     const capture = inventory?.[kind]
@@ -265,7 +266,8 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
     return t.slice(0, 2048)
   }
   // Each panel is one dated capture that the addon keeps small. A cut list would read as the whole one.
-  const panels = new Set([out.stable, out.gearSets, out.titles, out.legacy?.rewardTrack, out.weaponEnchants].filter(panel => panel?.status))
+  const panels = new Set([out.stable, out.gearSets, out.titles, out.legacy?.rewardTrack, out.weaponEnchants,
+    ...[out.pet, out.live?.pet].flatMap(pet => [pet?.stabledPets, pet?.learnedAbilities])].filter(panel => panel?.status))
   const visit = (v, inherited, cap, depth = 0) => {
     if (v === null || v === undefined || (typeof v === 'number' && !Number.isFinite(v))) return null
     if (typeof v === 'number' && v === 0) return 0

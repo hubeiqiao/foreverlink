@@ -10,11 +10,14 @@ const iso = seconds => new Date(seconds * 1000).toISOString()
 const MOOD = {1: 'unhappy', 2: 'content', 3: 'happy'}
 const LOGIN = 'the first read. The addon reads it within a minute of login, outside combat'
 
-function missing(c, kind, capture) {
+// Read only while the player has the window open, so a login does not bring it.
+const WINDOWS = {stable: 'stable', beastTraining: 'beast_training'}
+
+export function missing(c, kind, capture) {
   if (c?.unavailable?.[kind]) return {status: 'unknown', why: 'The addon found more here than it can send.'}
-  const version = loadedAddonVersion(c)
-  return unread(version && version.localeCompare('0.4.66', 'en', {numeric: true}) >= 0
-    ? capture + (kind === 'stable' ? '' : readAgain(c)) : newerAddon(version, '0.4.66', kind === 'stable' ? steps('stable') : ''))
+  const version = loadedAddonVersion(c), since = kind === 'beastTraining' ? '0.4.72' : '0.4.66'
+  return unread(version && version.localeCompare(since, 'en', {numeric: true}) >= 0
+    ? capture + (WINDOWS[kind] ? '' : readAgain(c)) : newerAddon(version, since, steps(WINDOWS[kind])))
 }
 const found = (section, kind, at = section.eventTime) => ({status: 'known', src: (section.source || 'ForeverLink') + '/' + kind, as_of: iso(at)})
 const experience = pet => pet.xpNeeded ? {experience: {have: pet.xp, need: pet.xpNeeded}} : {}

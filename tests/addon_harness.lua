@@ -4184,6 +4184,141 @@ if scenario == "panels" then
   boot(); tick(); has("titles", '"recipes":[{"name":"false"}]')
   return
 end
+if scenario == "beast-training" then
+  -- A synthetic trainer window. Names arrive late, statuses change after teaching, and only getters may be called.
+  local SECRET, combat, ticks, clock = "secret name", false, {}, now
+  function issecretvalue(v) return v == SECRET end
+  function InCombatLockdown() return combat end
+  function time() return clock end
+  C_Timer.NewTicker = function(delay, fn) if delay == 15 then ticks[#ticks + 1] = fn end end
+  local function sent()
+    local records, parts = {}, {}
+    for _, line in ipairs(lines) do
+      local seq, part, total, chunk = line:match("^FLK1 %S+ (%d+) recipes (%d+)/(%d+) %d+ (.*)$")
+      if seq then
+        parts[seq] = (parts[seq] or "") .. chunk
+        if part == total and parts[seq]:find("!FLK2:beastTraining_", 1, true) then
+          records[#records + 1] = parts[seq]:gsub('"},{"name":"', ""):gsub('\\"', '"')
+        end
+      end
+    end
+    return records
+  end
+  local function has(...)
+    local records = sent()
+    assert(#records == 1, "expected one record, got " .. #records)
+    for _, text in ipairs({ ... }) do assert(records[1]:find(text, 1, true), "no " .. text .. " in " .. records[1]) end
+    lines = {}
+  end
+  local function none() assert(#sent() == 0, "sent: " .. tostring(sent()[1])); lines = {} end
+  local function lacks(text) assert(#sent() == 1 and not sent()[1]:find(text, 1, true), text .. " in " .. tostring(sent()[1])) end
+  local function tick() clock = clock + 15; for _, fn in ipairs(ticks) do fn() end; drain() end
+  local kind, services, filters, pet, class, acted
+  local function world()
+    kind, class = 3, "HUNTER"
+    filters = { available = true, unavailable = true, used = true }
+    pet = { "Fixture Lynx", "Cat", 59 }
+    services = {
+      { "Fixture Claw", "used", 0, "Rank 7", 21, 990301 },
+      { "Fixture Claw", "available", 56, "Rank 8", 25, 990302 },
+      { "Fixture Bite", "unavailable", 60, "Rank 8", 26, 990303, { { "Fixture Bite Rank 7", false }, { "Fixture Basics", true } } },
+      { "Fixture Prowl", "available", 30, "", 15, 990304 },
+    }
+    Enum = Enum or {}
+    Enum.TrainerType = { General = 0, Tradeskills = 2, Pet = 3 }
+    Enum.TooltipDataType = { Item = 0, Spell = 1 }
+    local function row(i)
+      local n = 0
+      for _, s in ipairs(services) do if filters[s[2]] ~= false then n = n + 1; if n == i then return s end end end
+    end
+    C_Trainer = { GetTrainerType = function() return kind end }
+    C_TooltipInfo = { GetTrainerService = function(i) return { type = 1, id = row(i)[6] } end }
+    GetTrainerServiceTypeFilter = function(name) return filters[name] end
+    GetNumTrainerServices = function() local n = 0; while row(n + 1) do n = n + 1 end; return n end
+    GetTrainerServiceInfo = function(i) local s = row(i); return s[1], s[2], 4100 + i, s[3], s[4] end
+    GetTrainerServiceCost = function(i) return row(i)[5], false end
+    GetTrainerServiceNumAbilityReq = function(i) return #(row(i)[7] or {}) end
+    GetTrainerServiceAbilityReq = function(i, j) return unpack(row(i)[7][j]) end
+    for _, name in ipairs({ "BuyTrainerService", "SelectTrainerService", "SetTrainerServiceTypeFilter", "CloseTrainer" }) do
+      _G[name] = function() acted = name end
+    end
+    UnitClass = function() return class, class end
+    UnitExists = function(unit) return unit == "pet" and pet ~= nil end
+    UnitName = function(unit) if unit == "pet" then return pet and pet[1] end return "Oak" end
+    UnitCreatureFamily = function() return pet and pet[2] end
+    UnitLevel = function(unit) if unit == "pet" then return pet and pet[3] end return 60 end
+  end
+  local function boot(saved)
+    ForeverLinkDB, ForeverLinkCharDB = {}, saved or {}
+    for i = #handlers, 1, -1 do handlers[i] = nil end
+    timers, lines, ticks, combat, acted = {}, {}, {}, false, nil
+    assert(loadfile(path))("ForeverLink", {})
+    fire("ADDON_LOADED", "ForeverLink"); fire("PLAYER_ENTERING_WORLD", true, false); drain()
+  end
+  local function open() lines = {}; fire("TRAINER_SHOW"); drain() end
+
+  world(); boot()
+  if arg[3] == "capture" then
+    clock = now
+    fire("TRAINER_SHOW"); drain()
+    io.write(table.concat(lines, "\n"), "\n")
+    return
+  end
+  tick(); none(); open()
+  local first = clock
+  has('"names":["Fixture Claw","Fixture Bite","Fixture Bite Rank 7","Fixture Prowl"]', '"pet":{"family":"Cat","level":59,"name":"Fixture Lynx"}',
+    '"readAt":' .. first, '"rows":"1,1,7,21,0,990301,;1,2,8,25,56,990302,;2,3,8,26,60,990303,3;4,2,,15,30,990304,"')
+  -- The same list is not sent again. Teaching one ability changes it, and the proof that it could be taught stays.
+  fire("TRAINER_UPDATE"); drain(); none()
+  services[2][2], services[2][3] = "used", 0
+  clock = clock + 5; fire("TRAINER_UPDATE"); fire("TRAINER_UPDATE"); drain()
+  has('1,1,8,25,0,990302,', '"earlier":[{"at":' .. first .. ',"family":"Cat","rows":"1,2,8,990302"}]')
+  fire("TRAINER_CLOSED"); none()
+  -- After the next login the last read is sent once more with its own date.
+  local kept, when = ForeverLinkCharDB, clock
+  clock = clock + 86400; world(); boot(kept); tick(); has('"readAt":' .. when); tick(); none()
+  -- Another pet with another list: what was proven before stays beside it. A blocked ability is no proof.
+  pet, services = { "Fixture Owl", "Owl", 60 }, { { "Fixture Claw", "available", 1, "Rank 1", 1, 990300 } }
+  open(); has('"rows":"1,2,1,1,1,990300,"', '"family":"Cat"', ',1,7,990301', ',2,8,990302', ',2,,990304'); fire("TRAINER_CLOSED")
+  assert(not ForeverLinkCharDB.beastTraining.earlier[1].rows:find("990303", 1, true), "a blocked ability passed as learned")
+
+  -- Closed before the names came: nothing is recorded, and the earlier read stays.
+  kept = ForeverLinkCharDB
+  world(); services[1][1] = nil; boot(kept); tick(); lines = {}
+  local before = kept.beastTraining.readAt
+  open(); none(); fire("TRAINER_CLOSED"); drain(); tick(); none()
+  assert(kept.beastTraining.readAt == before)
+  lines = {}; fire("TRAINER_SHOW"); fire("TRAINER_CLOSED"); drain(); none()
+  -- The names come while it is open.
+  services[1][1] = nil; open(); none(); services[1][1] = "Fixture Claw"; fire("TRAINER_SERVICE_INFO_NAME_UPDATE"); drain(); has("990301")
+  -- The rank text comes later still. The ability is not listed twice.
+  world(); services = { { "Fixture Claw", "available", 56, nil, 25, 990302 } }; boot(); open(); has('"rows":"1,2,,25,56,990302,"')
+  services[1][4] = "Rank 8"; fire("TRAINER_SERVICE_INFO_NAME_UPDATE"); drain(); lacks("earlier"); has('"rows":"1,2,8,25,56,990302,"')
+
+  -- A filter hides rows. The record says which, and the filter is left alone.
+  world(); boot(); filters.available = false; open(); has('"hidden":["available"]', '"rows":"1,1,7,21,0,990301,;2,3,8'); assert(not acted, acted)
+  -- Class and profession trainers use the same window.
+  for _, other in ipairs({ 0, 2 }) do world(); kind = other; boot(); open(); fire("TRAINER_UPDATE"); drain(); tick(); none() end
+  world(); class = "WARRIOR"; boot(); open(); tick(); none()
+  world(); pet = nil; boot(); open(); none()
+  -- One hidden value drops the read. Combat delays it until the next tick outside combat.
+  for column = 1, 5 do world(); services[2][column] = SECRET; boot(); open(); none() end
+  world(); pet[2] = SECRET; boot(); open(); none()
+  world(); filters.used = SECRET; boot(); open(); none()
+  world(); services[2][6] = SECRET; boot(); open(); has("1,2,8,25,56,,") -- the number of the spell is an extra
+  world(); boot(); combat = true; open(); tick(); none(); combat = false; tick(); has("990302")
+  -- An empty list needs a second read.
+  world(); services = {}; boot(); open(); none(); tick(); has('"rows":""')
+  -- The record stays whole within its limit.
+  world(); services = {}
+  for i = 1, 300 do services[i] = { "Fixture Ability " .. math.ceil(i / 10), "available", 10 + i % 50, "Rank " .. i % 10 + 1, 20, 990300 + i } end
+  boot(); open(); assert(sent()[1] and not sent()[1]:find('"name":"false"', 1, true)); has('"rows":"1,2,2,20,11,990301,;')
+  assert(not acted, acted)
+  -- Without the functions nothing is sent.
+  world(); C_Trainer = nil; boot(); open(); none()
+  world(); GetTrainerServiceTypeFilter = nil; boot(); open(); none()
+  return
+end
 if scenario == "deaths" then
   -- The client's death recap is restricted until combat ends. Creature names stay; other players' never leave.
   local restricted, combat, secret = true, true, {}

@@ -3,7 +3,7 @@
 -- Read-only: it never acts on the character, the auction house or other players.
 
 local ADDON_NAME, addon = ...
-local VERSION = "0.4.71"
+local VERSION = "0.4.72"
 local PREFIX = "FLK1"
 local CHUNK = 800        -- characters of payload per line
 local session = string.format("%x", (time() % 1048576) * 1000 + math.random(0, 999))
@@ -230,6 +230,7 @@ local supplementFields = {
     "armorPenetration", "spellPenetration", "mainDamage", "offDamage", "itemLevel", "attributeBuffs"},
   rep = {"flags"}, currencies = {"currencyDetails", "currencyCollapsed"}, spellbook = {"passive", "lowRanks", "future", "futureTotal"},
   barExtras = {"other", "stances"}, hiddenNow = {"kinds"}, readFailures = {"rows"},
+  beastTraining = {"readAt", "pet", "hidden", "names", "rows", "earlier"},
   stable = {"readAt", "slots", "maxSlots", "nextCost", "pets"}, gearSets = {"usable", "sets"}, titles = {"current", "known"},
   legacyTrack = {"level", "levels"}, weaponEnchants = {"readAt", "rows"}, petCare = {"name", "level", "xp", "xpNeeded", "foods", "changed"},
   completedQuests = {"base", "gaps"}, completedQuestsNew = {"base", "gaps"}, questDetail = {"logged", "read", "collapsed", "rows"},
@@ -310,7 +311,7 @@ end
 local supplementKiB = {guildbank = 32, recipeColors = 6, craftCooldowns = 16, travel = 8, legacyChallenges = 16, exploration = 8,
   auctionPending = 4, auctionResults = 8, gearAdvice = 8, actionbars = 16, pet = 8, pvp = 12, group = 4, deaths = 16, bankNames = 4, ledgerDays = 4, guideStep = 4, statistics = 16,
   skills = 6, statsSheet = 2, rep = 4, currencies = 10, spellbook = 24, barExtras = 4,
-  stable = 8, gearSets = 12, titles = 8, legacyTrack = 8,
+  beastTraining = 16, stable = 8, gearSets = 12, titles = 8, legacyTrack = 8,
   completedQuests = 16, completedQuestsNew = 2, questDetail = 14, mountList = 12, petList = 12, toyList = 12, appearances = 4, flightMap = 12,
   lockoutDetail = 6, auctionBids = 10, readFailures = 2,
   bossHealth = 4, ownfights = 16, bagLayout = 4, bankLayout = 12, timeLedger = 8, lootLedger = 8, vendors = 8, gearListings = 16}
@@ -339,7 +340,7 @@ local function supplement(kind, payload, now, targets)
     or key == "bankNames" or key == "equipQuality" or key == "ledgerDays" or key == "guideStep" or key == "statistics"
     or key == "bossHealth" or key == "ownfights" or key == "bagLayout" or key == "bankLayout" or key == "timeLedger" or key == "lootLedger" or key == "vendors" or key == "gearListings"
     or key == "skills" or key == "talents" or key == "statsSheet" or key == "rep" or key == "currencies" or key == "spellbook" or key == "barExtras" or key == "hiddenNow" or key == "readFailures"
-    or key == "stable" or key == "gearSets" or key == "titles" or key == "legacyTrack" or key == "weaponEnchants" or key == "petCare"
+    or key == "beastTraining" or key == "stable" or key == "gearSets" or key == "titles" or key == "legacyTrack" or key == "weaponEnchants" or key == "petCare"
     or key == "completedQuests" or key == "completedQuestsNew" or key == "questDetail" or key == "mountList" or key == "petList"
     or key == "toyList" or key == "appearances" or key == "flightMap" or key == "lockoutDetail" or key == "auctionBids"
   local name = (second and "!FLK2:" or "!FLK1:") .. key
@@ -6261,7 +6262,8 @@ frame.readPanels = (function()
         for _, id in ipairs(plain(info.petAbilities, "table")) do
           local name = readSpellName(whole(id))
           pet.abilities = pet.abilities or {}
-          pet.abilities[#pet.abilities + 1] = { spell = id, name = isPlainString(name) and name or nil }
+          pet.abilities[#pet.abilities + 1] = { spell = id, name = isPlainString(name) and name or nil,
+            rank = rankOf((frame.fetch("C_Spell.GetSpellSubtext|GetSpellSubtext", id))) }
         end
         pet.foods = foods(S.GetStablePetFoodTypes, slot) or nil
         out.pets[#out.pets + 1] = pet
@@ -6270,6 +6272,119 @@ frame.readPanels = (function()
     local steady = json(out)
     out.readAt = time()
     return out, not out.pets[1] and 2, steady, STABLE_WAIT
+  end
+
+  -- Beast Training opens in the trainer window with the trainer type Pet. Its list is only read: nothing is selected,
+  -- bought or filtered. A row is "name,state,rank,cost,level,spell,needs" with names by number and an empty cell for what
+  -- the game did not give. State 1 is the game's "used" (already known), 2 "available" and 3 "unavailable".
+  local STATES, training = { used = 1, available = 2, unavailable = 3 }, { spells = {} }
+  -- The list can depend on the pet that is out and on the filter, so what an earlier read showed stays beside the new one.
+  -- An ability the hunter could teach is the stronger proof: teaching it turns "available" into "used".
+  local function prove(name, state, rank, spell, at, family)
+    local key = name .. ":" .. (rank or "")
+    local old = training.proof[key]
+    if state < 3 and not (old and old.state >= state) then
+      training.proof[key] = { key = key, name = name, state = state, rank = rank, spell = spell, at = at, family = family }
+    end
+  end
+  local function recall(saved)
+    training.proof = {}
+    if type(saved) ~= "table" or type(saved.names) ~= "table" then return end
+    for row in (saved.rows .. ";"):gmatch("(.-);") do
+      local name, state, rank, spell = row:match("^(%d+),(%d),(%d*),%d*,%d*,(%d*)")
+      if name then prove(saved.names[tonumber(name)], tonumber(state), tonumber(rank), tonumber(spell), saved.readAt, saved.pet.family) end
+    end
+    for _, group in ipairs(saved.earlier or {}) do
+      for row in (group.rows .. ";"):gmatch("(.-);") do
+        local name, state, rank, spell = row:match("^(%d+),(%d),(%d*),(%d*)$")
+        if name then prove(saved.names[tonumber(name)], tonumber(state), tonumber(rank), tonumber(spell), group.at, group.family) end
+      end
+    end
+  end
+  local function serviceSpell(index, key)
+    if not training.spells[key] then
+      local tip = frame.fetch("C_TooltipInfo.GetTrainerService", index)
+      if type(tip) == "table" and plain(tip.type, "number") == Enum.TooltipDataType.Spell then training.spells[key] = whole(tip.id) end
+    end
+    return training.spells[key]
+  end
+  function read.beastTraining()
+    if not hunter() then return end
+    if not training.open then return not sent.beastTraining and chardb.beastTraining or nil end
+    if plain(C_Trainer.GetTrainerType(), "number") ~= Enum.TrainerType.Pet or not api(UnitExists, "pet") then return end
+    local names, numbers, rows, now, seen, listed, hidden = {}, {}, {}, time(), {}, {}, {}
+    local function number(name)
+      if not numbers[name] then
+        names[#names + 1] = name
+        numbers[name] = #names
+      end
+      return numbers[name]
+    end
+    local pet = { name = label(UnitName("pet")), family = label(UnitCreatureFamily("pet")), level = whole(UnitLevel("pet")) }
+    for _, kind in ipairs({ "available", "unavailable", "used" }) do
+      if not plain(GetTrainerServiceTypeFilter(kind), "boolean") then hidden[#hidden + 1] = kind end
+    end
+    local count = whole(GetNumTrainerServices())
+    if count > 400 then return end
+    for i = 1, count do
+      local name, kind, _, level, subtext = GetTrainerServiceInfo(i)
+      name = label(name) -- nil until the client has loaded it: an event follows then
+      local state = STATES[plain(kind, "string")] or error("unreadable")
+      local slot, rank, cost, needs = number(name), rankOf(optional(subtext, function(v) return plain(v, "string") end)), whole(GetTrainerServiceCost(i)), {}
+      if state == 3 then
+        for j = 1, math.min(whole(GetTrainerServiceNumAbilityReq(i)), 4) do
+          local ability, met = GetTrainerServiceAbilityReq(i, j)
+          if ability ~= nil and not plain(met, type(met)) then needs[#needs + 1] = number(label(ability)) end
+        end
+      end
+      local key = name .. ":" .. (rank or "")
+      local ok, spell = pcall(serviceSpell, i, key)
+      spell = ok and spell or nil
+      rows[i] = table.concat({ slot, state, rank or "", cost, optional(level, whole) or "", spell or "", table.concat(needs, ".") }, ",")
+      seen[key], listed[name] = state, true
+      prove(name, state, rank, spell, now, pet.family)
+    end
+    local groups, order = {}, {}
+    for key, row in pairs(training.proof) do
+      -- A row whose rank text had not loaded is the same ability.
+      if (seen[key] or 3) % 3 < row.state and (row.rank or not listed[row.name]) then order[#order + 1] = row end
+    end
+    table.sort(order, function(a, b) if a.at ~= b.at then return a.at > b.at end return a.key < b.key end)
+    for _, row in ipairs(order) do
+      local group = groups[#groups]
+      if not group or group.at ~= row.at then
+        if #groups == 8 then break end
+        group = { at = row.at, family = row.family, rows = {} }
+        groups[#groups + 1] = group
+      end
+      group.rows[#group.rows + 1] = table.concat({ number(row.name), row.state, row.rank or "", row.spell or "" }, ",")
+    end
+    for _, group in ipairs(groups) do group.rows = table.concat(group.rows, ";") end
+    local out = { pet = pet, hidden = hidden[1] and hidden or nil, names = names, rows = table.concat(rows, ";"), earlier = groups[1] and groups or nil }
+    while out.earlier and #json(out) > 12000 do
+      groups[#groups] = nil
+      out.earlier = groups[1] and groups or nil
+    end
+    local steady = json(out)
+    out.readAt = now
+    return out, count == 0 and 2, steady, STABLE_WAIT
+  end
+  -- The names and ranks arrive after the window, each with an event. Read once they have settled.
+  local function trainerEvent(event)
+    if event == "TRAINER_CLOSED" then training.open = nil
+    elseif event == "TRAINER_SHOW" then
+      training.open = hunter() and Enum and Enum.TrainerType and api(C_Trainer and C_Trainer.GetTrainerType) == Enum.TrainerType.Pet or nil
+      if training.open then recall(chardb.beastTraining) end
+    end
+    if not training.open then return end
+    local turn = {}
+    training.turn = turn
+    C_Timer.After(0.3, function()
+      if training.open and training.turn == turn then
+        due.beastTraining = 0
+        frame.readPanels("beastTraining")
+      end
+    end)
   end
 
   function read.gearSets()
@@ -6393,6 +6508,7 @@ frame.readPanels = (function()
     UNIT_INVENTORY_CHANGED = "weaponEnchants", PLAYER_REGEN_ENABLED = "weaponEnchants",
     UNIT_PET = "petCare", UNIT_PET_EXPERIENCE = "petCare", UNIT_LEVEL = "petCare", MAJOR_FACTION_RENOWN_LEVEL_CHANGED = "legacyTrack" }
   function frame.markPanel(event, arg)
+    if event:find("^TRAINER_") or event == "UNIT_PET" and training.open then trainerEvent(event) end
     local kind = marks[event]
     if event == "UNIT_NAME_UPDATE" and arg == "pet" then kind = "petCare" end
     if event == "UNIT_PET" and arg == "player" then frame.petSwaps = (frame.petSwaps or 0) + 1 end
@@ -6441,7 +6557,7 @@ frame.readPanels = (function()
         end
         if ok and not (last and last.body == body and last.key == key) then
           sent[kind] = { body = body, key = key, at = payload.readAt or now }
-          if kind == "stable" then chardb.stable = payload end
+          if kind == "stable" or kind == "beastTraining" then chardb[kind] = payload end
           if kind == "petCare" then frame.careFor, chardb.petCare = frame.petNumber(), true end
           if kind == "weaponEnchants" then payload.readAt = now end -- both times are from this PC's clock
           supplement(kind, payload, now, activeSinks())
@@ -7009,7 +7125,8 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
       "ENCOUNTER_START", "ENCOUNTER_END", "BOSS_KILL", "PLAYER_LOGOUT",
       "GOSSIP_SHOW", "QUEST_GREETING", "QUEST_DETAIL", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "REPLICATE_ITEM_LIST_UPDATE", "TRADE_SKILL_CLOSE", "CRAFT_CLOSE",
       "OWNED_AUCTIONS_UPDATED", "AUCTION_OWNED_LIST_UPDATE", "MAIL_SHOW", "MAIL_INBOX_UPDATE", "MAIL_CLOSED",
-      "PET_STABLE_SHOW", "PET_STABLE_UPDATE", "PET_STABLE_CLOSED", "UNIT_PET_EXPERIENCE", "EQUIPMENT_SETS_CHANGED",
+      "PET_STABLE_SHOW", "PET_STABLE_UPDATE", "PET_STABLE_CLOSED",
+      "TRAINER_SHOW", "TRAINER_UPDATE", "TRAINER_SERVICE_INFO_NAME_UPDATE", "TRAINER_CLOSED", "UNIT_PET_EXPERIENCE", "EQUIPMENT_SETS_CHANGED",
       "EQUIPMENT_SWAP_FINISHED", "KNOWN_TITLES_UPDATE", "UNIT_NAME_UPDATE", "WEAPON_ENCHANT_CHANGED", "BIDS_UPDATED", "BID_ADDED" }) do
       pcall(frame.RegisterEvent, frame, e)
     end

@@ -132,6 +132,8 @@ The count is every distinct synced field in the [capability reference](CAPABILIT
 
 **You open the stable.** ForeverLink reads your current pet and each stabled pet: name, family, level, loyalty, mood, XP, abilities and food. It also reads your stable slots and the price of the next one. `character` → `detail` → `stable` shows the last read with its date. Until you open the stable once, the answer says so.
 
+**You open Beast Training.** From addon 0.4.72, ForeverLink reads the list for the pet that is out: each ability with rank, training points, required level and whether the game offers it, marks it as already known or blocks it. It never trains, selects or filters anything. Every answer about a hunter's pet then has `learnedAbilities` and `stabledPets` with their dates, or the steps to read them. What an earlier pet or an unfiltered list showed stays beside the newest read.
+
 **You put poison on a weapon.** Within 15 seconds, and once combat ends, ForeverLink sends the enchant and the time it runs out. `character` → `detail` → `equipment` and `equipment` → `upgrades` show the time left, or the time left when read once you stop playing. The same check sends your saved gear sets (`gearsets`), titles (`titles`) and Legacy rewards (`character` → `talents`) when they change.
 
 **You reach the next step in RestedXP Guides.** Within 15 seconds, and once combat ends, ForeverLink reads the steps on your screen and sends the guide's name, the step number and the step text if they changed. It sends neither the other steps nor the steps of party members. `journal` → `quests` shows the step. Without RestedXP it sends nothing, and the answer names the addon to install.
