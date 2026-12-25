@@ -43,7 +43,7 @@ from forever_config import (CLOUD_ACCOUNT_FIELDS, account_scope, cloud_origin, d
                             has_game_link, save_account_settings, validate_save_folders)
 from wow_paths import (Directory, FolderCheckFailed, UnsafeLink, addon_folders, failure_detail,
                        open_regular_file, redirected, windows_owned)
-from state_files import file_lock
+from state_files import file_lock, retry_sharing
 
 ADDON = 'ForeverLink'
 CONFIG = 'forever.config.json'
@@ -86,6 +86,10 @@ TEXT = {
         'unsupported': 'Run ForeverLinkSetup.exe on Windows to install. Use --dry-run to preview from source.',
         'busy': 'Another ForeverLink setup is running. Try again when it finishes.',
         'failed': 'Setup could not finish this step: {step} ({reason})',
+        'helper_running': 'The old ForeverLink helper is still running and setup could not stop it. Your ForeverLink settings were not deleted.\n\n1. Close the game and this window.\n2. Press Ctrl+Shift+Esc to open Task Manager. If it shows only a short list, click More details.\n3. Click each entry that starts with ForeverLink and click End task.\n4. {again}',
+        'locked': 'Windows did not let setup change this file: {file}. Another program may be using it, but setup cannot tell which one. Your ForeverLink settings were not deleted.\n\n1. Close the game and this window.\n2. Press Ctrl+Shift+Esc to open Task Manager. If it shows only a short list, click More details. If an entry starts with ForeverLink, click it and click End task.\n3. Wait one minute. {again}\n\nIf this message comes back, email support@wowforeverlink.com and include this line: {file}, {reason}',
+        'setup_again': 'Run ForeverLinkSetup.exe again.',
+        'uninstall_again': 'Uninstall ForeverLink again.',
         'permission': 'Check that you can write to the game folder, then run setup again.',
         'uninstall': 'Remove helper autostart and the ForeverLink Pairing shortcut.',
         'removed': 'Helper autostart and pairing shortcut removed.',
@@ -116,6 +120,10 @@ TEXT = {
         'busy': '另一个 ForeverLink 安装程序正在运行。请等待完成后重试。',
         'failed': '无法完成此步骤：{step}（{reason}）',
         'unsafe_link': pair_page.TEXT['zh']['unsafe_link'],
+        'helper_running': '旧的 ForeverLink 客户端还在运行，安装程序没能关掉它。你的 ForeverLink 设置没有被删除。\n\n1. 关闭游戏和这个窗口。\n2. 按 Ctrl+Shift+Esc 打开「任务管理器」。如果只看到很少几项，点「详细信息」。\n3. 逐个点选名称以 ForeverLink 开头的项目，再点「结束任务」。\n4. {again}',
+        'locked': 'Windows 不允许安装程序更改这个文件：{file}。可能有其他程序正在使用它，但安装程序无法判断是哪一个。你的 ForeverLink 设置没有被删除。\n\n1. 关闭游戏和这个窗口。\n2. 按 Ctrl+Shift+Esc 打开「任务管理器」。如果只看到很少几项，点「详细信息」。如果有名称以 ForeverLink 开头的项目，点选它，再点「结束任务」。\n3. 等一分钟。{again}\n\n如果还是出现这条提示，请发邮件到 support@wowforeverlink.com，并附上这一行：{file}，{reason}',
+        'setup_again': '重新运行 ForeverLinkSetup.exe。',
+        'uninstall_again': '重新卸载 ForeverLink。',
         'permission': '请确认游戏目录可写，然后重新运行安装程序。',
         'uninstall': '移除ForeverLink 客户端的登录启动项和 ForeverLink Pairing 快捷方式。',
         'removed': '已移除ForeverLink 客户端的登录启动项和 ForeverLink Pairing 快捷方式。',
@@ -505,7 +513,7 @@ def previous_cloud_connection(config, game, origin):
     return None
 
 
-def prepare_config(config, game, choose, recovery, already_stopped):
+def prepare_config(config, game, choose, recovery):
     try:
         current = read_owned_config(config)
     except FileNotFoundError:
@@ -514,11 +522,11 @@ def prepare_config(config, game, choose, recovery, already_stopped):
     installed = matching_cloud_connection(current, config, game, origin)
     if installed and not choose and not current.get('account_pending') and \
             (config.parent / Path(current['wow_dir']).expanduser()).resolve() == game:
-        return True, already_stopped
+        return True
 
     connection = installed or previous_cloud_connection(config, game, origin)
     if current.get('cloud_token'):
-        already_stopped = pause_existing_companion(recovery, already_stopped)
+        pause_existing_companion(recovery)
     if connection and not installed:
         for key in (*CLOUD_ACCOUNT_FIELDS, 'cloud_identities', 'cloud_switch_from'):
             current.pop(key, None)
@@ -530,34 +538,39 @@ def prepare_config(config, game, choose, recovery, already_stopped):
         current.pop('account_pending', None)
         if not choose:
             write_private_config(config, current)
-            return True, already_stopped
+            return True
 
     current['mode'] = 'cloud'
     save_account_settings(config, current, game, None, 'choice' if choose else 'first', reset_character=True)
-    return False, already_stopped
+    return False
 
 
 def permanent_home():
     if sys.platform == 'darwin':
         return Path.home() / 'Library/Application Support' / ADDON
-    return Path(os.environ.get('LOCALAPPDATA') or Path.home() / 'AppData/Local') / ADDON
+    return launch_agent.windows_home()
+
+
+def installed_program():
+    return permanent_home() / launch_agent.helper_program(sys.platform)
 
 
 def task_call(action, *args, allowed=(0,)):
     return launch_agent.windows_task_call(launch_agent.WINDOWS_TASK, action, *args, allowed=allowed)
 
 
-def task_exists():
-    query = task_call('/Query', '/HRESULT', allowed=None)
-    status = query.returncode & 0xffffffff
-    if status in (2, 0x80070002):
-        return False
-    if status != 0:
-        raise launch_agent.InstallError(f'schtasks /Query failed ({status})')
-    return True
+def restart_helper():
+    # A missing or disabled task must not hide the failure that setup is about to report.
+    with suppress(launch_agent.InstallError):
+        task_call('/Run')
 
 
-def pause_existing_companion(recovery, already_stopped):
+def stop_helper(recovery):
+    recovery.callback(restart_helper)  # Before stopping, so that a stop that fails halfway is undone too.
+    launch_agent.stop_windows_helper(task_call, installed_program())
+
+
+def pause_existing_companion(recovery):
     """Keep the previous companion stopped while setup writes a newly approved first snapshot."""
     if sys.platform == 'darwin':
         plist, domain = launch_agent.launchd_location()
@@ -565,15 +578,8 @@ def pause_existing_companion(recovery, already_stopped):
         if launch_agent.launchd_loaded(processes.run, target):
             launch_agent.unload_launchd(processes.run, target, time.sleep)
             recovery.callback(launch_agent.scheduler, processes.run, 'launchctl', 'bootstrap', domain, str(plist))
-        return False
-    if not already_stopped and task_exists():
-        result = task_call('/End', '/HRESULT', allowed=None)
-        if result.returncode & 0xffffffff not in (0, 0x8004130B):
-            raise launch_agent.InstallError('Could not stop the existing companion task.')
-        launch_agent.wait_windows_task_stopped(launch_agent.WINDOWS_TASK)
-        recovery.callback(task_call, '/Run')
-        return True
-    return already_stopped
+    else:
+        stop_helper(recovery)
 
 
 def copy_program(home, recovery):
@@ -583,28 +589,22 @@ def copy_program(home, recovery):
     if (not mac or not target.is_symlink()) and target.is_file() and filecmp.cmp(source, target, shallow=False):
         if mac:
             target.chmod(0o700)
-        return False
+        return
     with tempfile.TemporaryDirectory(dir=home) as staging:
         staged = Path(staging) / target.name
         shutil.copyfile(source, staged)
         if mac:
             staged.chmod(0o700)
             staged.replace(target)
-            return False
-        try:
-            staged.replace(target)
-            return False
-        except PermissionError:
-            if not task_exists():
-                raise
-            task_call('/End')
-            recovery.callback(task_call, '/Run')
-        # Windows can hold the image open briefly after Task Scheduler ends it.
-        deadline = time.monotonic() + 5
+            return
+        if target.exists():
+            stop_helper(recovery)
+        # Windows or an antivirus scan can hold the image open briefly after the process has ended.
+        deadline = time.monotonic() + 10
         while True:
             try:
                 staged.replace(target)
-                return True
+                return
             except PermissionError:
                 if time.monotonic() >= deadline:
                     raise
@@ -622,10 +622,10 @@ def copy_payload(home):
             target.parent.mkdir(parents=True, exist_ok=True)
             staged = Path(staging) / 'payload'
             shutil.copyfile(PAYLOAD / relative, staged)
-            staged.replace(target)
+            retry_sharing(staged.replace, target)
 
 
-def install_task(config, *, already_stopped=False):
+def install_task(config):
     log = launch_agent.log_file(sys.platform, Path.home())
     args = launch_agent.companion_command(config)
     if sys.platform == 'darwin':
@@ -635,7 +635,7 @@ def install_task(config, *, already_stopped=False):
         return
     xml = launch_agent.windows_task(args, log, processes.windows_sid(), install=True)
     # Registration calls schtasks /Run, starting the companion outside the setup console.
-    launch_agent.install_windows_task(launch_agent.WINDOWS_TASK, xml, already_stopped=already_stopped)
+    launch_agent.install_windows_task(launch_agent.WINDOWS_TASK, xml, installed_program())
 
 
 def open_guide(config, destination):
@@ -662,7 +662,7 @@ def unlink_startup():
     if sys.platform == 'darwin':
         launch_agent.remove_launchd(*launch_agent.launchd_location())
     else:
-        launch_agent.remove_windows_task(launch_agent.WINDOWS_TASK, call=task_call)
+        launch_agent.remove_windows_task(launch_agent.WINDOWS_TASK, installed_program(), call=task_call)
     pair_page.remove_shortcut(permanent_home() / CONFIG, sys.platform)
 
 
@@ -735,7 +735,7 @@ def run_setup(game_option, dry_run, uninstall, t, *, choose=False, addon_only=Fa
                 unlink_startup()
                 print(t['removed'], flush=True)
                 return 0
-            already_stopped = copy_program(home, recovery)
+            copy_program(home, recovery)
             copy_payload(home)
             show('game')
             game = select_game()
@@ -751,16 +751,16 @@ def run_setup(game_option, dry_run, uninstall, t, *, choose=False, addon_only=Fa
             with file_lock(config.with_name(config.name + '.lock'), timeout=5) as locked:
                 if not locked:
                     return report_error(t, t['busy'])
-                kept, already_stopped = prepare_config(config, game, choose, recovery, already_stopped)
+                kept = prepare_config(config, game, choose, recovery)
             if kept:
                 print(t['kept'], flush=True)
             show('shortcut')
             try:
-                shortcut = pair_page.create_shortcut(config, sys.platform, executable=home / launch_agent.helper_program(sys.platform))
+                shortcut = pair_page.create_shortcut(config, sys.platform, executable=installed_program())
             except (OSError, subprocess.SubprocessError):
                 shortcut = None
             show('task')
-            install_task(config, already_stopped=already_stopped)
+            install_task(config)
             recovery.pop_all()
             show('start')
             if not shortcut:
@@ -775,6 +775,12 @@ def run_setup(game_option, dry_run, uninstall, t, *, choose=False, addon_only=Fa
     except (launch_agent.InstallError, OSError, ValueError, subprocess.SubprocessError) as error:
         if isinstance(error, UnsafeLink):
             return report_error(t, t.get('unsafe_link', str(error)).format(section=error.section, reason=error.reason), dialog=not dry_run)
+        again = t['uninstall_again' if uninstall else 'setup_again']
+        if isinstance(error, launch_agent.HelperRunning):
+            return report_error(t, t['helper_running'].format(again=again))
+        blocked = getattr(error, 'filename2', None) or getattr(error, 'filename', None)
+        if sys.platform == 'win32' and step in ('home', 'config', 'task') and isinstance(error, PermissionError) and blocked:
+            return report_error(t, t['locked'].format(file=Path(blocked).name, reason=failure_detail(error), again=again))
         reason = failure_detail(error) if step in ('game', 'addon') else type(error).__name__
         failure = t['failed'].format(step=t[step], reason=reason)
         if step == 'addon' and isinstance(error, PermissionError):

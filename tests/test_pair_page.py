@@ -714,8 +714,7 @@ class PairingPageTests(Settings):
                    side_effect=AssertionError('Reinstall should retain the current settings')), \
                 patch('installer.foreverlink_setup.pause_existing_companion',
                       side_effect=AssertionError('Reinstall should not pause this companion')):
-            self.assertEqual(prepare_config(self.settings, game, choose=False, recovery=None, already_stopped=False),
-                             (True, False))
+            self.assertEqual(prepare_config(self.settings, game, choose=False, recovery=None), True)
         origin = f'http://127.0.0.1:{self.port}'
         link = 'https://cloud.fixture.example/link?t=synthetic-existing-account'
         with patch('cloud_client.cloud_request', return_value={'link_url': link}) as remote, \

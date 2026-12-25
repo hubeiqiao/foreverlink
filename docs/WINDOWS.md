@@ -34,11 +34,17 @@ WoW addons run in a sandbox without network access. ForeverLink's desktop helper
 
 ### Sign-in and network startup
 
-The task uses Windows Script Host to run `ForeverLink-start.js` from the settings folder. It starts the helper hidden under your existing Windows account and waits for it to exit. If the helper stops with an error, the script starts it again after 1, 2, 4, 8 and 16 minutes, then waits for your next sign-in. To stop it yourself, end or disable the **Forever MCP Companion** task in Task Scheduler. Interactive setup and terminal commands keep their console.
+The task uses Windows Script Host to run `ForeverLink-start.js` from the settings folder. It starts the helper hidden under your existing Windows account and waits for it to exit. If the helper stops with an error, the script starts it again after 1, 2, 4, 8 and 16 minutes, then waits for your next sign-in. Ending the **Forever MCP Companion** task in Task Scheduler ends only that script, not a helper that is already running. To stop the helper yourself, end the task first, then end every entry that starts with **ForeverLink** in Task Manager. Disable the task as well if the helper should not start at your next sign-in. Interactive setup and terminal commands keep their console.
 
 On its first start, an updated helper checks for the old task that launched it directly. It hides its own task console and updates that task in place without administrator access or another setup run. You may briefly see the old window on that first start. Older helper binaries cannot repair themselves. The updated helper must be present and run before the change takes effect.
 
 If the network or proxy is still starting, the helper logs one waiting message. It retries live and snapshot uploads after 5, 10, 20, 40 and 80 seconds, then every two minutes. Health reports a connection failure only if a retry still fails after three minutes. Cloud rate limits and rejected uploads keep their usual handling.
+
+### Updating
+
+To update, run the new `ForeverLinkSetup.exe`. You don't need to uninstall first. Setup ends the task and every process of yours that runs exactly `%LOCALAPPDATA%\ForeverLink\ForeverLink.exe`, checks that none came back, replaces the program and starts the new helper. It doesn't end other programs or a copy in another folder. Your settings and AI connection in `forever.config.json` stay. If setup fails after it stopped the old helper, it starts the task again.
+
+If setup says the old helper is still running, close the game and the setup window. Press **Ctrl+Shift+Esc** to open Task Manager, end every entry that starts with **ForeverLink**, then run `ForeverLinkSetup.exe` again. Restarting the computer may not help, because the helper starts at sign-in.
 
 ## Verify the download (optional)
 
@@ -73,7 +79,7 @@ Delete your hosted account while the installed helper still has its owner creden
 & "$env:LOCALAPPDATA\ForeverLink\ForeverLink.exe" --companion --delete-cloud-account
 ```
 
-Run `& "$env:LOCALAPPDATA\ForeverLink\ForeverLink.exe" --uninstall` in PowerShell (or `.\ForeverLinkSetup.exe --uninstall` from the download folder) to stop the helper and remove its sign-in task and pairing shortcut. Exit WoW before removing local files. For complete cleanup, delete the addon folder, any ForeverLink backups you no longer need, and the files named `ForeverLink.lua` and `ForeverLink.lua.bak` in both locations below.
+Run `& "$env:LOCALAPPDATA\ForeverLink\ForeverLink.exe" --uninstall` in PowerShell (or `.\ForeverLinkSetup.exe --uninstall` from the download folder) to stop the helper and remove its sign-in task and pairing shortcut. This also stops a helper that was started without the task. Exit WoW before removing local files. For complete cleanup, delete the addon folder, any ForeverLink backups you no longer need, and the files named `ForeverLink.lua` and `ForeverLink.lua.bak` in both locations below.
 
 - `_forever_\WTF\Account\<account>\SavedVariables\`
 - `_forever_\WTF\Account\<account>\<group>\<character>\SavedVariables\`
@@ -93,6 +99,8 @@ Then delete `%LOCALAPPDATA%\ForeverLink` and the helper log.
 在 ForeverLink 授权页点 **在这台电脑上批准**。在本机 ForeverLink 页面核对角色和魔兽账号文件夹，点 **允许并连接**，会自动回到 AI。
 
 如果批准没成功，或 AI 在另一台设备上，请在玩魔兽的电脑上打开桌面的 **ForeverLink Pairing**，点 **获取配对码**。复制配对码，然后返回授权页粘贴，点 **继续**，核对角色后点 **允许读取**。
+
+更新时直接运行新的 `ForeverLinkSetup.exe`，不用先卸载。安装程序会先关掉旧客户端，再换上新版，设置和 AI 连接都会保留。如果提示旧的客户端还在运行，请关闭游戏和安装窗口，按 **Ctrl+Shift+Esc** 打开「任务管理器」，结束所有名称以 **ForeverLink** 开头的项目，然后重新运行 `ForeverLinkSetup.exe`。
 
 魔兽插件在沙盒中运行，无法联网。ForeverLink 客户端读取插件保存的数据，连接云端，供你授权的 AI 助手读取。它不会读取游戏内存或发送按键。插件装在 `_forever_\Interface\AddOns\ForeverLink`，ForeverLink 客户端和设置放在 `%LOCALAPPDATA%\ForeverLink`。安装会创建桌面快捷方式 **ForeverLink Pairing**，ForeverLink 客户端会在登录时启动。在 PowerShell 中运行 `& "$env:LOCALAPPDATA\ForeverLink\ForeverLink.exe" --uninstall` 可停止ForeverLink 客户端并移除启动任务及配对快捷方式。完整清理步骤见上面的 **Uninstall**。
 

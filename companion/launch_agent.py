@@ -1,5 +1,7 @@
 """Print, install or remove per-user companion autostart."""
 import argparse
+from contextlib import suppress
+from functools import partial
 import getpass
 import os
 from pathlib import Path, PureWindowsPath
@@ -15,6 +17,8 @@ import processes
 
 LABEL = 'local.forever-mcp.companion'
 WINDOWS_TASK = 'Forever MCP Companion'
+TASK_MISSING = (2, 0x80070002)
+TASK_NOT_RUNNING = 0x8004130B
 
 
 def autostart_path(executable, platform):
@@ -67,7 +71,8 @@ def systemd_unit(args, log):
 # Task Scheduler's Hidden setting only hides the task from its UI. Use a GUI host
 # and wait for the child so the scheduler still observes its lifetime and exit code.
 # Task Scheduler was seen leaving the helper stopped after a failure exit, so the launcher starts it
-# again after 1, 2, 4, 8 and 16 minutes, then gives up until the next sign-in. Ending the task ends both.
+# again after 1, 2, 4, 8 and 16 minutes, then gives up until the next sign-in.
+# Ending the task ends only this script. The helper keeps running: see stop_windows_helper.
 WINDOWS_LAUNCHER = b'''var shell = new ActiveXObject("WScript.Shell");
 var args = WScript.Arguments;
 var command = [];
@@ -123,6 +128,12 @@ def windows_task(args, log, user=None, *, install=False):
 
 class InstallError(Exception):
     pass
+
+
+class HelperRunning(InstallError):
+    def __init__(self):
+        super().__init__('The old ForeverLink helper is still running and could not be stopped. In Task Manager, '
+                         'end every entry that starts with ForeverLink, then try again.')
 
 
 def scheduler(run, *command, allowed=(0,)):
@@ -302,41 +313,64 @@ def repair_windows_task(executable, config, log):
         print(f'Could not update companion sign-in task ({type(error).__name__}).', file=sys.stderr)
 
 
-def wait_windows_task_stopped(task, *, run=processes.run):
-    # Scheduler instance counts are numeric on every Windows display language.
-    script = (
-        "$ErrorActionPreference='Stop'; $scheduler=New-Object -ComObject Schedule.Service; "
-        "$scheduler.Connect(); $task=$scheduler.GetFolder([string][char]92).GetTask($env:FLK_TASK_NAME); "
-        "for ($i=0; $i -lt 20; $i++) { if ($task.GetInstances(0).Count -eq 0) { exit 0 }; "
-        "Start-Sleep -Milliseconds 250 }; exit 1"
-    )
-    try:
-        run([processes.windows_utility(r'WindowsPowerShell\v1.0\powershell'),
-             '-NoProfile', '-NonInteractive', '-Command', script], check=True, timeout=10,
-            capture_output=True, env={**os.environ, 'FLK_TASK_NAME': task})
-    except (OSError, subprocess.SubprocessError) as error:
-        raise InstallError('Could not verify that the companion task stopped.') from error
-
-
-def remove_windows_task(task, *, call=None):
-    def command(*args, **options):
-        return call(*args, **options) if call else windows_task_call(task, *args, **options)
-
-    query = command('/Query', '/HRESULT', allowed=None)
-    status = query.returncode & 0xffffffff
-    if status in (2, 0x80070002):
-        return
+def windows_task_exists(call):
+    status = call('/Query', '/HRESULT', allowed=None).returncode & 0xffffffff
+    if status in TASK_MISSING:
+        return False
     if status:
         raise InstallError(f'schtasks /Query failed ({status})')
-    stopped = command('/End', '/HRESULT', allowed=None)
-    status = stopped.returncode & 0xffffffff
-    if status not in (0, 0x8004130B):
-        raise InstallError(f'schtasks /End failed ({status})')
-    wait_windows_task_stopped(task)
-    command('/Delete', '/F')
+    return True
 
 
-def install_windows_task(task, rendered, *, run=processes.run, already_stopped=False):
+def end_windows_task(call):
+    """End the launcher and wait up to five seconds until it is gone. Return whether it was running."""
+    deadline, running = time.monotonic() + 5, False
+    while True:
+        status = call('/End', '/HRESULT', allowed=None).returncode & 0xffffffff
+        if status == TASK_NOT_RUNNING or status in TASK_MISSING:
+            return running
+        if status:
+            if not windows_task_exists(call):
+                return running
+            raise InstallError(f'schtasks /End failed ({status})')
+        running = True
+        # The scheduler accepts the request before the launcher has exited, so ask until none is left.
+        # After the deadline go on: the caller ends the helper and looks again whether it came back.
+        if time.monotonic() >= deadline:
+            return running
+        time.sleep(0.25)
+
+
+def stop_windows_helper(call, program):
+    """Stop the installed helper, started by the task or by hand, and check that it stays stopped.
+
+    The launcher goes first, or it would start the helper again. Ending the task ends only the launcher.
+    """
+    for attempt in range(5):
+        try:
+            running = end_windows_task(call)
+        except InstallError as error:
+            if processes.program_running(program):
+                raise HelperRunning from error
+            raise
+        try:
+            found = processes.end_program(program)
+        except processes.ProgramRunning as error:
+            raise HelperRunning from error
+        if not found and (attempt or not running):
+            return
+        time.sleep(0.5)
+    raise HelperRunning
+
+
+def remove_windows_task(task, program, *, call=None):
+    call = call or partial(windows_task_call, task)
+    stop_windows_helper(call, program)
+    if windows_task_exists(call):
+        call('/Delete', '/F')
+
+
+def install_windows_task(task, rendered, program, *, run=processes.run):
     def call(action, *args, allowed=(0,)):
         return windows_task_call(task, action, *args, allowed=allowed, run=run)
 
@@ -346,15 +380,17 @@ def install_windows_task(task, rendered, *, run=processes.run, already_stopped=F
             previous, enabled = task_xml(query.stdout)
         except (UnicodeError, ET.ParseError) as error:
             raise InstallError('Could not read the existing scheduled task XML') from error
-        if not already_stopped:
-            # Without /HRESULT, a stopped task exits 1 with an error in the display language.
-            stopped = call('/End', '/HRESULT', allowed=None)
-            if (stopped.returncode & 0xffffffff) not in (0, 0x8004130B):
-                raise InstallError(f'schtasks /End failed with exit status {stopped.returncode}')
-    elif (query.returncode & 0xffffffff) in (2, 0x80070002) or b'cannot find the file specified' in query.stderr.lower():
+    elif (query.returncode & 0xffffffff) in TASK_MISSING or b'cannot find the file specified' in query.stderr.lower():
         previous, enabled = None, False
     else:
         raise InstallError(f'schtasks /Query failed with exit status {query.returncode}')
+    try:
+        stop_windows_helper(call, program)
+    except InstallError:
+        if enabled:
+            with suppress(InstallError):
+                call('/Run')
+        raise
 
     with tempfile.TemporaryDirectory() as tmp:
         xml = Path(tmp) / 'task.xml'
@@ -379,6 +415,10 @@ def install_windows_task(task, rendered, *, run=processes.run, already_stopped=F
 
             message = 'Previous scheduled task restored' if previous is not None else 'New task was not kept'
             restore_job(failure, restore, message)
+
+
+def windows_home():
+    return Path(os.environ.get('LOCALAPPDATA') or Path.home() / 'AppData/Local') / 'ForeverLink'
 
 
 def helper_program(platform):
@@ -424,10 +464,12 @@ def main():
             sys.stdout.buffer.write(rendered)
     elif sys.platform == 'win32':
         task = WINDOWS_TASK
+        # A source checkout can take over the task of an installed helper.
+        program = windows_home() / helper_program('win32')
         if options.uninstall:
-            remove_windows_task(task)
+            remove_windows_task(task, program)
         elif options.install:
-            install_windows_task(task, windows_task(args, log, processes.windows_sid(), install=True))
+            install_windows_task(task, windows_task(args, log, processes.windows_sid(), install=True), program)
         else:
             print(windows_task(args, log, getpass.getuser()))
     else:
