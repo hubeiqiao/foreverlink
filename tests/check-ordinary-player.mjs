@@ -133,12 +133,32 @@ function sequence(seed) {
 const clean = value => JSON.parse(JSON.stringify(value, (key, entry) =>
   // Advice to the assistant may be reworded between releases. The observations may not change.
   key.startsWith('!FLK2:owner') || ['why', 'addonHint', 'guide', 'how', 'playerSteps', 'refreshPrice'].includes(key) ? undefined : entry))
+// The last release let a proven login of another character wait three minutes for a save. Now it switches at once. Where
+// that happened, the reference gets the same upload after its wait, so everything that follows is still compared.
+async function released(reference, ops, mine) {
+  const results = []
+  for (const [i, op] of ops.entries()) {
+    let [result] = await reference.run(op)
+    if (op.path === '/live' && result?.rejected === 'different_character' && mine[i]?.rejected !== 'different_character') {
+      const [id] = Object.keys(op.doc.characters)
+      assert.ok(Object.keys(op.doc.characters[id].recipes).some(key => key.startsWith('!FLK2:owner')), 'only a proven login switches early')
+      earlier++
+      await reference.run({age: 3 * 60_000, at: op.at})
+      ;[result] = await reference.run(op)
+    }
+    results.push(result)
+  }
+  return results
+}
+let earlier = 0
+
 test('random play of one character is stored, answered and accepted exactly as in the last release', async () => {
   let accepted = 0, rejected = 0, conflicts = 0
   const seeds = Number(process.env.ORDINARY_SEEDS ?? 100), first = Number(process.env.ORDINARY_FIRST ?? 1)
   for (let seed = first; seed < first + seeds; seed++) {
     const ops = sequence(seed), current = account({cold: seed % 5 === 0}), reference = account({cold: seed % 5 === 0, old: true})
-    const [mine, theirs] = await Promise.all([current.run(...ops), reference.run(...ops)])
+    const mine = await current.run(...ops)
+    const theirs = await released(reference, ops, mine)
     if (process.env.ORDINARY_TRACE) {
       for (const [i, {path, at, doc}] of ops.entries()) {
         const row = doc?.characters?.[X] ?? doc?.characters?.[0], data = row?.sections?.player
@@ -160,6 +180,6 @@ test('random play of one character is stored, answered and accepted exactly as i
       assert.doesNotMatch(JSON.stringify(mine[i]) ?? '', /bbbbbbbb-n\d/, why)
     }
   }
-  console.log({seeds, accepted, rejected, conflicts})
-  assert.ok(accepted > seeds * 5 && rejected > 0)
+  console.log({seeds, accepted, rejected, conflicts, earlier})
+  assert.ok(accepted > seeds * 5 && rejected > 0 && (first > 1 || seeds < 100 || earlier > 0))
 })

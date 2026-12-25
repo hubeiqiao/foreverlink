@@ -658,8 +658,8 @@ export class LiveState extends DurableObject {
   // A character's save normally starts the switch. A released helper can lose the ability to send saves while its live
   // feed keeps working, and then the new character would never get in. Switch without the save once the new character
   // has waited out the normal save delay, logged in after everything known about the old one, and the old one sent nothing.
-  // At login the save file still names whoever logged out last, so it cannot prove which namesake is playing and
-  // #routeSave refuses it. No other comes before /reload or logout, but the token already proves this login.
+  // At login the save file still names whoever logged out last, and no other comes before /reload or logout. The token
+  // of a newer addon already proves this login, so it does not wait for a save.
   #liveSwitch(doc, snapshot, previous, owner, routed) {
     const claim = routed?.claim
     const [id, ...others] = Object.keys(doc.characters)
@@ -670,8 +670,7 @@ export class LiveState extends DurableObject {
     if (!(player.eventTime > Math.max(saved, previous?.characters?.[owner]?.sections?.player?.eventTime ?? 0))) return false
     // Anything the game reported about the current character after this login means that both are being played.
     const quiet = !Object.values(previous?.characters?.[owner]?.sections ?? {}).some(row => row?.eventTime >= claim?.since)
-    const settled = claim && quiet && claim.since > saved && separated(this.#family(baseId(id))) &&
-      lastLogin(routed.record)?.[0] === claim.since
+    const settled = claim && quiet && claim.since > saved && lastLogin(routed.record)?.[0] === claim.since
     if (!settled) {
       const waiting = this.#getSwitch('waiting')
       if (waiting?.id !== id) {
@@ -684,8 +683,9 @@ export class LiveState extends DurableObject {
     const restored = returning ? JSON.parse(this.read('z' + id + ':p*')) : null
     const live = returning ? JSON.parse(this.read('z' + id + ':s*')) : null
     if (latestAt(doc) <= latestAt(live)) return false
-    // Waiting longer cannot help, so do not report a switch that is still under way.
-    if (!claim && this.#guard(id, restored?.characters?.[0], live?.characters?.[id]?.sections?.player, player.data, player)?.blocked) {
+    // Waiting longer cannot help, so do not report a switch that is still under way. Only a token that already told
+    // namesakes apart outranks the class known for this ID.
+    if (!(claim && separated(this.#family(baseId(id)))) && this.#guard(id, restored?.characters?.[0], live?.characters?.[id]?.sections?.player, player.data, player)?.blocked) {
       return {rejected: 'identity_conflict'}
     }
     return this.#activate(snapshot, id, owner)

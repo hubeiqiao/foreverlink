@@ -934,6 +934,44 @@ await test('returning to a namesake from a third character is immediate, and its
   assert.doesNotMatch(current.feed.explain ?? '', /same first name/)
 }))
 
+await test('returning to a character with a proven login is immediate, whatever the names', () => runtime(async f => {
+  const account = await f.signUp()
+  const token = (await f.link(account, await (await f.register(callbacks[0])).json())).access_token
+  const stub = await f.account(account.account_id), now = Math.floor(Date.now() / 1000) - 300
+  const key = '!FLK2:owner'.padEnd(121, '_')
+  const people = {'aaaaaaaa-bbbbbbbb': ['MAGE', 'a'], 'aaaaaaaa-cccccccc': ['DRUID', 'b'], 'aaaaaaaa-dddddddd': ['ROGUE', 'c']}
+  const [oak, elm, fir] = Object.keys(people)
+  const at = (eventTime, data) => ({eventTime, lineTime: eventTime, source: 'general.log', data})
+  const live = async (id, since, seen, {job = people[id][0], letter = people[id][1]} = {}) => {
+    await stub.expire('usage', {lastLive: 0})
+    return (await f.put('/live', account.upload_token, {version: 1, updatedAt: seen, currentCharacter: id, region: 'US',
+      sources: {'general.log': {lastLineAt: seen}}, heartbeat: {at: seen, gameRunning: true, companionVersion: '0.4.61'},
+      characters: {[id]: {client: at(since, {version: '0.4.72'}), sections: {player: at(since, {name: id.slice(-3), class: job, level: 30, race: 'Gnome', money: 100})},
+        recipes: letter ? {[key]: at(since, {profession: key, count: 1, recipes: [{name: JSON.stringify({token: letter.repeat(24), since, siblings: []})}]})} : {}}}},
+    {'X-ForeverLink-Live-Checkpoint': '1'})).status
+  }
+  const status = async () => (await (await f.mcp(token, 'tools/call', {name: 'character', arguments: {view: 'status'}})).json()).result.structuredContent
+  assert.equal(await live(oak, now, now + 5), 204)
+  for (const [id, since] of [[elm, 20], [oak, 40], [fir, 60], [elm, 80], [oak, 100]]) {
+    assert.equal(await live(id, now + since, now + since + 5), 204, id + ' at ' + since)
+    assert.equal((await status()).character, id)
+  }
+  // A late upload of an earlier login and one without a proven login do not take over.
+  assert.notEqual(await live(elm, now + 80, now + 110), 204)
+  assert.notEqual(await live(fir, now + 120, now + 125, {letter: ''}), 204)
+  assert.equal((await status()).character, oak)
+  // The current character is still sending after the other one's login: both are being played, so the wait stays.
+  assert.equal(await live(oak, now + 160, now + 165), 204)
+  assert.notEqual(await live(elm, now + 150, now + 170), 204)
+  assert.equal((await status()).character, oak)
+  // Another token under a known ID is another character. The one that had the ID keeps its class.
+  assert.equal(await live(elm, now + 180, now + 185, {job: 'WARRIOR', letter: 'd'}), 204)
+  const known = (await status()).knownCharacters
+  assert.equal(known.find(row => row.id === elm).job, 'DRUID')
+  assert.equal(known.find(row => row.current).job, 'WARRIOR')
+  assert.notEqual(known.find(row => row.current).id, elm)
+}))
+
 await test('a later level regression is isolated across switches without treating localized class labels as changes', () => runtime(async f => {
   const account = await f.signUp()
   const token = (await f.link(account, await (await f.register(callbacks[0])).json())).access_token
