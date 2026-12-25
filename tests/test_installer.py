@@ -18,6 +18,7 @@ from forever_config import account_scope, load_config
 from helper_mark import MARK
 import launch_agent
 import processes
+from tests.fake_windows import FakeWindows
 
 TOKEN = 'synthetic-reinstall-upload-credential-0123456789'
 OTHER_TOKEN = 'synthetic-unrelated-upload-credential-0123456789'
@@ -256,7 +257,7 @@ class InstallerTest(unittest.TestCase):
             with self.subTest(lang=lang), patch.object(setup.sys, 'platform', 'darwin'), \
                     patch.object(setup, 'FROZEN', True), \
                     patch.object(setup, 'permanent_home', return_value=self.root / lang), \
-                    patch.object(setup, 'copy_program', return_value=False), patch.object(setup, 'copy_payload'), \
+                    patch.object(setup, 'copy_program'), patch.object(setup, 'copy_payload'), \
                     patch.object(setup, 'wow_running', return_value=False), patch.object(setup, 'install_addon'), \
                     patch.object(launch_agent, 'launchd_location', return_value=(self.root / 'absent.plist', 'gui/501')), \
                     patch.object(setup.pair_page, 'create_shortcut', return_value=True), \
@@ -277,7 +278,7 @@ class InstallerTest(unittest.TestCase):
         game = self.make_game(self.root / 'World of Warcraft')
         with patch.object(setup.sys, 'platform', 'darwin'), patch.object(setup, 'FROZEN', True), \
                 patch.object(setup, 'permanent_home', return_value=self.root / 'no-shortcut'), \
-                patch.object(setup, 'copy_program', return_value=False), patch.object(setup, 'copy_payload'), \
+                patch.object(setup, 'copy_program'), patch.object(setup, 'copy_payload'), \
                 patch.object(setup, 'wow_running', return_value=False), patch.object(setup, 'install_addon'), \
                 patch.object(launch_agent, 'launchd_location', return_value=(self.root / 'absent.plist', 'gui/501')), \
                 patch.object(setup.pair_page, 'create_shortcut', return_value=None), patch.object(setup, 'install_task'), \
@@ -347,18 +348,18 @@ class InstallerTest(unittest.TestCase):
                          else patch.object(setup.os, 'getuid', return_value=fixture.stat().st_uid + 1))
         with patch.object(setup.sys, 'platform', platform), patch.object(setup, 'FROZEN', True), \
                 patch.object(setup, 'permanent_home', return_value=home), \
-                patch.object(setup, 'copy_program', return_value=False), patch.object(setup, 'copy_payload'), \
+                patch.object(setup, 'copy_program'), patch.object(setup, 'copy_payload'), \
                 patch.object(setup, 'wow_running', return_value=False), patch.object(setup, 'install_addon'), \
                 patch.object(launch_agent, 'launchd_location', return_value=(plist, 'gui/501')) as location, \
                 patch.object(setup, 'task_call', return_value=query) as task, \
-                patch.object(setup, 'pause_existing_companion', return_value=False), \
+                patch.object(setup, 'pause_existing_companion'), \
                 patch.object(setup.pair_page, 'create_shortcut', return_value=True), \
                 patch.object(setup, 'install_task') as install, patch.object(setup, 'open_guide', return_value=0) as open_guide, \
                 patch('cloud_client.cloud_request', side_effect=AssertionError('no Cloud request')) as remote, \
                 ownership, redirect_stdout(output), redirect_stderr(errors):
             self.assertEqual(setup.run_setup(str(game), False, False, t, choose=choose), 0)
 
-        install.assert_called_once_with(config, already_stopped=False)
+        install.assert_called_once_with(config)
         remote.assert_not_called()
         if source == 'installed':
             location.assert_not_called()
@@ -507,7 +508,7 @@ class InstallerTest(unittest.TestCase):
         self.assertIsNone(settings['account'])
         self.assertEqual(settings['account_pending'], 'first')
         self.assertNotIn('cloud_token', settings)
-        task.assert_called_once_with(config, already_stopped=False)
+        task.assert_called_once_with(config)
         expected = 'https://wowforeverlink.com/zh#connect' if language == 'zh-CN' else 'https://wowforeverlink.com/#connect'
         browser.assert_called_once_with(expected)
         t = setup.TEXT[language]
@@ -626,13 +627,143 @@ class InstallerTest(unittest.TestCase):
                 self.assertEqual(setup.run_companion(['--help']), 0)
                 self.assertEqual(setup.os.environ.get('FOREVER_WOW_DIR'), expected)
 
+    def windows_setup(self, *, task='running', upgrade=True):
+        """The installed 'old' program, a download with the new one, and a fake Windows that runs the old one."""
+        home = self.root / 'Local App Data/ForeverLink'
+        home.mkdir(parents=True)
+        download, exe = self.root / 'ForeverLinkSetup.exe', home / 'ForeverLink.exe'
+        download.write_bytes(b'new program')
+        exe.write_bytes(b'old program' if upgrade else b'new program')
+        windows = FakeWindows(task=task).install(self, libraries=False)
+        windows.on_run = lambda: windows.add_helper(exe)
+        real = Path.replace
+
+        def replace(source, target):
+            if any(process.alive and process.path == str(target) for process in windows.processes.values()):
+                raise PermissionError(13, 'Access is denied', str(source), 5, str(target))
+            return real(source, target)
+
+        for fake in (patch.dict(setup.os.environ, {'LOCALAPPDATA': str(home.parent)}),
+                     patch.object(setup, 'FROZEN', True), patch.object(setup.sys, 'platform', 'win32'),
+                     patch.object(setup.sys, 'executable', str(download)),
+                     patch.object(setup.ctypes, 'windll', create=True),
+                     patch.object(Path, 'replace', replace), patch.object(setup.time, 'sleep'),
+                     patch.object(setup.time, 'monotonic', side_effect=range(10000)),
+                     patch.object(processes, 'windows_utility', system_utility),
+                     # A real runner writes private settings for its own account.
+                     nullcontext() if os.name == 'nt' else patch.object(processes, 'windows_sid', return_value='S-1-5-21-1-1001'),
+                     patch.object(setup, 'wow_running', return_value=False),
+                     patch.object(setup.pair_page, 'create_shortcut', return_value=True),
+                     patch.object(setup.pair_page, 'remove_shortcut'),
+                     patch.object(setup, 'open_guide', return_value=0),
+                     patch.object(launch_agent, 'windows_task_call',
+                                  side_effect=lambda _name, action, *args, run=None, **options: windows.schtasks(action, *args, **options))):
+            self.enterContext(fake)
+        return windows, exe, self.make_game(self.root / 'World of Warcraft')
+
+    def run_windows_setup(self, game, *, uninstall=False, language='en'):
+        output, errors = StringIO(), StringIO()
+        with redirect_stdout(output), redirect_stderr(errors):
+            status = setup.run_setup(str(game), False, uninstall, setup.TEXT[language])
+        return status, errors.getvalue()
+
+    def test_upgrade_replaces_a_helper_that_outlives_its_task(self):
+        for task in ('running', 'stopped', None):
+            with self.subTest(task=task):
+                windows, exe, game = self.windows_setup(task=task)
+                old = windows.add_helper(exe)
+                elsewhere = windows.add_helper(self.root / 'Copy/ForeverLink.exe')
+                self.assertEqual(self.run_windows_setup(game), (0, ''))
+                self.assertEqual(exe.read_bytes(), b'new program')
+                self.assertEqual(windows.alive(*old), [])
+                self.assertEqual(windows.alive(*elsewhere), list(elsewhere))
+                running = [p for p in windows.processes.values() if p.alive and p.path == str(exe)]
+                self.assertEqual((len(running), windows.task), (2, 'running'))
+                self.doCleanups()
+                self.setUp()
+
+    def test_running_the_same_version_again_leaves_one_helper(self):
+        windows, exe, game = self.windows_setup(upgrade=False)
+        old = windows.add_helper(exe)
+        self.assertEqual(self.run_windows_setup(game), (0, ''))
+        self.assertEqual(windows.alive(*old), [])
+        self.assertEqual(len([p for p in windows.processes.values() if p.alive and p.path == str(exe)]), 2)
+
+    def test_a_later_failure_starts_the_old_helper_again_and_keeps_its_settings(self):
+        windows, exe, game = self.windows_setup()
+        old = windows.add_helper(exe)
+        config = exe.with_name(setup.CONFIG)
+        config.write_text('{"cloud_token":"synthetic"}')
+        with patch.object(setup, 'install_addon', side_effect=ValueError('synthetic')):
+            status, errors = self.run_windows_setup(game)
+        self.assertEqual(status, 1)
+        self.assertIn('ValueError', errors)
+        self.assertEqual(windows.alive(*old), [])
+        self.assertEqual((windows.log[-1], windows.task), ('/Run', 'running'))
+        self.assertEqual(config.read_text(), '{"cloud_token":"synthetic"}')
+
+    def test_a_helper_that_cannot_be_stopped_gives_steps_for_a_beginner(self):
+        for language, words in (('en', ('still running', 'Ctrl+Shift+Esc', 'End task', 'Run ForeverLinkSetup.exe again')),
+                                ('zh-CN', ('还在运行', '任务管理器', '结束任务', '重新运行 ForeverLinkSetup.exe'))):
+            for access in ('query', 'protected'):
+                with self.subTest(language=language, access=access):
+                    windows, exe, game = self.windows_setup()
+                    old = windows.add_helper(exe, access=access)
+                    status, errors = self.run_windows_setup(game, language=language)
+                    self.assertEqual(status, 1)
+                    for word in words:
+                        self.assertIn(word, errors)
+                    self.assertNotIn('Error', errors)
+                    self.assertEqual(errors.strip(), setup.ctypes.windll.user32.MessageBoxW.call_args.args[1])
+                    self.assertEqual(windows.alive(*old), list(old))
+                    self.assertEqual((exe.read_bytes(), windows.log[-1]), (b'old program', '/Run'))
+                    self.doCleanups()
+                    self.setUp()
+
+    def test_a_file_locked_by_something_else_does_not_blame_the_helper(self):
+        for language, unknown in (('en', 'cannot tell which one'), ('zh-CN', '无法判断是哪一个')):
+            with self.subTest(language=language):
+                windows, exe, game = self.windows_setup(task='stopped')
+                windows.add(exe, access='none')  # Not ours to look into, for example another account's process.
+                status, errors = self.run_windows_setup(game, language=language)
+                self.assertEqual(status, 1)
+                self.assertIn('ForeverLink.exe', errors)
+                self.assertIn(unknown, errors)
+                self.assertNotIn(setup.TEXT[language]['helper_running'][:20], errors)
+                self.assertNotIn(str(self.root), errors)
+                self.assertNotIn('(PermissionError)', errors)
+                self.doCleanups()
+                self.setUp()
+
+    def test_pause_stops_the_helper_and_starts_it_again_after_a_failure(self):
+        windows, exe, _ = self.windows_setup()
+        old = windows.add_helper(exe)
+        with setup.ExitStack() as recovery:
+            setup.pause_existing_companion(recovery)
+            self.assertEqual((windows.alive(*old), windows.task), ([], 'stopped'))
+        self.assertEqual(windows.task, 'running')
+
+    def test_uninstall_stops_the_helper_even_without_its_task(self):
+        for task in ('running', None):
+            with self.subTest(task=task):
+                windows, exe, game = self.windows_setup(task=task)
+                old = windows.add_helper(exe)
+                self.assertEqual(self.run_windows_setup(game, uninstall=True), (0, ''))
+                self.assertEqual((windows.alive(*old), windows.task), ([], None))
+                self.doCleanups()
+                self.setUp()
+
     def test_uninstall_preserves_task_when_stop_fails(self):
-        with patch.object(setup.sys, 'platform', 'win32'), \
-                patch.object(setup, 'task_call', side_effect=[SimpleNamespace(returncode=0),
-                                                             SimpleNamespace(returncode=5)]) as task:
-            with self.assertRaises(launch_agent.InstallError):
-                setup.unlink_startup()
-        self.assertFalse(any(entry.args[0] == '/Delete' for entry in task.call_args_list))
+        windows, exe, game = self.windows_setup()
+        windows.add_helper(exe, access='query')
+        status, errors = self.run_windows_setup(game, uninstall=True)
+        self.assertEqual((status, windows.task), (1, 'stopped'))
+        self.assertIn('Uninstall ForeverLink again.', errors)
+        self.assertNotIn('ForeverLinkSetup.exe', errors)
+        windows.end_status = 5
+        with self.assertRaises(launch_agent.InstallError):
+            setup.unlink_startup()
+        self.assertNotIn('/Delete', windows.log)
 
     def test_uninstall_removes_its_shortcut_and_leaves_game_and_settings(self):
         game = self.make_game(self.root / 'World of Warcraft')
@@ -644,17 +775,18 @@ class InstallerTest(unittest.TestCase):
         target.write_bytes(b'[InternetShortcut]\r\nURL=http://127.0.0.1:47615/\r\n')
         neighbor = desktop / 'Other link.url'
         neighbor.touch()
-        statuses = [SimpleNamespace(returncode=status) for status in (0, 0, 0, 2)]
+        statuses = [SimpleNamespace(returncode=status) for status in (0x8004130B, 0, 0, 2, 2)]
         with patch.object(setup.sys, 'platform', 'win32'), \
                 patch.object(setup, 'task_call', side_effect=statuses) as task, \
-                patch.object(launch_agent, 'wait_windows_task_stopped') as waited, \
+                patch.object(processes, 'end_program', return_value=False) as ended, \
                 patch.object(setup.pair_page, 'desktop_folder', return_value=desktop):
             setup.unlink_startup()
             setup.unlink_startup()
-        self.assertEqual(task.call_args_list, [call('/Query', '/HRESULT', allowed=None),
+        self.assertEqual(task.call_args_list, [call('/End', '/HRESULT', allowed=None),
+                                                call('/Query', '/HRESULT', allowed=None), call('/Delete', '/F'),
                                                 call('/End', '/HRESULT', allowed=None),
-                                                call('/Delete', '/F'), call('/Query', '/HRESULT', allowed=None)])
-        waited.assert_called_once_with(launch_agent.WINDOWS_TASK)
+                                                call('/Query', '/HRESULT', allowed=None)])
+        self.assertEqual(ended.call_count, 2)
         self.assertFalse(target.exists())
         self.assertTrue(neighbor.is_file())
         self.assertTrue(config.is_file())

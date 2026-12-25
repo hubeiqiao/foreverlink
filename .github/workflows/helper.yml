@@ -114,6 +114,99 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or !(Test-Path (Join-Path $capture '.forever-state\latest.json'))) {
             throw 'The frozen snapshot worker did not capture the synthetic character.'
           }
+      - name: Upgrade a running released helper through its real task
+        shell: pwsh
+        env:
+          # The release players had when an upgrade failed because the old helper outlived its task.
+          OLD_VERSION: '0.4.61'
+          OLD_SHA256: efa02fabb6d46a0c0f324e70123452246b0a3a47e67f1c121a47a1e4fbb3cccf
+        run: |
+          $work = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'foreverlink-upgrade') -Force
+          $release = "https://github.com/hubeiqiao/foreverlink/releases/download/v$env:OLD_VERSION"
+          $old = Join-Path $work 'old\ForeverLinkSetup.exe'
+          New-Item -ItemType Directory -Path (Split-Path $old) -Force | Out-Null
+          Invoke-WebRequest "$release/ForeverLinkSetup.exe" -OutFile $old -MaximumRetryCount 3 -RetryIntervalSec 5
+          Invoke-WebRequest "$release/SHA256SUMS.txt" -OutFile "$work\SHA256SUMS.txt" -MaximumRetryCount 3 -RetryIntervalSec 5
+          $hash = (Get-FileHash $old -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne $env:OLD_SHA256 -or (Get-Content "$work\SHA256SUMS.txt") -notcontains "$hash  ForeverLinkSetup.exe") {
+            throw 'The released setup does not match its published checksum.'
+          }
+
+          # The real folder and the real task: this runner is thrown away afterwards.
+          $game = Join-Path $work 'World of Warcraft\_forever_'
+          New-Item -ItemType Directory -Path (Join-Path $game 'Interface\AddOns') -Force | Out-Null
+          $homePath = Join-Path $env:LOCALAPPDATA 'ForeverLink'
+          New-Item -ItemType Directory -Path $homePath -Force | Out-Null
+          $helper = Join-Path $homePath 'ForeverLink.exe'
+          $config = Join-Path $homePath 'forever.config.json'
+          @{ wow_dir = $game; mode = 'cloud'; account = 'FixtureA'; cloud_origin = 'https://cloud.example'; cloud_token = ('x' * 40) } |
+            ConvertTo-Json | Set-Content -Encoding utf8NoBOM $config
+          # Setup only reads settings owned by the player. An elevated runner creates files for Administrators.
+          $user = whoami.exe
+          icacls.exe $config /grant "${user}:(F)" | Out-Null
+          icacls.exe $config /setowner $user | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Could not set the owner of the fixture settings.' }
+          $settings = Get-Content -Raw $config
+          # Setup ends by opening the connection guide. Python uses this instead of a real browser.
+          $env:BROWSER = Join-Path $work 'browser.cmd'
+          '@exit /b 0' | Set-Content $env:BROWSER
+          New-Item -ItemType File -Path "$work\empty" -Force | Out-Null
+
+          function Get-Helper {
+            Get-CimInstance Win32_Process -Filter "Name='ForeverLink.exe'" | Where-Object ExecutablePath -eq $helper
+          }
+          function Invoke-Setup([string]$setup, [string]$name) {
+            $process = Start-Process -FilePath $setup -ArgumentList "--game ""$game""" -PassThru -NoNewWindow `
+              -RedirectStandardInput "$work\empty" -RedirectStandardOutput "$work\$name.out" -RedirectStandardError "$work\$name.err"
+            $null = $process.Handle  # Keeps the exit code readable.
+            # A failed setup waits in its error window. The same text is on its error output.
+            $finished = $process.WaitForExit(120000)
+            Get-Content "$work\$name.out", "$work\$name.err" | Out-Host
+            if ($finished) { return $process.ExitCode }
+            taskkill.exe /PID $process.Id /T /F | Out-Host
+            return 'no exit'
+          }
+          function Wait-Helper([string]$version) {
+            $deadline = (Get-Date).AddSeconds(60)
+            do {
+              $ping = & "$env:SystemRoot\System32\curl.exe" --silent --noproxy '*' --output NUL --write-out '%{http_code}' --max-time 2 http://127.0.0.1:47615/ping
+              if ($ping -eq '204') { break }
+              Start-Sleep -Seconds 1
+            } while ((Get-Date) -lt $deadline)
+            $running = @(Get-Helper)
+            $running | Format-Table ProcessId, ParentProcessId, CreationDate, CommandLine | Out-Host
+            $groups = @($running | Where-Object ParentProcessId -notin $running.ProcessId)
+            $installed = (Get-Item $helper).VersionInfo.ProductVersion
+            if ($ping -ne '204' -or $running.Count -ne 2 -or $groups.Count -ne 1 -or $installed -ne $version) {
+              Get-ScheduledTaskInfo 'Forever MCP Companion' -ErrorAction SilentlyContinue | Out-Host
+              Get-Content "$env:LOCALAPPDATA\forever-mcp\companion.log" -Tail 20 -ErrorAction SilentlyContinue | Out-Host
+              throw "Expected one running $version helper. Found $($groups.Count) groups, $($running.Count) processes, version $installed, ping $ping."
+            }
+            # Windows reuses process numbers, so keep the start time with them.
+            $running | ForEach-Object { "$($_.ProcessId) $($_.CreationDate.Ticks)" }
+          }
+
+          $code = Invoke-Setup $old 'released'
+          Write-Output "Released setup: $code"
+          $before = Wait-Helper $env:OLD_VERSION
+          $version = (Get-Content -Raw data/helper-release.json | ConvertFrom-Json).version
+          $new = (Resolve-Path .\dist\ForeverLinkSetup.exe).Path
+          # The second run meets the new launcher, which starts a failed helper again, and an identical program file.
+          foreach ($name in 'upgrade', 'again') {
+            $code = Invoke-Setup $new $name
+            if ($code -ne 0) { throw "Setup run '$name' over a running helper failed ($code)." }
+            $after = Wait-Helper $version
+            if ($after | Where-Object { $_ -in $before }) { throw "Setup run '$name' left a previous helper process running." }
+            if ((Get-Content -Raw $config) -cne $settings) { throw "Setup run '$name' changed the settings." }
+            $before = $after
+          }
+
+          # As documented: uninstall with the installed program itself.
+          '' | & $helper --uninstall
+          if ($LASTEXITCODE -ne 0) { throw 'Uninstall failed.' }
+          if (Get-Helper) { throw 'Uninstall left the helper running.' }
+          if (Get-ScheduledTask 'Forever MCP Companion' -ErrorAction SilentlyContinue) { throw 'Uninstall left the task.' }
+          if ((Get-Content -Raw $config) -cne $settings) { throw 'Uninstall changed the settings.' }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ForeverLinkSetup
