@@ -1,5 +1,6 @@
 import {characterCurrencies, loadedAddonVersion} from './live-tools.mjs'
 import {byKey, english} from './name-catalog.mjs'
+import {newerAddon, nextRead, steps} from './player-steps.mjs'
 
 // Fields of the game's character panels that addon 0.4.66 added to older records. When one is absent, the answer
 // says what brings it. It is never shown as zero, as an empty list or as "one spec".
@@ -19,8 +20,8 @@ export const unreadWhy = needs => /^ForeverLink addon /.test(needs) ? 'The loade
 export const unread = needs => ({status: 'unknown', why: unreadWhy(needs), needs})
 export function panelNeeds(c, kind, since66 = true) {
   const version = loadedAddonVersion(c)
-  return !since66 ? HOW[kind] : version && version.localeCompare(PANELS, 'en', {numeric: true}) >= 0 ? HOW[kind]
-    : `ForeverLink addon ${PANELS}+ (update the addon, then /reload)`
+  return !since66 || version && version.localeCompare(PANELS, 'en', {numeric: true}) >= 0 ? HOW[kind] + (kind === 'pvp' ? steps('pvp') : nextRead(c, kind))
+    : newerAddon(version, PANELS)
 }
 // The numbers of the character sheet by the addon that first read them. A hidden number is left out of the record.
 const FIRST_STATS = ['attributes', 'meleeAP', 'rangedAP', 'meleeCrit', 'rangedCrit', 'armor', 'resistances', 'healthMax']
@@ -67,7 +68,7 @@ export function skillsDetail(c, lang, db) {
     ...(other ? {weapons: pick(s => WEAPONS[s.skillLine]), defense: pick(s => s.skillLine === DEFENSE)[0] ?? null,
       other: pick(s => !WEAPONS[s.skillLine] && s.skillLine !== DEFENSE)}
       : {weaponsAndDefense: unread(panelNeeds(c, 'skills'))}),
-    ...(collapsed?.length ? {collapsedGroups: collapsed, note: 'Skills inside a collapsed group can be missing. Expand it in the game\'s Skills panel to include them.'} : {})}
+    ...(collapsed?.length ? {collapsedGroups: collapsed, note: 'Skills inside a collapsed group can be missing. Expand it in the game\'s Skills panel to include them.' + steps('expand:skills')} : {})}
 }
 
 export function currenciesDetail(c) {

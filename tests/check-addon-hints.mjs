@@ -32,7 +32,7 @@ const cost = {item: '13457', focus: 'cost'}
 function installStep(hint, name) {
   assert.equal(hint?.action, 'install', name)
   assert.ok(hint.step?.includes('Install ' + name), name)
-  assert.match(hint.step, /ForeverLink reads .*automatically after .*next \/reload/i)
+  assert.match(hint.step, /restart the game: \/reload does not load a new addon/)
 }
 
 test('an exact quest ID can resolve while completion is unknown, with one Questie step for all history reads', () => {

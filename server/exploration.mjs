@@ -1,4 +1,6 @@
 import catalog from '../data/exploration.json' with {type: 'json'}
+import {loadedAddonVersion} from './live-tools.mjs'
+import {newerAddon, readAgain} from './player-steps.mjs'
 
 const maps = Object.entries(catalog.maps)
 const key = value => value.trim().toLowerCase().replaceAll('’', "'")
@@ -13,6 +15,7 @@ export function explorationDetail(character, section, lang) {
     [id, key(map.name), key(map.nameZh)].includes(query))
   const list = selected ? [selected] : byZone ? [] : maps
   const capture = character?.sections?.exploration
+  const version = loadedAddonVersion(character), old = version && version.localeCompare('0.4.28', 'en', {numeric: true}) < 0
   const as_of = Number.isFinite(capture?.eventTime) && capture.eventTime > 0 && capture.eventTime < 1e11
     ? new Date(capture.eventTime * 1000).toISOString() : null
   const src = (capture?.source || 'ForeverLink') + '/exploration'
@@ -27,7 +30,7 @@ export function explorationDetail(character, section, lang) {
     if (row?.artID !== map.artID || !Array.isArray(row.explored) ||
         row.explored.some(overlay => !Object.hasOwn(map.areas, overlay))) {
       return {...base, status: 'unknown', as_of: null, why: capture ? 'No matching exploration capture for this zone.'
-        : 'No exploration capture yet. Use /reload with a ForeverLink addon that captures exploration.'}
+        : 'No exploration capture yet. ' + (old ? `It needs ${newerAddon(version, '0.4.28')}` : 'The addon reads it at login, outside combat.' + readAgain(character))}
     }
     const explored = new Set(row.explored)
     const missing = Object.entries(map.areas).filter(([overlay]) => !explored.has(Number(overlay)))

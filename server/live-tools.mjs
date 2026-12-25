@@ -7,7 +7,7 @@ import {ENCHANT_RULE, recipeEffect} from './enchant-effects.mjs'
 import {auctionPurchases} from './auction-purchases.mjs'
 import {levelingPlan, levelingRequest} from './leveling.mjs'
 import {recipeColors} from './recipe-colors.mjs'
-import {scanProblem} from './addon-hints.mjs'
+import {scanMarks, scanProblem} from './addon-hints.mjs'
 import {identityWarning} from './character-records.mjs'
 import {craftShopping} from './craft-shopping.mjs'
 import {crossHouseFlips} from './auction-flips.mjs'
@@ -28,6 +28,7 @@ import {dailySeries, depthPrice, market as houseMarket, masterChef, newestQuotes
 import {canTrade, cooldownKey, craftLimit} from './feasibility.mjs'
 import {reputationVendors} from './reputation-vendors.mjs'
 import fishingItems from '../data/fishing-items.json' with {type: 'json'}
+import {newerAddon, readAgain, steps} from './player-steps.mjs'
 
 export const AH_CUT = saleCutPercent.faction / 100
 const NEUTRAL_AH_CUT = saleCutPercent.neutral / 100
@@ -223,6 +224,9 @@ export const lastClosedReport = 'The game was closed at the helper’s last repo
 
 export const reconnectMessage = 'Saved data only. The ForeverLink helper was connected recently and may be reconnecting. Try again in a few seconds.'
 
+export const helperGoneMessage = live => 'The ForeverLink helper on the computer where the player plays is not connected, so nothing newer than ' +
+  `${iso(live.updatedAt) ?? 'the last capture'} can be read. The reason is not known: the helper may have stopped, or the computer may be asleep, offline or switched off.`
+
 export function recentGameClose(live, now) {
   const hb = live?.heartbeat
   const seconds = age(hb?.at, now)
@@ -244,6 +248,9 @@ export function feedStatus(live, c, now) {
   if (live.reconnecting && !recentGameClose(live, now)) {
     status = 'reconnecting'
     explain = reconnectMessage
+  } else if (live.helperGone && hb?.gameRunning === true) {
+    status = 'companion_offline'
+    explain = helperGoneMessage(live) + steps('helper_restart')
   } else if (hbAge !== null && hbAge > HEARTBEAT_OK && hb.gameRunning === false) {
     // The companion's last report said the game had closed. Cloud uploads stop then to save quota, so the
     // heartbeat ages without anything being wrong.
@@ -251,7 +258,7 @@ export function feedStatus(live, c, now) {
     explain = lastClosedReport + (captureIsCurrent ? '' : ' ' + startHelper)
   } else if (hbAge === null) {
     status = 'companion_offline'
-    explain = 'No valid companion heartbeat is available. Any returned data is from the last capture. ' + startHelper
+    explain = 'No valid companion heartbeat is available. Any returned data is from the last capture. ' + startHelper + steps('helper_restart')
   } else if (hbAge > HEARTBEAT_OK) {
     // Cloud captures can age while the companion is healthy because it uploads on demand.
     status = 'capture_stale'
@@ -263,7 +270,7 @@ export function feedStatus(live, c, now) {
   } else if (addonAge === null || addonAge > ADDON_OK) {
     status = 'addon_silent'
     explain = hb.gameRunning === true
-      ? 'The game is running but ForeverLink has not written recently (character select screen, addon disabled, or the log channel is not reaching disk).'
+      ? 'The game is running but ForeverLink has not written recently (character select screen, addon disabled, or the log channel is not reaching disk).' + steps('login')
       : 'The game process could not be confirmed and ForeverLink has not written recently.'
   } else {
     status = 'live'
@@ -282,7 +289,7 @@ export function feedStatus(live, c, now) {
       versionOrder(version, companionVersion) <= 0).map(([, list]) => list)
     explain += ` The game has not loaded the new addon. It last reported ${addonVersion}; the helper is ${companionVersion}. ` +
       'Fully quit World of Warcraft and restart it. A /reload is not enough when addon files were added.' +
-      (features.length ? ` This is needed for ${features.join('; ')}.` : '')
+      (features.length ? ` This is needed for ${features.join('; ')}.` + steps('restart_game') : '')
   }
   return {status, explain, companionVersion, companionHeartbeatAgeSeconds: hbAge, addonLastRecordAgeSeconds: addonAge,
     uploadedAt: iso(live.updatedAt), ...(confirmedAt ? {confirmedAt} : {})}
@@ -380,8 +387,10 @@ const GROUP_NOTE = 'Member names are not collected, for privacy: only each other
 export function groupObservation(c, now = Date.now() / 1000) {
   const sec = c?.sections?.player
   const g = sec?.data?.group
+  const version = loadedAddonVersion(c), oldGroup = version && versionOrder(version, '0.4.42') < 0
   if (typeof g?.inGroup !== 'boolean') return {status: 'unknown', value: null,
-    why: sec ? 'The latest player record has no group status. ForeverLink addon versions after 0.4.41 record it.' : 'No player record yet.'}
+    why: sec ? 'The latest player record has no group status. ForeverLink addon versions after 0.4.41 record it.' + (oldGroup ? steps('update_addon') : readAgain(c))
+      : 'No player record yet. The addon reads it at login.' + readAgain(c)}
   const {inGroup, kind = null, size = null, leader = null, role = null, members} = g
   return {status: 'known', inGroup, ...(inGroup ? {kind, size, leader, role, ...(members ? {members, note: GROUP_NOTE} : {})} : {}),
     src: (sec.source || 'ForeverLink') + '/player/group', as_of: iso(sec.eventTime), ageSeconds: age(sec.eventTime, now)}
@@ -408,7 +417,7 @@ export function flightObservation(c) {
   const flights = sec?.data?.flights
   const nodes = flights?.nodes?.filter(node => node.name)
   if (!nodes?.length) return {status: 'unknown', value: null, as_of: null,
-    why: 'No flight paths captured yet. Open any flight master to record known nodes on that map.'}
+    why: 'No flight paths captured yet. Open any flight master to record known nodes on that map.' + steps('flight_master')}
   return {status: 'known', nodes, as_of: iso(flights.at), src: (sec.source || 'ForeverLink') + '/travel/flights',
     note: 'Known nodes from visited flight maps. Unseen maps may be incomplete.'}
 }
@@ -593,7 +602,7 @@ export function characterCurrencies(c) {
   return {list, source: sec.source || 'ForeverLink', as_of: iso(sec.eventTime),
     ...(list.some(row => row.id === MERCHANTS_FAVOR) ? {favorNote: FAVOR_NOTE, favorVendors: currencyVendors(c, MERCHANTS_FAVOR)} : {}),
     ...(currencyCollapsed ? {} : {capsAndHiddenGroups: unread(panelNeeds(c, 'meta'))}),
-    ...(currencyCollapsed?.length ? {collapsedGroups: currencyCollapsed, note: 'Currencies inside these groups are hidden because the group is collapsed in the Currency tab. Expand it in game to include them.'} : {})}
+    ...(currencyCollapsed?.length ? {collapsedGroups: currencyCollapsed, note: 'Currencies inside these groups are hidden because the group is collapsed in the Currency tab. Expand it in game to include them.' + steps('expand:currency')} : {})}
 }
 
 const MAX_LEVEL = 60
@@ -609,11 +618,15 @@ export function characterExperience(c) {
     ...(Number.isSafeInteger(rested) && rested >= 0 ? {rested: {xp: rested, percentOfLevel: Math.floor(rested / xpMax * 1000) / 10}} : {}), source: sec.source || 'ForeverLink', as_of: iso(sec.eventTime)}
 }
 
+// Sections that need more than the read at login.
+const SECTION_STEPS = {bank: 'bank', pet: 'pet'}
 function missing(c, kind, hint) {
   const u = c?.unavailable?.[kind]
   if (u && kind === 'auras') return {status: 'unknown', reason: 'The game did not let addons read buffs at that moment. It hides them in combat, boss fights and PvP matches. ' +
     'ForeverLink reads them again when combat ends or a buff changes.'}
-  return {status: 'unknown', reason: u ? `Addon reported: ${u.reason}` : hint}
+  const min = sectionAddonVersion[kind], version = loadedAddonVersion(c)
+  if (min && version && versionOrder(version, min) < 0) return {status: 'unknown', reason: `${hint} It needs ${newerAddon(version, min)}`}
+  return {status: 'unknown', reason: (u ? `Addon reported: ${u.reason}` : hint) + (SECTION_STEPS[kind] ? steps(SECTION_STEPS[kind]) : readAgain(c))}
 }
 
 export function itemNames(c, snapChar, args = {}, questdb = null, base = {}) {
@@ -1113,7 +1126,7 @@ export function pendingAuctionSales(c, snapshot, snapChar, args, now, db, live =
       estimatedProceedsCopper: latePriced.length ? latePriced.reduce((total, row) => total + row.estimatedProceedsCopper, 0) : null,
       items: late.slice(0, 10).map(({item, name, quantity, house, estimatedProceedsCopper, saleAt, seenAt}) =>
         ({item, name, quantity, house, estimatedProceedsCopper, saleAt, seenAt})),
-      why: 'The mail was due over a day ago, so it was probably collected or read without a matching invoice. Not money on the way. Open the mailbox to check.'}} : {}),
+      why: 'The mail was due over a day ago, so it was probably collected or read without a matching invoice. Not money on the way. Open the mailbox to check.' + steps('mailbox')}} : {}),
     notes: 'Estimates use the sale cut of the selling house (faction 5%, neutral 15%). When the house is unknown, estimatedProceedsCopper uses 15% as the low estimate and highEstimateCopper uses 5%. They add the returned deposit when the pending invoice shows it. Totals cover priced rows only. When sale time is unknown, expect mail within about an hour of seenAt. After the estimate passes, delivery still needs an inbox observation.'}
 }
 
@@ -1168,7 +1181,7 @@ function myAuctions(live, snapshot, args, now, db) {
   return {character: id, feed: feedStatus(live, c, now),
     ...(filter ? {itemFilter: {items: [...filter.ids], ...(filter.ids.size ? {} : {why: nameSuggestionWhy(filter.suggestions())})}} : {}),
     ...(Object.keys(houses).length ? {listings} : {status: 'unknown', listings: null,
-      why: 'Your auctions have not been read yet. Open your Auctions tab in the auction house. No other addon is needed.'}),
+      why: 'Your auctions have not been read yet. Open your Auctions tab in the auction house. No other addon is needed.' + steps('own_auctions')}),
     ...bids,
     listingsAsOf: Object.fromEntries(Object.entries(houses).map(([house, {at}]) => [house, iso(at)])),
     pendingSales: pendingAuctionSales(c, snapshot, snapChar, args, now, db, live, id),
@@ -1531,8 +1544,9 @@ function recipeCause(c, missing) {
     : 'the game gave no recipes. Click the profession\'s own tab until its recipes show.'))
   const version = loadedAddonVersion(c)
   return version && versionOrder(version, '0.4.68') < 0
-    ? `The loaded ForeverLink addon is ${version}, which misses a list opened during combat. Stay out of combat, or update the addon to 0.4.68 or later.` : ''
+    ? `The loaded ForeverLink addon is ${version}, which misses a list opened during combat. Stay out of combat.` : ''
 }
+const openWindow = prof => steps('recipes:' + (prof === 'Mining' ? 'Smelting' : prof))
 const withCause = (step, cause) => cause ? `${step} ${cause}` : step
 
 // Per skill: captured, never captured (or read before its list loaded), or no recipe window at all.
@@ -1546,8 +1560,8 @@ function recipeStatus(c, sets, args, db) {
       ? {status: 'no_recipe_window', as_of: null, why: `${name} has no recipe window, so there are no recipes to capture.`}
       // Results keep a reason of at most 120 characters.
       : {status: 'not_captured', as_of: null, why: windowRead(c, prof)
-        ? `Recipes had not loaded. Open ${prof === 'Mining' ? 'Smelting' : `the ${name} window`} in game once, wait for the list, then ask again.`
-        : `Not captured yet, not an empty list. Open ${prof === 'Mining' ? 'Smelting' : `the ${name} window`} in game once, then ask again.`}
+        ? `Recipes had not loaded. Open ${prof === 'Mining' ? 'Smelting' : `the ${name} window`} in game once, wait for the list, then ask again.` + openWindow(prof)
+        : `Not captured yet, not an empty list. Open ${prof === 'Mining' ? 'Smelting' : `the ${name} window`} in game once, then ask again.` + openWindow(prof)}
   }
   for (const [prof, r] of Object.entries(sets)) out[profName(prof, args, db, r.data.skillLine)] = {status: 'captured',
     count: r.data.count ?? r.data.recipes?.length ?? 0, as_of: iso(r.eventTime), source: r.source}
@@ -1562,7 +1576,7 @@ function recipeStep(c, sets, args, db, wanted = () => true) {
   const windows = [...(crafts.length ? [`the ${crafts.join(', ').replace(/, ([^,]+)$/, ' and $1')} window${crafts.length > 1 ? 's' : ''}`] : []),
     ...(crafts.length < names.length ? ['Smelting'] : [])]
   if (windows.length) return withCause(`Open ${windows.join(' and ')} in game once, wait for the recipe list, then ask again.`,
-    recipeCause(c, prof => names.some(name => profOf(c, name) === prof)))
+    recipeCause(c, prof => names.some(name => profOf(c, name) === prof))) + names.map(name => openWindow(profOf(c, name))).join('')
   if (missing.length && !Object.keys(sets).some(prof => wanted(profName(prof, args, db)))) {
     return `No recipe window exists for ${missing.map(([name]) => name).join(', ')}, so there is nothing to open.`
   }
@@ -1576,7 +1590,7 @@ function recipeGaps(c, sets, args, db) {
   const shown = names.slice(0, 6).join(', ') + (names.length > 6 ? ` and ${names.length - 6} more` : '')
   const cause = names.length && recipeCause(c, prof => names.some(name => profOf(c, name.replace(' (Smelting window)', '')) === prof))
   return names.length ? {recipeCapture: `No recipe list yet for ${shown}. Open each window once in game and it stays recorded: click its own tab, not only the Professions overview. ` +
-    (cause ? cause + ' ' : '') + 'Ranks, prices and leveling outlines still work.'} : {}
+    (cause ? cause + ' ' : '') + 'Ranks, prices and leveling outlines still work.' + names.map(name => openWindow(profOf(c, name.replace(' (Smelting window)', '')))).join('')} : {}
 }
 
 // The planner, vendor comparisons and profession roster price the same
@@ -1632,7 +1646,7 @@ export function professionCooldowns(c, now, args, db, recipeName, itemName) {
     if (scope[2] !== 'unknown') continue
     const unknownSince = iso(sec.receipts[name].at)
     gaps.set(cooldownProf(name), {...unknown, as_of: unknownSince, unknownSince,
-      why: 'The last measurement was missed before reload. Reopen the profession in game.'})
+      why: 'The last measurement was missed before reload. Reopen the profession in game.' + steps('recipes:' + cooldownProf(name))})
   }
   const timers = new Map()
   for (const row of rows) {
@@ -1716,7 +1730,7 @@ function professions(live, snapshot, args, now, db, reference, news) {
     const prices = index++ >= offset ? reference : null
     const change = outdated.get(recipeKey(x))
     if (change) return {reagents:[], reagentsComplete:false, reagentCostCopper:null, change,
-      warning:zh(args) ? '配方已变更，请重新打开专业窗口核对材料。' : 'Recipe changed. Reopen the profession to verify reagents.'}
+      warning:(zh(args) ? '配方已变更，请重新打开专业窗口核对材料。' : 'Recipe changed. Reopen the profession to verify reagents.') + steps('recipes')}
     const reagents = (x.mats || []).map(m => {
       const item = m?.[0], quantity = reagentQuantity(m), unit = reagentUnit(item, book, facts)
       const regionReference = prices?.line(item, book[item])
@@ -1727,7 +1741,7 @@ function professions(live, snapshot, args, now, db, reference, news) {
     const complete = reagents.length > 0 && reagents.every(m => m.quantity !== null)
     return {reagents, reagentsComplete: complete,
       reagentCostCopper: complete && reagents.every(m => m.lineCopper !== null) ? reagents.reduce((s, m) => s + m.lineCopper, 0) : null,
-      ...(complete ? {} : {warning: 'Some reagent counts were unreadable (quantity null). Open the profession window again; do not assume one of each.'})}
+      ...(complete ? {} : {warning: 'Some reagent counts were unreadable (quantity null). Open the profession window again; do not assume one of each.' + steps('recipes')})}
   }
   const timers = professionCooldowns(c, now, args, db, rname, itemName)
   const recipes = Object.fromEntries(Object.entries(sets).map(([prof, r]) => [profName(prof, args, db, r.data.skillLine), {
@@ -1750,7 +1764,7 @@ function professions(live, snapshot, args, now, db, reference, news) {
     ...(sec ? {otherSkills: 'Weapon, defense and other skills: character view detail with section "skills".'} : {}),
     ...timers.summary,
     ...([...ranks, ...sec?.data?.skills ?? []].some(row => !NO_RECIPE_WINDOW.has(canonProf(row.name, row.skillLine))) ? {levelingGuide: 'For a shopping list call economy view craft with profession and recipe "leveling" for the next bracket or "leveling 300" for a target.'} : {}),
-    recipes: Object.keys(recipes).length ? recipes : {status: 'unknown', reason: recipeStep(c, sets, args, db) ?? 'Open each profession window once in game to capture its recipes.'},
+    recipes: Object.keys(recipes).length ? recipes : {status: 'unknown', reason: recipeStep(c, sets, args, db) ?? 'Open each profession window once in game to capture its recipes.' + steps('recipes')},
     ...(() => {
       const status = recipeStatus(c, sets, args, db)
       return Object.keys(status).length ? {recipeStatus: status} : {}
@@ -1917,7 +1931,7 @@ function vendorFlips(live, snapshot, args, now, db, reference, news, context) {
   // An empty result is an answer only when both houses had prices to compare.
   const unpriced = ['faction', 'neutral'].filter(house => !Object.keys(scans.books[house]).length && !byHouse.has(house))
   if (unpriced.length) Object.assign(flips, {crossHouse: null,
-    crossHouseResult: `Unknown. A cross-house flip needs prices from both houses. No prices for: ${unpriced.join(', ')}.`})
+    crossHouseResult: `Unknown. A cross-house flip needs prices from both houses. No prices for: ${unpriced.join(', ')}.` + scanMarks(c, unpriced)})
   const plan = craftPlan(live, snapshot, {...args, sort: 'vendor'}, now, db, null, news)
   const crafts = plan.plans.filter(p => p.copper?.vendorProfitBuyingAll > 0).map(p => ({
     profession: p.profession, recipe: p.recipe, product: p.product.name, perCraft: p.product.perCraft,
@@ -1926,7 +1940,7 @@ function vendorFlips(live, snapshot, args, now, db, reference, news, context) {
   // A recipe held back for a changed ingredient was checked. One without a single cost was not.
   const uncosted = plan.plans.length > 0 && plan.plans.every(p => !p.copper && !p.warnings.some(w => w.code.startsWith('recipe_')))
   return {character: id, buyAndVendor: list(books.faction, 'faction'), buyAtNeutralAndVendor: list(books.neutral, 'neutral'),
-    sellGuidance, priceSources: priceSources(markets, {...scans, scanProblem: scanProblem(c)}, nowMs, {requested: !!context?.auctionMarkets, late: markets.late}),
+    sellGuidance, priceSources: priceSources(markets, {...scans, scanProblem: scanProblem(c), scanSteps: scanMarks(c)}, nowMs, {requested: !!context?.auctionMarkets, late: markets.late}),
     ...flips, craftAndVendor: uncosted ? null : crafts,
     ...((news?.checkedAt || news?.marketCheckedAt) && !news.marketUnavailable ? {} : {officialChanges: 'Official change notes were not available, so the 72-hour check did not run.'}),
     ...(reference?.used ? {regionReference: reference.summary()} : {}),
@@ -1957,11 +1971,11 @@ function talents(live, snapshot, args, now, db) {
         // The game reports the points still missing, not the total the node asks for.
         ...(n.needSpent ? {needsPointsInTree: (t.spent ?? 0) + n.needSpent, pointsStillNeeded: n.needSpent} : {}),
         effect: n.desc ?? null}))}
-    })} : missing(c, 'legacy', 'No legacy tree received yet (needs the ForeverLink version that reports it, then /reload).')
+    })} : missing(c, 'legacy', 'No legacy tree received yet.')
   legacy.challenges = legacyChallengeProgress(c, zh(args) ? 'zh' : 'en', job)
   legacy.rewardTrack = rewardTrack(c, inventoryNames(snapshot, snapshot?.characters?.find(x => x.id === id), c, db, zh(args) ? 'zh' : 'en').name)
   const pet = petTalents(c, args, now, db)
-  if (!sec) return {character: id, ...missing(c, 'talents', 'No talents received yet (needs the ForeverLink version that reports talents, then /reload).'), legacy, ...(pet ? {pet} : {})}
+  if (!sec) return {character: id, ...missing(c, 'talents', 'No talents received yet.'), legacy, ...(pet ? {pet} : {})}
   const d = sec.data
   // Combined trait trees have no tree boundaries we can trust: sort talents into their class tree by name
   // (DungeonsForeverClass data, uploaded with the snapshot).
@@ -2000,7 +2014,7 @@ function talents(live, snapshot, args, now, db) {
   return {character: id, ...sectionMeta(sec, now), unspentPoints: d.unspent ?? null, activeGroup: numbered ? d.active : null, groups,
     ...(!numbered ? {otherSpec: {...unread(panelNeeds(c, 'talents')), note: 'Only the active talents were read. Whether a second spec exists is not known.'}}
       : d.specGroups === 1 ? {otherSpec: {status: 'none', note: 'The game reports one talent group: dual spec is not unlocked.'}}
-      : d.unreadGroups?.length ? {otherSpec: {status: 'unknown', group: d.unreadGroups[0], why: 'A second talent group exists, but the game did not give its talents. Switch to it once in game.'}} : {}),
+      : d.unreadGroups?.length ? {otherSpec: {status: 'unknown', group: d.unreadGroups[0], why: 'A second talent group exists, but the game did not give its talents. Switch to it once in game.' + steps('other_spec')}} : {}),
     legacy, ...(pet ? {pet} : {})}
 }
 
@@ -2015,7 +2029,7 @@ function petTalents(c, args, now, db) {
     return {status: 'no_pet_talents', reason: 'Warlock demons have no talents. demons lists each demon\'s spells and ranks as last read while it was summoned.',
       demons: sec.data.demons.map(row => ({...row, abilities: (row.abilities ?? []).map(spell), seenAt: iso(row.seenAt), ageSeconds: age(row.seenAt, now)}))}
   }
-  if (!t || typeof t !== 'object') return {status: 'unknown', reason: 'No pet talents received yet (needs ForeverLink 0.4.7 with the pet summoned).'}
+  if (!t || typeof t !== 'object') return {status: 'unknown', reason: 'No pet talents received yet (needs ForeverLink 0.4.7 with the pet summoned).' + steps('pet')}
   const stamp = seen ? {fromLastSeen: true, seenAt: iso(seen.seenAt), ageSeconds: age(seen.seenAt, now)} : sectionMeta(sec, now)
   if (!Array.isArray(t.talents)) return {status: t.status ?? 'unknown', reason: t.reason ?? null, unspentPoints: t.unspent ?? null, ...stamp}
   return {source: t.source ?? null, unspentPoints: t.unspent ?? null, ...stamp,
@@ -2026,7 +2040,7 @@ function petTalents(c, args, now, db) {
 function reputation(live, snapshot, args, now, db) {
   const [id, c] = pickCharacter(live, args, snapshot)
   const sec = c?.sections?.rep
-  if (!sec) return {character: id, ...missing(c, 'rep', 'No reputation received yet (needs the ForeverLink version that reports reputation, then /reload).')}
+  if (!sec) return {character: id, ...missing(c, 'rep', 'No reputation received yet.')}
   const term = String(args.faction || '').trim().toLowerCase()
   const rows = sec.data.factions || []
   const groupIds = new Map(rows.filter(f => f.groupID != null).map(f => [f.group, f.groupID]))
@@ -2048,8 +2062,8 @@ function reputation(live, snapshot, args, now, db) {
   return {character: id, ...sectionMeta(sec, now), factions,
     ...(flags ? {} : {marks: {fields: 'at war, inactive, account-wide, watched', ...unread(panelNeeds(c, 'rep'))}}),
     ...(sec.data.collapsed?.length ? {collapsedGroups: sec.data.collapsed.map(groupName), note: rows.some(f => closed.has(f.group))
-      ? 'These groups are collapsed in the reputation panel. Their factions listed here were seen before and read again; another one can be missing until the group is expanded in game.'
-      : 'Factions inside these groups are hidden because the group is collapsed in the reputation panel; expand it in game to include them.'} : {})}
+      ? 'These groups are collapsed in the reputation panel. Their factions listed here were seen before and read again; another one can be missing until the group is expanded in game.' + steps('expand:reputation')
+      : 'Factions inside these groups are hidden because the group is collapsed in the reputation panel; expand it in game to include them.' + steps('expand:reputation')} : {})}
 }
 
 export function inventoryCapture(snapshot, snapChar, liveChar, kind, now, confirmedAt) {
@@ -2114,7 +2128,7 @@ export const inventoryStamp = capture => ({src: capture?.meta.src ?? null, as_of
 
 // Mailbox stock from the last inbox read. daysLeft counts down from that read; COD letters are kept apart
 // because their items are not the player's until paid.
-export const MAIL_UNREAD = 'The mailbox has not been read yet, or not in the last 30 days. Open the mailbox once in game.'
+export const MAIL_UNREAD = 'The mailbox has not been read yet, or not in the last 30 days. Open the mailbox once in game.' + steps('mailbox')
 export function mailboxCapture(liveChar, now) {
   const sec = liveChar?.sections?.mail
   if (!Array.isArray(sec?.data?.mails)) return null
@@ -2247,7 +2261,7 @@ function compactCraftCost({x, r, recipe, qty, limit, makes, onlyAt, mats, incomp
     shopping.shoppingList.items.some(row => row.source !== 'vendor' && book[row.item]?.estimate)
   const note = 'Costs use scan depth, vendors or learned recipes. Collect bank and mail stock.' +
     (estimated ? ' Costs from a quick scan assume every unit is listed at the lowest price, so expect to pay more.' : '') +
-    (flags.has('stock_incomplete') ? ' Stock may be incomplete.' : '')
+    (flags.has('stock_incomplete') ? ' Stock may be incomplete.' + steps(!bank && 'bank', (!mail || mail.uncertain) && 'mailbox', !bags && 'reload') : '')
   return {status: flags.size ? 'partial' : 'known', recipe, recipeId: x.id ?? x.spell ?? null, quantity: qty,
     src: r.source, as_of: iso(r.eventTime), product: {item: x.item, total: makes == null ? null : makes * qty},
     ...(limit ? {cooldown: limit.shown} : {}),
@@ -2497,7 +2511,7 @@ function craftPlan(live, snapshot, args, now, db, reference, news, context) {
         const invalid = {recipe:rname(x), recipeId:x.id ?? x.spell ?? null, quantity:qty, as_of:iso(r.eventTime),
           product:{item:x.item, name:itemName(x.item), perCraft:makes}, reagentsComplete:false,
           reagentCostCopper:null, missingReagentCostCopper:null, shoppingList:{totalCopper:null, items:[]}, decisions:[],
-          why:zh(args) ? '配方已变更，请重新打开专业窗口核对材料。' : 'Recipe changed. Reopen the profession to verify reagents.'}
+          why:(zh(args) ? '配方已变更，请重新打开专业窗口核对材料。' : 'Recipe changed. Reopen the profession to verify reagents.') + steps('recipes')}
         // A spell title alone cannot establish which unmapped input changed.
         // Allow a requested capture comparison, never a cart, margin or maker.
         if (change.titleOnly && (itemFilter != null || filter) && !incomplete) {
@@ -2600,7 +2614,7 @@ function craftPlan(live, snapshot, args, now, db, reference, news, context) {
         ...(raw.length !== reagents.length || reagents.some(m => m.unitCost?.source === 'craft') ? {rawMaterials: raw} : {}),
         ...(bound ? {onlyAt: bound[zh(args) ? 'zh' : 'en']} : {}),
         canCraftNow: stockKnown && !incomplete ? Math.min(limit?.max ?? Infinity, ...mats.map(([mid, n]) => Math.floor(stock(mid).total / n))) : null,
-        missingPrices, stalePrices, warnings: cautions, confidence: cautions.length ? 'low' : 'high', ...(incomplete ? {warning: 'Some reagent counts were unreadable (need null). No total is given; do not assume one of each.'} : {})}
+        missingPrices, stalePrices, warnings: cautions, confidence: cautions.length ? 'low' : 'high', ...(incomplete ? {warning: 'Some reagent counts were unreadable (need null). No total is given; do not assume one of each.' + steps('recipes')} : {})}
       if (all.total !== null && !incomplete && makes !== null) {
         const sellReagentsNet = reagents.every(m => m.resaleEach != null)
           ? Math.floor(reagents.reduce((s, m) => s + m.resaleEach * m.need, 0) * (1 - AH_CUT)) : null
@@ -2673,7 +2687,7 @@ function craftPlan(live, snapshot, args, now, db, reference, news, context) {
     if (plans.length) return plans[0]
     return {status: 'unknown', reagentCostCopper: null, missingReagentCostCopper: null,
       ...(matches[0] ?? {src: null, as_of: null}), why: !matches.length
-        ? 'No captured recipe for this product. Open its profession window in game or check the exact product name or ID.'
+        ? 'No captured recipe for this product. Open its profession window in game or check the exact product name or ID.' + (args.profession ? openWindow(canonProf(args.profession)) : steps('recipes'))
         : matches[0].onlyAt && !withBound ? 'Pass includeLocationBound: true to estimate the cost for this location-bound recipe.'
           : 'The learned recipe has no captured reagent list.'}
   }
@@ -2681,7 +2695,7 @@ function craftPlan(live, snapshot, args, now, db, reference, news, context) {
   const priced = plans.filter(p => p.copper)
   return {character: id, feed, quantity: qty, rankedBy: rank,
     ...(recommend ? {sellRecommendations: sellRecommendations({plans:plans.map(p => historical.get(p) ?? p), captured, news, db,
-      eventRecipes: Object.values(learnedCraftSets(c)).flatMap(row => row.data.recipes), eventNames: snapshot?.auctionItems?.itemNames, ...scans, scanProblem: scanProblem(c),
+      eventRecipes: Object.values(learnedCraftSets(c)).flatMap(row => row.data.recipes), eventNames: snapshot?.auctionItems?.itemNames, ...scans, scanProblem: scanProblem(c), scanSteps: scanMarks(c),
       captures: {bags, bank, mail}, saved: snapChar, facts, own, itemName, makers:allMakers, recipeName: rname,
       equipped: new Set([...(c?.sections?.equip?.data?.items ?? []).map(([, id]) => id),
         ...(snapChar?.readiness?.equip?.data?.items ?? []).map(([, id]) => id),
@@ -2709,14 +2723,14 @@ function craftPlan(live, snapshot, args, now, db, reference, news, context) {
       bank: bank?.meta.savedAt ? `BagBrother bank cache saved at ${bank.meta.savedAt}. Retrieve banked reagents before crafting.`
         : bank?.meta.as_of ? `Bank last seen at ${bank.meta.as_of}. Retrieve banked reagents before crafting.`
         : bank ? 'The bank capture has no recorded timestamp.' : 'No bank capture is available.',
-      ...(mail ? {mail: `have.mail counts mailbox items seen at ${mail.meta.as_of}, included in have.total. Collect them from a mailbox before crafting. COD items are not counted.${mail.uncertain ? ' Open the mailbox again to verify current availability.' : ''}`} : {})},
+      ...(mail ? {mail: `have.mail counts mailbox items seen at ${mail.meta.as_of}, included in have.total. Collect them from a mailbox before crafting. COD items are not counted.${mail.uncertain ? ' Open the mailbox again to verify current availability.' + steps('mailbox') : ''}`} : {})},
     plans,
     ...(!recommend && plans.some(p => p.salesPerDay === UNCOUNTED_DAILY_CAP && p.salesBasis !== 'own_sales') ? {salesPerDayNote:
       `Capped at ${UNCOUNTED_DAILY_CAP} a day: this view has no count of competing listings. The unfiltered craft report counts them, so prefer its rate.`} : {}),
     ...recipeGaps(c, sets, args, db),
     ...(plans.length ? {} : {status: 'unknown', reason: (profTerm || !Object.keys(sets).length) && recipeStep(c, sets, args, db, !profTerm ? undefined
       : name => [name, profName(name, {lang: 'zh'}), profName(name, {lang: 'en'}, db)].some(n => n.toLowerCase().includes(profTerm))) ||
-      (Object.keys(sets).length ? 'No recipe matched.' : 'Open each profession window once in game to capture its recipes.')})}
+      (Object.keys(sets).length ? 'No recipe matched.' : 'Open each profession window once in game to capture its recipes.' + steps('recipes'))})}
 }
 
 export function craftPageReferences(plans, reference) {

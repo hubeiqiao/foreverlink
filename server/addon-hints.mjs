@@ -1,5 +1,6 @@
 import {completedQuests, journalNeeds} from './journals.mjs'
 import {fullScan, loadedAddonVersion, summaryScan, vendorFacts} from './live-tools.mjs'
+import {readAgain, sameSteps, steps} from './player-steps.mjs'
 
 // Keys match the saved file or indexed directory. Bundled readers share a download.
 const project = slug => 'https://www.curseforge.com/wow/addons/' + slug
@@ -36,7 +37,7 @@ function populated(rows) {
 }
 
 // The addon reports at login whether Auctionator's price API is loaded. No other addon has a live report.
-const auctionatorLoaded = current => current?.client?.data?.caps?.['Auctionator.API.v1.GetAuctionPriceByItemID']
+const auctionatorLoaded = current => current?.client?.data?.caps?.[AUCTIONATOR_API]
 
 const priceSections = ['prices', 'pricesSaved', 'pricesNeutral']
 function detectedAddons(snapshot, char, current, db) {
@@ -83,35 +84,38 @@ function summary(seen, observed) {
   return groups
 }
 
-const scanStep = 'Run a full scan in the auction house, then close the auction house window.'
+const AUCTIONATOR_API = 'Auctionator.API.v1.GetAuctionPriceByItemID'
+// Without Auctionator there is no scan button, so installing it comes first.
+export const scanMarks = (c, houses = ['faction']) => steps(c?.client?.data?.caps?.[AUCTIONATOR_API] === false && 'install:Auctionator', houses.map(house => 'auction_scan:' + house))
+const scanStep = 'Run a full scan in the auction house, then close the auction house window.' + steps('auction_scan:faction')
 // The addon reads the game's own full scan list, whichever addon asked for it. Page-by-page scans never fill that list.
 const otherScanner = 'Another auction addon also works if it uses the game\'s full scan, with ForeverLink addon 0.4.32 or later. ' +
   'If its scans do not arrive, scan with Auctionator.'
 const alternateScan = 'In Auctionator\'s options under Advanced, turn on "Use alternate slower scan mode by default" (默认使用较慢的备用扫描模式)'
 const depthStep = 'The last scan was Auctionator\'s quick scan, which has only the lowest price and total quantity. For the quantity at each price: ' +
-  alternateScan + ', run a full scan, then close the auction house window.'
+  alternateScan + ', run a full scan, then close the auction house window.' + steps('scan_detail', 'auction_scan:faction')
 // Addons before 0.4.51 cannot read Auctionator's default quick scan, so a plain full scan would never arrive.
 // A later addon says when it read a scan and could not keep it. Only a failure newer than every kept scan counts.
 export function scanProblem(c) {
   const version = loadedAddonVersion(c)
-  if (version && version.localeCompare('0.4.51', 'en', {numeric: true}) < 0) return `The loaded ForeverLink addon is ${version}, which cannot read Auctionator's default quick scan. Update the ForeverLink addon to 0.4.51 or later and /reload. Or: ${alternateScan}. Then run a full scan and close the auction house window.`
+  if (version && version.localeCompare('0.4.51', 'en', {numeric: true}) < 0) return `The loaded ForeverLink addon is ${version}, which cannot read Auctionator's default quick scan. Update the ForeverLink addon to 0.4.51 or later and restart the game. Or: ${alternateScan}. Then run a full scan and close the auction house window.` + steps('update_addon', 'auction_scan:faction')
   const kept = Math.max(0, ...['ahScan', 'ahScanNeutral'].map(key => c?.sections?.[key]?.data?.at ?? 0))
   const failed = (c?.sections?.readFailures?.data?.rows ?? []).filter(row => row.kind === 'scan' && row.at > kept).sort((a, b) => b.at - a.at)[0]
   if (!failed) return
   return `The full scan at ${new Date(failed.at * 1000).toISOString()} reached ForeverLink but was not kept: ` + ({
     closed: 'the window closed before it was read.', changed: 'the listings changed while it was read.',
   }[failed.reason] ?? (failed.listed === undefined || failed.read === undefined ? 'too many listings came without an item or a price.' : `${failed.listed - failed.read} of ${failed.listed} listings came without an item or a price.`)) +
-    ' Run a full scan again, wait 10 seconds after it ends, then close the auction house window.'
+    ' Run a full scan again, wait 10 seconds after it ends, then close the auction house window.' + scanMarks(c)
 }
-export const scanStepFor = c => scanProblem(c) ?? scanStep
-const questStep = 'Log in on this character with Questie enabled and /reload.'
-const gearStep = 'Open the DungeonsForever gear panel on this character with an active talent build.'
-const attuneStep = 'Open Attune on this character and /reload.'
-const ledgerStep = 'Sell an item to a vendor or loot some coin on this character, then /reload.'
-const visitBank = 'Open the bank on this character.'
+export const scanStepFor = (c, house = 'faction') => (scanProblem(c) ?? scanStep).replaceAll(steps('auction_scan:faction'), steps('auction_scan:' + house))
+const questStep = 'Log in on this character with Questie enabled and /reload.' + steps('enable:Questie')
+const gearStep = 'Open the DungeonsForever gear panel on this character with an active talent build.' + steps('gear_library')
+const attuneStep = 'Open Attune on this character and /reload.' + steps('attune')
+const ledgerStep = 'Sell an item to a vendor or loot some coin on this character, then /reload.' + steps('ledger')
+const visitBank = 'Open the bank on this character.' + steps('bank')
 
 const helperSetup = 'On the Mac or Windows PC where you play, install the ForeverLink helper from https://wowforeverlink.com. It also installs the addon. ' +
-  'Then click Connect in your AI app and choose Approve on this computer. Log in to WoW and type /reload.'
+  'Then click Connect in your AI app and choose Approve on this computer. Log in to WoW and type /reload.' + steps('helper_install')
 const needsHelper = 'Needs the ForeverLink addon and desktop helper'
 const armoryData = 'This connection has only public Armory data.'
 // Reads the public Armory answers in full, or that have nothing to do with the player's own game data.
@@ -121,7 +125,7 @@ const ledgerSteps = new Set(['not_installed', 'not_saved', 'nothing_recorded', '
 
 // Name the missing source in the result's main reason, then decorate it before MCP pagination.
 // Never attach one hint per item.
-export function addAddonHints(out, name, args, {snapshot, live, db, gear, armoryOnly}, id) {
+export function addAddonHints(out, name, args, {snapshot, live, db, gear, armoryOnly}, id, now = Date.now() / 1000) {
   const char = snapshot?.characters?.find(row => row.id === id)
   const current = live?.characters?.[id]
   const sections = current?.sections
@@ -151,19 +155,22 @@ export function addAddonHints(out, name, args, {snapshot, live, db, gear, armory
     const label = info.package && info.package !== addon && addon !== 'QuestieDB' ? `${info.package} (${addon})` : info.package ?? addon
     if (armory) {
       needHelper()
-      return `${needsHelper}, then the ${label} addon. ${armoryData}`
+      return `${needsHelper}, then the ${label} addon. ${armoryData}` + steps('helper_install')
     }
     if (detected(addon)) {
       if (step) capture(addon, step)
-      return `${label} is installed` + (gap ? `, but ${gap}` : step ? '. ' + step : ', but it supplied no data for this.')
+      return `${label} is installed` + (gap ? `, but ${gap}` + sameSteps(step ?? '') : step ? '. ' + step : ', but it supplied no data for this.')
     }
     const install = addon === 'Questie' && name === 'quest_chain' ? 'Questie (includes QuestieDB)' : addon === 'QuestieDB' ? 'Questie (QuestieDB)' : label
-    hints.push({addon, action: char ? 'install' : 'check', ...info, step: char
-      ? `Install ${install} and enable it. ForeverLink reads it automatically after your next /reload.`
-      : `If ${install} is not installed, install it. Enable it, then /reload.`})
+    const marks = steps('install:' + (info.package ?? addon)) +
+      // A new addon has nothing to show until its own step is done, or until the game saves its file.
+      (step ? sameSteps(step).replace(steps('enable:Questie'), steps('save')) : '')
+    hints.push({addon, action: char ? 'install' : 'check', ...info, step: (char
+      ? `Install ${install} and enable it. Then restart the game: /reload does not load a new addon.`
+      : `If ${install} is not installed, install it. Enable it, then restart the game.`) + marks})
     const evidence = addon === 'Auctionator' && auctionatorLoaded(current) === false ? 'It was not loaded at the last login.'
       : char ? 'No data from it was found.' : 'It is not known whether you have it.'
-    return `Needs the ${label} addon, installed and enabled. ${evidence}` + (addon === 'Auctionator' && step ? ' ' + otherScanner : '')
+    return `Needs the ${label} addon, installed and enabled. ${evidence}` + (addon === 'Auctionator' && step ? ' ' + otherScanner : '') + marks
   }
   function needHelper() {
     if (!hints.length) hints.push({addon: 'ForeverLink', action: 'install', url: 'https://wowforeverlink.com', step: helperSetup,
@@ -171,13 +178,13 @@ export function addAddonHints(out, name, args, {snapshot, live, db, gear, armory
   }
   function needQuestDatabase(missing = 'QuestieDB') {
     if (!detected('Questie') && !detected('QuestieDB')) return need(missing)
-    const step = 'Enable QuestieDB in Questie for Forever, type /reload and recheck character sources after sync.'
+    const step = 'Enable QuestieDB in Questie for Forever, type /reload and recheck character sources after sync.' + steps('enable:Questie')
     capture('QuestieDB', step)
     return 'Questie is installed. ' + step
   }
   function recipes(reason) {
     if (/nothing to open/.test(reason)) return
-    capture('ForeverLink', 'Open the crafting profession window on this character to capture learned recipes.', 'Learned recipes')
+    capture('ForeverLink', 'Open the crafting profession window on this character to capture learned recipes.' + steps('recipes'), 'Learned recipes')
   }
 
   const context = char?.context
@@ -191,7 +198,12 @@ export function addAddonHints(out, name, args, {snapshot, live, db, gear, armory
     // A scan without a listing isn't evidence of a missing addon.
     if (scan(house) || populated(snapshot?.markets?.[char?.market]) ||
         priceSections.some(key => sections?.[key]?.data?.prices?.some(p => p.min > 0))) return
-    return need('Auctionator', scanStepFor(current))
+    return need('Auctionator', scanStepFor(current, house))
+  }
+  // A price from an old scan is still shown with its age. Only a new scan can replace it.
+  const refresh = house => {
+    if (!armory && fullScan(current, snapshot, char, house)?.at < now - 86400)
+      out.refreshPrice = `The newest full scan of the ${house} auction house is over 24 hours old. ` + scanStepFor(current, house)
   }
   // ForeverLink 0.4.32 records an Auctionator full scan directly; DungeonsForeverProf is only an alternative.
   const depth = () => {
@@ -205,7 +217,7 @@ export function addAddonHints(out, name, args, {snapshot, live, db, gear, armory
     if (char && !data?.entries?.length && (!data?.observed_from || data.other_entries > 0) && !data?.unreadable_archives)
       need('Journalator', ledgerStep)
   }
-  const bindings = () => context?.bindings ? undefined : need('Syndicator', 'Log in, open the bank and mailbox, then /reload.')
+  const bindings = () => context?.bindings ? undefined : need('Syndicator', 'Log in, open the bank and mailbox, then /reload.' + steps('bank', 'mailbox', 'save'))
   // The addon reads the game's own list, so Questie is only suggested when the loaded addon is too old for that.
   const history = () => {
     const {needs} = journalNeeds(current, 'completedQuests')
@@ -216,13 +228,16 @@ export function addAddonHints(out, name, args, {snapshot, live, db, gear, armory
   switch (name) {
     case 'price':
       if (out.status === 'unknown' && out.item) say('why', out.why, scan('neutral') ? '' : prices())
+      else if (out.warnings?.some(warning => warning.code === 'stale_price')) refresh('faction')
       break
     case 'price_history':
+      if (out.series) refresh(args.house === 'neutral' ? 'neutral' : 'faction')
       if (out.series && !Object.values(out.series).some(row => row.latest || row.quote || row.days.length || row.newestScan))
         say('why', prices(args.house === 'neutral' ? 'neutral' : 'faction'))
       break
     case 'inventory_lookup':
       if (out.item && out.quote?.copper == null && !scan('neutral')) say('why', lead('No price.', prices()))
+      else if (out.quote?.stale && out.quote.kind !== 'reference') refresh('faction')
       break
     case 'vendor_flips': {
       const unscanned = out.buyAndVendor?.status === 'unknown' && prices()
@@ -283,7 +298,8 @@ export function addAddonHints(out, name, args, {snapshot, live, db, gear, armory
         say('why', unscanned || out.why)
         if (unscanned && out.counts?.priced === 0) Object.assign(out.counts, {profitableBuyingAll: null, vendorFlips: null})
       }
-      if (!hints.length && plans.some(p => p.missingDepth || p.warnings.some(w => w.code === 'unknown_depth'))) depth()
+      if (!hints.length && plans.some(p => p.missingDepth || p.warnings.some(w => (w.code ?? w) === 'unknown_depth'))) depth()
+      if (!hints.length && plans.some(p => p.reagentsComplete && p.reagentCostCopper == null)) refresh('faction')
       break
     }
     case 'quests':
@@ -306,11 +322,11 @@ export function addAddonHints(out, name, args, {snapshot, live, db, gear, armory
       if (args.section === 'questieCompleted' && armory) say('why', history())
       if (args.section === 'savedRecipes' && !char?.savedRecipes) {
         if (populated(current?.recipes)) say('why', 'ForeverLink already read your learned recipes. Use professions with view recipes.')
-        else say('why', need('DungeonsForeverProf', 'Open a crafting profession window and /reload to save recipes.'))
+        else say('why', need('DungeonsForeverProf', 'Open a crafting profession window and /reload to save recipes.' + steps('recipes', 'save')))
       }
       if (armory) break
       if ((!args.section || args.section === 'bags') && !Array.isArray(sections?.bags?.data?.items) && !populated(char?.bags))
-        capture('ForeverLink', 'Log in to this character with ForeverLink enabled.', 'Bags')
+        capture('ForeverLink', 'Log in to this character with ForeverLink enabled.' + readAgain(current), 'Bags')
       if (args.section === 'bank' && out.bank?.status === 'unknown')
         capture('ForeverLink', visitBank, 'Personal bank')
       break
@@ -352,10 +368,12 @@ export function addAddonHints(out, name, args, {snapshot, live, db, gear, armory
         if (out.ledger.status === 'not_installed' && detected('Journalator')) out.ledger.status = 'nothing_recorded'
       }
       if (!out.runs) say('runs_why', need(detected('DungeonsForever') ? 'DungeonsForever' : 'NovaInstanceTracker',
-        'Enter and leave a dungeon on this character, then /reload.', 'no dungeon visit is saved for this character.'))
+        'Enter and leave a dungeon on this character, then /reload.' + steps('dungeon'), 'no dungeon visit is saved for this character.'))
       break
     case 'net_worth':
-      if (args.focus !== 'cash') {
+      if (args.focus === 'cash') {
+        if (out.cash_copper === null) say('why', 'Gold has not been read yet.' + readAgain(current))
+      } else {
         if (!char) say('reason', out.cash_copper != null && 'Cash only. Inventory value is unknown.', bindings())
         else if (out.inventory_copper == null) say('inventory_why', bindings())
         if (out.unpriced_item_types) prices()
@@ -392,7 +410,7 @@ export function addAddonHints(out, name, args, {snapshot, live, db, gear, armory
   // Without an addon connection, every other gap has the same single cause.
   if (armory && !armoryAnswers.has(name) && (out.status !== 'known' || (name === 'character' && !args.section) || name === 'raid_ready')) {
     needHelper()
-    const text = `${needsHelper}. ${armoryData}`
+    const text = `${needsHelper}. ${armoryData}` + steps('helper_install')
     for (const section of ['bags', 'bank', 'mail']) if (out[section]?.status === 'unknown' && args.section === section) out[section].why = text
     if (out.recipes?.status === 'unknown') out.recipes.reason = text
     if (out.status === 'unknown' && ![out.reason, out.why].some(value => value?.startsWith(needsHelper) || value?.includes(armoryData))) {

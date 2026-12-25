@@ -1,6 +1,7 @@
 import {factionListings, vendorFacts} from './live-tools.mjs'
 import {classicOrigin} from './forever-content.mjs'
 import {priceAge} from './plan-prices.mjs'
+import {steps} from './player-steps.mjs'
 
 export const preRaidRequest = (name, args) => name === 'gear_upgrades' && typeof args.where === 'string' && /^(pre[ -]?raid|团本前)$/i.test(args.where.trim())
 
@@ -126,7 +127,7 @@ export function preRaidEstimate(out, input, now) {
       ...(!(level > 0) && !ranked ? {reason: 'The character level is missing. Cannot verify which upgrades are equippable.'}
         : ranked ? {comparison: 'Captured ranks lack item levels and level requirements. No purchase can be verified.'}
         : !pieces.length ? {reason: own.at || newer ? 'No eligible upgrades were listed in the latest available faction data.'
-          : 'No recent faction listings available. Check the faction auction house or capture a full scan.'} : {}),
+          : 'No recent faction listings available. Check the faction auction house or capture a full scan.' + steps('auction_scan:faction')} : {}),
       note: 'ForeverLink estimate. One listed upgrade per slot, preferring class armor then item levels per gold. ' +
         'Minimum +3 unless empty or equipped item level is at most half the character level. Check quote age and stats. ' +
         'Farm alternatives and the top five eligible PvP rank rewards are outside the auction total.'}

@@ -1,5 +1,6 @@
 import {instanceInfo} from './forever-content.mjs'
 import {inventoryCapture, inventoryNames, priceBook} from './live-tools.mjs'
+import {readAgain, steps} from './player-steps.mjs'
 
 const iso = t => Number.isFinite(t) && t > 0 ? new Date(t * 1000).toISOString() : null
 const ROWS = 8
@@ -43,7 +44,7 @@ export function raidSupplies({snapshot, live, c, char, args, now, db, enchants, 
     return [group, {status, ...(rows.length ? {items: rows.slice(0, ROWS), ...(rows.length > ROWS ? {more: rows.length - ROWS} : {})} : {}),
       ...(status !== 'unknown' ? {} : {why: read.length && !words ? 'Food cannot be told apart by name. Read character detail, section bags, for every item.'
         : !unread.length ? `${unnamed} owned items have no known name, so this group may be incomplete.`
-          : `Not fully read yet: ${unread.join(' and ')}. Bags are read at login, the bank when the player opens it.`})}]
+          : `Not fully read yet: ${unread.join(' and ')}. Bags are read at login, the bank when the player opens it.` + (unread.includes('bags') ? readAgain(c) : '') + steps(unread.includes('bank') && 'bank')})}]
   }))
   const lockouts = c?.sections?.lockouts
   // A reading older than the longest raid reset only shows raids that have reset since.
@@ -53,14 +54,15 @@ export function raidSupplies({snapshot, live, c, char, args, now, db, enchants, 
       'Price what is missing with economy {"view":"history","item":"<name>","days":1}. A null price is unknown, not free. Mail is not counted.',
     read: Object.fromEntries(Object.entries(captures).map(([kind, capture]) => [kind, capture ? {src: capture.meta.src, as_of: capture.meta.as_of} : null])),
     groups,
-    enchants: enchants ? {status: enchants.missing.length ? 'missing' : 'none_missing', missing: enchants.missing, src: enchants.src, as_of: enchants.as_of} : {status: 'unknown', why: 'No enchant reading of worn gear yet. It is read at login and after a gear change.'},
-    resistances: resistances ? {status: 'observed', note: 'Values are in resistances. How much a boss needs must come from a cited guide.'} : {status: 'unknown', why: 'The character sheet has not been read.'},
+    enchants: enchants ? {status: enchants.missing.length ? 'missing' : 'none_missing', missing: enchants.missing, src: enchants.src, as_of: enchants.as_of} : {status: 'unknown', why: 'No enchant reading of worn gear yet. It is read at login and after a gear change.' + readAgain(c)},
+    resistances: resistances ? {status: 'observed', note: 'Values are in resistances. How much a boss needs must come from a cited guide.'} : {status: 'unknown', why: 'The character sheet has not been read. The addon reads it at login, outside combat.' + readAgain(c)},
     lockouts: raids.map(raid => {
       const row = lockouts?.data?.lockouts?.find(row => instanceInfo(row.name)?.name === raid.name)
       const resets = row && Number.isFinite(row.resetIn) ? lockouts.eventTime + row.resetIn : null
       return {instance: raid.name, status: !lockouts ? 'unknown' : !row || (resets !== null && resets <= now) ? recent ? 'not_locked' : 'unknown' : 'locked',
         ...(row && !(resets <= now && resets !== null) ? {killed: row.killed ?? null, bosses: row.bosses ?? null, resetsAt: iso(resets)} : {})}
     }),
+    ...(recent ? {} : {lockoutsNeed: 'No reading of the raid lockouts in the last 7 days. The addon reads them at login, outside combat.' + readAgain(c)}),
     lockouts_as_of: iso(lockouts?.eventTime),
   }
 }

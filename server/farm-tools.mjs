@@ -2,6 +2,7 @@ import {canTrade} from './feasibility.mjs'
 import {locationNames} from './name-catalog.mjs'
 import { ledgerView } from './context-tools.mjs'
 import { AH_CUT, characterCash, englishItem, feedStatus, itemNames, ownAuctionData, priceBook, vendorFacts } from './live-tools.mjs'
+import {steps} from './player-steps.mjs'
 
 export const FARM_DAYS = 14
 const DAY = 86400
@@ -261,7 +262,7 @@ function goal(snapshot, c, char, zones, week) {
 function ledgerGap(view, ledger, c, older) {
   if (view.source === 'addon') return 'Journalator’s daily totals cannot be split into farm sessions.'
   if (c?.unavailable?.ledgerDays || ledger?.unreadable_archives) return 'Journalator’s records could not be read.'
-  if (view.source === 'helper') return older ? 'The saved Journalator entries are older than some sessions. Type /reload to save the newer ones.'
+  if (view.source === 'helper') return older ? 'The saved Journalator entries are older than some sessions. Type /reload to save the newer ones.' + steps('save')
     : 'Journalator’s entries start after some sessions began.'
   return ledger?.observed_from && !(ledger.other_entries > 0) ? 'No Journalator entry was matched to this character.' : null
 }
@@ -301,7 +302,7 @@ export function farmReport(snapshot, live, history, args = {}, now = Date.now() 
   const {missing} = missingParts(sessions)
   return {
     character: id, status: sessions.length ? 'known' : 'unknown', feed,
-    ...(sessions.length ? {} : {reason: 'No recent owner farming activity with a known zone or instance.'}),
+    ...(sessions.length ? {} : {reason: 'No recent owner farming activity with a known zone or instance.' + steps('play')}),
     as_of: sessions.length ? iso(Math.max(...sessions.map(s => s.end))) : null,
     sample: {days, sessions: sessions.length, measuredSessions: measured.length, minutes: round(seconds / 60),
       lowConfidence: seconds < MIN_SAMPLE, ...(seconds < MIN_SAMPLE ? {warning: 'Under 30 minutes of measured farming.'} : {})},

@@ -17,6 +17,7 @@ import {blockedInstance, blockedQuest, classicOrigin, developerItem, unavailable
 import { logState, questChain, questAllowedFor } from './quest-tools.mjs'
 import { characterLevelObservation, englishItem, factionListings, fullScan, inventoryCapture, mailboxCapture, priceBook, vendorFacts } from './live-tools.mjs'
 import { scanStepFor } from './addon-hints.mjs'
+import {readAgain, steps} from './player-steps.mjs'
 
 export const gearTools = [{
   name: 'gear_upgrades',
@@ -246,7 +247,7 @@ export function missingEquipment(liveChar) {
   const reason = liveChar?.unavailable?.equip ? 'The addon reported equipment collection was unavailable.'
     : 'No equipment has been captured.'
   return `Gear data is unavailable. ${reason} Log in to this character with ForeverLink enabled, run /reload and then /flk sync, ` +
-    'and check character sources for an equip timestamp and a reporting helper.'
+    'and check character sources for an equip timestamp and a reporting helper.' + readAgain(liveChar)
 }
 
 // BagBrother saves a bare item link: no item level, name or equip location. It usually saves at logout, shortly
@@ -882,7 +883,7 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
 function factionScanNote(c, snapshot, char, now) {
   const at = fullScan(c, snapshot, char, 'faction')?.at
   if (!(at > 0)) return {factionFullScan: null, step: 'No full scan of the faction auction house has reached ForeverLink. Use a faction auction house (not the neutral one) and keep the helper running so it uploads. ' + scanStepFor(c)}
-  return {factionFullScan: new Date(at * 1000).toISOString(), ...(now - at > 86400 ? {step: 'The newest faction full scan is over 24 hours old. Run a new full scan at a faction auction house and close the window.'} : {})}
+  return {factionFullScan: new Date(at * 1000).toISOString(), ...(now - at > 86400 ? {step: 'The newest faction full scan is over 24 hours old. Run a new full scan at a faction auction house and close the window.' + steps('auction_scan:faction')} : {})}
 }
 
 export function upgradePerGold(gear, db, snapshot, live, args = {}, now = Date.now() / 1000, defaultId = null) {

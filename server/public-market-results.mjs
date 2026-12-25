@@ -1,4 +1,6 @@
 import {callTool} from './mcp-core.mjs'
+import {scanMarks} from './addon-hints.mjs'
+import {briefSteps, withoutSteps, withPlayerSteps} from './player-steps.mjs'
 import {flipItems, fullScan, priceBook, recipeSets} from './live-tools.mjs'
 import {factMarketLimits} from './forever-facts.mjs'
 import {applyPlanPrices, priceRequest} from './plan-prices.mjs'
@@ -50,17 +52,22 @@ function resultItems(name, args, out, live, char) {
   return [...new Set(items.filter(validAuctionItem))].slice(0, AUCTION_ITEM_LIMIT)
 }
 
-function withoutScanHint(out) {
+const scanSteps = ['auction_scan', 'scan_detail', 'install:Auctionator']
+function withoutScanHint(out, lang) {
   const {addonHint, additionalAddonHints = [], ...rest} = out
   const hints = [addonHint, ...additionalAddonHints].filter(Boolean)
   // For an Armory-only account they answer a price question, but not one about its own stock or recipes.
   const answered = hint => hint.addon === 'Auctionator' || (hint.action === 'install' && hint.addon === 'ForeverLink' && (out.houses || out.series))
+  if (out.refreshPrice) {
+    const {refreshPrice, ...current} = out
+    return withoutScanHint(withoutSteps(current, scanSteps, lang), lang)
+  }
   if (!hints.some(answered) || out.buyAndVendor) return out
   const [first, ...more] = hints.filter(hint => !answered(hint))
-  return {...rest, why: 'Your own scans have no price here. Use publicMarket.', ...(first ? {addonHint: first} : {}), ...(more.length ? {additionalAddonHints: more} : {})}
+  return {...withoutSteps(rest, [...scanSteps, ...hints.some(hint => hint.addon === 'ForeverLink' && answered(hint)) ? ['helper_install'] : []], lang), why: 'Your own scans have no price here. Use publicMarket.', ...(first ? {addonHint: first} : {}), ...(more.length ? {additionalAddonHints: more} : {})}
 }
 
-function addBlock(result, block) {
+function addBlock(result, block, lang) {
   const [content] = result.content
   const data = JSON.parse(content.text)
   const recipe = data.foreverRecipe ?? data.plans?.[0] ?? data
@@ -73,10 +80,14 @@ function addBlock(result, block) {
     block = {src: key, ...block}
   }
   // The public market now answers what Auctionator would have, so nothing else is needed.
-  const answered = [data, result.structuredContent].map(out => block.houses.some(house => house.items?.length) ? withoutScanHint(out) : out)
-  const next = {...result, structuredContent: {...answered[1], ...(data.sourceTable ? {sourceTable: data.sourceTable} : {}), publicMarket: block},
-    content: [{...content, text: JSON.stringify({...answered[0], publicMarket: block})}]}
-  return encoder.encode(JSON.stringify(next)).byteLength + 1024 <= 48 * 1024 ? next : null
+  const answered = [data, result.structuredContent].map(out => block.houses.some(house => house.items?.length) ? withoutScanHint(out, lang) : out)
+  const next = {...result, structuredContent: withPlayerSteps({...answered[1], ...(data.sourceTable ? {sourceTable: data.sourceTable} : {}), publicMarket: block}, lang),
+    content: [{...content, text: JSON.stringify(withPlayerSteps({...answered[0], publicMarket: block}, lang))}]}
+  const fits = page => encoder.encode(JSON.stringify(page)).byteLength + 1024 <= 48 * 1024
+  if (fits(next)) return next
+  if (!next.structuredContent.playerSteps) return null
+  const brief = {...next, structuredContent: briefSteps(next.structuredContent), content: [{...content, text: JSON.stringify(briefSteps(JSON.parse(next.content[0].text)))}]}
+  return fits(brief) ? brief : null
 }
 
 function publicRecipeCosts(recipe, houses) {
@@ -155,10 +166,10 @@ async function withWuxianMarket(result, args, input, load, char, live, faction, 
     return query.render(await query.rank([], now, {news: input.news, marketRegion: 'CN', listingTrends}), {...header, houses})
   }
   result = applyPlanPrices(result, header, houses)
-  const complete = addBlock(result, {...header, houses})
+  const complete = addBlock(result, {...header, houses}, args.lang)
   if (complete) return complete
   const bounded = houses.map(house => house.items ? {...house, items: house.items.slice(0, 1)} : house)
-  return addBlock(result, {...header, houses: bounded, truncated: true}) ?? result
+  return addBlock(result, {...header, houses: bounded, truncated: true}, args.lang) ?? result
 }
 
 // A pre-raid answer joins eligible gear against one cached faction snapshot.
@@ -292,19 +303,19 @@ export async function withPublicMarket(result, name, args, input, armory, load, 
   }
   if (!sources.length) return sell ? query.render(sell) : result
   const header = {source: PUBLIC_AUCTION_SOURCE, credit: PUBLIC_AUCTION_CREDIT, estimates: true, note: estimateNote,
-    ...(sources.some(house => house.selection === 'assumed') ? {selectionNote: assumedNote +
+    ...(sources.some(house => house.selection === 'assumed') ? {selectionNote: assumedNote + (live ? scanMarks(live) : '') +
       (sources.some(house => house.ownScan) ? ' ' + ownScanNote : '') +
       (sources.some(house => house.ownScanAgrees === false) ? mismatchNote : '')} : {}),
     ...(tsmUsed ? {daysOfSupplyReference: {source: REFERENCE_SOURCE, region: tsm.region, scope: referenceScope(tsm.region), credit: REFERENCE_CREDIT,
       link: REFERENCE_LINK, as_of: tsm.updatedAt}} : {})}
   if (sell) return query.render(sell, {...header, houses: sources})
   result = applyPlanPrices(result, header, sources)
-  const enriched = addBlock(result, {...header, ...(historyUsed ? {historyColumns} : {}), houses: sources})
+  const enriched = addBlock(result, {...header, ...(historyUsed ? {historyColumns} : {}), houses: sources}, args.lang)
   if (enriched) return enriched
   // Make room without removing original facts or changing the pagination cursor.
   for (const count of [AUCTION_ITEM_LIMIT, 8, 4, 2, 1]) {
     const houses = sources.map(house => ({...house, items: house.items.slice(0, count).map(({history, ...item}) => item)}))
-    const bounded = addBlock(result, {...header, houses, truncated: true})
+    const bounded = addBlock(result, {...header, houses, truncated: true}, args.lang)
     if (bounded) return bounded
   }
   return result

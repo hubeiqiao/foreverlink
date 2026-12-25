@@ -3,6 +3,7 @@ import {isOneOffTool} from './feasibility.mjs'
 import {recipeKey} from './market-impact.mjs'
 import {alternativeItems, planBook, priceAge} from './plan-prices.mjs'
 import {WUXIAN_SOURCE} from './wuxian-client.mjs'
+import {readAgain, steps} from './player-steps.mjs'
 
 const encoder = new TextEncoder()
 const brackets = [75, 150, 225, 300]
@@ -116,7 +117,8 @@ export function levelingPlan({args, prof, skill, roster, review, stock, inventor
   const at = roster?.eventTime
   const leveling = {profession: prof, ...skill, from, to: from, target, steps: [],
     src: roster?.source ?? 'ForeverLink/recipes', as_of: at > 0 && at <= now ? new Date(at * 1000).toISOString() : null}
-  const stop = (status, why, nextAction = freshWindow) => ({
+  const reopen = steps('recipes:' + (prof === 'Mining' ? 'Smelting' : prof))
+  const stop = (status, why, nextAction = freshWindow + reopen) => ({
     leveling: {...leveling, status, needsFreshCapture: true, nextAction, why}, why,
     shoppingList: {items: [], totalCopper: null, pricedSubtotalCopper: 0}})
   if (unlearned) {
@@ -128,13 +130,13 @@ export function levelingPlan({args, prof, skill, roster, review, stock, inventor
     const slots = primaries.length > 1
       ? `Both slots for the two primary professions are in use (${primaries.join(', ')}), so unlearn one first. ` : ''
     return stop('rank_unknown', `The captured skill list shows this character has not learned ${label}.`,
-      `${slots}Learn ${label} from a trainer` + (window ? `, open ${window} once with ForeverLink enabled, then ask again.`
+      `${slots}Learn ${label} from a trainer` + (window ? `, open ${window} once with ForeverLink enabled, then ask again.` + reopen
         : `, then level it by gathering. ${label} has no recipe window to capture.`))
   }
   if (unrecognized) return stop('rank_unknown', 'This is not a recognised profession name.', 'Ask again with the profession name shown in game.')
   const practice = Object.hasOwn(gathering, prof) ? gathering[prof] : null
   if (practice && !from) return stop('rank_unknown', 'No current skill rank was captured.',
-    'Log in on this character with ForeverLink enabled. The rank is read automatically.')
+    'Log in on this character with ForeverLink enabled. The rank is read automatically.' + steps('login'))
   if (!from || from > 300) return stop('rank_unknown', 'No current profession skill was captured.')
   if (target <= from) return {leveling: {...leveling, status: from === 300 ? 'at_cap' : 'target_reached'},
     shoppingList: {items: [], totalCopper: 0}}
@@ -153,7 +155,7 @@ export function levelingPlan({args, prof, skill, roster, review, stock, inventor
     if (lookup) Object.assign(lookup, {outline: true, profession: professionZh})
     leveling.outline = guideOutline({skillLine, from}, target, catalog, itemName, recipeName)
     return stop('needs_capture', 'The learned recipe list has not been captured. The outline starts from the known rank.',
-      readStep ?? `Open ${window} in game once, wait for the recipe list, then ask again.`)
+      readStep ?? `Open ${window} in game once, wait for the recipe list, then ask again.` + reopen)
   }
   if (!roster || !(at > 0) || at > now) {
     return stop('needs_capture', 'The learned recipe list is missing or has no usable date.')
@@ -162,7 +164,7 @@ export function levelingPlan({args, prof, skill, roster, review, stock, inventor
   const recent = now - at < 86400
   if (!recent) leveling.recipeListNote = `The recipe list is from ${leveling.as_of.slice(0, 10)}. A recipe learned since then is not compared.`
   const rows = roster.data.recipes
-  if (!rows.length) return stop('route_incomplete', 'No learned recipes were captured.', training)
+  if (!rows.length) return stop('route_incomplete', 'No learned recipes were captured.', training + reopen)
   // Leveling repeats one craft. Name what cannot be repeated, so its absence is not read as "not learned".
   const once = r => isOneOffTool(r.item, r.name, r.nameZh) ? 'one_off_tool' : limitOf(r, prof) ? 'cooldown' : null
   const leftOut = rows.filter(r => r.color !== 'grey' && once(r))
@@ -207,7 +209,7 @@ export function levelingPlan({args, prof, skill, roster, review, stock, inventor
   }
   const candidates = resolved.filter(r => Object.hasOwn(factors, r.color))
   if (!candidates.length) {
-    if (missing.length) return stop('needs_capture', leveling.why, catalog?.pending ? 'Retry shortly.' : freshWindow)
+    if (missing.length) return stop('needs_capture', leveling.why, catalog?.pending ? 'Retry shortly.' : undefined)
     return stop('route_incomplete', 'No usable non-grey learned recipe with complete reagents can advance this skill.', training)
   }
 

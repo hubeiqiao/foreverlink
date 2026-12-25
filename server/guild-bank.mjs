@@ -1,3 +1,4 @@
+import {steps} from './player-steps.mjs'
 // Each update replaces this character's complete observation. Never fill gaps
 // from another visit, a personal bank, another member or a previous guild.
 const positive = n => Number.isSafeInteger(n) && n > 0 && n <= 2147483647
@@ -64,8 +65,8 @@ export function guildBankDetail(section, now, offset, names, addonVersion) {
   const old = addonVersion && addonVersion.localeCompare('0.4.48', 'en', {numeric: true}) < 0
   // why is capped at 120 characters by the evidence layer, so the update step has its own field.
   if (!section?.data?.tabs?.length) return {status: 'unknown', count: null, items: [], as_of: null,
-    why: old ? 'The loaded ForeverLink addon cannot record the guild bank.' : 'Open the guild bank and view the tabs you can access to capture shared items.',
-    ...(old ? {step: `The loaded ForeverLink addon is ${addonVersion}. Update it to 0.4.48 or later, /reload, then open the guild bank and view each tab you can access.`} : {})}
+    why: old ? 'The loaded ForeverLink addon cannot record the guild bank.' : 'Open the guild bank and view the tabs you can access to capture shared items.' + steps('guild_bank'),
+    ...(old ? {step: `The loaded ForeverLink addon is ${addonVersion}. Update it to 0.4.48 or later, restart the game, then open the guild bank and view each tab you can access.` + steps('update_addon', 'guild_bank')} : {})}
   const tabs = [], items = []
   const start = Number.isSafeInteger(offset) && offset > 0 ? offset : 0
   let count = 0

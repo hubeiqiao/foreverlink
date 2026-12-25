@@ -3,6 +3,7 @@ import {unread} from './character-panels.mjs'
 import {textMatches} from './instance-names.mjs'
 import {english} from './name-catalog.mjs'
 import {vendorSlots, vendorNames} from './history-schema.mjs'
+import {newerAddon, steps} from './player-steps.mjs'
 
 // What vendors sold when this player had their window open (docs/OLD-HELPERS.md). A vendor nobody opened is unknown.
 const VENDOR_ADDON = '0.4.70'
@@ -14,8 +15,8 @@ export const isVendorSection = section => typeof section === 'string' && /^vendo
 
 function vendorNeeds(c, step = 'one visit: open that vendor and the addon reads its list') {
   const version = loadedAddonVersion(c)
-  return version && version.localeCompare(VENDOR_ADDON, 'en', {numeric: true}) >= 0 ? step
-    : `ForeverLink addon ${VENDOR_ADDON}+, then open that vendor (update the addon, then /reload)`
+  return version && version.localeCompare(VENDOR_ADDON, 'en', {numeric: true}) >= 0 ? step + steps('vendor')
+    : newerAddon(version, VENDOR_ADDON, ', then open that vendor') + steps('vendor')
 }
 
 function lists(c) {

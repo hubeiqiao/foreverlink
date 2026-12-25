@@ -147,7 +147,7 @@ const cases = [
     stamp(data.bank)
     stamp(data.quote)
     assert.ok(data.quote.copper > 0)
-    if (isDemo) assert.deepEqual(data.mail, {count: null, src: null, as_of: null})
+    if (isDemo) assert.deepEqual(data.mail, {count: null, src: null, as_of: null, why: 'Not read yet. It needs one visit to a mailbox.'})
     else {
       stamp(data.mail)
       assert.deepEqual([data.bags.count, data.bank.count, data.mail.count, data.observedTotal], [8, 6, 4, 18])
@@ -256,7 +256,7 @@ test('inventory separates missing and partial captures from observed zero and us
     extras.referencePrices = {region: 'US', doc: {updatedAt: at(-900), items: {2453: [250]}}}
   })
   const {data} = await invoke(call, 'economy', inventory(2453))
-  assert.deepEqual(data.bank, {count: null, src: null, as_of: null})
+  assert.deepEqual(data.bank, {count: null, src: null, as_of: null, why: 'Not read yet. It needs one visit to the bank.'})
   assert.equal(data.mail.unreadLetters, 3)
   assert.equal(data.status, 'partial')
   assert.equal(data.observedTotal, 12)

@@ -1,6 +1,7 @@
 // Gear in the player's own auction house scan, with the stats the game gives each random suffix, and the gear worn and
 // carried at that moment (record gearListings, docs/OLD-HELPERS.md). Compares stats, never a made-up stat weight.
 import {primaryStat} from './enchant-effects.mjs'
+import {steps} from './player-steps.mjs'
 
 export const GEAR_LISTINGS_ADDON = '0.4.71'
 const DAY = 86400, MOST_BYTES = 10_000
@@ -148,8 +149,8 @@ export function auctionGear({character, job, version, db, args = {}, now, needsU
   const section = character?.sections?.gearListings, data = section?.data
   if (!data || !(data.at <= now + 300 && now - data.at <= DAY)) {
     return {status: 'unknown', ...(data ? {scannedAt: new Date(data.at * 1000).toISOString()} : {}), ...(needsUpdate && !data ? {addonUpdate: true} : {}),
-      step: needsUpdate && !data ? `Item stats and random suffixes need ForeverLink addon ${GEAR_LISTINGS_ADDON} or later${version ? ` (loaded: ${version})` : ''}. Update the addon, restart the game, then run a full scan at a faction auction house.`
-        : `${data ? 'The newest scan with item stats is over 24 hours old.' : 'No scan with item stats has arrived yet.'} Run a full scan at a faction auction house and stay logged in for a minute after it ends.`}
+      step: needsUpdate && !data ? `Item stats and random suffixes need ForeverLink addon ${GEAR_LISTINGS_ADDON} or later${version ? ` (loaded: ${version})` : ''}. ${version ? 'Update the addon, restart the game' : 'Log in first'}, then run a full scan at a faction auction house.` + steps(version ? 'update_addon' : 'login', 'auction_scan:faction')
+        : `${data ? 'The newest scan with item stats is over 24 hours old.' : 'No scan with item stats has arrived yet.'} Run a full scan at a faction auction house and stay logged in for a minute after it ends.` + steps('auction_scan:faction')}
   }
   const zh = args.lang === 'zh', listings = readGearListings(data)
   const listed = listings.rows.map(readStats), own = listings.own.map(readStats)

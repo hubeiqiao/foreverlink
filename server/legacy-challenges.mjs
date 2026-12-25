@@ -1,4 +1,6 @@
 import catalog from '../data/legacy-challenges.json' with {type: 'json'}
+import {loadedAddonVersion} from './live-tools.mjs'
+import {newerAddon, readAgain} from './player-steps.mjs'
 
 const quantity = value => Number.isFinite(value) ? value : null
 
@@ -116,8 +118,10 @@ export function legacyChallengeProgress(character, lang = 'zh', job = character?
     }
   }
   const observed = earned.length + incomplete.length
+  const version = loadedAddonVersion(character)
   if (!observed) return {status: 'unknown', earned: null, observed, total: catalog.challenges.length,
-    reason: 'No Legacy challenge capture. Update the ForeverLink addon, then fully quit and restart WoW.', ...source, ...catalogInfo}
+    reason: 'No Legacy challenge capture. ' + (version && version.localeCompare('0.4.29', 'en', {numeric: true}) < 0
+      ? `It needs ${newerAddon(version, '0.4.29')}` : 'The addon reads it at login, outside combat.' + readAgain(character)), ...source, ...catalogInfo}
   incomplete.sort(closest)
   return {status: observed === catalog.challenges.length ? 'known' : 'partial', earned: earned.length, observed,
     total: catalog.challenges.length, byCategory, items: [...incomplete.map(({item}) => item), ...earned],

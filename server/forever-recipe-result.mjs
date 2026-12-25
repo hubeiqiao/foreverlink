@@ -163,12 +163,12 @@ export async function withForeverRecipe(call, load, name, args, input, now = Dat
   if (!selected) return original
   if (selected.pending) {
     const pending = {status: 'pending', why: 'The Forever recipe lookup is still refreshing. Ask again shortly for verified recipe details.'}
-    return buildCompactResult({...out, foreverRecipe: pending}, options.replacer)
+    return buildCompactResult({...out, foreverRecipe: pending}, options.replacer, args.lang)
   }
   if (!selected.recipe) {
     const ambiguous = {...(out.characterObservation ? {characterObservation: out.characterObservation} : {}), status: 'ambiguous', candidates: selected.candidates,
       why: 'Choose the recipe by exact rank or ID after checking its effect.'}
-    return buildCompactResult(craft ? ambiguous : {...out, foreverRecipe: ambiguous}, options.replacer)
+    return buildCompactResult(craft ? ambiguous : {...out, foreverRecipe: ambiguous}, options.replacer, args.lang)
   }
   const {recipe, siblings} = selected
   const known = ownerRecipe(sets, recipe, saved, db)
@@ -196,9 +196,9 @@ export async function withForeverRecipe(call, load, name, args, input, now = Dat
     ...(args.focus === 'cost' ? details : {
       character: owner ?? null, quantity: details.quantity, status: details.status, forever_verified: details.forever_verified, plans: [details],
     }),
-  }, options.replacer)
+  }, options.replacer, args.lang)
   const item = recipe.product?.item
   const itemResult = item ? expandProvenance(call(name, {...args, item}, input, now, options).structuredContent) : out
   return buildCompactResult({...itemResult, ...(item ? {item, name: itemResult.name ?? recipe.product.name} : {}),
-    foreverRecipe: details}, options.replacer)
+    foreverRecipe: details}, options.replacer, args.lang)
 }

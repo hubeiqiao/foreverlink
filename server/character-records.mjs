@@ -1,3 +1,4 @@
+import {steps} from './player-steps.mjs'
 // File tokens and localized display names (including gendered forms) are
 // comparable only when both resolve to a known class. Never guess from a label.
 const classNames = {
@@ -202,7 +203,7 @@ export function hideMixedStorage(input) {
 }
 
 // Only Cloud separates records, so only Cloud may promise it.
-export const separateSteps = 'Update the ForeverLink addon, then log in once on each character. Each one then gets its own record.'
+export const separateSteps = 'Update the ForeverLink addon, then log in once on each character. Each one then gets its own record.' + steps('update_addon')
 export function identityWarning(identity) {
   if (identity?.settled) return identity.mixedUntil ? 'Data from before ' + new Date(identity.mixedUntil * 1000).toISOString() +
     ' may include another character with the same first name. Each now has its own record.' : undefined

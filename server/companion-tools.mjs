@@ -15,6 +15,7 @@ import {raidSupplies} from './raid-supplies.mjs'
 import {GROUP_DATA_REASONS} from './group-data.mjs'
 import {placeMatches, textMatches} from './instance-names.mjs'
 import {attacksOf, classHit, hitNeeds, unknownHit, WEAPON_SKILL_NOTE as HIT_BOSS_NOTE} from './class-hit.mjs'
+import {readAgain, steps} from './player-steps.mjs'
 
 const tool = (name, title, description, properties = {}) => ({
   name, title, description,
@@ -53,7 +54,7 @@ const COMBAT_FIELD_GUIDE = 'Times are seconds from the pull. In encounters, dps 
   'against the target and boss units: maxPct is the highest scaled threat percent (100 means the player pulled aggro), ' +
   'aggroCount how many times the player became the one being attacked, samples the number of reads (at most two a second).'
 const MANA_NOTES = {
-  advanced_log_off: 'No mana data: turn on Advanced Combat Logging in System > Network for mana curves.',
+  advanced_log_off: 'No mana data: turn on Advanced Combat Logging in System > Network for mana curves.' + steps('advanced_log'),
   no_mana_samples: 'The advanced combat log was on but recorded no mana for the player (not a mana user, or no own casts were logged).',
 }
 const THREAT_NOTE = 'Not reported. Threat needs a ForeverLink addon 0.4.10 or newer and a game client with UnitDetailedThreatSituation.'
@@ -91,7 +92,8 @@ function meterNote(c, groupBlock) {
   if (data?.status === 'unavailable') return 'The game’s damage meter is not available' + (data.reason ? ': ' + data.reason : '') + '. The addon reads the player’s own boss fights from it.'
   if (!groupBlock) return null
   return data ? 'The game’s damage meter holds no boss fight of this character yet.'
-    : 'Boss reviews need ForeverLink addon 0.4.68 or later. It reads the player’s own boss fights from the game’s damage meter.'
+    : 'Boss reviews need ForeverLink addon 0.4.68 or later. It reads the player’s own boss fights from the game’s damage meter.' +
+      steps(loadedAddonVersion(c)?.localeCompare('0.4.68', 'en', {numeric: true}) < 0 && 'update_addon', 'boss_fight')
 }
 export const companionNames = new Set(companionTools.map(t => t.name))
 
@@ -187,7 +189,7 @@ function audit({snapshot, live, char, c, id, now, args, base, names, db, gear, e
     ...(eq ? {equipment: eq.items} : {}),
     ammo: withAmmo(sections.bags?.data?.ammo, names)}
   if (!Array.isArray(tabs) || !Array.isArray(bars)) {
-    return {...out, status: 'unknown', reason: 'Loadout audit needs observed action slots and spellbook data.'}
+    return {...out, status: 'unknown', reason: 'Loadout audit needs observed action slots and spellbook data.' + readAgain(c)}
   }
 
   // Only a confirmed Hunter can use this class-specific catalog and its rotations.
@@ -375,7 +377,7 @@ function hitOnly(current, saved, confirmedAt) {
   }
   if (!shoots(attacks)) return {status: 'unknown', ...unknownHit(attacks, needs), src: captures[0]?.src ?? null, as_of: captures[0]?.as_of ?? null}
   return {status: 'unknown', totalPercent: null, hitModifier: null, rangedHitRatingBonus: null, itemHitPercent: null,
-    src: captures[0]?.src ?? null, as_of: captures[0]?.as_of ?? null, note: HIT_BOSS_NOTE}
+    src: captures[0]?.src ?? null, as_of: captures[0]?.as_of ?? null, note: HIT_BOSS_NOTE, needs: hitNeeds(current)}
 }
 
 function raidReady({snapshot, live, c, char, id, args, now, base, names, db, gear}) {
@@ -429,7 +431,12 @@ function raidReady({snapshot, live, c, char, id, args, now, base, names, db, gea
       : {check, status: 'unknown'}
   }
 
-  return {...base, status: 'known', raids, upcoming, raid: selected, instance: selected?.name ?? null,
+  // The level and the attunement have their own reasons.
+  const unread = [!durability && 'durability', ammo?.usesAmmo !== false && ammo?.count == null && shootsAmmo(c?.sections?.player?.data?.class ?? char?.job) && 'ammunition',
+    !pet && 'pet', (!hit || hit.unknown) && 'hit'].filter(Boolean)
+  return {...base, status: 'known', raids, upcoming, raid: selected,
+    ...(unread.length ? {checklistNeeds: `Not read yet: ${unread.join(', ')}.` + steps(unread.includes('pet') && 'pet') +
+      (unread.some(check => check !== 'pet') ? readAgain(c) : '')} : {}), instance: selected?.name ?? null,
     ...(upcoming.length ? {} : {scheduleHint: 'No raid night is saved. If it matters, ask the player which raid and when, then pass that raid as instance.'}),
     level, meets_level: meetsLevel, attunement, ammo, hit,
     durability: durability && {...durability, as_of: durability.asOf,
@@ -512,13 +519,13 @@ function honorPoints(c) {
   const listed = meta?.data?.currencies?.find(row => row.id === HONOR_CURRENCY)?.quantity
   const [best] = [[pvp.data.honor, pvp, 'pvp'], [listed, meta, 'meta']]
     .filter(([value]) => Number.isFinite(value)).sort((a, b) => (b[1].eventTime ?? 0) - (a[1].eventTime ?? 0))
-  if (!best) return {honor: null, honorAsOf: null, honorNote: 'Honor Points were not readable at the last capture. This is unknown, not 0. Open the PvP panel in game, then ask again.'}
+  if (!best) return {honor: null, honorAsOf: null, honorNote: 'Honor Points were not readable at the last capture. This is unknown, not 0. Open the PvP panel in game, then ask again.' + steps('pvp')}
   return {honor: best[0], honorAsOf: iso(best[1].eventTime), honorSource: (best[1].source || 'ForeverLink') + '/' + best[2]}
 }
 
 function pvp({snapshot, c, base}) {
   const sec = c?.sections?.pvp
-  if (!sec) return {...base, status: 'unknown', as_of: null, reason: 'No live or saved PvP capture. Open the Honor or PvP panel in game, then check again.'}
+  if (!sec) return {...base, status: 'unknown', as_of: null, reason: 'No live or saved PvP capture. Open the PvP panel in game, then check again.' + steps('pvp')}
   const next = Number.isFinite(sec.data.rank) ? snapshot?.knowledge?.ranks?.[sec.data.rank + 1] : null
   // Older addons stored yesterday's dishonorable kills as yesterdayHonor.
   const {matches, yesterdayHonor, season, ...data} = sec.data
@@ -536,7 +543,7 @@ function recentDamage(c, now, groupBlock) {
   const rows = (sec?.data?.rows ?? []).filter(row => row.lastAt > now - 600 && row.lastAt <= now)
   if (!rows.length) return {status: 'unknown', as_of: null, rows: [],
     reason: 'No recent NPC hits on your character were captured outside a boss encounter.' +
-      (groupBlock ? '' : ' If combat logging is off, type /combatlog in game before the next fight.')}
+      (groupBlock ? '' : ' If combat logging is off, type /combatlog in game before the next fight.' + steps('combat_log'))}
   return {status: 'known', src: 'combatlog/recentDamageTaken', as_of: iso(sec.eventTime), windowSeconds: 600,
     note: 'Top recorded NPC damage to your character outside bosses over roughly the last 10 minutes of the capture.',
     rows: rows.map(row => ({...row, lastAt: iso(row.lastAt)}))}
@@ -636,7 +643,7 @@ function unrecordedFights({c, encounters, groupBlock, measured = encounters, lat
         : groupBlock ? ['not_measured', 'No measured record of this fight exists.']
         : f.logged ? ['no_player_activity', 'The combat log saw this fight end but holds no complete record with this character’s activity. Releasing outside, disconnecting or reloading during the fight causes this.']
         : loggingOn ? ['log_incomplete', `Combat logging was on at ${iso(client.eventTime)}, so the log was probably turned off later, incomplete or not read yet.`]
-          : ['combat_logging_off', 'Most likely combat logging was not on. Type /combatlog in game before the pull.']
+          : ['combat_logging_off', 'Most likely combat logging was not on. Type /combatlog in game before the pull.' + steps('combat_log')]
       return {boss: f.name ? bossName({encounter: f.name}) : bossName(encounters.find(e => e.id === f.id) ?? {encounter: null}),
         ...(f.instance ? {instance: args.lang === 'en' ? placeName(db, f.instance, undefined, 'instances') : f.instance} : {}),
         ...(f.died ? {diedAt: iso(f.at), bossBasis: 'the source of the killing hit'} : f.cut ? {startedAt: iso(f.at)} : {endedAt: iso(f.at)}),
@@ -719,7 +726,7 @@ function combat({encounters, args, snapshot, base, db, c, now, char, groupBlock}
     job: String(c?.sections?.player?.data?.class ?? char?.job ?? '').toUpperCase(), familyOf: a => families.get(a.id) ?? (normalized(a.name) || a.id)})
   return {...base, ...deathInfo, status: known ? 'known' : 'unknown', as_of: iso(rows[0]?.eventTime) ?? recentDamageTaken?.as_of ?? recentDeaths[0]?.diedAt ?? null,
     ...(recentDamageTaken ? {recentDamageTaken} : {}),
-    ...(known ? {} : {reason: 'No completed measured encounter with attributable owner or pet activity.'}),
+    ...(known ? {} : {reason: 'No completed measured encounter with attributable owner or pet activity.' + steps('boss_fight')}),
     ...(metered.length ? {damageMeter: {src: 'ForeverLink/ownfights', as_of: iso(c.sections.ownfights.eventTime)}}
       : available.length ? {} : meterNote(c, groupBlock) ? {damageMeterNote: meterNote(c, groupBlock)} : {}),
     ...(groupBlock && encounters.length ? {rankNote: GROUP_DATA_REASONS[groupBlock]} : {}),
@@ -788,7 +795,7 @@ function raidView({raid, encounters, args, snapshot, base, db, c, now, groupBloc
   if (!chosen) {
     return {...base, status: 'unknown', as_of: null, players: [], ...missed, otherEncounters: others,
       reason: args.encounter ? 'No group breakdown with that encounter key in the last 14 days.'
-        : 'No group breakdown yet. It needs a boss encounter in a party or raid, with combat logging on and the companion running.'}
+        : 'No group breakdown yet. It needs a boss encounter in a party or raid, with combat logging on and the companion running.' + steps('boss_fight')}
   }
   const {raid: section, duration} = chosen
   const isWipe = r => r.success === false && !falseStart(r)

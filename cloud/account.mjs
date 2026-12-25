@@ -37,6 +37,9 @@ const liveFresh = 5_000
 const pullBudget = 2500
 const reconnectWait = 2100 // One normal 1–2 s retry, inside the existing tool deadline.
 const recentContact = 45_000
+// A helper that is alive can stay away this long: its longest wait between two connection attempts is 512 s, and a
+// refused request pauses it for at most 600 s plus 60 s of jitter. A deploy or a short network drop is over much sooner.
+const helperGoneAfter = 12 * 60_000
 // Helpers ping every 15 s and give up after 23 s. Allow one lost ping and scheduling delay.
 const socketSilence = 40_000
 // The candidate budget from the latency audit; keep the full deadline while measuring late successes.
@@ -813,6 +816,23 @@ export class CloudAccount extends DurableObject {
     return at > Date.now() - recentContact && !recentGameClose(this.#live().get(false), Date.now() / 1000)
   }
 
+  // Only a helper that has used a socket can be missed: older ones upload on a timer and never leave a contact.
+  #helperGone(socket) {
+    const contact = this.#kv.get('socketContact')
+    const live = this.#live().get(false)
+    if (!contact || live?.heartbeat?.gameRunning !== true) return false
+    // A quota refusal pauses the helper until the date it was given.
+    const usage = this.#usage()
+    if (usage.uploadFailure?.retryAt * 1000 > Date.now()) return false
+    // A deploy ends the connection without a close event, so its absence counts from the first question that meets it.
+    if (!socket && !contact.missing) {
+      this.#kv.put('socketContact', {...contact, missing: Date.now()})
+      return false
+    }
+    const seen = socket ? this.lastPing(socket) : contact.missing
+    return Date.now() - Math.max(seen, usage.lastSocketAt ?? 0, usage.lastLive ?? 0, live.updatedAt * 1000) > helperGoneAfter
+  }
+
   #waitForSocket(deadline) {
     if (!this.#reconnect) {
       const {promise, resolve} = Promise.withResolvers()
@@ -847,12 +867,12 @@ export class CloudAccount extends DurableObject {
     if (this.env.CLOUD_UPLOADS_PAUSED === '1' || this.env.CLOUD_LIVE_MODE === 'polling' || await this.#cnPaused()) return {outcome: 'no_socket'}
     let socket = this.#openSocket()
     const age = this.#live().captureAge()
-    if (!socket && !this.#recentContact()) return {outcome: 'no_socket'}
+    if (!socket && !this.#recentContact()) return {outcome: 'no_socket', helperGone: this.#helperGone()}
     if (age <= liveFresh) return {outcome: socket ? 'fresh' : 'no_socket'}
     // A burst of different recipe queries otherwise waits 2.5 s on the same
     // unresponsive socket each time. Reuse the dated capture for one retry window.
     const held = Number.isFinite(age) && socket && !this.#pull
-    if (held && this.#silent(socket)) return this.#unasked('silent')
+    if (held && this.#silent(socket)) return {...this.#unasked('silent'), helperGone: this.#helperGone(socket)}
     if (held && this.#pullBackoff?.socket === socket && this.#pullBackoff.until > Date.now()) return this.#unasked('backoff')
     const started = performance.now()
     const deadline = this.#pull?.deadline ?? this.#reconnect?.deadline ?? Date.now() + pullBudget
@@ -973,7 +993,7 @@ export class CloudAccount extends DurableObject {
     // Only the current session may record a drop. A replaced or revoked socket can close late.
     const session = socket.deserializeAttachment()?.session
     if (session && this.#kv.get('socketContact')?.session === session) {
-      this.#kv.put('socketContact', {session, at: Date.now()})
+      this.#kv.put('socketContact', {session, at: Date.now(), missing: Date.now()})
     }
     if (this.#pull?.socket === socket) this.#pull.finish('no_socket')
     for (const [id, asked] of this.#latePulls) if (asked === socket) this.#latePulls.delete(id)
@@ -1073,12 +1093,12 @@ export class CloudAccount extends DurableObject {
   #adapter(beforeTool, companionAccount) {
     return {LIVE: {idFromName: () => '', get: () => ({
       callTool: async (name, args, {renderCard}) => {
-        const {reconnecting, unanswered} = await beforeTool(name) ?? {}
+        const {reconnecting, unanswered, helperGone} = await beforeTool(name) ?? {}
         const syncPaused = this.env.CN_SYNC_PAUSED === '1' &&
           (await this.#live().activeRegion() ?? (this.#kv.get('cn-refused') ? 'CN' : null)) === 'CN'
         const cloudUpload = name === 'live_status' || name === 'whoami' ? this.#usage().uploadFailure : undefined
         return this.#live().callTool(name, args, {waitForFirstSave: companionAccount, armoryOnly: !companionAccount,
-          renderCard, cloudUpload, reconnecting, unanswered, syncPaused})
+          renderCard, cloudUpload, reconnecting, unanswered, helperGone, syncPaused})
       },
     })}}
   }
@@ -1287,7 +1307,7 @@ export class CloudAccount extends DurableObject {
         cache = this.#recentReads
         cache.set(key, entry)
       }
-      return pull && {reconnecting: pull.reconnecting, unanswered: pull.timedOut || pull.unanswered}
+      return pull && {reconnecting: pull.reconnecting, unanswered: pull.timedOut || pull.unanswered, helperGone: pull.helperGone}
     }, !account.armory)
     try {
       const response = await dispatchMcp(message, url.origin, adapter, undefined, (result, observer) => {

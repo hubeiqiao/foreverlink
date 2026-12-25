@@ -2,6 +2,7 @@ import {unread} from './character-panels.mjs'
 import {feedStatus, loadedAddonVersion} from './live-tools.mjs'
 import {enchantName, spellName} from './name-catalog.mjs'
 import {INV} from './gear-tools.mjs'
+import {newerAddon, readAgain, steps} from './player-steps.mjs'
 
 // Panels the addon reads by itself: the stable, saved gear sets, titles, the Legacy reward track, coats on the
 // weapons, and the XP and food of the pet that is out. A panel that was not read says so, never zero or an empty list.
@@ -13,7 +14,7 @@ function missing(c, kind, capture) {
   if (c?.unavailable?.[kind]) return {status: 'unknown', why: 'The addon found more here than it can send.'}
   const version = loadedAddonVersion(c)
   return unread(version && version.localeCompare('0.4.66', 'en', {numeric: true}) >= 0
-    ? capture : 'ForeverLink addon 0.4.66+ (update the addon, then /reload)')
+    ? capture + (kind === 'stable' ? '' : readAgain(c)) : newerAddon(version, '0.4.66', kind === 'stable' ? steps('stable') : ''))
 }
 const found = (section, kind, at = section.eventTime) => ({status: 'known', src: (section.source || 'ForeverLink') + '/' + kind, as_of: iso(at)})
 const experience = pet => pet.xpNeeded ? {experience: {have: pet.xp, need: pet.xpNeeded}} : {}
@@ -34,7 +35,7 @@ function stable(c, db, lang) {
   const job = c?.sections?.player?.data?.class
   if (job && job !== 'HUNTER') return {status: 'not_applicable', reason: 'Only hunters have a stable.'}
   const section = c?.sections?.stable
-  if (!section) return missing(c, 'stable', 'one visit to a stable master. Open the stable once and the addon reads it')
+  if (!section) return missing(c, 'stable', 'one visit to a stable master. Open the stable once and the addon reads it' + steps('stable'))
   const {readAt, slots, maxSlots, nextCost, pets} = section.data
   const about = pet => ({name: pet.name, family: pet.family, level: pet.level, ...experience(pet),
     ...(pet.happiness ? {mood: MOOD[pet.happiness]} : {}), ...(pet.loyalty ? {loyalty: pet.loyalty} : {}),
@@ -116,9 +117,9 @@ export function withPetCare(pet, c) {
   const target = pet.present === false ? pet.lastSeen : pet
   if (!target?.name) return pet
   const section = c.sections.petCare
-  if (!section) return {...pet, xpAndFood: missing(c, 'petCare', 'the pet summoned. The addon reads it within a minute, outside combat')}
+  if (!section) return {...pet, xpAndFood: missing(c, 'petCare', 'the pet summoned. The addon reads it within a minute, outside combat' + steps('pet'))}
   const {data} = section
-  if (data.changed) return {...pet, xpAndFood: unread('the first read of this pet. The addon reads it within a minute, outside combat')}
+  if (data.changed) return {...pet, xpAndFood: unread('the first read of this pet. The addon reads it within a minute, outside combat' + steps('pet'))}
   if (data.name !== target.name) return {...pet, xpAndFood: {status: 'unknown', why: 'Last read for another pet.'}}
   const care = {...(data.level === target.level ? experience(data) : {}), ...(data.foods ? {foods: data.foods} : {}), xpAndFoodAsOf: iso(section.eventTime)}
   return pet.present === false ? {...pet, lastSeen: {...target, ...care}} : {...pet, ...care}

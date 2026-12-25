@@ -1,5 +1,6 @@
 import {canonicalClass} from './character-records.mjs'
 import {loadedAddonVersion} from './live-tools.mjs'
+import {newerAddon, nextRead} from './player-steps.mjs'
 
 // Which attacks a class makes decides which hit chance answers "do I have enough hit". A Hunter shoots, a caster casts,
 // and a Warrior or Rogue swings. Any other class can do several, so each one is returned with its own label.
@@ -15,8 +16,8 @@ export const attacksOf = (c, char) => ATTACKS[canonicalClass(c?.sections?.player
 export function hitNeeds(c) {
   const version = loadedAddonVersion(c)
   return version && version.localeCompare(SHEET, 'en', {numeric: true}) >= 0
-    ? 'the next read of the character sheet, at login or after an equipment or buff change, outside combat'
-    : `ForeverLink addon ${SHEET}+ (update the addon, then /reload)`
+    ? 'the next read of the character sheet, at login or after an equipment or buff change, outside combat' + nextRead(c, 'stats')
+    : newerAddon(version, SHEET)
 }
 
 // The character sheet adds the rating bonus to the modifier. Addons before 0.4.66 sent both parts for melee and ranged,

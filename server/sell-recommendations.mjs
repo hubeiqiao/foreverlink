@@ -11,6 +11,7 @@ import {referenceScope, REFERENCE_SOURCE, REFERENCE_LINK, REFERENCE_CREDIT, REFE
   referenceLookup, withReferenceHistory} from './reference-prices.mjs'
 import {AUCTION_DAY, AUCTION_HOUR, AUCTION_MAX_AGE, AUCTION_STALE, PUBLIC_AUCTION_SOURCE,
   SELL_ITEM_LIMIT, validAuctionItem} from './public-auctions.mjs'
+import {plain, steps} from './player-steps.mjs'
 
 const DAY = 86400
 const REPORT_HISTORY_LIMIT = 64
@@ -328,7 +329,7 @@ export function compactSell(block, limit = 19_900, lean = false) {
   const encoder = new TextEncoder()
   // A source key replaces every name in the MCP wire block. Count a
   // conservative key length, retaining timestamps in the estimate.
-  const size = row => encoder.encode(JSON.stringify(inherit(row), (k,v) => k === 'src' ? 's99999' : v)).byteLength
+  const size = row => encoder.encode(JSON.stringify(inherit(row), (k,v) => k === 'src' ? 's99999' : typeof v === 'string' ? plain(v) : v)).byteLength
   const sections = ['stable', 'opportunities', 'risks', 'impactChains', 'researchHints']
   const {planRates, board: table, ...rest} = block
   const compact = {...rest, marketEvents: [], items: []}
@@ -631,7 +632,7 @@ export function dailySeries(own, snapshot, item, house, quote) {
 }
 
 // Which view of each house the answer used, and whether another scan by hand would add anything.
-export function priceSources(snapshots, {scanAt, siblingScan, scanProblem}, now, {requested = false, late = false} = {}) {
+export function priceSources(snapshots, {scanAt, siblingScan, scanProblem, scanSteps = steps('auction_scan:faction')}, now, {requested = false, late = false} = {}) {
   return houses.map(house => {
     const snapshot = snapshots.find(m => m.house === house && m.observedAt <= now && now - m.observedAt < AUCTION_MAX_AGE)
     const own = scanAt[house] > 0 && scanAt[house] <= now ? scanAt[house] : 0
@@ -640,14 +641,14 @@ export function priceSources(snapshots, {scanAt, siblingScan, scanProblem}, now,
     const at = used === 'public_snapshot' ? snapshot.observedAt : own
     const fresh = at > 0 && now - at < AUCTION_STALE
     const waiting = late && !snapshot && at > 0
-    const why = snapshot?.selection === 'assumed' ? 'One full scan identifies your house. Hourly snapshots then replace scans.'
+    const why = snapshot?.selection === 'assumed' ? 'One full scan identifies your house. Hourly snapshots then replace scans.' + scanSteps
       : fresh ? null
       // Without a scan of the player's own there is nothing to match a snapshot to, so waiting alone never answers.
-      : !at && (late || !requested) ? 'No full scan of this house has arrived. ' + (scanProblem ?? 'Scan with Auctionator, then close the window.')
+      : !at && (late || !requested) ? 'No full scan of this house has arrived. ' + (scanProblem ?? 'Scan with Auctionator, then close the window.' + scanSteps)
       : waiting ? 'The hourly snapshot did not arrive in time. Ask again in a minute before scanning.'
       : requested && !snapshot ? 'There is no hourly snapshot of this house yet. This question asked for one, and it usually arrives within the hour. ' +
-        (at || !scanProblem ? 'An Auctionator full scan gives prices sooner.' : 'For prices sooner: ' + scanProblem)
-      : 'Nothing under 3 hours old. An Auctionator full scan would refresh it.'
+        (at || !scanProblem ? 'An Auctionator full scan gives prices sooner.' + scanSteps : 'For prices sooner: ' + scanProblem)
+      : 'Nothing under 3 hours old. An Auctionator full scan would refresh it.' + scanSteps
     return {house, used, as_of: at ? new Date(at).toISOString() : null, ageHours: at ? round((now - at) / AUCTION_HOUR) : null,
       ...(used === 'own_scan' && siblingScan?.[house] ? {scannedBy: siblingScanner} : {}),
       ...(snapshot ? {selection: snapshot.selection} : {}), scanHelps: snapshot?.selection === 'assumed' || (!fresh && !waiting), ...(why ? {why} : {})}
@@ -1069,7 +1070,7 @@ function report(ctx, current, graph, region, listingTrends, inspectCandidate, so
       signals.find(s => s.reason === 'stale_scan' || s.reason === 'thin_turnover') ?? (falling ? leading : null)
     if (!priority || (!row && !held && !graph.consumers.has(item) && !graph.products.has(item))) continue
     const verdict = held ? holdingVerdict(ctx, item, move, winner, rescan) :
-      outdated ? say('Reopen the profession to verify the recipe.', '重新打开专业窗口，核对配方。') :
+      outdated ? say('Reopen the profession to verify the recipe.', '重新打开专业窗口，核对配方。') + steps('recipes') :
       spike ? say('Do not craft for this price. It loses money at the recent one.', '先别做。按近期价格算会亏。') :
       preferLocal && falling ? say('Wait. Recent local prices outweigh the broader baseline.', '暂缓制作，优先参考近期本地价格。') :
       say('Verify prices and demand before crafting.', '制作前先核实价格和需求。')
@@ -1105,7 +1106,7 @@ function report(ctx, current, graph, region, listingTrends, inspectCandidate, so
   }
   const checked = items.map(row => {
     if (impact.outdated.has(row.item) && row.source === 'craft') return {...row, action: 'verify',
-      reason: 'Reopen the profession to verify changed reagents.', warnings: [...row.warnings, 'recipe_changed']}
+      reason: 'Reopen the profession to verify changed reagents.' + steps('recipes'), warnings: [...row.warnings, 'recipe_changed']}
     if (row.action === 'post' || row.action === 'test_batch') {
       return {...row, action: 'compare', reason: 'Comparison only. See the board.'}
     }

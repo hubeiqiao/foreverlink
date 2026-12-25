@@ -7,6 +7,7 @@ import {canTrade} from './feasibility.mjs'
 import {recordedGold} from './histories.mjs'
 import {ownedCounter, sumKnown} from './known.mjs'
 import { primeQuestIndex, questAllowedFor } from './quest-tools.mjs'
+import {readAgain, steps} from './player-steps.mjs'
 
 const DAY = 86400
 const HOUR = 3600
@@ -191,7 +192,7 @@ function ledgerNote({ctx, c}, {source, daily}) {
     detail: 'It counts from the first sale, loot or cost.'}
   if (c?.unavailable?.ledgerDays) return {status: 'unreadable', detail: 'Journalator is running. Income is unknown, not zero. Journalator’s own window has the totals.'}
   if (ledger?.unreadable_archives) return {status: 'unreadable', detail: 'Part of the saved Journalator archive could not be read, so totals are incomplete.'}
-  if (!saved_at) return {status: 'not_saved', detail: 'Type /reload in game, then ask again.'}
+  if (!saved_at) return {status: 'not_saved', detail: 'Type /reload in game, then ask again.' + steps(!c && 'login', 'save')}
   if (!ledger && !saved_at.ledger) return {status: 'not_installed', detail: 'Journalator records only while it is enabled, so earlier income cannot be recovered.'}
   if (ledger?.other_entries > 0) return {status: 'no_entries_for_character', otherEntries: ledger.other_entries,
     detail: 'The entries from the last 30 days carry other character names.'}
@@ -199,8 +200,8 @@ function ledgerNote({ctx, c}, {source, daily}) {
   const version = loadedAddonVersion(c)
   const current = version && version.localeCompare(DAILY_TOTALS_ADDON, 'en', {numeric: true}) >= 0
   return {status: 'unmatched', detail: 'The Journalator save was found and read. ' +
-    (current ? 'Log in on this character with Journalator enabled, wait a minute and ask again.'
-      : `Update the ForeverLink addon to ${DAILY_TOTALS_ADDON} or later and log in on this character. It then reads Journalator’s totals in the game, including days already recorded.`) +
+    (current ? 'Log in on this character with Journalator enabled, wait a minute and ask again.' + steps('enable:Journalator')
+      : `Update the ForeverLink addon to ${DAILY_TOTALS_ADDON} or later and log in on this character. It then reads Journalator’s totals in the game, including days already recorded.` + steps('update_addon')) +
     ' Journalator’s own window also has the totals.'}
 }
 
@@ -445,7 +446,7 @@ function levelZones({snapshot, char, c, now, args, db, zh}) {
   const player = c?.sections?.player
   const savedAt = snapshot?.savedUTC?.[char?.id?.split('-')[0] + '-BagBrother'] ?? null
   const attribute = (live, saved) => live ? {value: live, src: (player.source || 'ForeverLink') + '/player', as_of: iso(player.eventTime)}
-    : saved ? {value: saved, src: 'SavedVariables:BagBrother', as_of: savedAt} : {value: null, as_of: null, why: 'Not captured.'}
+    : saved ? {value: saved, src: 'SavedVariables:BagBrother', as_of: savedAt} : {value: null, as_of: null, why: 'Not captured.' + readAgain(c)}
   const race = attribute(player?.data?.race, char?.race)
   const place = locationObservation(c, args, now, db)
   const where = place?.location?.zone ? place.location : place?.position?.zone ? place.position : null
@@ -471,7 +472,7 @@ function levelZones({snapshot, char, c, now, args, db, zh}) {
       (done ? 'Completed quests are left out.' : 'Completed quests were not captured, so some may be done.') +
       (race.value ? '' : ' Quests limited to a race are left out, because the race is unknown.') +
       ' Dungeon quests are left out. Prerequisites are not checked.',
-    nextAction: questLogStep}
+    nextAction: questLogStep + steps('reload')}
 }
 
 function nextSteps(view) {
@@ -590,7 +591,7 @@ function nextSteps(view) {
     count: candidates.length, groups: [...groups.values()],
     ...(toLocate.length ? {gearToLocate: {note: 'Item level upgrades with no known source here. Look up where each one comes from before suggesting it.',
       items: toLocate.slice(0, 3).map(entry => entry.value)}} : {}),
-    ...(current?.data?.quests ? {} : (row => row ? {byLevel: row} : {nextAction: questLogStep})(levelZones(view))),
+    ...(current?.data?.quests ? {} : (row => row ? {byLevel: row} : {nextAction: questLogStep + readAgain(c)})(levelZones(view))),
     ranking: 'Goal order, then ready quest turn-ins, owned requirements, and recorded value. Gear turn-ins consider unlocked upgrades. Includes the highest-ranked step of each available kind when the limit allows.'}
 }
 
@@ -612,21 +613,21 @@ export function contextQuery(snapshot, live, toolName, args = {}, now = Date.now
     const [cash, at, source] = characterCashObservation(snapshot, saved, c)
     if (cash !== null) return {character: id, status: 'known', feed, as_of: at, cash_copper: cash,
       cash_as_of: at, cash_source: source, ...balances,
-      reason: 'Cash only. No saved game data has reached ForeverLink yet. Type /reload in game, then ask again.'}
+      reason: 'Cash only. No saved game data has reached ForeverLink yet. Type /reload in game, then ask again.' + steps(!c && 'login', 'save')}
   }
   if (!char && toolName === 'next_steps') {
     const owner = id ?? defaultCharacter(live, snapshot)
     const current = live?.characters?.[owner]
     const byLevel = levelZones({snapshot, char: snapshot?.characters?.find(row => row.id === owner), c: current, now, args, db, zh: args.lang !== 'en'})
     return {character: owner ?? null, status: byLevel ? 'partial' : 'unknown', feed: feedStatus(live, current, now),
-      as_of: byLevel?.level_as_of ?? null, ...(byLevel ? {count: null, groups: null, byLevel} : {nextAction: questLogStep}),
-      reason: byLevel ? 'Ranked steps need your saved game data. Type /reload in game, then ask again.' : 'No level or quest log was captured.'}
+      as_of: byLevel?.level_as_of ?? null, ...(byLevel ? {count: null, groups: null, byLevel} : {nextAction: questLogStep + readAgain(current)}),
+      reason: byLevel ? 'Ranked steps need your saved game data. Type /reload in game, then ask again.' + steps(!current && 'login', 'save') : 'No level or quest log was captured.'}
   }
   if (!char && toolName === 'income') {
     return {character: id ?? null, feed, ...income({ctx: {}, c, now, args, db, zh: args.lang !== 'en'}), ...pending}
   }
   if (!char) return {character: id ?? null, status: 'unknown', feed, as_of: null, ...balances, ...pending,
-    reason: 'No saved game data has reached ForeverLink yet. Type /reload in game, then ask again.'}
+    reason: 'No saved game data has reached ForeverLink yet. Type /reload in game, then ask again.' + steps(!c && 'login', 'save')}
   const view = {snapshot, ctx: {...char.context, own: ownedCounter(snapshot, char, c, now)}, char, live, c, args, now, db, gear, zh: args.lang !== 'en',
     name: makeNames(snapshot, char, c, args, db, gear), book: {}}
   if (['net_worth', 'reputation_plan', 'next_steps'].includes(toolName)) {

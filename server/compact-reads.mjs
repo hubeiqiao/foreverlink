@@ -4,6 +4,7 @@ import {guildBankCount} from './guild-bank.mjs'
 import {REFERENCE_NOTE} from './reference-prices.mjs'
 import {statNeeds, unread} from './character-panels.mjs'
 import {itemPlaces, LAYOUT_ADDON, placeText, readLayout} from './bag-layout.mjs'
+import {newerAddon, readAgain, steps} from './player-steps.mjs'
 
 const iso = t => Number.isFinite(t) && t > 0 && t < 1e11 ? new Date(t * 1000).toISOString() : null
 const normalized = value => typeof value === 'string' ? value.trim().toLowerCase() : ''
@@ -64,8 +65,8 @@ export function itemSlots(kind, liveChar, held) {
     const version = loadedAddonVersion(liveChar)
     const old = !version || version.localeCompare(LAYOUT_ADDON, 'en', {numeric: true}) < 0
     return {places: liveChar?.unavailable?.[key] ? {status: 'unknown', why: 'The addon found more here than it can send.'}
-      : unread(old ? `ForeverLink addon ${LAYOUT_ADDON}+ (update the addon, then /reload)`
-        : kind === 'bank' ? 'one visit to the bank' : 'the first read, within a minute of login, outside combat')}
+      : unread(old ? newerAddon(version, LAYOUT_ADDON) + (kind === 'bank' ? steps('bank') : '')
+        : kind === 'bank' ? 'one visit to the bank' + steps('bank') : 'the first read, within a minute of login, outside combat' + readAgain(liveChar))}
   }
   const found = itemPlaces(kind, rows)
   const moved = [...held].some(([id, count]) => found.get(id)?.count !== count) || [...found.keys()].some(id => !held.has(id))
@@ -96,12 +97,15 @@ export function inventoryLookup(snapshot, live, args, now, db, reference) {
   const captureBags = inventoryCapture(snapshot, char, current, 'bags', now, confirmedAt)
   const captureBank = inventoryCapture(snapshot, char, current, 'bank', now)
   const captureMail = mailboxCapture(current, now)
-  const location = capture => ({count: capture?.counts.get(item) ?? (capture && !capture.partial ? 0 : null),
-    ...inventoryStamp(capture)})
-  const bags = location(captureBags), bank = location(captureBank), mail = location(captureMail)
+  const location = (capture, why) => {
+    const count = capture?.counts.get(item) ?? (capture && !capture.partial ? 0 : null)
+    return {count, ...inventoryStamp(capture), ...(count === null ? {why} : {})}
+  }
+  const bags = location(captureBags, 'Not read yet. The addon reads bags at login, outside combat.' + readAgain(current)), bank = location(captureBank, 'Not read yet. It needs one visit to the bank.' + steps('bank')),
+    mail = location(captureMail, 'Not read yet. It needs one visit to a mailbox.' + steps('mailbox'))
   if (bags.explain && bags.confirmedAt && bags.lastChangedAt) bags.explain = 'Unchanged through confirmedAt.'
   if (captureMail?.notRead) mail.unreadLetters = captureMail.notRead
-  if (captureMail?.uncertain) mail.note = 'Reopen mailbox to verify stock.'
+  if (captureMail?.uncertain) mail.note = 'Reopen mailbox to verify stock.' + steps('mailbox')
   const cod = captureMail?.items.get(item)?.cod
   if (cod) mail.codExcluded = cod
   // Which slot, for a location that holds the item. What is missing is said once, not for each location.
@@ -111,6 +115,8 @@ export function inventoryLookup(snapshot, live, args, now, db, reference) {
     const slots = itemSlots(kind, current, capture.counts), where = slots.of?.(item).where
     if (where) Object.assign(row, {where, whereAsOf: slots.places.as_of})
     else places ??= slots.of ? {why: 'The count changed after its slot was read.'}
+      // Without a reported addon version the slot is only an extra to a known count.
+      : !loadedAddonVersion(current) ? {why: `ForeverLink addon ${LAYOUT_ADDON} and later record which slot holds it.`}
       : slots.places.needs ? {needs: slots.places.needs} : {why: slots.places.why}
   }
   const owned = [bags.count, bank.count, mail.count].filter(count => count !== null)

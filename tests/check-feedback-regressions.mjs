@@ -321,7 +321,9 @@ test('Income separates a ledger that is missing, empty, another character’s, o
   assert.deepEqual([unmatched.status, unmatched.net_copper, unmatched.repair_cost_copper, unmatched.ledger.status], ['unknown', null, null, 'unmatched'])
   assert.match(unmatched.ledger.detail, /found and read.*Journalator’s own window/)
   assert.equal(unmatched.why, 'No Journalator entry was matched to this character. Income is unknown, not zero.')
-  assert.doesNotMatch(JSON.stringify(unmatched), /download|update the helper|terminal/i)
+  const {playerSteps, ...shown} = unmatched
+  assert.doesNotMatch(JSON.stringify(shown), /download|update the helper|terminal/i)
+  assert.ok(playerSteps.procedures.some(row => row.id === 'update_addon'))
   const others = income({...empty, other_entries: 12})
   assert.deepEqual([others.status, others.net_copper, others.ledger.status, others.ledger.otherEntries], ['unknown', null, 'no_entries_for_character', 12])
   const none = income({...empty, other_entries: 0})

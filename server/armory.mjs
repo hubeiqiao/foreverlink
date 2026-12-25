@@ -4,6 +4,7 @@
 
 import {enchantEffect} from './enchant-effects.mjs'
 import {USER_AGENT} from './reference-prices.mjs'
+import {steps} from './player-steps.mjs'
 
 const HOST = 'https://worldofwarcraft.blizzard.com'
 const LOCALES = {us: 'en-us', eu: 'en-gb'}
@@ -446,7 +447,7 @@ export const notLinked = {status: 'not_linked',
   reason: 'No Armory character is linked to this account. Ask for the character name and surname, then call character with view armory and armory "name-surname" (region us or eu) to read the public profile for this call. ForeverLink saves only a rate-limit timestamp for that lookup. ' + ARMORY_LIMITS}
 
 export const addonMissing = {status: 'not_connected',
-  reason: 'The ForeverLink addon is not connected, so bags, bank, quests, auctions, currencies and live state are unknown. To add them, on the Mac or Windows PC where you play, install the ForeverLink helper from https://wowforeverlink.com. It also installs the addon. Then click Connect in your AI app and choose Approve on this computer. Log in to WoW and type /reload.'}
+  reason: 'The ForeverLink addon is not connected, so bags, bank, quests, auctions, currencies and live state are unknown. To add them, on the Mac or Windows PC where you play, install the ForeverLink helper from https://wowforeverlink.com. It also installs the addon. Then click Connect in your AI app and choose Approve on this computer. Log in to WoW and type /reload.' + steps('helper_install')}
 
 export function armorySummary(armory) {
   if (!armory) return {...notLinked}
@@ -465,7 +466,9 @@ export function armoryView(armory) {
 export function applyArmory(name, out, armory, args = {}) {
   if (name === 'whoami' && record(out?.sources)) {
     out.sources.armory = armorySummary(armory)
-    if (out.addon == null) out.sources.addon = {...addonMissing}
+    // With live data the helper is connected, and only the login record of the addon is missing.
+    if (out.addon == null) out.sources.addon = !out.feed || out.feed.status === 'no_live_data' ? {...addonMissing}
+      : {...addonMissing, reason: 'No login has reported the ForeverLink addon yet.' + steps('login')}
     return armory?.status === 'known'
   }
   if (armory?.status !== 'known' || !record(out)) return false

@@ -3,6 +3,7 @@ import titles from '../data/achievement-titles.json' with {type: 'json'}
 import catalog from '../data/statistics.json' with {type: 'json'}
 import {BOSS_KILLS, placeOfBoss, placesFor, textMatches} from './instance-names.mjs'
 import {loadedAddonVersion} from './live-tools.mjs'
+import {newerAddon, readAgain} from './player-steps.mjs'
 
 // The game's own Statistics tab (Character > Statistics), read by the addon. The counts belong to the character, so they
 // cover every computer and every fight, logged or not.
@@ -14,8 +15,8 @@ const TEXT = new Set([1125, 1336, 1339, 1458, 1489, 1716, 1719, 2396, 2397])
 function needs(c) {
   const version = loadedAddonVersion(c)
   const needs = version && version.localeCompare('0.4.65', 'en', {numeric: true}) >= 0
-    ? 'the first read of the Statistics tab. The addon reads it within a minute of login, outside combat'
-    : 'ForeverLink addon 0.4.65+ (update the addon, then /reload)'
+    ? 'the first read of the Statistics tab. The addon reads it within a minute of login, outside combat' + readAgain(c)
+    : newerAddon(version, '0.4.65')
   return {why: unreadWhy(needs), needs}
 }
 const groupOf = new Map(catalog.categories.flatMap(group => group.ids.map(id => [id, group])))

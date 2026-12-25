@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import {plain} from '../server/player-steps.mjs'
 import {mkdtemp, rm, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
@@ -74,7 +75,8 @@ test('A late hourly snapshot never hides that no full scan has arrived', () => {
   const late = {requested: true, late: true}
   for (const row of priceSources([], {scanAt: {}}, now * 1000, late)) {
     assert.deepEqual([row.used, row.scanHelps], ['none', true])
-    assert.equal(row.why, 'No full scan of this house has arrived. Scan with Auctionator, then close the window.')
+    assert.equal(plain(row.why), 'No full scan of this house has arrived. Scan with Auctionator, then close the window.')
+    assert.match(row.why, /auction_scan/)
   }
   // With an own scan, waiting for the snapshot is right.
   const [own] = priceSources([], {scanAt: {faction: (now - 18000) * 1000}}, now * 1000, late)
@@ -126,7 +128,7 @@ test('The step for a missing list or scan follows the loaded addon and its own r
     assert.ok(Object.values(recipeStatus).every(row => !row.why || row.why.length <= 120))
     return [recipeCapture, leveling(input).nextAction]
   }
-  for (const text of step({version: '0.4.60'})) assert.match(text, /addon is 0\.4\.60, which misses a list opened during combat.*0\.4\.68 or later/)
+  for (const text of step({version: '0.4.60'})) assert.match(text, /addon is 0\.4\.60, which misses a list opened during combat\. Stay out of combat/)
   for (const text of step({version: '0.4.70'})) assert.doesNotMatch(text, /combat|0\.4\./)
   for (const text of step({})) assert.doesNotMatch(text, /combat|0\.4\./)
   const failed = (reason, more) => [{kind: 'recipes', id: 129, at: now - 60, listed: 0, read: 0, reason, ...more}]

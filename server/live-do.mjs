@@ -11,6 +11,7 @@ import {COMBAT_RECORD_BYTES, RAID_RECORD_BYTES, combatRecord, newerCraftSequence
 import {REFERENCE_OBJECT, cachedReference, needsReference, readReferenceHistory, referenceRegion, refreshReferencePrices,
   saveReferenceDay, withReferenceHistory} from './reference-prices.mjs'
 import {publicAuctionTools} from './public-auctions.mjs'
+import {steps, withPlayerSteps} from './player-steps.mjs'
 import {withPublicMarket} from './public-market-results.mjs'
 import {withForeverRecipe} from './forever-recipe-result.mjs'
 import {WuxianRecipeCache} from './wuxian-recipes.mjs'
@@ -778,7 +779,7 @@ export class LiveState extends DurableObject {
     return this.referenceRefresh
   }
 
-  async callTool(name, args, {waitForFirstSave = false, armoryOnly = false, renderCard = false, cloudUpload, reconnecting = false, unanswered = false, syncPaused = false} = {}) {
+  async callTool(name, args, {waitForFirstSave = false, armoryOnly = false, renderCard = false, cloudUpload, reconnecting = false, unanswered = false, helperGone = false, syncPaused = false} = {}) {
     const scalar = compactScalar(name, args)
     const [activeSnapshot, db] = await Promise.all([this.document('snapshot'),
       (renderCard || (!scalar && loadCatalog(name))) ? this.document('catalog') : null])
@@ -803,9 +804,11 @@ export class LiveState extends DurableObject {
       if (paused && feed) feed.explain = cnSyncPaused
       const message = paused ? cnSyncPaused : 'Waiting for your first save. Log in to WoW with ForeverLink enabled and type /reload in game.\n' +
         '正在等待首次保存。请启用 ForeverLink 插件，登录魔兽世界并在游戏中输入 /reload。' + (feed && !paused ? '\n' + feed.explain : '')
-      const structuredContent = {status: paused ? 'cn_sync_paused' : 'waiting_for_first_save', message, ...(feed ? {feed} : {})}
+      const structuredContent = withPlayerSteps({status: paused ? 'cn_sync_paused' : 'waiting_for_first_save',
+        message: message + (paused ? '' : steps('login', 'save')), ...(feed ? {feed} : {})}, args.lang)
+      const {playerSteps} = structuredContent
       if (renderCard) structuredContent.card = characterCard('summary', {}, {}, args.lang ?? 'en')
-      return {content: [{type: 'text', text: message}], structuredContent}
+      return {content: [{type: 'text', text: structuredContent.message + (playerSteps ? '\n' + JSON.stringify({playerSteps}) : '')}], structuredContent}
     }
     if (name === 'dungeon_log' && state?.characters?.[owner]) {
       const live = state.characters[owner]
@@ -915,6 +918,7 @@ export class LiveState extends DurableObject {
     // Only this response carries the transient connection state. Never persist it or mark an alt.
     if (reconnecting && !alt && input.live) input.live.reconnecting = true
     if (unanswered && !alt && input.live) input.live.unanswered = true
+    if (helperGone && !alt && input.live) input.live.helperGone = true
     const loadRecipe = this.env.foreverRecipe ?? (this.env.hosted ? null : request => this.#foreverRecipe(request))
     const result = await withForeverRecipe(callTool, loadRecipe, name, args, input, undefined,
       {renderCard, replacer: this.env.discardIdentifiers, loadMarketNotes})

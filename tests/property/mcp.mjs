@@ -57,7 +57,7 @@ function walkStamps(value, parent, path = '', sharedCapture = false) {
     assert.ok(Object.hasOwn(value, 'as_of'), path)
     if (value.as_of === null) assert.equal(typeof value.why, 'string', path)
     else assert.ok(Number.isFinite(Date.parse(value.as_of)), path)
-    return Object.entries(value).filter(([k]) => !['src', 'as_of', 'why'].includes(k))
+    return Object.entries(value).filter(([k]) => !['src', 'as_of', 'why', 'playerSteps'].includes(k))
       .forEach(([k, v]) => walkStamps(v, value, path + '.' + k,
         path.endsWith('.legacy.challenges') && ['items', 'byCategory', 'nextEasiest'].includes(k)))
   }

@@ -1,3 +1,4 @@
+import {withPlayerSteps} from '../server/player-steps.mjs'
 import w from '../server/worker.mjs'
 import {assembleState} from '../server/mcp-core.mjs'
 import {executeTool, tools} from '../server/tool-query.mjs'
@@ -29,7 +30,7 @@ for(const name of ['summary','character','price']){
  const {followUp, ...actual} = JSON.parse(result.content[0].text)
  assert.ok(followUp.endWith.length >= 2 && followUp.endWith.length <= 5)
  assert.deepEqual(followUp, result.structuredContent.followUp)
- const expected = JSON.parse(JSON.stringify(executeTool(name, args, state)))
+ const expected = JSON.parse(JSON.stringify(withPlayerSteps(executeTool(name, args, state), args.lang, 'login')))
  assert.deepEqual(strip(actual), strip(expected))
 }
 console.log('snapshot queries and private Worker icons passed', {characters: d.characters.length, markets: Object.keys(d.markets).length})

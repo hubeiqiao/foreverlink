@@ -3,6 +3,7 @@ import {unread} from './character-panels.mjs'
 import {loadedAddonVersion} from './live-tools.mjs'
 import {byKey, english, spellName} from './name-catalog.mjs'
 import {ROTATING_WEEKLIES} from './quest-tools.mjs'
+import {newerAddon, readAgain, steps} from './player-steps.mjs'
 
 // The game's own journals and logs, read by the addon since 0.4.66: completed quests, quest details, collections,
 // flight points, lockouts and bids. Each list has its own capture time. A list that was not read says what it needs.
@@ -13,12 +14,12 @@ const LOGIN = 'The addon reads it within a few minutes of login, outside combat.
 const READS = {
   toyList: 'The addon reads the Toy Box within a few minutes of login, outside combat. Without it, the game did not offer it.',
   lockoutDetail: 'The addon reads it when the game sends the lockouts, soon after login.',
-  auctionBids: 'Open the Bids tab in the auction house.',
+  auctionBids: 'Open the Bids tab in the auction house.' + steps('own_auctions:bids'),
 }
 export function journalNeeds(c, kind) {
   const version = loadedAddonVersion(c)
-  return unread(version && version.localeCompare(VERSION, 'en', {numeric: true}) >= 0 ? READS[kind] ?? LOGIN
-    : `ForeverLink addon ${VERSION}+ (update the addon, then /reload)`)
+  return unread(version && version.localeCompare(VERSION, 'en', {numeric: true}) >= 0 ? (READS[kind] ?? LOGIN) + (kind === 'auctionBids' ? '' : readAgain(c))
+    : newerAddon(version, VERSION) + (kind === 'auctionBids' ? steps('own_auctions:bids') : ''))
 }
 const journal = (c, kind) => {
   const section = c?.sections?.[kind]
@@ -84,7 +85,7 @@ export function questDetails(c, lang, nameOf) {
       }]
     })),
     questDetail: stamp(section, 'questDetail'),
-    ...(hidden ? {questsNotRead: {count: hidden, why: collapsed ? 'They sit under collapsed headers in the quest log. Expand them once to record the rest.'
+    ...(hidden ? {questsNotRead: {count: hidden, why: collapsed ? 'They sit under collapsed headers in the quest log. Expand them once to record the rest.' + steps('expand_quests')
       : 'The game counts them but did not list them.'}} : {}),
   }
 }
@@ -186,7 +187,7 @@ export function auctionBids(c, now, nameOf, keep = () => true, houses = []) {
       const read = own.get(house)
       return {house, withoutBidCopper: read?.full ? 'no bid' : 'unknown',
         ...(read ? {...(read.full ? {} : {why: 'This house had more bids than one record holds.'}), src, as_of: iso(read.at)}
-          : {why: 'The bids of this house were not read.', needs: 'Open your Auctions tab in this auction house.'})}
+          : {why: 'The bids of this house were not read.', needs: 'Open your Auctions tab in this auction house.' + steps('own_auctions')})}
     })} : undefined,
     myBids: seen.length ? {list: seen.flatMap(([house, at, , rows]) => rows.filter(([item]) => keep({item})).map(([item, name, bid, next, buyout, leads, band]) => ({
       item, name: nameOf(item, name) ?? null, house, bidCopper: bid || null, ...(next ? {nextBidCopper: next} : {}), ...(buyout ? {buyoutCopper: buyout} : {}),

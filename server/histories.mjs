@@ -3,6 +3,7 @@ import {textMatches} from './instance-names.mjs'
 import {english, placeName} from './name-catalog.mjs'
 import {addLoot} from './history-schema.mjs'
 import {unread} from './character-panels.mjs'
+import {newerAddon, steps} from './player-steps.mjs'
 
 // Small histories that the addon keeps for one character and sends whole (docs/OLD-HELPERS.md). What nobody recorded is
 // unknown, so every answer says since when its history covers.
@@ -16,7 +17,7 @@ const source = (section, kind) => ({src: (section.source || 'ForeverLink') + '/'
 export function historyNeeds(c, nothingYet) {
   const version = loadedAddonVersion(c)
   return version && version.localeCompare(HISTORY_ADDON, 'en', {numeric: true}) >= 0 ? nothingYet
-    : `ForeverLink addon ${HISTORY_ADDON}+ records this from the day it is installed (update the addon, then /reload). Earlier play cannot be recovered.`
+    : newerAddon(version, HISTORY_ADDON, ', which records this from the day it is installed') + '. Earlier play cannot be recovered.'
 }
 
 const npcName = (db, id, lang) => {
@@ -100,7 +101,7 @@ export function paceSummary(c) {
 export function recordedGold(c, now, days = 30) {
   const section = stored(c, 'timeLedger')
   const rows = section?.data.gold.filter(row => (row[0] + 1) * 86400 > now - days * 86400) ?? []
-  if (!rows.length) return section ? undefined : unread(historyNeeds(c, 'the first gold change'))
+  if (!rows.length) return section ? undefined : unread(historyNeeds(c, 'the first gold change' + steps('play')))
   const [quests, lootedCoins, vendorSales, vendorCosts, mailReceived, mailSent, auctionHouse, net] = Array.from({length: 8}, (_, i) => total(rows, i + 1))
   return {...source(section, 'timeLedger'), since: iso(section.data.since), days: new Set(rows.map(row => row[0])).size, net,
     bySource: Object.fromEntries(Object.entries({quests, lootedCoins, vendorSales, vendorCosts, mailReceived, mailSent, auctionHouse,
@@ -111,7 +112,7 @@ export function recordedGold(c, now, days = 30) {
 
 export function progressDetail(c, db, lang, now) {
   const section = stored(c, 'timeLedger')
-  if (!section) return unread(historyNeeds(c, 'ten minutes of play'))
+  if (!section) return unread(historyNeeds(c, 'ten minutes of play' + steps('play')))
   const {data} = section, current = characterExperience(c), level = current?.level
   const speed = current && pace(data, level)
   const label = key => {
@@ -156,7 +157,7 @@ export function lootDetail(c, saved, snapshot, db, lang, requested) {
   const section = stored(c, 'lootLedger'), lost = c?.unavailable?.lootLedger
   // The addon reports this when the client has no function that names the corpse behind a loot slot.
   const stopped = lost && !(lost.eventTime < section?.eventTime) && {reason: 'This game client does not tell which corpse an item came from, so loot by creature cannot be recorded. Looting more corpses will not help.'}
-  if (!section) return stopped ? {status: 'unknown', why: stopped.reason} : unread(historyNeeds(c, 'the first corpses you loot'))
+  if (!section) return stopped ? {status: 'unknown', why: stopped.reason} : unread(historyNeeds(c, 'the first corpses you loot' + steps('play')))
   const {since, names} = section.data, skipped = section.data.files.reduce((sum, row) => sum + row[3], 0)
   const counts = new Map()
   for (const [creature, , , open, closed] of section.data.rows) counts.set(creature, addLoot(counts.get(creature), addLoot(open, closed)))

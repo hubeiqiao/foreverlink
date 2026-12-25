@@ -11,6 +11,7 @@ import {isVendorSection} from './vendors.mjs'
 import {COMPACT_NOTE, LEAN_NOTE, compactApplied, compactOption, compactWorn, enchantGroups, keepOptions} from './enchant-options.mjs'
 import {BOARD_ROWS, SHORT_HINT} from './auction-economics.mjs'
 import {compactSell, MIN_BOARD_ROWS} from './sell-recommendations.mjs'
+import {briefSteps, plain, withPlayerSteps} from './player-steps.mjs'
 
 // Fields with no capture time keep a null timestamp. Mixed calculations list their input feeds.
 const iso = value => {
@@ -20,8 +21,8 @@ const iso = value => {
 }
 const chronology = a => a.filter(Boolean).sort((a, b) => Date.parse(b) - Date.parse(a))
 const object = v => v && typeof v === 'object' && !Array.isArray(v)
-const reasonText = v => typeof v === 'string' && v.length <= 512 ? v : null
-const token = v => typeof v === 'string' && v.length <= 120 ? v : null
+const reasonText = v => typeof v === 'string' && plain(v).length <= 512 ? v : null
+const token = v => typeof v === 'string' && plain(v).length <= 120 ? v : null
 const source = o => token(o.src) || token(o.source) || token(o.recipeSource) ||
   (typeof o.from === 'string' && /^(ForeverLink|BagBrother|Questie|DungeonsForever|Journalator)/.test(o.from) ? token(o.from) : null)
 const timeOf = o => iso(o.as_of) || iso(o.asOf) || iso(o.eventTime) || iso(o.observedAt) || iso(o.seenAt) || iso(o.seen) ||
@@ -205,8 +206,11 @@ const gearCandidateFields = new Set(['item', 'name', 'itemLevel', 'gain', 'owned
 const hasNull = value => value === null || (Array.isArray(value) && value.some(hasNull))
 
 // Compact projections already stamp their fact groups. Keep both MCP representations.
-export function buildCompactResult(out, replacer) {
-  const wrap = data => ({structuredContent: data, content: [{type: 'text', text: JSON.stringify(data, replacer)}]})
+export function buildCompactResult(out, replacer, lang, firstStep) {
+  const wrap = data => {
+    data = withPlayerSteps(data, lang, firstStep)
+    return {structuredContent: data, content: [{type: 'text', text: JSON.stringify(data, replacer)}]}
+  }
   const result = wrap(out)
   if (new TextEncoder().encode(JSON.stringify(result)).byteLength + 1024 <= MAX_RESPONSE) return result
   return wrap({status: 'truncated', value: null, src: out.src ?? null, as_of: out.as_of ?? null,
@@ -217,7 +221,7 @@ export function buildCompactResult(out, replacer) {
 const flipFields = ['item', 'name', 'buyHouse', 'sellHouse', 'buyPrice', 'sellPrice', 'breakEvenCopper', 'stopCopper', 'unitsToBuy',
   'netProfitEach', 'salesPerDay', 'vendorBuy', 'recommendBuy']
 
-export function buildToolResult(out, evidence, offset = 0, card = null, replacer, {craft, grounding, followUp} = {}) {
+export function buildToolResult(out, evidence, offset = 0, card = null, replacer, {craft, grounding, followUp, lang, firstStep} = {}) {
   let truncated = false
   let hasMore = false
   const encoder = new TextEncoder()
@@ -383,10 +387,15 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
   // The RPC response carries structured and text representations, including text escaping.
   const finish = data => {
     const guidance = grounding?.(data)
-    const result = compactProvenance(guidance ? {...data, grounding: guidance} : data)
+    const result = withPlayerSteps(compactProvenance(guidance ? {...data, grounding: guidance} : data), lang, firstStep)
     if (followUp) result.followUp = followUp
-    return {content: [{type: 'text', text: JSON.stringify(result, replacer)}],
-      structuredContent: card ? {...result, card} : result}
+    const both = data => ({content: [{type: 'text', text: JSON.stringify(data, replacer)}], structuredContent: card ? {...data, card} : data})
+    const page = both(result)
+    if (!result.playerSteps || fits(page)) return page
+    // Fewer rows can still make room for the rest, until one recipe is left.
+    const {followUp: later, ...rest} = briefSteps(result)
+    const brief = both(later ? {...rest, followUp: later} : rest)
+    return result.plans?.length === 1 && !fits(brief) ? both(rest) : brief
   }
   const fits = result => {
     // Leave room for grounding on a full gear page. 832 bytes cover the RPC envelope,

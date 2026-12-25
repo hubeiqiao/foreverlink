@@ -5755,6 +5755,7 @@ async function reconnectFixture(f) {
   const put = doc => f.put('/live', owner.upload_token, doc, {'X-ForeverLink-Live-Checkpoint': '1'})
   const ask = async (lang = 'en') => (await (await f.mcp(tokens.access_token, 'tools/call',
     {name: 'character', arguments: {view: 'status', lang}})).json()).result.structuredContent.feed
+  const call = async (name, args) => (await f.mcp(tokens.access_token, 'tools/call', {name, arguments: args})).json()
   const connect = async () => {
     const response = await f.request('/live/socket', {headers: {...auth(owner.upload_token), Upgrade: 'websocket'}})
     assert.equal(response.status, 101)
@@ -5777,7 +5778,7 @@ async function reconnectFixture(f) {
       return ack.promise
     }}
   }
-  return {stub, capture, put, ask, connect, owner}
+  return {stub, capture, put, ask, connect, owner, call}
 }
 
 await test('refused live captures of released helpers are spaced, and the first accepted one ends the wait', () => runtime(async f => {
@@ -6259,6 +6260,69 @@ await test('reconnect timeout dates saved data, expires and yields to an explici
   await dropSocket(await connect())
   assert.equal((await ask()).status, 'game_closed')
   assert.equal((await stub.fixtureDeadlines()).waits, 1)
+}))
+
+await test('a helper that vanished mid-game is named with the time of its last capture and the steps, once', () => runtime(async f => {
+  const {stub, capture, put, connect, call} = await reconnectFixture(f)
+  const minutes = n => Date.now() - n * 60_000
+  const old = Math.floor(minutes(65) / 1000)
+  const lost = async (at = old, gameRunning = true) => {
+    assert.equal((await put(capture(at, gameRunning))).status, 204)
+    await stub.expire('usage', {lastLive: 0, lastSocketAt: 0})
+  }
+  let n = 0
+  // A new limit each time, so no answer comes from the retry cache.
+  const asked = async (tool = 'combat', args = {view: 'encounters', limit: ++n}) => {
+    const reply = await call(tool, args)
+    assert.ok(reply.result, JSON.stringify(reply.error))
+    const {structuredContent: data, content} = reply.result
+    return {data, text: content[0].text, ids: data.playerSteps?.procedures.map(row => row.id) ?? []}
+  }
+  const silent = async () => {
+    const {text, ids} = await asked()
+    assert.ok(!ids.includes('helper_restart'), text)
+    assert.doesNotMatch(text, /is not connected/)
+  }
+
+  // An old helper uploads on a timer and never opens a socket.
+  await lost()
+  await silent()
+
+  // Connected: nothing is said, however old the capture is.
+  const live = await connect()
+  await silent()
+  await dropSocket(live)
+
+  // Away for less than the limit: a deploy, a network drop or a slow retry.
+  await stub.expire('usage', {lastLive: 0, lastSocketAt: 0})
+  await stub.expire('socketContact', {at: minutes(11), missing: minutes(11)})
+  await silent()
+
+  await stub.expire('socketContact', {at: minutes(23), missing: minutes(23)})
+  for (const [tool, args] of [['combat', {view: 'encounters', limit: 40}], ['character', {view: 'detail'}], ['character', {view: 'status'}],
+    ['character', {view: 'sources'}], ['character', {view: 'detail', lang: 'zh'}]]) {
+    const {data, text, ids} = await asked(tool, args)
+    const label = tool + ' ' + JSON.stringify(args)
+    assert.equal(ids.filter(id => id === 'helper_restart').length, 1, label + text)
+    assert.ok(text.includes('is not connected, so nothing newer than ' + new Date(old * 1000).toISOString()), label + text)
+    assert.match(text, /reason is not known/)
+    if (data.notLive) assert.equal(data.notLive.lastCaptureAt, new Date(old * 1000).toISOString())
+  }
+
+  // The game was closed normally.
+  await lost(old + 60, false)
+  await silent()
+
+  // A deploy ends the socket without a close event, so the first question only starts the clock.
+  await lost(old + 120)
+  await stub.expire('socketContact', {at: minutes(300), missing: undefined})
+  await silent()
+  await stub.expire('socketContact', {missing: minutes(13)})
+  assert.ok((await asked()).ids.includes('helper_restart'))
+
+  // A used-up daily quota pauses the helper until a known time.
+  await stub.expire('usage', {uploadFailure: {status: 429, error: 'daily_request_quota', retryAt: Date.now() / 1000 + 3600}})
+  await silent()
 }))
 
 await test('reconnect wait yields to a new HTTP capture before the next upgrade', () => runtime(async f => {

@@ -259,7 +259,7 @@ test('bag and bank details list each container with its free slots, or say they 
   for (const kind of ['bags', 'bank']) {
     const {slots} = show(kind)
     assert.deepEqual([slots.status, slots.total, slots.free, slots.as_of], ['unknown', undefined, undefined, null])
-    assert.match(slots.why, /Update the ForeverLink addon/)
+    assert.match(slots.why, kind === 'bank' ? /Open the bank once/ : /Log in/)
   }
   snapshot.auctionItems.itemNames[22251] = 'Fixture Herb Bag'
   bags.data.slots = [[0, 16, 16, 0, 0], [1, 20, 3, 22251, 32], [2, 14, 10, 0, 0], [5, 12, 1, 184937, 0]]

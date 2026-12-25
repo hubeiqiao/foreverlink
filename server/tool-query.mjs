@@ -32,6 +32,7 @@ import {isHistorySection, isLootSection, lootDetail, paceSummary, progressDetail
 import {currenciesDetail, skillsDetail} from './character-panels.mjs'
 import {containerName} from './bag-layout.mjs'
 import {auctionGear, auctionGearPointer, GEAR_LISTINGS_ADDON, withAuctionGear} from './gear-listings.mjs'
+import {readAgain, steps} from './player-steps.mjs'
 
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 const iso = t => Number.isFinite(t) && t > 0 ? new Date(t * 1000).toISOString() : null
@@ -377,7 +378,7 @@ export function executeTool(name, args, input, now = Date.now() / 1000) {
     }
   }
   if (observation) result.characterObservation = observation
-  addAddonHints(result, name, args, input, id)
+  addAddonHints(result, name, args, input, id, now)
   if (result.preRaid) bindPreRaid(out.preRaid, result.preRaid)
   if (result.sellRecommendations) bindSellPage(out.sellRecommendations, result.sellRecommendations)
   if (result.leveling && alternativeItems.has(out.leveling)) alternativeItems.set(result.leveling, alternativeItems.get(out.leveling))
@@ -390,10 +391,14 @@ export function executeTool(name, args, input, now = Date.now() / 1000) {
 // The game's bag family bits. A special bag's free slots take only its own kind of item.
 const BAG_FAMILIES = {1: 'quiver', 2: 'ammo pouch', 4: 'soul bag', 8: 'leatherworking bag', 16: 'inscription bag', 32: 'herb bag',
   64: 'enchanting bag', 128: 'engineering bag', 512: 'gem bag', 1024: 'mining bag'}
-function containerUse(kind, section, names) {
+function containerUse(kind, c, names) {
+  const section = c?.sections?.[kind], version = loadedAddonVersion(c)
   const rows = section?.data?.slots
-  if (!rows) return {status: 'unknown', as_of: null, why: 'Slot counts were not captured. ' + (kind === 'bank'
-    ? 'Update the ForeverLink addon, then open the bank once.' : 'Update the ForeverLink addon, then log in.')}
+  if (!rows) {
+    const old = version && version.localeCompare('0.4.56', 'en', {numeric: true}) < 0
+    return {status: 'unknown', as_of: null, why: 'Slot counts were not captured. ' + (old ? 'Update the ForeverLink addon, then ' : '') + (kind === 'bank'
+      ? (old ? 'open' : 'Open') + ' the bank once.' : (old ? 'log' : 'Log') + ' in.') + (old ? steps('update_addon') : kind === 'bank' ? '' : readAgain(c)) + steps(kind === 'bank' && 'bank')}
+  }
   const total = list => {
     const size = list.reduce((n, row) => n + row.size, 0), used = list.reduce((n, row) => n + row.used, 0)
     return {total: size, used, free: size - used}
@@ -422,13 +427,14 @@ const LIVE_UNREAD = {
   repair: 'Open a merchant who repairs to record the repair cost.',
   pet: 'The ForeverLink addon reads the pet at login and when it is summoned.',
 }
+const LIVE_STEPS = {played: 'played', repair: 'repair_vendor', pet: 'pet', pvp: 'pvp'}
 export const liveKind = section => section === 'buffs' ? 'auras' : section
 export const isLiveSection = section => typeof section === 'string' && Object.hasOwn(LIVE_UNREAD, liveKind(section))
 function inventoryDetail(kind, snapshot, cached, liveChar, args, now, db,
   capture = kind === 'mail' ? mailboxCapture(liveChar, now) : inventoryCapture(snapshot, cached, liveChar, kind, now)) {
   const mail = kind === 'mail'
   if (!capture) return {status: 'unknown', items: [], count: null, as_of: null,
-    why: mail ? MAIL_UNREAD : UNREAD[kind]}
+    why: mail ? MAIL_UNREAD : UNREAD[kind] + (kind === 'bank' ? steps('bank') : readAgain(liveChar))}
   const offset = args.section && Number.isSafeInteger(args.offset) && args.offset >= 0 ? args.offset : 0
   const held = mail ? capture.items : capture.counts
   const count = held.size
@@ -447,9 +453,9 @@ function inventoryDetail(kind, snapshot, cached, liveChar, args, now, db,
     ...(mail && capture.money ? {money: capture.money} : {}),
     ...(mail && capture.notRead ? {lettersBeyondInboxLimit: capture.notRead} : {}),
     ...(mail && capture.notListed ? {lettersNotListed: {count: capture.notListed, why: 'The addon read no item, money or COD in them.'}} : {}),
-    ...(mail && capture.uncertain ? {note: 'Open the mailbox again to verify current availability.'} : {}),
+    ...(mail && capture.uncertain ? {note: 'Open the mailbox again to verify current availability.' + steps('mailbox')} : {}),
     ...inventoryStamp(capture),
-    ...(!mail && !offset ? {slots: containerUse(kind, liveChar?.sections?.[kind], names)} : {})}
+    ...(!mail && !offset ? {slots: containerUse(kind, liveChar, names)} : {})}
 }
 
 // One mailbox item: soonest daysLeft, letter kind (a list when several kinds hold it), COD units awaiting payment.
@@ -520,7 +526,7 @@ function queryTool(name, args, input, now, reference = null) {
     if (isAchievementSection(field)) return {id, achievements: achievementDetail()}
     if (['location', 'pos', 'position', 'where'].includes(field)) {
       const where = locationObservation(liveChar, args, now, db)
-      return where ? {id, location: where} : {id, status: 'unknown', value: null, why: 'No location capture is available yet'}
+      return where ? {id, location: where} : {id, status: 'unknown', value: null, why: 'No location capture is available yet' + readAgain(liveChar)}
     }
     if (field === 'bags') {
       const {confirmedAt} = feedStatus(live, liveChar, now)
@@ -535,12 +541,12 @@ function queryTool(name, args, input, now, reference = null) {
     if (field === 'guildbank') return {id, guildbank: shared()}
     const hearthstone = hearthstoneObservation(liveChar)
     if (field === 'hearthstone') return hearthstone ? {id, hearthstone}
-      : {id, status: 'unknown', value: null, why: 'No hearthstone capture is available'}
+      : {id, status: 'unknown', value: null, why: 'No hearthstone capture yet. The addon reads it at login, outside combat.' + readAgain(liveChar)}
     const flights = flightMap(liveChar, flightObservation(liveChar), field === 'flights')
     if (field === 'flights') return {id, flights}
     const travel = !field || field === 'travel' ? travelObservations(liveChar) : undefined
     if (field === 'travel') return travel ? {id, travel, flights}
-      : {id, status: 'unknown', value: null, why: 'No travel capture is available', flights}
+      : {id, status: 'unknown', value: null, why: 'No travel capture yet. The addon reads it at login, outside combat.' + readAgain(liveChar), flights}
     if (field === 'completedQuests' || (field === 'questieCompleted' && !cached?.questieCompleted)) {
       const done = completedQuests(cached, liveChar, d, db), start = args.offset > 0 ? args.offset : 0
       if (field === 'completedQuests' || done) return {id, completedQuests: {...completedSummary(d, cached, liveChar, id, db), ...(done ? {ids: done.ids.slice(start, start + 500), ...(done.ids.length > start + 500 ? {nextOffset: start + 500} : {})} : {})}}
@@ -548,10 +554,10 @@ function queryTool(name, args, input, now, reference = null) {
     const loadoutSection = ['actionbars', 'macros', 'spellbook'].includes(field)
     const state = characterState(live, id, now, args.includeLoadout === true || loadoutSection, args.lang === 'en' ? {db, snapshot: d} : null)
     if (loadoutSection) return state?.[field] ? {id, [field]: state[field]}
-      : {id, status: 'unknown', value: null, why: 'No capture for the requested section'}
+      : {id, status: 'unknown', value: null, why: 'No capture for the requested section. The addon reads it at login, outside combat.' + readAgain(liveChar)}
     const eq = equipmentLoadout(gear, db, d, cached, liveChar, args.lang)
     if (field === 'equipment' && !eq) return {id: id ?? null, status: 'unknown', value: null, why: missingEquipment(liveChar)}
-    if (!cached && !state) return {id: id ?? null, status: 'unknown', value: null, why: 'No character capture is available'}
+    if (!cached && !state) return {id: id ?? null, status: 'unknown', value: null, why: 'No character capture is available' + steps('login', 'save')}
     if (state?.equip?.items) {
       state.equip.items = equipmentLoadout(gear, db, d, cached, liveChar, args.lang, true).items
     }
@@ -578,7 +584,7 @@ function queryTool(name, args, input, now, reference = null) {
     if (isCollectionSection(field)) {
       const names = inventoryNames(d, cached, liveChar, db, args.lang)
       const lists = collectionLists(liveChar, field, db, args.lang, (item, seen) => names.name(item) ?? seen, args.offset)
-      return {id, ...(state?.collections || collectionSources(lists).length ? {} : {status: 'unknown', value: null, why: LIVE_UNREAD.collections}),
+      return {id, ...(state?.collections || collectionSources(lists).length ? {} : {status: 'unknown', value: null, why: LIVE_UNREAD.collections + readAgain(liveChar)}),
         collections: {...state?.collections, ...lists}}
     }
     if (isLiveSection(field)) {
@@ -594,7 +600,7 @@ function queryTool(name, args, input, now, reference = null) {
         return {id, meta: {...meta, currencies}}
       }
       if (state?.[kind]) return {id, [kind]: state[kind]}
-      if (!Object.hasOwn(raw, field)) return {id, status: 'unknown', value: null, why: LIVE_UNREAD[kind]}
+      if (!Object.hasOwn(raw, field)) return {id, status: 'unknown', value: null, why: LIVE_UNREAD[kind] + (LIVE_STEPS[kind] ? steps(LIVE_STEPS[kind]) : readAgain(liveChar))}
     }
     if (field) return typeof field === 'string' && Object.hasOwn(raw, field) ? {id, [field]: raw[field]}
       : {id, status: 'unknown', value: null, why: 'No capture for the requested section'}
@@ -645,7 +651,7 @@ function queryTool(name, args, input, now, reference = null) {
       itemEvents(d, live, id, out.item ?? Number(args.item), db, input.news, now, 30))
     return out
   }
-  if (!d) return {status: 'unknown', value: null, why: 'No snapshot has been observed'}
+  if (!d) return {status: 'unknown', value: null, why: 'No saved game data has reached ForeverLink yet.' + steps(!live && 'login', 'save')}
   return query(d, name, args)
 }
 
