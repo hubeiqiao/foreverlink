@@ -296,7 +296,7 @@ try {
   assert.deepEqual(memo.gets,memo.calls.map(region=>'official-news:'+region))
   console.log('Filtered craft, flips and professions share one market read per US/EU region and none for CN.')
   assert.deepEqual(memo.slow,{calls:1,gets:1,plan:[2000,2000,'verify_recipe','low'],counts:[1,0,0],
-    flip:[2000,1000,false,['recipe_unverified']],cost:[2000,true],after:0},
+    flip:[2000,1000,false,['recipe_unverified','vendor_price_unconfirmed']],cost:[2000,true],after:0},
     'a 2100ms hosted correction must keep estimates unverified until the late success suppresses the losing flip')
   for (const kind of ['hosted','self-hosted']) {
     const response = await mf.dispatchFetch('https://fixture.invalid/' + kind)

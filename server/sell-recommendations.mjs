@@ -139,7 +139,7 @@ function historyFor(p, rows = []) {
     as_of: p.hourly && drops ? iso(drops.as_of * DAY)?.slice(0, 10) : p.seen}
 }
 
-export function market(item, p, own, vendorSell, inbox, regionCap = null) {
+export function market(item, p, own, vendorSell, inbox, regionCap = null, vendorObserved = true) {
   // List at the lowest credible level. Undercutting it only lowers the price.
   const {house, totalUnits, listCopper: copper} = p
   const history = own.live?.priceHistory?.[own.id]?.[house]?.[item]
@@ -176,7 +176,7 @@ export function market(item, p, own, vendorSell, inbox, regionCap = null) {
   if (sellThrough === 0) warnings.push('no_turnover')
   const netPerUnitCopper = expectedDepositLossCopper == null ? null :
     round(copper - Math.floor(copper * cutPercent / 100) - expectedDepositLossCopper)
-  if (netPerUnitCopper != null && vendorSell > netPerUnitCopper) warnings.push('vendor_pays_more')
+  if (netPerUnitCopper != null && vendorSell > netPerUnitCopper) warnings.push(vendorObserved ? 'vendor_pays_more' : 'vendor_price_unconfirmed')
   const quote = {unitPriceCopper: copper, lowCopper: p.low, totalUnits, cutPercent, depositCopper, expectedDepositLossCopper,
     netPerUnitCopper, salesBasis, salesPerDay, warnings, stale: p.stale, ageSeconds: p.ageSeconds, src: p.source, as_of: p.seen}
   return {house, quote, trend, liquidity}
@@ -274,7 +274,7 @@ function stockCosts(captures, saved, facts) {
 }
 
 const unsafe = ['mixed_age', 'stale_scan', 'insufficient_depth', 'check_binding', 'check_mail', 'unknown_deposit',
-  'unpriced_reagent', 'unknown_yield', 'craft_comparison_limit', 'on_cooldown']
+  'unpriced_reagent', 'unknown_yield', 'vendor_price_unconfirmed', 'craft_comparison_limit', 'on_cooldown']
 const priority = {post: 3, test_batch: 2, verify: 1, avoid: 0}
 const compare = (a, b) => priority[b.action] - priority[a.action] ||
   (b.profitPerDayCopper ?? -Infinity) - (a.profitPerDayCopper ?? -Infinity) ||
@@ -575,7 +575,7 @@ function rank({ctx, stock, recipes, sold, items, materials}, snapshots = [], now
     const markets = {}, quotes = {}
     for (const house of houses) {
       if (!prices[house]) continue
-      const {quote, ...sale} = market(item, prices[house], own, facts[item]?.sell, inbox, ctx.reference?.soldPerDay?.(item, true))
+      const {quote, ...sale} = market(item, prices[house], own, facts[item]?.sell, inbox, ctx.reference?.soldPerDay?.(item, true), !!facts[item]?.sellObserved)
       const {days} = dailySeries(own, byHouse.get(house), item, house, quote)
       markets[house] = {...sale, quote, stats: weekStats(days, {price: quote.unitPriceCopper, observedDay: dayOf(Date.parse(quote.as_of) / 1000), now: ctx.now / 1000})}
       quotes[house] = quote
@@ -611,7 +611,7 @@ function rank({ctx, stock, recipes, sold, items, materials}, snapshots = [], now
     if (best) {
       best.vendor = {sellCopper: facts[item]?.sell ?? null, src: 'DungeonsForeverProf vendor catalog (unverified for Forever)', as_of: null,
         ...facts[item]?.sellStamp}
-      if (!facts[item]?.sellStamp) best.vendor.why = 'Catalog price with no capture time.'
+      if (!facts[item]?.sellObserved) best.vendor.why = 'Catalog or web price, not read in the player\'s game. Check it before selling to a vendor.'
       ranked.push(best)
     }
   }

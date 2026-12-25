@@ -56,7 +56,7 @@ const checks = {
     assert.ok(h.warnings.some(w => w.code === 'source_disagreement'))
   },
   guard() {
-    assert.deepEqual(craft().warnings.map(w => w.code).sort(), ['insufficient_at_lowest', 'sell_through_unknown', 'source_disagreement', 'stale_price'])
+    assert.deepEqual(craft().warnings.map(w => w.code).sort(), ['insufficient_at_lowest', 'sell_through_unknown', 'source_disagreement', 'stale_price', 'vendor_price_unconfirmed'])
     assert.equal(craft().verdict, 'verify_prices')
     const flip = query('vendor_flips', {}).buyAndVendor.items.find(x => x.item === 1)
     assert.equal(flip.recommendBuy, false)

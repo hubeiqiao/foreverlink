@@ -244,6 +244,6 @@ console.log('saved fallback ok');
   assert.equal(vf.buyAndVendor.items[0].name, '巫毒短裤')
   assert.equal(vf.buyAndVendor.items[0].profitEach, 11)
   assert.ok(Array.isArray(vf.craftAndVendor))
-  assert.equal(vf.buyAndVendor.items[0].recommendBuy, true)
+  assert.deepEqual([vf.buyAndVendor.items[0].recommendBuy, vf.buyAndVendor.items[0].warnings.map(w => w.code)], [false, ['vendor_price_unconfirmed']])
 }
 console.log('live tools ok:', q.count, 'quests,', c.plans.length, 'plan, profit', plan.copper.profitVsSellingReagents)

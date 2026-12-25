@@ -36,7 +36,7 @@ export function factRequest(name, args, out) {
     }
   }
   if (name === 'vendor_flips') for (const row of [...(out.buyAndVendor?.items ?? []), ...(out.buyAtNeutralAndVendor?.items ?? [])]) {
-    if (!row.vendorObserved) add('item', row.item)
+    if (!row.vendorSource) add('item', row.item)
   }
   if (['inventory_lookup','price','price_history'].includes(name) &&
       (out.kind === 'gear' || out.deposits?.faction?.estimatedCopper != null || /unverified/.test(out.nameSource ?? out.nameEvidence?.nameSource))) {

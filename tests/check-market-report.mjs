@@ -21,6 +21,8 @@ const lot = (id, p, n = 200) => [id, p, n, n, p, [[p, n]]]
 const recipe = (item, mats) => ({item, name: names[item] ?? 'Fixture ' + item, id: item + 10000, mats, min: 1, max: 1})
 const find = (rows, item, reason) => rows.find(r => r.item === item && (!reason || r.reason === reason))
 const series = values => values.map((marketValue, i) => ({day: day(values.length - 1 - i), marketValue, soldPerDay: 3}))
+// A vendor sell price the player's own game showed, the only kind a recommendation may rest on.
+const sellsAt = (f, item, vendor) => (f.sections.prices ??= capture({prices: []})).data.prices.push({id: item, vendor})
 function fixture(region = 'US') {
   const recipes = [recipe(flask, [[herb, 20], [oil, 6], [vial, 1]]), recipe(elixir, [[herb, 2]])]
   const items = [lot(flask, 6000), lot(herb, 10), lot(oil, 20), lot(elixir, 4000)]
@@ -393,7 +395,7 @@ test('market memo retries a cold failure before giving another vendor buy recomm
   f.recipes.shift()
   f.recipes[0].mats = [[herb,20]]
   f.items[1] = lot(herb,100)
-  f.snapshot.auctionItems.vendor[elixir][0] = 3000
+  sellsAt(f,elixir,3000)
   const news = {market:[change(elixir,herb,20,40)]}
   let calls = 0
   const read = async ms => {
@@ -415,7 +417,7 @@ test('market memo retries a cold failure before giving another vendor buy recomm
 test('unavailable notes keep market estimates visible without endorsing a craft purchase', async () => {
   clearMarketNewsCache()
   const f = fixture(), start = now*1000
-  f.snapshot.auctionItems.vendor[oil] = [40,null,0]
+  sellsAt(f,oil,40)
   const missing = await cachedMarketNews('US',async () => '{invalid',start)
   const empty = await cachedMarketNews('US',async () => ({market:[]}),start+1000)
   for (const lang of ['en','zh']) {
@@ -482,7 +484,7 @@ function crowdedFlips(count, ingredients) {
     const item = 96000+i, row = recipe(item,mats)
     f.recipes.push(row)
     f.snapshot.auctionItems.itemNames[item] = row.name
-    f.snapshot.auctionItems.vendor[item] = [3000,null,0]
+    sellsAt(f,item,3000)
   }
   return f
 }
@@ -570,7 +572,7 @@ test('craft and flips agree on corrected losses and profitable recaptures in bot
   const f = tradingFixture()
   f.recipes.length = 1
   f.items[1] = lot(herb,100)
-  f.snapshot.auctionItems.vendor[flask][0] = 3000
+  sellsAt(f,flask,3000)
   f.sections.auctionResults.data.items.push({item:flask,house:'faction',quantity:3,at:now-DAY,status:'sold'})
   for (const lang of ['en','zh']) for (const [have,need,profit] of [[20,40,null],[40,40,-1150],[15,15,1350]]) {
     f.recipes[0].mats[0][1] = have

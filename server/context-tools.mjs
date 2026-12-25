@@ -96,7 +96,7 @@ function netWorth({snapshot, live, ctx, char, c, now, args, name, book}) {
       continue
     }
     items.push({item, name: name(item), qty, value_copper: copper(unit * qty),
-      source: p?.source ?? 'vendor sell', ...(p ? {quote_kind: p.kind, quote_as_of: p.seen ?? p.day ?? null} : {})})
+      source: p?.source ?? (vendor[item].sellObserved ? 'vendor sell' : 'catalog vendor price (unconfirmed)'), ...(p ? {quote_kind: p.kind, quote_as_of: p.seen ?? p.day ?? null} : {})})
   }
   const inventory = ctx.bindings ? sum(items, x => x.value_copper) : null
   // Without the cash there is no net worth to name. Without another part the total is the least it can be.

@@ -1400,6 +1400,8 @@ function vendorDiscount(c, db, args = {}) {
   return null
 }
 
+// sellObserved marks a sell price the player's own game showed. Any other sell price comes from an addon catalog or a
+// web page. It can be far off, or name an item no vendor buys, so no advice may rest on it alone.
 // Vendor sell price, vendor buy price (vendor-sold reagents only) and bind type from DungeonsForeverProf, plus live vendor prices.
 export function vendorFacts(c, snapChar, snapshot) {
   const facts = {}
@@ -1421,7 +1423,7 @@ export function vendorFacts(c, snapChar, snapshot) {
     if (!Number.isInteger(p.bind) && !Number.isSafeInteger(p.vendor)) continue
     const fact = facts[p.id] ??= {buy:null}
     if (Number.isInteger(p.bind) && p.bind >= 0) Object.assign(fact, {bind:p.bind, bop:p.bind === 1, bindSource:src})
-    if (Number.isSafeInteger(p.vendor) && p.vendor >= 0) Object.assign(fact, {sell:p.vendor, sellStamp:{src, as_of:iso(at)}})
+    if (Number.isSafeInteger(p.vendor) && p.vendor >= 0) Object.assign(fact, {sell:p.vendor, sellObserved:true, sellStamp:{src, as_of:iso(at)}})
   }
   // What the player last paid a vendor, any discount included.
   for (const e of snapChar?.context?.ledger?.entries ?? []) {
@@ -1864,9 +1866,10 @@ function vendorFlips(live, snapshot, args, now, db, reference, news, context) {
       const item = Number(key), vendorSellEach = facts[key]?.sell, saved = book[key], p = newest(item, saved, house)
       if (saved?.kind === 'lowest' && vendorSellEach > saved.copper && !(vendorSellEach > p?.copper)) gone++
       if (p?.kind !== 'lowest' || !(vendorSellEach > p.copper)) continue
-      const flags = warnings(item, p)
+      const flags = warnings(item, p), {sellObserved, sellStamp} = facts[key]
+      if (!sellObserved) flags.push({code: 'vendor_price_unconfirmed', item})
       items.push({item, name: itemName(item), buyHouse: p.house, sellHouse: 'vendor', buyPrice: p.copper,
-        sellPrice: vendorSellEach, ...(facts[key].sellStamp ? {vendorObserved:true, vendorSource:facts[key].sellStamp} : {}), saleCutPercent: 0, saleCutCopper: 0, depositCopper: 0,
+        sellPrice: vendorSellEach, ...(sellObserved ? {vendorObserved:true} : {}), ...(sellStamp ? {vendorSource:sellStamp} : {}), saleCutPercent: 0, saleCutCopper: 0, depositCopper: 0,
         auctionEach: p.copper, kind: p.kind, house: p.house, vendorSellEach,
         profitEach: vendorSellEach - p.copper, unitsAtLowest: p.unitsAtLowest ?? null, source: p.source,
         seen: p.seen ?? p.day, warnings: flags, recommendBuy: flags.length === 0})
@@ -1929,7 +1932,7 @@ function vendorFlips(live, snapshot, args, now, db, reference, news, context) {
     ...(reference?.used ? {regionReference: reference.summary()} : {}),
     directionNote: 'Use buyHouse and sellHouse as shown. Ask which direction only if the player did not specify it. Never swap the houses.',
     depositNote: depositNote + ' Vendor sales have no auction deposit. Cross-house profitEach includes the sale cut and excludes the refundable deposit. netProfitEach also subtracts expected lost deposits.',
-    notes: 'Per-unit estimates in copper from observed listings. Vendor sales are immediate. Vendor prices without vendorSource come from an undated catalog and can change without a note: check one unit first. Cross-house rows passed every check in flipRules. rejected lists the largest gaps that did not, with a code.'}
+    notes: 'Per-unit estimates in copper from observed listings. Vendor sales are immediate. Only vendorObserved prices were read in the player\'s own game. Rows with vendor_price_unconfirmed use a catalog or web price that can be far wrong, or the vendor may not buy the item: never recommend one before the player checks its sell price in game. Cross-house rows passed every check in flipRules. rejected lists the largest gaps that did not, with a code.'}
 }
 
 // Forever's three legacy trees (DungeonsForeverClass TREE_NAME). The addon has no English locale for them,
@@ -2570,7 +2573,7 @@ function craftPlan(live, snapshot, args, now, db, reference, news, context) {
       const expected = bonus ? makes + bonus.chancePercent / 100 : makes
       const product = {item: x.item, name: itemName(x.item), perCraft: makes, total: makes == null ? null : makes * qty, auction: priceOf(out),
         ...(bonus ? {masterChef: bonus, expectedPerCraft: expected} : {}),
-        ...(nout ? {neutralAuction: priceOf(nout)} : {}), ...(f.sellStamp ? {vendorSource:f.sellStamp} : {}), vendorSellEach: f.sell ?? null, bindOnPickup: f.bind == null ? null : f.bop,
+        ...(nout ? {neutralAuction: priceOf(nout)} : {}), ...(f.sellObserved ? {vendorObserved:true} : {}), ...(f.sellStamp ? {vendorSource:f.sellStamp} : {}), vendorSellEach: f.sell ?? null, bindOnPickup: f.bind == null ? null : f.bop,
         ...(Object.keys(sellThrough).length ? {sellThrough} : {})}
       const missingPrices = [...new Set([...known.filter(m => !m.unitCost).map(m => m.item),
         ...all.raw.filter(m => m.costForNeed === null).map(m => m.item), ...(out || nout || f.sell != null ? [] : [x.item])])]
@@ -2617,6 +2620,12 @@ function craftPlan(live, snapshot, args, now, db, reference, news, context) {
         plan.verdict = news?.marketUnavailable ? 'verify_recipe' : limit && qty > limit.max ? 'wait_for_cooldown' : cautions.length ? 'verify_prices'
           : profit > 0 ? (outlet === 'vendor' ? 'buy_craft_vendor' : 'buy_craft_auction')
           : best > sellReagentsNet ? 'craft_own_mats_only' : outlet ? 'sell_reagents_instead' : 'unknown'
+        const soldToVendor = rank === 'vendor' ? vendorNet > all.total : outlet === 'vendor' && (profit > 0 || best > sellReagentsNet)
+        if (soldToVendor && !f.sellObserved) {
+          plan.warnings.push({code: 'vendor_price_unconfirmed', item: x.item})
+          plan.confidence = 'low'
+          if (/^(buy_craft|craft_own)/.test(plan.verdict)) plan.verdict = 'verify_prices'
+        }
         if (vendorNet !== null) plan.vendorBreakEven = vendorNet >= all.total
       }
       // Sales rate at the house this ranking sells to; the region rate is only peeked here and shown for listed plans.
@@ -2685,7 +2694,7 @@ function craftPlan(live, snapshot, args, now, db, reference, news, context) {
       region, englishName, recipeNames, spellNames, outdated})} : {}),
     counts: {recipes: plans.length, priced: priced.length,
       profitableBuyingAll: priced.filter(p => !p.warnings.length && p.copper.bestProfitBuyingAll > 0).length,
-      vendorFlips: priced.filter(p => !p.warnings.length && p.copper.vendorProfitBuyingAll > 0).length},
+      vendorFlips: priced.filter(p => !p.warnings.length && p.product.vendorObserved && p.copper.vendorProfitBuyingAll > 0).length},
     bags: bags ? {...bags.meta, ...bags.freshness} : missing(c, 'bags', 'No bag contents received yet.'),
     bank: bank?.meta ?? {...missing(c, 'bank', 'No bank contents received yet.'), as_of: null},
     ...(mail ? {mail: mail.meta} : {}), // omitted when never read: craft answers sit near the response budget
