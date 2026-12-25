@@ -7,6 +7,7 @@ function GetCurrentRegion() return china and 5 or 1 end
 local printed, timers, frames = {}, {}, {}
 local clock, now, day = 1000, 1796400000, 1
 local combat, place, inRaid, leader, assistant = false, "none", true, false, false
+local resting = false
 local logging, refused, switches = false, false, {}
 local class = "HUNTER"
 local worn, buffs = {}, {}
@@ -63,6 +64,7 @@ function InCombatLockdown() return combat end
 function GetInstanceInfo() return "Fixture", place, 0, "", 40, 0, false, 249 end
 function IsInInstance() return place ~= "none", place end
 function IsInRaid() return inRaid end
+function IsResting() return resting end
 function UnitIsGroupLeader() return leader end
 function UnitIsGroupAssistant() return assistant end
 function GetInventoryItemLink(_, slot) return worn[slot] and "|Hitem:100:" .. worn[slot] .. ":::|h[Item]|h" end
@@ -130,6 +132,7 @@ local function boss(success, seconds, dead)
   if dead then fire("PLAYER_DEAD") end
   fire("ENCOUNTER_END", 1084, "Fixture", 9, 40, success)
 end
+local function gather(raid, rest) inRaid, resting = raid, rest ~= false; fire("GROUP_ROSTER_UPDATE"); drain(); drain() end
 local function peace() combat = false; fire("PLAYER_REGEN_ENABLED"); drain() end
 local function expect(want, why) assert(hints() == want, (why or "hints") .. ": wanted '" .. want .. "', got '" .. hints() .. "'") end
 
@@ -193,7 +196,7 @@ function S.limits()
   -- One line per kind and two in total a day.
   boss(0); peace(); boss(0); peace()
   expect("fight")
-  worn[5] = ""; enter("none"); enter("raid")
+  worn[5] = ""; enter("none"); gather(false); gather(true)
   expect("fight improve")
   local function sell() fire("AUCTION_HOUSE_SHOW"); fire("AUCTION_HOUSE_AUCTION_CREATED", 1); fire("AUCTION_HOUSE_CLOSED") end
   sell()
@@ -214,7 +217,7 @@ function S.clicked()
   click("addon:ForeverLink:fight")
   day = 9; boss(0); peace()
   expect("fight fight fight fight fight fight", "stops for good after two clicks")
-  worn[5] = ""; enter("none"); enter("raid")
+  worn[5] = ""; enter("none"); gather(false); gather(true)
   expect("fight fight fight fight fight fight improve", "another kind goes on")
 end
 function S.box()
@@ -240,7 +243,7 @@ end
 S["no-client"] = function()
   boss(0); peace()
   fire("AUCTION_HOUSE_SHOW"); fire("AUCTION_HOUSE_AUCTION_CREATED", 1); fire("AUCTION_HOUSE_CLOSED")
-  worn[5] = ""; enter("none"); enter("raid")
+  worn[5] = ""; enter("none"); gather(false); gather(true)
   logging = false; fire("ENCOUNTER_START", 1, "Fixture", 9, 40); drain()
   assert(not logging, "a manual off holds without the client too")
   expect("")
@@ -274,22 +277,27 @@ function S.auction()
   assert(next(AuctionHouseFrame.AuctionsFrame.scripts) == "OnShow")
 end
 function S.improve()
-  enter("none"); enter("raid")
-  expect("", "enchanted and fed")
-  worn[5] = ""; enter("none"); enter("raid", false, true)
-  expect("", "a reload is not an arrival")
-  enter("none"); enter("raid")
-  expect("improve", "no enchant on the chest")
-  worn[5], day = "1503", 2
-  buffs = { "Fixture Buff" }; enter("none"); enter("raid")
-  expect("improve improve", "no food")
-  day = 3
-  issecretvalue = function(v) return v == "Fixture Buff" end
-  enter("none"); enter("raid")
-  expect("improve improve", "hidden buffs are unknown, not missing")
-  worn = {}; buffs = { "Well Fed" }
-  enter("none"); enter("raid")
+  worn[5] = ""; enter("none"); enter("raid"); enter("raid", false, true)
+  expect("", "inside the raid it is too late to fix anything")
+  enter("none"); gather(false)
+  expect("", "no raid group, no raid")
+  gather(true, false)
+  expect("", "out in the world there is no enchanter")
+  resting = true; fire("PLAYER_UPDATE_RESTING"); drain()
+  expect("improve", "grouped up in a city with no enchant on the chest")
+  day = 2; gather(true); enter("none"); fire("GROUP_ROSTER_UPDATE"); drain()
+  expect("improve", "said once for each raid group")
+  gather(false); gather(true)
+  expect("improve improve", "a new raid group on another day")
+  day = 3; gather(false); gather(true, false); enter("raid"); resting = true; enter("none"); fire("PLAYER_UPDATE_RESTING"); drain()
+  expect("improve improve", "home after the raid, still in the group")
+  worn[5], buffs = "1503", {}; gather(false); gather(true)
+  expect("improve improve", "enchanted: food in the city is no reason")
+  worn = {}; gather(false); gather(true)
   expect("improve improve", "an empty slot has nothing to enchant")
+  worn = { [5] = "" }; gather(false)
+  resting = true; inRaid = true; fire("GROUP_ROSTER_UPDATE"); place = "raid"; drain()
+  expect("improve improve", "already pulled into the raid")
 end
 S["log-off"] = function()
   enter("raid")
@@ -309,7 +317,7 @@ function S.china()
   enter("raid"); boss(0); peace()
   expect("fight", "a review of the player's own play")
   assert(not logging and #switches == 0, "the combat log was touched")
-  worn[5] = ""; enter("none"); enter("raid")
+  worn[5] = ""; enter("none"); gather(false); gather(true)
   expect("fight improve", "no word about the combat log")
 end
 function S.relog()

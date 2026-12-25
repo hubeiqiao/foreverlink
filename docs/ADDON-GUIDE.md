@@ -98,7 +98,7 @@ Once the ForeverLink client is installed, the addon also suggests one of these i
 | A raid or dungeon boss wipes you | Your own fight. In English outside China, the raid leader and assistants get the wipe review |
 | You kill a raid boss | Your own fight |
 | You close the auction house after posting or looking at your auctions | What to sell today |
-| You enter a raid with an unenchanted chest, boots, bracers, gloves, cloak or main weapon, or without a food buff | What to improve next |
+| You are in a raid group in a city or an inn, before the raid, with an unenchanted chest, boots, bracers, gloves, cloak or main weapon | What to improve next |
 
 Click the link and a small box opens with the question selected. Copy it and paste it into your AI. Nothing is sent by the click.
 

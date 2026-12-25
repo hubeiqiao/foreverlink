@@ -14,7 +14,7 @@ local TEXT = {
     prefix = "|cff88ccffForeverLink|r：", title = "问 AI", paste = "，再粘贴给 AI",
     fight = { "这场 BOSS 战打得怎么样？%s，让 AI 帮你复盘。", "点这里复制问题" },
     sell = { "今天还能卖什么？%s，让 AI 看卖多少、挂多少钱。", "点这里复制问题" },
-    improve = { "装备和补给还缺什么？%s，让 AI 算好每项花多少金。", "点这里复制问题" },
+    improve = { "要打团了，装备补给还缺什么？%s，让 AI 算好每项花多少金。", "点这里复制问题" },
     log = { "战斗记录没开，AI 没法复盘 BOSS 战。%s", "点这里打开" },
     logOn = "战斗记录刚才关着，已经打开。",
     logOff = "战斗记录已被关掉，不会再自动打开。想再开，去 /flk settings。",
@@ -146,7 +146,6 @@ end
 ---------------------------------------------------------------------------
 -- Chest, feet, wrist, hands, back and main hand: the slots an enchanter can enchant.
 local MAIN_SLOTS = { 5, 8, 9, 10, 15, 16 }
-local WELL_FED = { ["Well Fed"] = true, ["进食充分"] = true, ["進食充分"] = true }
 
 local function missingEnchant()
   for _, slot in ipairs(MAIN_SLOTS) do
@@ -156,22 +155,9 @@ local function missingEnchant()
   end
 end
 
--- True only when every buff could be read and none is a food buff. The client has no list of elixir buffs.
-local function hungry()
-  local read = C_UnitAuras and C_UnitAuras.GetAuraDataByIndex
-  if not read then return end
-  for i = 1, 64 do
-    local ok, aura = pcall(read, "player", i, "HELPFUL")
-    if not ok then return end
-    if type(aura) ~= "table" then return true end
-    if secret(aura.name) or type(aura.name) ~= "string" then return end
-    if WELL_FED[aura.name] then return end
-  end
-end
-
 local function place() return select(2, safe(GetInstanceInfo)) end
 
-local pull, lastPlace
+local pull
 local function reviewed(won)
   local fight = pull
   pull = nil
@@ -184,6 +170,18 @@ local function reviewed(won)
     local leads = safe(IsInRaid) and (safe(UnitIsGroupLeader, "player") or safe(UnitIsGroupAssistant, "player"))
     hint(leads and ForeverLinkGuideText().questions.wipe and "wipe" or "fight")
   end
+end
+
+-- Before the raid, while an enchanter and the auction house are still near: grouped up, in a city or an inn.
+-- Inside the raid it is too late to fix anything. Food is not checked, because nobody eats that early.
+local prepared
+local function beforeRaid()
+  if not safe(IsInRaid) then prepared = nil; return end
+  if prepared or place() ~= "none" or not safe(IsResting) then return end
+  prepared = true
+  C_Timer.After(5, function() -- item links are complete by then
+    if safe(IsInRaid) and place() == "none" and missingEnchant() then hint("improve") end
+  end)
 end
 
 local auction
@@ -212,20 +210,20 @@ function on.AUCTION_HOUSE_CLOSED()
   auction = nil
   if used then hint("sell") end
 end
-function on.PLAYER_ENTERING_WORLD(login, reload)
-  local here, before = place(), lastPlace
-  lastPlace = here
+on.GROUP_ROSTER_UPDATE, on.PLAYER_UPDATE_RESTING = beforeRaid, beforeRaid
+function on.PLAYER_ENTERING_WORLD()
+  local here = place()
   -- Releasing outside after a wipe takes the player away before the client reports the end of the fight.
   if pull and pull.died and here == "none" then reviewed(false) end
   pull = nil
-  if here ~= "raid" then return end
-  local entered = before ~= "raid" and not login and not reload
-  C_Timer.After(5, function() -- buffs and item links are complete by then
+  if here ~= "raid" then beforeRaid(); return end
+  prepared = true -- back in the city with the same group, the raid is over
+  C_Timer.After(5, function()
     if place() ~= "raid" then return end
     if addon.combatLogEnabled and not addon.combatLogEnabled() then
       -- A player who switched it off by hand was already told how to turn it back on.
       if not ForeverLinkDB.combatStopped then hint("log") end
-    elseif entered and (missingEnchant() or hungry()) then hint("improve") end
+    end
   end)
 end
 
