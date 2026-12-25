@@ -209,7 +209,7 @@ if scenario ~= "no-state-apis" then
   function UnitAttackSpeed() return 2.6, 1.8 end
   function UnitStat(_, i) return 100, 100 + i * 2 end
   function UnitArmor() return 2000, 2300, 300, 0 end
-  function UnitResistance(_, i) return 10, 10 + i end
+  function UnitResistance(_, i) return 1, 5, 10 + i, 30 end -- base, real, effective, bonus
   function UnitHealthMax(unit) return unit == "pet" and 2400 or 3500 end
   function UnitPowerMax() return 2100 end
   CR_HIT_RANGED = 7
@@ -380,7 +380,7 @@ if scenario == "recipe-colors" then
   profs[5] = {"附魔", 65, 75, 333}
   function GetProfessions() return 1, 5, nil, 2, 3, 4 end
 end
-function GetProfessionInfo(i) local p = profs[i] return p[1], "", p[2], p[3], 0, 0, p[4], 0 end
+function GetProfessionInfo(i) local p = profs[i] return p[1], "", p[2], p[3], 7, 1000 + i, p[4], 0 end
 function GetNumSkillLines() return 2 end
 function GetSkillLineInfo(i)
   if i == 1 then return "Riding", false, false, 75, 0, 0, 150 end
@@ -400,7 +400,7 @@ if scenario ~= "no-state-apis" then
   }
   function GetNumBindings() return #bindingRows end
   function GetBinding(i) local r = bindingRows[i] return r[1], r[2], r[3], r[4] end
-  function GetNumMacros() return 1, 1 end
+  function GetNumMacros() return 1, 2 end
   SLASH_CAST2 = "/施放"
   function GetMacroInfo(i)
     if i == 1 then return "Shot", 42, "/cast Auto Shot\n/whisper PrivateOther secret" end
@@ -2319,6 +2319,14 @@ if scenario == "journalator" then
   -- The store that ended before the window is never opened, and the client's own table was not touched.
   assert(table.concat(unpacked, ",") == "recent,old" and Journalator.AddToLogs == addToLogs)
   if arg[3] == "capture" then io.write(table.concat(lines, "\n"), "\n"); return end
+  if arg[3] == "unread" then
+    -- One amount that cannot be read, and one row without its amount. Neither is 0 copper.
+    logs.Vendoring[3], logs.TrainingCosts[2] = own(0, { vendorType = "sell", unitPrice = 0 / 0, count = 7 }), own(0, {})
+    tick(); io.write(table.concat(lines, "\n"), "\n")
+    body = assert(sent()[1], "unread rows were counted as 0")
+    assert(body:find('"unread":2', 1, true) and body:find(',80"', 1, true), body)
+    return
+  end
   tick(); assert(#sent() == 0, "sent unchanged totals again")
   logs.Vendoring[#logs.Vendoring + 1] = own(0, { vendorType = "sell", unitPrice = 1, count = 7 })
   tick(); assert(#sent() == 1 and sent()[1]:find(',87"', 1, true))
@@ -3536,7 +3544,7 @@ if scenario == "journals" then
     local saved = {
       GetNumSavedInstances = function() return 2 end,
       GetSavedInstanceInfo = function(i)
-        if i == 1 then return "Fixture Hold", 501, 5000, 1, true, false, 0, true, 40, "40 Player", 2, 1 end
+        if i == 1 then return "Fixture Hold", 501, 5000, 9, true, false, 0, true, 40, "40 Player", 2, 1 end
         return "Fixture Crypt", 502, 0, 1, false, true, 0, true, 20, "20 Player", 1, 0
       end,
       GetSavedInstanceEncounterInfo = function(i, j) if i == 1 then return "Fixture Boss " .. j, 0, j == 1 end; return "Fixture Lich", 0, false end,
@@ -4181,7 +4189,8 @@ if scenario == "deaths" then
   local restricted, combat, secret = true, true, {}
   function issecretvalue(v) return v == secret end
   InCombatLockdown = function() return combat end
-  IsEncounterInProgress = function() return false end
+  -- The plain name is a deprecated twin that a client can lack. Only the C_ one is certain.
+  IsEncounterInProgress, C_InstanceEncounter = nil, { IsEncounterInProgress = function() return true end }
   GetRealZoneText = function() return "Fixture Depths" end
   GetInstanceInfo = function() return "Fixture Depths", "party", 1, "Normal", 5, 0, false, 230 end
   local events = {}
@@ -4216,6 +4225,17 @@ if scenario == "deaths" then
   step(); assert(sent() == before, "sent the same death twice")
   assert(not table.concat(lines):find("PrivatePlayer", 1, true), "another player's name was sent")
   io.write(table.concat(lines, "\n"), "\n")
+  assert(ForeverLinkCharDB.deaths[1].boss == true and ForeverLinkCharDB.deaths[1].bossRead == true, "a boss death was saved as an ordinary one")
+  for _, read in ipairs({ { false }, { nil }, { "error" } }) do
+    now = now + 60
+    C_InstanceEncounter.IsEncounterInProgress = function() if read[1] == "error" then error("restricted") end return read[1] end
+    events = { { timestamp = now - 1, amount = 5, sourceGUID = "Creature-0-1-1-1-1-1", sourceName = "Fixture Mob" } }
+    fire("PLAYER_DEAD"); step(); step()
+    local death = ForeverLinkCharDB.deaths[1]
+    assert(death.at == now, "the next death is missing")
+    if read[1] == false then assert(death.boss == false and death.bossRead == true, "a read false was lost")
+    else assert(death.boss == nil and death.bossRead == nil, "an unread boss state was saved as no boss") end
+  end
   return
 end
 if scenario == "summary" then
@@ -4917,6 +4937,33 @@ if scenario == "pvp-location" then
   assert(kills({ other, { "Hunterx", 4, 22, 2, 310 } }) == 4, "the bare name is the player")
   assert(kills({ other }) == nil, "only a namesake is on the board")
   assert(kills({ { "Hunterx", 9, 30, 1, 400 }, { "Hunterx", 4, 22, 2, 310 } }) == nil, "two equal names are unknown")
+  -- The game's own lookup by ID settles it. It is asked for the player's row only.
+  local guid = UnitGUID
+  UnitGUID = function(unit) if unit == "player" then return "Player-1-Me" end end
+  C_PvP = { GetScoreInfoByPlayerGuid = function(guid)
+    assert(guid == UnitGUID("player"), "read another player's row")
+    return { name = "Hunterx", killingBlows = 5, honorableKills = 21, deaths = 0, honorGained = 300 }
+  end }
+  assert(kills({ { "Hunterx", 9, 30, 1, 400 }, { "Hunterx", 4, 22, 2, 310 } }) == 5, "the score lookup by ID was not used")
+  C_PvP, UnitGUID = nil, guid
+  local function result(winner, read)
+    local count, plain = GetItemCount, C_Item.GetItemCount
+    if read == "unread" then GetItemCount, C_Item.GetItemCount = nil, nil
+    elseif read then GetItemCount, C_Item.GetItemCount = nil, read end
+    bg.status = "active"; fire("UPDATE_BATTLEFIELD_STATUS")
+    now = now + 600; bg.winner = winner; fire("UPDATE_BATTLEFIELD_SCORE")
+    bg.status, bg.winner = "none", nil; fire("UPDATE_BATTLEFIELD_STATUS"); drain()
+    GetItemCount, C_Item.GetItemCount = count, plain
+    return ForeverLinkCharDB.pvpMatches[#ForeverLinkCharDB.pvpMatches]
+  end
+  local draw, lost = result(255), result(0)
+  assert(draw.result == "unknown" and draw.winner == 255, "a draw was saved as a loss")
+  assert(lost.result == "loss" and lost.winner == 0, "a real loss was not kept")
+  assert(lost.marks and #lost.marks == 0 and lost.reputation and #lost.reputation == 0, "nothing gained is a measured result")
+  assert(result(1, "unread").marks == nil, "unread marks were saved as no marks")
+  local owned = 2
+  local paid = result(1, function(id) owned = owned + 1; return id == 20558 and owned or 0 end)
+  assert(paid.marks[1][1] == 20558 and paid.marks[1][2] == 3, "marks need the C_ function where the plain one is missing")
   end
   -- The scoreboard can stay at 0. The change in the player's own Honor is the measured gain.
   local function play(finalHonor)
@@ -5745,10 +5792,19 @@ if scenario == "threat" then
   fire("ENCOUNTER_END", 1084, "Onyxia", 9, 40, 1); drain()
   threatClock = 1010; fire("UNIT_THREAT_LIST_UPDATE", "target"); drain()
   assert(#threatReads == reads, "threat read after the encounter ended")
+  local sentLines = lines
   local record = assert(table.concat(lines, "\n"):match(" threat 1/1 %d+ ([^\n]+)"), "missing threat record")
   for _, part in ipairs({ '"id":1084', '"maxPct":100', '"aggroCount":2', '"samples":5' }) do
     assert(record:find(part, 1, true), "threat record lacks " .. part .. ": " .. record)
   end
+  -- Numbers that stay hidden for a whole fight are no samples, and no summary with 0% threat.
+  local secret = newproxy()
+  function issecretvalue(value) return value == secret end
+  threatClock, threatValues.target, threatValues.boss1, lines = 1100, { secret, secret, secret }, { secret, secret, secret }, {}
+  fire("ENCOUNTER_START", 1085, "Fixture Boss", 9, 40); drain()
+  fire("ENCOUNTER_END", 1085, "Fixture Boss", 9, 40, 1); drain()
+  assert(not table.concat(lines, "\n"):find(" threat 1/", 1, true), "hidden threat was sent as 0%")
+  issecretvalue, lines = nil, sentLines
   local hello = {}
   for _, line in ipairs(lines) do
     local chunk = line:match("^FLK1 %S+ %d+ hello %d+/%d+ %d+ (.*)$")
@@ -5816,6 +5872,11 @@ if scenario == "basic" then
     "identical links share one read per bag capture and unchanged payloads are deduped")
   local stats = assert(output:match(" stats 1/[^\n]+"), "missing stats")
   assert(stats:find('"rangedHitModifier":5.2500', 1, true), "missing native ranged hit modifier")
+  assert(stats:find('"resistances":{"arcane":16,"fire":12,"frost":14,"holy":11,"nature":13,"shadow":15}', 1, true),
+    "the character sheet shows the effective resistance, the third value: " .. stats)
+  assert(not output:find(" lockouts 1/", 1, true), "no lockouts before the server has answered")
+  fire("UPDATE_INSTANCE_INFO"); drain()
+  assert(ForeverLinkDB.last.lockouts.body == '{"lockouts":[]}', "an answered empty list is a fact")
   assert(stats:find('"itemHitPercent":1}', 1, true) or stats:find('"itemHitPercent":1,', 1, true),
     "spell and set effects are not individual item equip effects")
   assert(equipment:find('"displayName":"大师披风 of the Monkey"', 1, true), "missing full link name")
@@ -5856,7 +5917,9 @@ if scenario == "basic" then
 end
 for _, kind in ipairs({"stats", "pet", "auras", "repair", "actionbars", "macros", "spellbook", "pvp", "collections"}) do
   local expected = scenario == "no-state-apis" and kind .. ".unavailable" or kind
-  assert(output:find(" " .. expected .. " 1/", 1, true), "missing " .. expected)
+  -- pet-modern has no function that reads the player's own spells. An unread book must not be sent as an empty one.
+  local unread = scenario == "pet-modern" and kind == "spellbook"
+  assert((output:find(" " .. expected .. " 1/", 1, true) ~= nil) ~= unread, (unread and "empty " or "missing ") .. expected)
 end
 if scenario == "basic" or scenario == "legacy-state-apis" or scenario == "pet-modern" then
   -- Reassemble chunked pet records by sequence number.

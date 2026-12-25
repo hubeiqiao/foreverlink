@@ -100,7 +100,7 @@ local function live()
   end }
   function UnitStat(_, i) return 100, 100 + i end
   function UnitArmor() return 2000, 2300 end
-  function UnitResistance(_, i) return 0, i == 2 and 45 or 0 end
+  function UnitResistance(_, i) return 0, i == 2 and 40 or 0, i == 2 and 45 or 0, i == 2 and 5 or 0 end
   function UnitHealthMax() return 3500 end
   function UnitPowerMax() return 2100 end
   function UnitRangedAttackPower() return 800, 35, -10 end

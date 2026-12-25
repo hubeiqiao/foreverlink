@@ -219,7 +219,7 @@ local supplementFields = {
   meta = {"hearthCooldown"}, stats = {"rangedHitModifier"}, legacy = {"earned", "spent", "max"},
   exploration = {"zones"}, legacyChallenges = {"items"},
   auctionPending = {"notices", "owned", "lots"}, auctionResults = {"items", "pendingDeposits"},
-  owner = {"token", "since", "siblings", "open"}, ledgerDays = {"from", "recorded", "kinds", "first", "days"},
+  owner = {"token", "since", "siblings", "open"}, ledgerDays = {"from", "recorded", "kinds", "first", "days", "unread"},
   guideStep = {"state", "guide", "group", "step", "total", "steps"}, statistics = {"rows"},
   bossHealth = {"file", "since", "rows"}, ownfights = {"v", "fights"}, bagLayout = {"slots"}, bankLayout = {"slots"},
   timeLedger = {"file", "since", "first", "rows", "places", "quests", "levels", "gold"},
@@ -426,11 +426,33 @@ local function has(path)
   return cur ~= nil
 end
 
+frame.unread = 0
 local function api(fn, ...)
-  if type(fn) ~= "function" then return end
+  if type(fn) ~= "function" then frame.unread = frame.unread + 1; return end
   -- Keep nil holes, including GetItemInfo's bind type and set ID at positions 14 and 16.
   local ok, a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p = pcall(fn, ...)
+  if not ok or issecretvalue and issecretvalue(a) then frame.unread = frame.unread + 1 end
   if ok then return a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p end
+end
+
+-- The safe read. It calls the first function that exists in "C_Item.GetItemCount|GetItemCount". Name the C_ one first:
+-- its plain twin is there only while the player's loadDeprecationFallbacks setting is on. A missing function, an
+-- error and a hidden value all give nil. Never put "or 0" or "or false" behind it: those are facts about the character.
+function frame.fetch(names, ...)
+  local fn
+  for name in names:gmatch("[^|]+") do
+    fn = _G
+    for part in name:gmatch("[^.]+") do fn = type(fn) == "table" and fn[part] or nil end
+    if type(fn) == "function" then break end
+  end
+  local function open(value) if not (issecretvalue and issecretvalue(value)) then return value end end
+  local a, b, c, d, e = api(fn, ...)
+  return open(a), open(b), open(c), open(d), open(e)
+end
+
+-- An empty list says that there is nothing. When a read has failed since the mark, nobody knows that, so it is nil.
+function frame.listed(rows, mark)
+  if next(rows) ~= nil or frame.unread == mark then return rows end
 end
 
 -- China realms: their operator bans players for storing or sending other players' data. Players elsewhere
@@ -449,7 +471,8 @@ end
 local function recordDeath()
   local at, tries = time(), 0
   local zone, instance, kind = GetRealZoneText and GetRealZoneText(), GetInstanceInfo()
-  local boss = IsEncounterInProgress and IsEncounterInProgress()
+  local boss = frame.fetch("C_InstanceEncounter.IsEncounterInProgress|IsEncounterInProgress")
+  if type(boss) ~= "boolean" then boss = nil end
   local function plain(v, want)
     if issecretvalue and issecretvalue(v) then error("restricted") end
     if type(v) == want then return v end
@@ -495,7 +518,8 @@ local function recordDeath()
     local list = chardb.deaths or {}
     chardb.deaths = list
     table.insert(list, 1, {at = at, zone = zone, instance = kind ~= "none" and instance or nil,
-      boss = boss and true or false, maxHealth = maxHealth, hits = hits})
+      -- Addons up to 0.4.70 also wrote false when the read failed. The mark says that this one was read.
+      boss = boss, bossRead = boss ~= nil or nil, maxHealth = maxHealth, hits = hits})
     while #list > 1 and (#list > 10 or #json(list) > 10000) do list[#list] = nil end
     supplement("deaths", {list = list}, time(), activeSinks())
   end
@@ -598,8 +622,9 @@ local function objectivesFor(questID, logIndex)
       list[#list + 1] = { objectiveText = otype ~= "player" and questText(text) or nil, type = otype,
         done = finished and true or false, have = tonumber(have), need = tonumber(need) }
     end
+    return list
   end
-  return list
+  -- Neither API: the objectives are unknown. An empty list says that the quest has none.
 end
 
 local function collectQuests()
@@ -613,8 +638,8 @@ local function collectQuests()
         local id = info.questID
         quests[#quests + 1] = {
           id = id, title = info.title, level = info.level, zone = header,
-          complete = C_QuestLog.IsComplete and C_QuestLog.IsComplete(id) or false,
-          failed = C_QuestLog.IsFailed and C_QuestLog.IsFailed(id) or false,
+          complete = frame.fetch("C_QuestLog.IsComplete", id),
+          failed = frame.fetch("C_QuestLog.IsFailed", id),
           readyForTurnIn = C_QuestLog.ReadyForTurnIn and C_QuestLog.ReadyForTurnIn(id) or nil,
           objectives = objectivesFor(id, i), objectiveSummary = objectiveSummary(i),
         }
@@ -688,7 +713,7 @@ local function collectSkills()
       local name, isHeader, _, rank, temp, modifier, maxRank = api(GetSkillLineInfo, i)
       if isHeader then header = name
       elseif name and (legacy or RIDING[name]) then
-        skills[#skills + 1] = { name = name, rank = rank, max = maxRank, bonus = (modifier or 0) + (temp or 0), kind = header }
+        skills[#skills + 1] = { name = name, rank = rank, max = maxRank, bonus = (modifier or temp) and (modifier or 0) + (temp or 0) or nil, kind = header }
       end
     end
   end
@@ -1385,8 +1410,10 @@ end
 
 local function collectLockouts()
   if not GetNumSavedInstances then return nil, "no lockout API" end
-  local out = {}
-  for i = 1, GetNumSavedInstances() do
+  local out, count = {}, frame.number(frame.fetch("GetNumSavedInstances"))
+  -- The count is also 0 until the server has answered RequestRaidInfo.
+  if not count or count == 0 and not frame.lockoutsAnswered then return nil, "unsure" end
+  for i = 1, count do
     local name, id, reset, diff, locked, _, _, isRaid, maxPlayers, diffName, numEnc, encProgress = GetSavedInstanceInfo(i)
     if locked then out[#out + 1] = { name = name, resetIn = reset, difficulty = diffName, raid = isRaid, bosses = numEnc, killed = encProgress } end
   end
@@ -1419,7 +1446,9 @@ local function collectRep()
         flag("atWar", id, f.atWarWith)
         flag("accountWide", id, f.isAccountWide)
         if f.isWatched then flags.watched = id end
-        if api(C_Reputation.IsFactionActive, i) == false then flag("inactive", id, true) end
+        local active = frame.fetch("C_Reputation.IsFactionActive", i)
+        if active == nil then flags.inactive = nil -- one unread faction would look active
+        elseif active == false then flag("inactive", id, true) end
       end
     else
       local _
@@ -1565,7 +1594,7 @@ end
 local function traitTalents()
   local S = C_SpecializationInfo or {}
   local out = { active = 1, source = "C_ClassTalents", groups = {} }
-  local count = itemNumber((api(GetNumSpecGroups)), 0, 5)
+  local count, mark = itemNumber((api(GetNumSpecGroups)), 0, 5), frame.unread
   local active = count and itemNumber((api(S.GetActiveSpecGroup)), 0, count + 1)
   if active then out.active, out.specGroups, out.unspentGroups, out.unreadGroups = active, count, {}, {} end
   for group = active and 1 or out.active, active and count or out.active do
@@ -1584,6 +1613,7 @@ local function traitTalents()
       if active and unspent then out.unspentGroups[#out.unspentGroups + 1] = { group, unspent } end
     else out.unreadGroups[#out.unreadGroups + 1] = group end
   end
+  if out.unspentGroups then out.unspentGroups = frame.listed(out.unspentGroups, mark) end
   return out
 end
 
@@ -1759,7 +1789,8 @@ local function collectLegacy()
         end
       end
       table.sort(tree.nodes, function(a, b) return a.y < b.y or (a.y == b.y and a.x < b.x) end)
-      out.trees[#out.trees + 1] = tree
+      -- A tree without one readable node is unread, not empty.
+      if tree.nodes[1] then out.trees[#out.trees + 1] = tree end
     end
   end
   if #out.trees == 0 then return nil, "no readable legacy nodes" end
@@ -2013,8 +2044,8 @@ local function equippedHitPercent()
       end
     end
   end
+  -- Without a line that this reader knows, the gear can still have hit in another wording. Send nothing, not 0.
   if found then return total end
-  return 0
 end
 
 -- The character sheet's own numbers. Hit is the rating bonus plus the modifier, as the sheet adds them.
@@ -2081,8 +2112,9 @@ local function collectStats()
     attributes[name] = effective
   end
   for i, name in ipairs({ "holy", "fire", "nature", "frost", "shadow", "arcane" }) do
-    local _, effective = api(UnitResistance, "player", i)
-    resistances[name] = effective
+    -- base, real, effective, bonus. The character sheet shows the third.
+    local _, real, effective = frame.fetch("UnitResistance", "player", i)
+    resistances[name] = effective or real
   end
   for key, id in pairs({ meleeHit = CR_HIT_MELEE, rangedHit = CR_HIT_RANGED, spellHit = CR_HIT_SPELL,
     meleeCrit = CR_CRIT_MELEE, rangedCrit = CR_CRIT_RANGED, spellCrit = CR_CRIT_SPELL,
@@ -2196,7 +2228,7 @@ local function collectMeta()
     end
   end end
   local currency = C_CurrencyInfo or {}
-  local count = api(currency.GetCurrencyListSize or GetCurrencyListSize)
+  local count, mark = api(currency.GetCurrencyListSize or GetCurrencyListSize), frame.unread
   if type(count) == "number" then
     local rows = {}
     local details, collapsed = {}, {}
@@ -2221,11 +2253,12 @@ local function collectMeta()
         end
       end
     end
-    data.currencies = rows
-    if currency.GetCurrencyListInfo then data.currencyDetails, data.currencyCollapsed = details, collapsed end
+    data.currencies = frame.listed(rows, mark)
+    if currency.GetCurrencyListInfo and data.currencies then data.currencyDetails, data.currencyCollapsed = details, collapsed end
   end
   local remaining = itemCooldown(6948, api(GetTime))
-  if remaining ~= nil then data.hearthCooldown = { remainingSeconds = remaining, ready = remaining == 0 } end
+  -- The cooldown reads as ready when the player has no hearthstone.
+  if remaining ~= nil and frame.fetch("C_Item.GetItemCount|GetItemCount", 6948) ~= 0 then data.hearthCooldown = { remainingSeconds = remaining, ready = remaining == 0 } end
   if next(data) then return data end
   return nil, "no supported character metadata read"
 end
@@ -2693,8 +2726,8 @@ end
 -- Never stores letter text; other players' names and all subjects are dropped here.
 local function collectMail()
   if not (GetInboxNumItems and GetInboxHeaderInfo) then return nil, "no inbox API" end
-  local shown, total = GetInboxNumItems()
-  shown = tonumber(shown) or 0
+  local shown, total = frame.fetch("GetInboxNumItems")
+  if not frame.number(shown) then return nil, "unsure" end
   local slots = tonumber(ATTACHMENTS_MAX_RECEIVE) or 12
   local mails, unresolved = {}, 0
   for i = 1, shown do
@@ -3171,12 +3204,13 @@ end
 -- as {key, command} rows. Headers and empty rows are skipped; size is capped.
 local function collectBindings()
   if not (has("GetNumBindings") and has("GetBinding")) then return nil end
-  local rows = {}
-  for i = 1, math.min(api(GetNumBindings) or 0, 1000) do
+  local rows, mark = {}, frame.unread
+  for i = 1, math.min(frame.number(frame.fetch("GetNumBindings")) or 0, 1000) do
     -- GetBinding returns command, category, key1, key2, ... and category can be nil.
     local function read(...) return select("#", ...), {...} end
     local count, values = read(pcall(GetBinding, i))
     local command = values[1] and values[2]
+    if not values[1] or issecretvalue and issecretvalue(command) then frame.unread = frame.unread + 1 end
     if isPlainString(command) and #command <= 80 and not command:match("^HEADER_") then
       for j = 4, math.min(count, 7) do
         local key = values[j]
@@ -3185,12 +3219,12 @@ local function collectBindings()
       end
     end
   end
-  return rows
+  return frame.listed(rows, mark)
 end
 
 local function collectActionbars()
   if not has("GetActionInfo") then return nil, "no action slot API" end
-  local slots, other = {}, {}
+  local slots, other, mark = {}, {}, frame.unread
   -- Bars 6 to 8 are slots 145 to 180. The slots between belong to vehicles and other temporary bars.
   for i = 1, 180 do
     local kind, id
@@ -3206,6 +3240,7 @@ local function collectActionbars()
       other[#other + 1] = { slot = i, type = kind, id = frame.number(id) }
     end
   end
+  if not (other[1] or frame.listed(slots, mark)) then return nil, "unsure" end
   local forms, stances = frame.number((api(GetNumShapeshiftForms))), nil
   if forms then
     stances = {}
@@ -3248,7 +3283,7 @@ local function collectMacros()
   if not (has("GetNumMacros") and has("GetMacroInfo")) then return nil, "no macro API" end
   local account, character = api(GetNumMacros)
   if type(account) ~= "number" or type(character) ~= "number" then return nil, "macro counts unavailable" end
-  local items, aliases = {}, {}
+  local items, aliases, mark = {}, {}, frame.unread
   for command in pairs(MACRO_LINES) do
     for i = 1, 12 do
       local alias = _G["SLASH_" .. command:upper() .. i]
@@ -3280,6 +3315,7 @@ local function collectMacros()
       end
     end
   end
+  if not frame.listed(items, mark) then return nil, "unsure" end
   return { items = items }
 end
 
@@ -3303,10 +3339,10 @@ local function collectSpellbook()
   local flyoutType = Enum and Enum.SpellBookItemType and Enum.SpellBookItemType.Flyout
   local count = api(modern and book.GetNumSpellBookSkillLines or GetNumSpellTabs)
   if type(count) ~= "number" then return nil, "no player spellbook API" end
-  local tabs = {}
+  local tabs, mark = {}, frame.unread
   local future = Enum and Enum.SpellBookItemType and Enum.SpellBookItemType.FutureSpell
-  local passive, later, low, lowByName = nil, future and has("C_SpellBook.GetSpellBookItemLevelLearned") and {} or nil,
-    has("C_SpellBook.IsSpellBookItemLowRank") and {} or nil, {}
+  local passive, later, low, lowByName = nil, modern and future and has("C_SpellBook.GetSpellBookItemLevelLearned") and {} or nil,
+    modern and has("C_SpellBook.IsSpellBookItemLowRank") and {} or nil, {}
   for tab = 1, math.min(count, 32) do
     local name, offset, size
     if modern then
@@ -3321,7 +3357,7 @@ local function collectSpellbook()
       for slot = offset + 1, offset + math.min(size, 750) do
         local id, label, subtext
         if modern then
-          local row = api(book.GetSpellBookItemInfo, slot, bank)
+          local row = shown(api(book.GetSpellBookItemInfo, slot, bank))
           if row and flyoutType and row.itemType == flyoutType and not row.isOffSpec then
             addKnownFlyout(spells, row.actionID)
           elseif row and later and row.itemType == future then
@@ -3370,6 +3406,11 @@ local function collectSpellbook()
       tabs[#tabs + 1] = { name = name, spells = spells }
     end
   end
+  -- Without one readable spell this is not an empty book. Keep the last good one.
+  local some = false
+  for _, tab in ipairs(tabs) do some = some or tab.spells[1] ~= nil end
+  if not some and frame.unread ~= mark then return nil, "unsure" end
+  later, low = later and frame.listed(later, mark), low and frame.listed(low, mark)
   if low then
     -- A shorter record: the rank and ID of each lower rank under one spell name.
     for _, entry in ipairs(low) do
@@ -3832,6 +3873,11 @@ local function collectTravel()
   end
 
   local options = {}
+  if not (bags and equip and book) and not next(owned) and not next(learned) then
+    -- One of the three lists is unread, so "nothing to travel with" is not known.
+    if not chardb.flights then return nil, "unsure" end
+    options = nil
+  end
   local clock, bind = api(GetTime), api(GetBindLocation)
   for id in pairs(owned) do
     local def, slot = TRAVEL_ITEMS[id], equipped[id]
@@ -3853,10 +3899,10 @@ local function collectTravel()
     row.ready = travelReady(row.remainingSeconds, not def.reagent or (row.reagentCount and row.reagentCount > 0))
     options[#options + 1] = row
   end
-  table.sort(options, function(a, b)
+  if options then table.sort(options, function(a, b)
     if a.kind ~= b.kind then return a.kind < b.kind end
     return a.id < b.id
-  end)
+  end) end
   return { options = options, flights = chardb.flights }
 end
 
@@ -3881,9 +3927,9 @@ local function petAbilities()
   local bank = Enum and Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Pet
   local modern = bank ~= nil and has("C_SpellBook.HasPetSpells") and has("C_SpellBook.GetSpellBookItemInfo")
   if not modern and not (has("HasPetSpells") and has("GetSpellBookItemName")) then return nil end
+  local out, mark = {}, frame.unread
   local count = api(modern and book.HasPetSpells or HasPetSpells)
-  if type(count) ~= "number" then return {} end
-  local out = {}
+  if type(count) ~= "number" then return frame.listed(out, mark) end -- no value: this pet has no spells
   for i = 1, math.min(count, 64) do
     local id, name, subtext, passive
     if modern then
@@ -3907,12 +3953,12 @@ local function petAbilities()
       out[#out + 1] = { spell = id, name = name or readSpellName(id), rank = rankOf(subtext), passive = passive and true or nil }
     end
   end
-  return out
+  return frame.listed(out, mark)
 end
 
 local function petBar()
   if not has("GetPetActionInfo") then return nil end
-  local out = {}
+  local out, mark = {}, frame.unread
   for slot = 1, math.min(tonumber(NUM_PET_ACTION_SLOTS) or 10, 12) do
     local name, b, c, d, e, f, g = api(GetPetActionInfo, slot)
     if name then
@@ -3933,7 +3979,7 @@ local function petBar()
       out[#out + 1] = row
     end
   end
-  return out
+  return frame.listed(out, mark)
 end
 
 local function petTraitTalents()
@@ -3980,7 +4026,7 @@ local function petTalents()
       local petFirst = api(GetTalentInfo, 1, 1, false, true)
       local playerFirst = api(GetTalentInfo, 1, 1, false, false)
       if petFirst ~= nil and petFirst ~= playerFirst then
-        local list = {}
+        local list, mark = {}, frame.unread
         for tab = 1, math.min(tabs, 3) do
           local a, b = api(GetTalentTabInfo, tab, false, true)
           local tree = type(a) == "string" and a or (type(b) == "string" and b or nil)
@@ -3989,7 +4035,7 @@ local function petTalents()
             if name and (rank or 0) > 0 then list[#list + 1] = { name = name, tree = tree, tier = tier, col = col, rank = rank, max = max } end
           end
         end
-        return { source = "GetTalentInfo", unspent = unspent, talents = list }
+        return { source = "GetTalentInfo", unspent = unspent, talents = frame.listed(list, mark) }
       end
     end
   end
@@ -4104,7 +4150,7 @@ function pvpLog.season()
         :gsub("|H.-|h(.-)|h", "%1"):gsub("|cn[%w_]+:", ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|n", " "):gsub("[%c|]", " "):gsub("%s+", " ")), 160)
       if text and #texts < 6 then texts[#texts + 1] = text end
     end
-    if type(rows) == "table" and rows[1] then reward = { rank = at, rewards = texts }; break end
+    if type(rows) == "table" and rows[1] then reward = { rank = at, rewards = texts[1] and texts or nil }; break end
   end
   return next(season) and season or nil, reward
 end
@@ -4120,7 +4166,7 @@ function pvpLog.title(rank)
 end
 local function bgBaseline()
   local marks, rep = {}, {}
-  for _, id in ipairs(BG_MARKS) do marks[id] = itemNumber((api(GetItemCount, id, true)), -1, 100000) or 0 end
+  for _, id in ipairs(BG_MARKS) do marks[id] = itemNumber((frame.fetch("C_Item.GetItemCount|GetItemCount", id, true)), -1, 100000) end
   for _, id in ipairs(BG_FACTIONS) do
     local row = api(C_Reputation and C_Reputation.GetFactionDataByID, id)
     local value = type(row) == "table" and frame.number(row.currentStanding) or select(6, api(GetFactionInfoByID, id))
@@ -4133,6 +4179,15 @@ end
 -- Rows show "First", "First-Surname" or "First-Realm". A namesake's score must never be saved as the player's,
 -- so a row that names someone else is skipped, and two rows that cannot be told apart count as unknown.
 local function ownScore()
+  local function cells(killingBlows, honorableKills, deaths, honorGained)
+    local num = frame.number
+    return { killingBlows = num(killingBlows), honorableKills = num(honorableKills), deaths = num(deaths), honorGained = num(honorGained) }
+  end
+  -- The game finds the player's own row by ID, so no other row is read and no namesake can be taken for the player.
+  local guid = frame.fetch("UnitGUID", "player")
+  local own = isPlainString(guid) and frame.fetch("C_PvP.GetScoreInfoByPlayerGuid", guid) or nil
+  own = type(own) == "table" and cells(own.killingBlows, own.honorableKills, own.deaths, own.honorGained) or {}
+  if next(own) then return own end
   local me, _, surname = api(UnitName, "player"), api(UnitFullName, "player")
   surname = isPlainString(surname) and surname:gsub("[%s%-]", "") or ""
   local found, count = nil, 0
@@ -4141,7 +4196,7 @@ local function ownScore()
     local first, rest = (isPlainString(name) and name or ""):match("^([^%s%-]+)(.*)$")
     rest = rest and rest:gsub("[%s%-]", "")
     if first and first == me and (rest == "" or surname == "" or rest == surname) then
-      found = { killingBlows = killingBlows, honorableKills = honorableKills, deaths = deaths, honorGained = honorGained }
+      found = cells(killingBlows, honorableKills, deaths, honorGained)
       if rest ~= "" and rest == surname then return found end
       count = count + 1
     end
@@ -4152,7 +4207,7 @@ local function finishMatch(match)
   local now, after = time(), bgBaseline()
   local base = match.base or {}
   local row = { map = match.map, startedAt = match.startedAt, endedAt = match.endedAt or now, queueSeconds = match.queueSeconds,
-    durationSeconds = match.durationSeconds or ((match.endedAt or now) - match.startedAt), result = match.result }
+    durationSeconds = match.durationSeconds or ((match.endedAt or now) - match.startedAt), result = match.result, winner = match.winner }
   for k, v in pairs(match.score or {}) do row[k] = v end
   -- The scoreboard's Honor column can stay at 0 for a whole match, so 0 there proves nothing.
   -- Spending, the Honor cap or an unreadable currency leave the gain unknown.
@@ -4164,7 +4219,10 @@ local function finishMatch(match)
     -- A rank-up resets the bar: count the threshold crossed rather than a negative delta.
     row.rankPointsGained = after.renown == base.renown and after.points - base.points or nil
   end
-  local marks, rep = {}, {}
+  -- An empty list says that nothing was gained, so it needs every count, before and after the match.
+  local marks, rep, marksRead, repRead = {}, {}, true, next(after.rep) ~= nil
+  for _, id in ipairs(BG_MARKS) do marksRead = marksRead and after.marks[id] and base.marks and base.marks[id] and true or false end
+  for id in pairs(after.rep) do repRead = repRead and base.rep and base.rep[id] and true or false end
   for id, count in pairs(after.marks) do
     local gained = count - (base.marks and base.marks[id] or count)
     if gained ~= 0 then marks[#marks + 1] = { id, gained } end
@@ -4175,7 +4233,7 @@ local function finishMatch(match)
   end
   table.sort(marks, function(a, b) return a[1] < b[1] end)
   table.sort(rep, function(a, b) return a[1] < b[1] end)
-  row.marks, row.reputation = marks[1] and marks or nil, rep[1] and rep or nil
+  row.marks, row.reputation = (marks[1] or marksRead) and marks or nil, (rep[1] or repRead) and rep or nil
   chardb.pvpMatches = type(chardb.pvpMatches) == "table" and chardb.pvpMatches or {}
   table.insert(chardb.pvpMatches, row)
   while #chardb.pvpMatches > 20 do table.remove(chardb.pvpMatches, 1) end
@@ -4203,9 +4261,11 @@ function pvpLog.track()
   end
   local match = state.match
   if match and active then
-    local winner = api(GetBattlefieldWinner)
-    if winner ~= nil and not match.result then
-      match.result = mine == nil and "unknown" or winner == mine and "win" or "loss"
+    -- 0 Horde, 1 Alliance, any other number a draw, nil while it goes on.
+    local winner = frame.number(frame.fetch("GetBattlefieldWinner"))
+    if winner and not match.result then
+      match.winner = winner
+      match.result = mine and (winner == mine and "win" or winner == 1 - mine and "loss") or "unknown"
       match.endedAt = time()
       local ms = itemNumber((api(GetBattlefieldInstanceRunTime)), 0, 1e10)
       match.durationSeconds = ms and ms > 0 and math.floor(ms / 1000) or nil
@@ -4283,6 +4343,7 @@ local function legacyChallenge(id)
   end
   local count = api(GetAchievementNumCriteria, id)
   if achievementNumber(count) and count <= 64 and type(GetAchievementCriteriaInfo) == "function" then
+    local mark = frame.unread
     row.criteriaCount, row.criteria = count, {}
     for i = 1, count do
       local _, _, done, have, need, _, _, _, _, criterionID = api(GetAchievementCriteriaInfo, id, i)
@@ -4292,6 +4353,7 @@ local function legacyChallenge(id)
           id = achievementNumber(criterionID) and criterionID > 0 and criterionID or nil }
       end
     end
+    row.criteria = frame.listed(row.criteria, mark)
   end
   return row
 end
@@ -4802,31 +4864,36 @@ frame.readJournalator = (function()
   local DAY, WINDOW, MAX_STORE = 86400, 30, 400000
   local RULESETS = { pvp = true, pve = true, rp = true, rppvp = true, hc = true }
   local reading, failed = false, {}
+  local unread -- set when the row in hand has an amount that cannot be read. Its money is then unknown, not 0.
   local function number(v)
-    if type(v) ~= "number" or (issecretvalue and issecretvalue(v)) or v ~= v or v == math.huge or v == -math.huge then return 0 end
+    if type(v) == "nil" then return 0 end -- an amount that this row does not have
+    if type(v) ~= "number" or (issecretvalue and issecretvalue(v)) or v ~= v or v == math.huge or v == -math.huge then unread = true; return 0 end
     return v
   end
+  local function main(v) -- the amount the row is about. Without it the row says nothing.
+    if type(v) == "nil" then unread = true end
+    return number(v)
+  end
   local function plain(v) return (v:gsub("[%s'%-]", "")):lower() end
-  local function paid(row) return -number(row.money) end
-  local function looted(row) return type(row.money) == "number" and number(row.money) or nil end
+  local function paid(row) return -main(row.money) end
+  local function looted(row) return type(row.money) == "number" and number(row.money) or nil end -- a row of items has no money
   -- The kinds and signs of ledger_entry in companion/character_context.py.
   local cash = {
     Questing = function(row) return number(row.rewardMoney) - number(row.requiredMoney) end,
     Looting = looted, LootContainers = looted,
     Vendoring = function(row)
-      local count = number(row.count) ~= 0 and number(row.count) or number(row.quantity)
-      return number(row.unitPrice) * count * (row.vendorType == "sell" and 1 or -1)
+      local count = number(row.count) ~= 0 and number(row.count) or main(row.quantity)
+      return main(row.unitPrice) * count * (row.vendorType == "sell" and 1 or -1)
     end,
     Invoices = function(row)
-      if type(row.value) ~= "number" then return end
-      if row.invoiceType == "seller" then return number(row.value) + number(row.deposit) - number(row.consignment) end
-      if row.invoiceType == "buyer" then return -number(row.value) end
+      if row.invoiceType == "seller" then return main(row.value) + number(row.deposit) - number(row.consignment) end
+      if row.invoiceType == "buyer" then return -main(row.value) end
     end,
-    Posting = function(row) return -number(row.deposit) end,
+    Posting = function(row) return -main(row.deposit) end,
     Failures = function() return 0 end, -- the deposit was already paid when posted
     Repairing = paid, VendorRepairs = paid, Taxis = paid, Training = paid, TrainingCosts = paid,
     Trades = function(row) return number(row.moneyIn) - number(row.moneyOut) end,
-    BasicMailSent = function(row) return -number(row.money) - number(row.sendCost) end,
+    BasicMailSent = function(row) return -main(row.money) - number(row.sendCost) end,
     BasicMailReceived = function(row) return number(row.money) - number(row.cod) end,
   }
 
@@ -4840,18 +4907,20 @@ frame.readJournalator = (function()
   end
 
   local function count(store, first, now, name, surname, group)
-    local out, known = { days = {} }, {}
+    local out, known = { days = {}, unread = {} }, {}
     for kind, rows in pairs(store) do
       local value = cash[kind]
       for _, row in ipairs(value and type(rows) == "table" and rows or {}) do
         local source = row.source
         if source ~= nil and known[source] == nil then known[source] = isMine(source, name, surname, group) end
         local at = number(row.time)
+        unread = false
         local copper = source ~= nil and known[source] and at > 0 and at <= now and value(row)
         if copper then
           out.seen = true
           local day = math.floor(at / DAY) -- UTC, like the helper and the server
-          if day >= first then
+          if day >= first and unread then out.unread[day] = (out.unread[day] or 0) + 1
+          elseif day >= first then
             local sums = out.days[day] or {}
             out.days[day] = sums
             sums[kind] = (sums[kind] or 0) + math.floor(copper + 0.5)
@@ -4905,8 +4974,9 @@ frame.readJournalator = (function()
     end
     saved.stores = kept
 
-    local days, names, last = {}, {}, first - 1
+    local days, names, last, missed = {}, {}, first - 1, 0
     for start, row in pairs(kept) do
+      for day, n in pairs(start >= from and row.unread or {}) do if day >= first then missed = missed + n end end
       if row.seen then saved.seen = true end
       for day, sums in pairs(start >= from and row.days or {}) do
         if day >= first then
@@ -4918,7 +4988,7 @@ frame.readJournalator = (function()
         end
       end
     end
-    local payload = { from = math.max(from, first * DAY), recorded = saved.seen or false }
+    local payload = { from = math.max(from, first * DAY), recorded = saved.seen or false, unread = missed > 0 and missed or nil }
     if last < first then return payload, more end
     local kinds = {}
     for kind in pairs(names) do kinds[#kinds + 1] = kind end
@@ -6887,13 +6957,13 @@ local function readThreat()
   threat.readAt = now
   local read, aggro = false, false
   for _, unit in ipairs(THREAT_UNITS) do
-    -- Restricted (secret) values on newer clients fail the comparisons inside pcall and are skipped.
     pcall(function()
       if not UnitExists(unit) then return end
-      local isTanking, status, scaledPct = UnitDetailedThreatSituation("player", unit)
-      if status == nil and scaledPct == nil then return end
+      local isTanking, status, scaledPct = frame.fetch("UnitDetailedThreatSituation", "player", unit)
+      scaledPct = frame.number(scaledPct)
+      if not scaledPct then return end -- no threat on this unit, or a hidden number: not a sample
       read = true
-      if type(scaledPct) == "number" and scaledPct > threat.maxPct then threat.maxPct = math.min(scaledPct, 100) end
+      if scaledPct > threat.maxPct then threat.maxPct = math.min(scaledPct, 100) end
       if isTanking == true or status == 3 then aggro = true end
     end)
   end
@@ -6906,6 +6976,7 @@ end
 frame:SetScript("OnEvent", function(_, event, arg1, ...)
   if db then pcall(frame.markPanel, event, arg1) end
   if frame.journalEvents[event] then frame.journalSoon(frame.journalEvents[event], 5) end
+  if event == "UPDATE_INSTANCE_INFO" then frame.lockoutsAnswered = true end
   -- Both also follow a journal that loads late, so the counts are read again.
   if event == "TOYS_UPDATED" or event == "PET_JOURNAL_LIST_UPDATE" then frame.journalSoon("collections", 5) end
   if event == "QUEST_TURNED_IN" and db then pcall(frame.questTurnedIn, arg1) end
@@ -6964,7 +7035,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     lastHash.player, frame.ownerSent = nil, nil
     run("player")
     emit("hello", { version = VERSION, build = select(4, api(GetBuildInfo)), sinks = activeSinks(), caps = capabilities(),
-      chatLogging = LoggingChat and LoggingChat() or nil, combatLogging = combatLog.read() or nil }, true)
+      chatLogging = frame.fetch("C_ChatInfo.IsLoggingChat|LoggingChat"), combatLogging = combatLog.read() }, true)
     C_Timer.After(2, function() probe() end)
     C_Timer.After(3, function() fullSync() end)
     if not beating and C_Timer.NewTicker then

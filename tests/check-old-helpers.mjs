@@ -352,7 +352,7 @@ for (const tag of ['v0.4.25', 'v0.4.2', 'v0.4.4', 'v0.4.9', 'v0.4.10', 'v0.4.31'
         const carrier = requests['/live'].characters.fixture.recipes['!FLK2:deaths'.padEnd(121, '_')]
         expected.deaths = advice(carrier.data)
         const [death] = expected.deaths.list
-        assert.deepEqual([death.instance, death.boss, death.maxHealth, death.hits.length], ['Fixture Depths', false, 3000, 4])
+        assert.deepEqual([death.instance, death.boss, death.bossRead, death.maxHealth, death.hits.length], ['Fixture Depths', true, true, 3000, 4])
         const {recentDeaths, status} = companionQuery(null, live, 'my_combat', {instance: 'Fixture Depths', lang: 'en'}, death.at + 60, {encounters: []})
         assert.equal(status, 'known')
         assert.deepEqual(recentDeaths[0].hits.map(h => [h.secondsBeforeDeath, h.what, h.source, h.amount, h.overkill ?? null]), [
