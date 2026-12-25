@@ -3300,6 +3300,22 @@ if scenario == "gear-listings" or scenario == "gear-quick" then
     for _, l in ipairs(lines) do if l:find(" recipes ", 1, true) then wire = wire + #l + 1 end end
     io.write(("gear listings: %d bytes, %d of %s listings, %s beaten, %s more, %d log bytes\n"):format(#body, n + 1, field(body, "seen"), field(body, "beaten"), field(body, "more"), wire))
   end
+  -- A failure names its step in the local log, once, and the next scan works again.
+  rows = { { id = 50003, price = 30000 } }
+  local make, own = CreateFrame, nil
+  CreateFrame = function(...) local f = make(...); own = own or f; return f end
+  for i = #bus, 1, -1 do bus[i] = nil end -- only the newly loaded addon listens
+  s.login(); CreateFrame = make
+  for name, stage in pairs({ gearOwn = "start", gearBeaten = "compare", gearRecord = "send" }) do
+    local real = own[name]
+    own[name] = function() error("fixture " .. name) end
+    scan(); drain(); fire("AUCTION_HOUSE_CLOSED"); drain()
+    own[name] = real
+    local said = 0
+    for _, line in ipairs(lines) do if line:find('"kind":"gearListings"', 1, true) and line:find("fixture " .. name, 1, true) and line:find('"stage":"' .. stage .. '"', 1, true) then said = said + 1 end end
+    eq(said, 1); eq(#s.sent(), 0); assert(not table.concat(lines, "\n"):find("/addon", 1, true), "a local path was logged")
+  end
+  scan(); drain(); fire("AUCTION_HOUSE_CLOSED"); drain(); eq(select(2, sent()), 1)
   -- An old client without these functions sends nothing wrong.
   C_TooltipInfo = nil; rows = { { id = 50003, price = 30000 } }; now = now + 1000; scan(); drain()
   if not quick then body = sent(); assert(row(body, 50003):find("^50003,0,30000,1,38,33,HOLDABLE,4,0,0,"), "an unread tooltip must say so") end

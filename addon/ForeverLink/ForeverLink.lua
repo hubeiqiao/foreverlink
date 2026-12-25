@@ -3035,7 +3035,7 @@ do
         scan.at, scan.byID, scan.pending = time(), nil, nil
         v.ready = scan
         v.fullAt = scan.at
-        pcall(frame.gearStart, scan, v.market)
+        frame.gearRun(frame.gearStart, scan, v.market)
       end
     end
     read(v, scan, slice)
@@ -3073,7 +3073,7 @@ do
       if #scan.items > 0 then
         scan.at = time()
         v.ready = scan
-        pcall(frame.gearStart, scan, v.market, true)
+        frame.gearRun(frame.gearStart, scan, v.market, true)
       end
     end
     read(v, scan, slice)
@@ -6158,8 +6158,16 @@ function frame.gearStep(job, now)
     job.next = job.next + 1
     if frame.gearBeaten(job, row) then job.beaten = job.beaten + 1 else job.kept[#job.kept + 1] = row end
   end
-  frame.gearJob = nil
+  frame.gearJob, job.stage = nil, "send"
   frame.sendHistory("gearListings", frame.gearRecord(job))
+end
+
+-- A failed pass sends no record. The local log then names the step and the error, once per scan. It holds no item or player.
+function frame.gearRun(fn, job, ...)
+  local ok, result = pcall(fn, job, ...)
+  if ok then return result end
+  frame.gearJob = nil
+  emit("error", { kind = "gearListings", err = "failed", stage = job.stage or "start", detail = boundedText((tostring(result):gsub("^.*[\\/]", "")), 200) }, true)
 end
 
 -- The rows were copied while the list was read, so this may go on after the window closed.
@@ -6175,15 +6183,15 @@ function frame.gearStart(scan, market, quick)
   frame.gearJob = job -- a newer scan replaces an unfinished one
   local function step()
     if frame.gearJob ~= job then return end
-    local ok, delay = pcall(frame.gearStep, job)
-    if ok and delay then C_Timer.After(delay, step) else frame.gearJob = nil end
+    local delay = frame.gearRun(frame.gearStep, job)
+    if delay then C_Timer.After(delay, step) else frame.gearJob = nil end
   end
   C_Timer.After(0, step)
 end
 
 -- No timer runs after logout. Items the client has not loaded stay out and are counted as unread.
 function frame.gearLeave()
-  if frame.gearJob then frame.gearStep(frame.gearJob, true) end
+  if frame.gearJob then frame.gearRun(frame.gearStep, frame.gearJob, true) end
 end
 
 -- Panels the client can read at any time, and the stable while it is open. Each has its own small record. One value
