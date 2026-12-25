@@ -417,23 +417,44 @@ test('a third character in between uses the ordinary switch, and each namesake r
   await f.live(loginB(T0 + 300, T0 + 20))
   assert.equal(await f.save({...save({at: T0 + 400, player: T0 + 390}), characters: [{id: other, name: 'Elm', job: 'DRUID', level: 20}]}, T0 + 401), true)
   assert.ok((await f.live(capture({id: other, since: T0 + 390, at: T0 + 402, job: 'DRUID', level: 20}))).checkpoint)
+  // At login the save file still names the character that logged out last, so the helper has no dated record of this one.
+  assert.ok((await f.live(capture({id: other, since: T0 + 390, at: T0 + 505, job: 'DRUID', level: 20}))).checkpoint, 'one last heartbeat')
   const back = at => capture({since: T0 + 500, at, level: 31, equip: items('A'), owner: {token: A1, siblings: [B1]}})
-  assert.equal(reason(await f.live(back(T0 + 560))), 'different_character')
-  // Its save is now provable and completes the switch.
-  assert.equal(await f.save(save({at: T0 + 561, player: T0 + 510, level: 31}), T0 + 562), true)
-  assert.ok((await f.live(back(T0 + 563))).checkpoint)
-  let state = await f.read(T0 + 564)
+const early = save({at: T0 + 509, player: T0 + 498, extra: {levelSource: 'SavedVariables:BagBrother'}})
+  assert.equal(reason(await f.save(early, T0 + 509)), 'identity_conflict')
+  assert.ok((await f.live(back(T0 + 510))).checkpoint, 'the token proves the login, so nothing is left to wait for')
+  let state = await f.read(T0 + 511)
   assert.equal(state.current, X)
   assert.equal(state.rows[X].live.sections.bank.data.items[0][0], 9001)
   assert.deepEqual(Object.keys(state.rows).sort(), [X, B, other].sort())
-  // Without a save, live data alone switches after the usual wait.
+  // Its next real save is accepted, and a late one of the third character cannot take over from live data.
+  assert.equal(await f.save(save({at: T0 + 561, player: T0 + 510, level: 31}), T0 + 562), true)
+  assert.ok(reason(await f.live(capture({id: other, since: T0 + 390, at: T0 + 563, job: 'DRUID', level: 20}))))
+  assert.equal((await f.read(T0 + 564)).current, X)
   assert.equal(await f.save({...save({at: T0 + 600, player: T0 + 590}), characters: [{id: other, name: 'Elm', job: 'DRUID', level: 20}]}, T0 + 601), true)
-  const late = at => capture({since: T0 + 700, at, equip: items('B'), owner: {token: B1, siblings: [A1]}})
-  assert.equal(reason(await f.live(late(T0 + 710))), 'different_character')
-  assert.ok((await f.live(late(T0 + 900))).checkpoint)
-  state = await f.read(T0 + 901)
+  // A replay of an earlier login never switches, however long it waits.
+  for (const at of [T0 + 605, T0 + 800]) assert.ok(reason(await f.live(back(at))))
+  assert.equal((await f.read(T0 + 801)).current, other)
+  assert.ok((await f.live(capture({since: T0 + 900, at: T0 + 910, equip: items('B'), owner: {token: B1, siblings: [A1]}}))).checkpoint)
+  state = await f.read(T0 + 911)
   assert.equal(state.current, B)
   assert.doesNotMatch(text(state.rows[B]), leaksA)
+})
+
+test('a namesake still waits while the current character is being played, for example on another computer', async () => {
+  const f = account(), other = 'aaaaaaaa-cccccccc'
+  await f.live(loginA(T0))
+  await f.live(loginB(T0 + 300, T0 + 20))
+  assert.equal(await f.save({...save({at: T0 + 400, player: T0 + 390}), characters: [{id: other, name: 'Elm', job: 'DRUID', level: 20}]}, T0 + 401), true)
+  const playing = at => capture({id: other, since: T0 + 390, at, job: 'DRUID', level: 20, sections: {bags: section(at, {items: []})}})
+  const back = at => capture({since: T0 + 500, at, equip: items('A'), owner: {token: A1, siblings: [B1]}})
+  assert.ok((await f.live(playing(T0 + 505))).checkpoint)
+  assert.equal(reason(await f.live(back(T0 + 510))), 'different_character')
+  assert.ok((await f.live(playing(T0 + 520))).checkpoint)
+  assert.equal(reason(await f.live(back(T0 + 525))), 'different_character')
+  // It stops. The usual wait then applies.
+  assert.ok((await f.live(back(T0 + 710))).checkpoint)
+  assert.equal((await f.read(T0 + 711)).current, X)
 })
 
 test('a record that was already mixed stays in place and is labelled', async () => {
@@ -489,11 +510,10 @@ test('spaced retries switch to another character soon after the wait, and a last
   assert.equal(reason(await f.live(wrong(T0 + 510))), 'different_character')
   assert.equal(reason(await f.live(wrong(T0 + 700))), 'identity_conflict')
   assert.equal((await f.read(T0 + 701)).current, other)
-  // With the updated addon it gets its own record after the same wait.
+  // With the updated addon its login is proven, so it gets its own record at once.
   const updated = at => capture({since: T0 + 800, at, job: 'PRIEST', level: 40, owner: {token: B1, open: true}, equip: items('B')})
-  assert.equal(reason(await f.live(updated(T0 + 810))), 'different_character')
-  assert.ok((await f.live(updated(T0 + 1000))).checkpoint)
-  assert.equal((await f.read(T0 + 1001)).current, B)
+  assert.ok((await f.live(updated(T0 + 810))).checkpoint)
+  assert.equal((await f.read(T0 + 811)).current, B)
 })
 
 // One helper on one computer: opened storage and unacknowledged history survive a character change.

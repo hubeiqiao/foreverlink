@@ -1120,7 +1120,9 @@ export class CloudAccount extends DurableObject {
       return fail(409, 'outdated_upload', 'Cloud kept the existing record (' + reason + '). Check character status.')
     }
     const usage = this.#usage()
-    const recovered = usage.uploadFailure?.path === path
+    // A save from the moment of a login cannot tell namesakes apart. Live data that proves the login answers that refusal.
+    const recovered = usage.uploadFailure?.path === path || (saved?.proven && usage.uploadFailure?.path === '/snapshot' &&
+      usage.uploadFailure.error === 'outdated_upload' && ['identity_conflict', 'different_character'].includes(usage.uploadFailure.reason))
     if (recovered) delete usage.uploadFailure
     const resumed = path === '/live' && usage.liveRefusal
     if (resumed) delete usage.liveRefusal

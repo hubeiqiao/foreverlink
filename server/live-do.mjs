@@ -657,25 +657,34 @@ export class LiveState extends DurableObject {
   // A character's save normally starts the switch. A released helper can lose the ability to send saves while its live
   // feed keeps working, and then the new character would never get in. Switch without the save once the new character
   // has waited out the normal save delay, logged in after everything known about the old one, and the old one sent nothing.
-  #liveSwitch(doc, snapshot, previous, owner, claimed) {
+  // At login the save file still names whoever logged out last, so it cannot prove which namesake is playing and
+  // #routeSave refuses it. No other comes before /reload or logout, but the token already proves this login.
+  #liveSwitch(doc, snapshot, previous, owner, routed) {
+    const claim = routed?.claim
     const [id, ...others] = Object.keys(doc.characters)
     const player = doc.characters[id]?.sections?.player
     if (others.length || doc.currentCharacter !== id || doc.heartbeat?.gameRunning !== true ||
         player?.source !== 'general.log' || !player.data?.class || !/^[\w-]{1,64}$/.test(id)) return false
     const saved = Date.parse(snapshot?.savedUTC?.[owner.split('-')[0] + '-ForeverLink']) / 1000 || 0
     if (!(player.eventTime > Math.max(saved, previous?.characters?.[owner]?.sections?.player?.eventTime ?? 0))) return false
-    const waiting = this.#getSwitch('waiting')
-    if (waiting?.id !== id) {
-      this.#setSwitch('waiting', {id, since: Date.now()})
-      return false
+    // Anything the game reported about the current character after this login means that both are being played.
+    const quiet = !Object.values(previous?.characters?.[owner]?.sections ?? {}).some(row => row?.eventTime >= claim?.since)
+    const settled = claim && quiet && claim.since > saved && separated(this.#family(baseId(id))) &&
+      lastLogin(routed.record)?.[0] === claim.since
+    if (!settled) {
+      const waiting = this.#getSwitch('waiting')
+      if (waiting?.id !== id) {
+        this.#setSwitch('waiting', {id, since: Date.now()})
+        return false
+      }
+      if (Date.now() - waiting.since < switchWait) return false
     }
-    if (Date.now() - waiting.since < switchWait) return false
     const returning = this.hasAlt(id)
     const restored = returning ? JSON.parse(this.read('z' + id + ':p*')) : null
     const live = returning ? JSON.parse(this.read('z' + id + ':s*')) : null
     if (latestAt(doc) <= latestAt(live)) return false
     // Waiting longer cannot help, so do not report a switch that is still under way.
-    if (!claimed && this.#guard(id, restored?.characters?.[0], live?.characters?.[id]?.sections?.player, player.data, player)?.blocked) {
+    if (!claim && this.#guard(id, restored?.characters?.[0], live?.characters?.[id]?.sections?.player, player.data, player)?.blocked) {
       return {rejected: 'identity_conflict'}
     }
     return this.#activate(snapshot, id, owner)
@@ -962,7 +971,7 @@ export class LiveState extends DurableObject {
       if (!this.env.hosted) return false
       if (!market && !combatOnly) {
         const switched = routed?.active ? this.#claimSwitch(doc, this.documents.get('snapshot'), this.get(false), routed)
-          : this.#liveSwitch(doc, snapshot, previous, owner, !!routed?.claim)
+          : this.#liveSwitch(doc, snapshot, previous, owner, routed)
         if (switched?.rejected) return switched
         if (switched) return this.put(doc, market, {checkpoint, combatOnly, receivedAt, routed: {...routed, switched: true}})
       }
@@ -1064,7 +1073,8 @@ export class LiveState extends DurableObject {
         const checkpointDue = !this.checkpointContent || Date.now() - this.lastCheckpoint >= checkpointInterval
         const persist = heartbeat?.gameRunning === false || checkpoint || checkpointDue
         this.saveCapture(content, {heartbeat, updatedAt, uploadClock, generation}, persist)
-        result = {checkpoint: persist, ...(history ? {history} : {})}
+        result = {checkpoint: persist, ...(history ? {history} : {}),
+          ...(routed?.claim && separated(this.#family(baseId(routed.record.id))) ? {proven: true} : {})}
       } else {
         this.replace('s', JSON.stringify(doc))
       }

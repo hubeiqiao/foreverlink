@@ -898,6 +898,42 @@ await test('a helper that lost its saves can still switch characters from live d
   assert.equal((await status()).character, 'fixture-c')
 }))
 
+await test('returning to a namesake from a third character is immediate, and its refused login save leaves no warning', () => runtime(async f => {
+  const account = await f.signUp()
+  const token = (await f.link(account, await (await f.register(callbacks[0])).json())).access_token
+  const stub = await f.account(account.account_id), now = Math.floor(Date.now() / 1000) - 120
+  const oak = 'aaaaaaaa-bbbbbbbb', elm = 'aaaaaaaa-cccccccc', key = '!FLK2:owner'.padEnd(121, '_')
+  const [first, second] = ['a'.repeat(24), 'b'.repeat(24)]
+  const at = (eventTime, data) => ({eventTime, lineTime: eventTime, source: 'general.log', data})
+  const live = async (id, since, seen, job, owner) => {
+    await stub.expire('usage', {lastLive: 0})
+    return (await f.put('/live', account.upload_token, {version: 1, updatedAt: seen, currentCharacter: id, region: 'US',
+      sources: {'general.log': {lastLineAt: seen}}, heartbeat: {at: seen, gameRunning: true, companionVersion: '0.4.61'},
+      characters: {[id]: {client: at(since, {version: '0.4.71'}), sections: {
+        player: at(since, {name: id === oak ? 'Oak' : 'Elm', class: job, level: 30, race: 'Gnome', money: 100}),
+        equip: at(since + 1, {items: [1, 2, 3, 5].map(slot => [slot, (owner === second ? 2000 : 1000) + slot])})},
+      recipes: owner ? {[key]: at(since, {profession: key, count: 1, recipes: [{name: JSON.stringify(
+        {token: owner, since, siblings: [owner === first ? second : first]})}]})} : {}}}},
+    {'X-ForeverLink-Live-Checkpoint': '1'})).status
+  }
+  const save = (id, name, job, seen, levelSource) => f.put('/snapshot', account.upload_token, {region: 'US', generation: seen * 1000, markets: {},
+    savedUTC: {'aaaaaaaa-ForeverLink': new Date(seen * 1000).toISOString()},
+    characters: [{id, name, job, level: 30, levelSource, levelAt: new Date(seen * 1000).toISOString()}]})
+  const status = async () => (await (await f.mcp(token, 'tools/call',
+    {name: 'character', arguments: {view: 'status'}})).json()).result.structuredContent
+  assert.equal(await live(oak, now, now + 5, 'MAGE', first), 204)
+  assert.equal(await live(oak, now + 20, now + 25, 'MAGE', second), 204)
+  assert.equal((await save(elm, 'Elm', 'DRUID', now + 40, 'SavedVariables:ForeverLink identity')).status, 204)
+  assert.equal(await live(elm, now + 40, now + 45, 'DRUID'), 204)
+  assert.equal((await save(oak, 'Oak', 'MAGE', now + 60, 'SavedVariables:BagBrother')).status, 409)
+  assert.equal((await status()).feed.cloudUpload.path, '/snapshot')
+  assert.equal(await live(oak, now + 60, now + 65, 'MAGE', first), 204)
+  const current = await status()
+  assert.equal(current.character, oak)
+  assert.equal(current.feed.cloudUpload, undefined)
+  assert.doesNotMatch(current.feed.explain ?? '', /same first name/)
+}))
+
 await test('a later level regression is isolated across switches without treating localized class labels as changes', () => runtime(async f => {
   const account = await f.signUp()
   const token = (await f.link(account, await (await f.register(callbacks[0])).json())).access_token
