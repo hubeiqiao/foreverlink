@@ -9,6 +9,8 @@ import shutil
 import sqlite3
 import subprocess
 import tempfile
+import threading
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -36,6 +38,32 @@ class Fixture(unittest.TestCase):
         for fake in (redirect_stderr(self.errors), patch.dict(state_files.faults, clear=True)):
             fake.__enter__()
             self.addCleanup(fake.__exit__, None, None, None)
+
+
+@unittest.skipUnless(os.name == 'nt', 'Only Windows refuses to replace an open file')
+class RealSharingTest(Fixture):
+    def test_a_real_reader_never_stops_a_save(self):
+        path, held = self.root / 'live-state.json', threading.Event()
+        state_files.write_json(path, {'n': 0})
+
+        def read():
+            for _ in range(20):
+                with state_files.retry_sharing(path.open, 'rb'):
+                    held.set()
+                    time.sleep(0.1)
+                time.sleep(0.1)  # Longer than the wait between two attempts.
+
+        # The hold must be long enough to refuse an unprotected replace, or this test proves nothing.
+        with path.open('rb'), patch.object(state_files, 'SHARING_TRIES', 1), self.assertRaises(PermissionError):
+            state_files.write_json(path, {'n': -1})
+        reader = threading.Thread(target=read)
+        reader.start()
+        self.assertTrue(held.wait(5))
+        for n in range(1, 11):
+            state_files.write_json(path, {'n': n})
+        reader.join()
+        self.assertEqual(state_files.read_json(path), {'n': 10})
+        self.assertEqual([entry.name for entry in self.root.iterdir()], ['live-state.json'])
 
 
 class SharingTest(Fixture):
