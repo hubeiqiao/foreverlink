@@ -1,0 +1,160 @@
+// Gear from the player's own auction scan, compared by the stats the game gives. Synthetic items only.
+import assert from 'node:assert/strict'
+import {execFileSync} from 'node:child_process'
+import {test} from 'node:test'
+import {assembleState, callTool, cleanLive} from '../server/mcp-core.mjs'
+import {resolveTool} from '../server/tool-query.mjs'
+import {projectLive} from '../server/live-schema.mjs'
+
+const now = 1796400000, id = 'fixture-owner', at = now - 600
+const STATS = ['intellect', 'stamina', 'spell_power', 'damage_per_second', 'agility', 'spell_damage_done', 'spirit', 'strength']
+const FIRE = 'Equip: Increases damage done by Fire spells and effects by up to #.', WRATH = '+# Fire Spell Damage', POWER = '装备：提高所有法术和魔法效果所造成的伤害和治疗效果，最多#点。'
+const HIT = 'Equip: Improves your chance to hit with spells by #%.', PROC = 'Equip: Chance on spell cast to summon a fixture.', FROST = '+# Frost Spell Damage'
+const TEXTS = [FIRE, WRATH, POWER, HIT, PROC, FROST]
+const cell = (item, {suffix = 0, price = 0, count = 1, ilvl = 40, needs = 35, place, cls = 4, sub = 0, read = 1, stats = {}, texts = [], where} = {}) =>
+  [...(where ? [where] : []), item, suffix, price || '', price ? count : '', ilvl, needs, place, cls, sub, read,
+    Object.entries(stats).map(([key, value]) => `${STATS.indexOf(key) + 1}:${value}`).join(' '),
+    texts.map(([text, n]) => TEXTS.indexOf(text) + 1 + (n ? '=' + n : '')).join(' ')].join(',')
+const staff = {place: '2HWEAPON', cls: 2, sub: 10}, dagger = {place: 'WEAPON', cls: 2, sub: 15}, orb = {place: 'HOLDABLE'}
+const listed = [
+  ['Fixture Dagger of Fixture Wrath', cell(50002, {...dagger, suffix: 101, price: 70000, stats: {damage_per_second: 25}, texts: [[WRATH, 27]]})],
+  ['Fixture Dagger of the Fixture Eagle', cell(50002, {...dagger, suffix: 102, price: 40000, stats: {damage_per_second: 25, intellect: 7, stamina: 7}})],
+  ['Fixture Long Staff', cell(50020, {...staff, price: 150000, stats: {intellect: 14, spell_power: 25, damage_per_second: 35}, texts: [[HIT, 1]]})],
+  ['Fixture Hood', cell(50011, {place: 'HEAD', sub: 1, price: 9000, stats: {intellect: 9, spell_damage_done: 12}, texts: [[FROST, 12], [PROC]]})],
+  ['Fixture Cap', cell(50012, {place: 'HEAD', sub: 1, price: 5000, stats: {spell_damage_done: 5, stamina: 2}, read: 0})],
+]
+const owned = [
+  ['Fixture Staff', cell(50001, {...staff, where: '16', stats: {intellect: 10, spell_power: 20, damage_per_second: 30.3}})],
+  ['Fixture Orb', cell(50003, {...orb, where: 'b', stats: {intellect: 6}, texts: [[FIRE, 14]]})],
+]
+const body = (rows = listed, own = owned, more = {}) => ({v: 1, at, level: 40, seen: 9, beaten: 4, more: 0, unread: 1, stats: STATS.join(','), texts: TEXTS,
+  rows: rows.map(row => row[1]).join(';'), names: rows.map(row => row[0]).join(';'), own: own.map(row => row[1]).join(';'), ownNames: own.map(row => row[0]).join(';'), ...more})
+const fire = {active: 1, groups: [{group: 1, trees: [{points: 0}, {points: 31}, {points: 0}]}]}
+function live(record, {version = '0.4.71', job = 'MAGE', talents = fire, equip = [[16, 50001, {equipLoc: 'INVTYPE_2HWEAPON', subclass: 10}]], sections = {}} = {}) {
+  const head = {eventTime: at, lineTime: at, observedAt: at, source: 'general.log'}, recipes = {}
+  if (record) {
+    const profession = '!FLK2:gearListings'.padEnd(121, '_'), parts = JSON.stringify(record).match(/.{1,400}/gsu)
+    recipes[profession] = {...head, data: {profession, count: parts.length, recipes: parts.map(name => ({name}))}}
+  }
+  return projectLive({version: 1, generation: 1, currentCharacter: id, updatedAt: now - 30, heartbeat: {at: now - 10, gameRunning: true}, characters: {[id]: {
+    sections: {player: {...head, data: {name: 'Oak', level: 40, class: job}}, equip: {...head, data: {items: equip}}, ...(talents ? {talents: {...head, data: talents}} : {}), ...sections},
+    client: {...head, data: {version}}, recipes}}})
+}
+const db = {names: {bosses: {}, instances: {}}, quests: {}, npcs: {}, items: {}}
+const ask = (state, args = {}) => {
+  const query = {view: 'value', lang: 'en', ...args}
+  const result = callTool(resolveTool('equipment', query), query, {...assembleState(null, state), db}, now)
+  assert.ok(!result.isError, JSON.stringify(result.content))
+  return result.structuredContent
+}
+const stored = record => live(record).characters[id].sections.gearListings?.data
+const names = set => set.items.map(item => item.name).join(' + ')
+
+test('the addon reads the gear in the list the player downloaded, with each suffix', () => {
+  for (const scenario of ['gear-listings', 'gear-quick']) execFileSync('luajit', ['tests/addon_harness.lua', 'addon/ForeverLink/ForeverLink.lua', scenario], {encoding: 'utf8', timeout: 30_000})
+})
+
+test('a caster compares a one-hander plus an owned off hand with a staff, without a gear addon', () => {
+  const out = ask(live(body())), {auctionGear: gear} = out
+  assert.equal(out.status, 'known')
+  assert.equal(out.reason, undefined)
+  assert.doesNotMatch(JSON.stringify(out), /DungeonsForeverGear/)
+  assert.match(gear.sortedBy, /fire spell damage \(spell power plus fire damage\)/)
+  assert.deepEqual(gear.weapons.worn.stats, {intellect: 10, spell_power: 20, main_hand_dps: 30.3})
+  const [best] = gear.weapons.options
+  assert.equal(names(best), 'Fixture Dagger of Fixture Wrath + Fixture Orb')
+  assert.deepEqual(best.items.map(item => [item.from, item.suffix, item.type, item.price, item.requiredLevel]),
+    [['auction house', 101, 'dagger', 70000, 35], ['bags', undefined, 'held in off hand', undefined, 35]])
+  assert.deepEqual(best.stats, {fire_damage: 41, main_hand_dps: 25, intellect: 6})
+  assert.deepEqual(best.change, {fire_damage: 41, spell_power: -20, main_hand_dps: -5.3, intellect: -4})
+  assert.deepEqual([best.priceCopper, best.copperPerPoint], [70000, Math.round(70000 / 21)])
+  const long = gear.weapons.options.find(set => names(set) === 'Fixture Long Staff')
+  assert.deepEqual(long.change, {intellect: 4, spell_power: 5, main_hand_dps: 4.7, spell_hit_percent: 1})
+  if (process.env.SHOW) console.log(JSON.stringify(gear, null, 1))
+})
+
+test('two suffixes of one item stay two listings, and an unread school or effect is never a number', () => {
+  const {auctionGear: gear} = ask(live(body()))
+  const both = gear.weapons.options.flatMap(set => set.items).filter(item => item.item === 50002)
+  assert.deepEqual([...new Set(both.map(item => `${item.suffix} ${item.price}`))].sort(), ['101 70000', '102 40000'])
+  const [head] = gear.slots
+  assert.deepEqual([head.slot, head.worn], ['head', null])
+  const hood = head.listings.find(row => row.item === 50011), cap = head.listings.find(row => row.item === 50012)
+  assert.deepEqual([hood.stats, hood.effects], [{intellect: 9, frost_damage: 12}, [PROC]])
+  assert.deepEqual([cap.stats, cap.effectsUnread], [{spell_damage_school_unknown: 5, stamina: 2}, true])
+  assert.equal(gear.listings.unread, 1)
+})
+
+test('the sort follows the class and its talents, and says so', () => {
+  const frost = {active: 1, groups: [{group: 1, trees: [{points: 0}, {points: 0}, {points: 31}]}]}
+  assert.equal(ask(live(body(), {talents: frost})).auctionGear.slots[0].listings[0].item, 50011)
+  assert.match(ask(live(body(), {talents: null})).auctionGear.sortedBy, /every school, from no talent tree leads/)
+  const swords = [['Fixture Axe', cell(1, {place: '2HWEAPON', cls: 2, sub: 1, price: 900, stats: {damage_per_second: 40, strength: 5}})],
+    ['Fixture Sword', cell(2, {place: 'WEAPON', cls: 2, sub: 7, price: 500, count: 1, stats: {damage_per_second: 30, strength: 3}})]]
+  const warrior = ask(live(body(swords, []), {job: 'WARRIOR', talents: null, equip: []})).auctionGear
+  assert.match(warrior.sortedBy, /strength.*weapons by main-hand damage per second/)
+  assert.equal(names(warrior.weapons.options[0]), 'Fixture Axe')
+  // One sword on sale cannot fill both hands.
+  assert.ok(!warrior.weapons.options.some(set => names(set) === 'Fixture Sword + Fixture Sword'))
+  const priest = ask(live(body([['样例法杖', cell(3, {...staff, price: 5, texts: [[POWER, 30]]})]]), {job: 'PRIEST', talents: {active: 1, groups: [{group: 1, trees: [{points: 1}, {points: 20}, {points: 0}]}]}}), {lang: 'zh'}).auctionGear
+  assert.match(priest.sortedBy, /healing plus spell power/)
+  assert.equal(priest.weapons.options.find(set => names(set) === '样例法杖').stats.spell_power, 30)
+})
+
+test('rings are measured against the weaker one, and gear changed after the scan against what is worn now', () => {
+  const ring = (item, power, more) => cell(item, {place: 'FINGER', stats: {spell_power: power}, ...more})
+  const state = live(body([['Fixture Band', ring(60, 9, {price: 100})]], [['Ring A', ring(61, 8, {where: '11'})], ['Ring B', ring(62, 3, {where: '12'})]]),
+    {equip: [[11, 61], [12, 62], [16, 77, {equipLoc: 'INVTYPE_2HWEAPON', subclass: 10, displayName: 'New Staff', stats: {spell_power: 40}}]]})
+  const {slots: [finger], weapons} = ask(state).auctionGear
+  assert.deepEqual([finger.worn.name, finger.listings[0].change], ['Ring B', {spell_power: 6}])
+  assert.deepEqual([weapons.worn.items[0].name, weapons.worn.items[0].effectsUnread, weapons.worn.stats], ['New Staff', true, {spell_power: 40}])
+})
+
+test('missing stats name one next step in game', () => {
+  const old = ask(live(null, {version: '0.4.70'}))
+  assert.match(old.reason, /0\.4\.71 or later \(loaded: 0\.4\.70\).*Update the addon, restart the game, then run a full scan/)
+  assert.equal(old.auctionGear, undefined)
+  assert.equal(old.addonHint, undefined)
+  const head = {eventTime: at, lineTime: at, observedAt: at, source: 'general.log'}
+  const unread = ask(live(null, {sections: {ahScan: {...head, data: {market: 'faction', at, items: [[50002, 70000, 1, 2, 70000, []]]}}}}))
+  assert.match(unread.reason, /Run a full scan at a faction auction house and stay logged in/)
+  assert.doesNotMatch(JSON.stringify([old, unread]), /DungeonsForeverGear/)
+  // Without any scan, the scan itself is the step.
+  const none = ask(live(null))
+  assert.match(none.reason, /full scan/)
+  assert.doesNotMatch(JSON.stringify(none), /DungeonsForeverGear|0\.4\.71/)
+  const stale = ask(live(body(listed, owned, {at: now - 90000})))
+  assert.equal(stale.status, 'unknown')
+  assert.match(stale.reason, /scan/i)
+})
+
+test('the upgrades view points to the comparison, or shows one asked slot', () => {
+  const out = ask(live(body()), {view: 'upgrades'}).auctionGear
+  assert.deepEqual([out.status, out.slots, /view value/.test(out.more)], ['known', undefined, true])
+  const head = ask(live(body()), {view: 'upgrades', slot: 'head'}).auctionGear
+  assert.deepEqual([head.slots.length, head.weapons], [1, undefined])
+  assert.ok(ask(live(body()), {view: 'upgrades', slot: 'weapon'}).auctionGear.weapons.options.length)
+})
+
+test('a record is kept whole or not at all, and the newest one survives a restarted helper', () => {
+  assert.deepEqual(stored(body()), body())
+  assert.deepEqual(stored(body([], [], {texts: {}, stats: ''})), body([], [], {texts: [], stats: ''}))
+  for (const broken of [{v: 2}, {at: 5}, {names: 'one'}, {rows: '1,2,3'}, {rows: listed[0][1].replace('4:25', '99:25'), names: 'x'}, {texts: ['a']}, {ownNames: ''}, {seen: -1},
+    {names: listed.map(() => 'a|b').join(';')}]) assert.equal(stored(body(listed, owned, broken)), undefined, JSON.stringify(broken))
+  const before = live(body()), after = cleanLive(live(null), before).characters[id].sections
+  assert.equal(after.gearListings.data.at, at)
+  const newer = live(body(listed, owned, {at: at + 60}))
+  assert.equal(cleanLive(newer, before).characters[id].sections.gearListings.data.at, at + 60)
+})
+
+test('a full record stays inside the answer budget', () => {
+  const places = ['HEAD', 'NECK', 'SHOULDER', 'CLOAK', 'CHEST', 'WAIST', 'LEGS', 'FEET', 'WRIST', 'HAND', 'FINGER', 'TRINKET', 'RANGED', 'WEAPON', '2HWEAPON', 'HOLDABLE']
+  const rows = Array.from({length: 130}, (_, i) => ['样例装备之名 of the Fixture ' + i, cell(70000 + i, {place: places[i % 16], cls: 4, sub: 1, price: 1000 + i, stats: {intellect: i % 9 + 1, stamina: i % 7 + 1, spirit: i % 5 + 1}, texts: [[FIRE, i % 11 + 1]]})])
+  for (const lang of ['en', 'zh']) {
+    const out = ask(live(body(rows)), {limit: 10, lang}), size = Buffer.byteLength(JSON.stringify(out.auctionGear))
+    assert.ok(size <= 10_000, String(size))
+    assert.equal(out.auctionGear.slots.length, 13)
+    assert.ok(out.auctionGear.slots.every(slot => slot.listings.length + (slot.more ?? 0) >= 8))
+    assert.equal(out.page, undefined)
+  }
+})

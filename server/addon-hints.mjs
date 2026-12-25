@@ -232,7 +232,15 @@ export function addAddonHints(out, name, args, {snapshot, live, db, gear, armory
       break
     case 'upgrade_per_gold':
       if (out.status === 'unknown') {
-        const catalog = !gear?.items && !out.upgrades && need('DungeonsForeverGear', gearStep)
+        // An older addon cannot send item stats, so its update comes first. The scan needs no gear addon.
+        const scanned = out.auctionGear
+        delete out.auctionGear
+        if (scanned?.addonUpdate || scanned?.step && out.factionFullScan && !out.step) {
+          delete out.step
+          out.reason = scanned.step
+          break
+        }
+        const catalog = armory && !gear?.items && !out.upgrades && need('DungeonsForeverGear', gearStep)
         // The scan step has its own field once Auctionator is there to follow it.
         const listed = out.factionFullScan && !out.step ? '' : depth()
         const ready = detected('Auctionator') || !listed

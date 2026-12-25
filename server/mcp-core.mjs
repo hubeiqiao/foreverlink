@@ -7,6 +7,7 @@ import {feedStatus, lastClosedReport, observedCharacterName, reconnectMessage, s
 import {restoreLocalGearAdvice} from './live-schema.mjs'
 import {mergeBank, readableBank} from './bank.mjs'
 import {keepBankLayout} from './bag-layout.mjs'
+import {keepGearListings} from './gear-listings.mjs'
 import {mergeGuildBank} from './guild-bank.mjs'
 import {guardForever} from './forever-content.mjs'
 import {bindEnchantPrices, cheapestPerEffect, enchantBudget} from './enchant-options.mjs'
@@ -111,7 +112,7 @@ const advisoryResults = new Map([
   ['vendor_flips', data => data.buyAndVendor?.items?.length || data.buyAtNeutralAndVendor?.items?.length ||
     data.crossHouse?.length || data.craftAndVendor?.length],
   ['gear_upgrades', data => data.preRaid?.pieces?.length || data.preRaid?.farmInstead?.length || data.preRaid?.requiresPvpRank?.length || data.slots?.some(slot => slot.upgrades?.length)],
-  ['upgrade_per_gold', data => data.upgrades?.length],
+  ['upgrade_per_gold', data => data.upgrades?.length || data.auctionGear?.status === 'known'],
   ['my_combat', data => data.encounters?.length || data.recentDeaths?.length],
   ['raid_combat', data => data.players?.length],
   ['talents', data => data.groups?.some(group => group.trees?.length) || data.trees?.length ||
@@ -142,6 +143,7 @@ export function cleanLive(doc, previous, owner = doc?.currentCharacter ?? previo
     const sections = c?.sections || {}
     mergeBank(sections, previous?.characters?.[id]?.sections?.bank)
     keepBankLayout(sections, previous?.characters?.[id]?.sections?.bankLayout)
+    keepGearListings(sections, previous?.characters?.[id]?.sections?.gearListings)
     mergeGuildBank(sections, previous?.characters?.[id]?.sections?.guildbank)
     // Addons up to 0.4.55 could send an empty list from a window that had not loaded. Keep the last good one.
     for (const [name, row] of Object.entries(c?.recipes ?? {})) {

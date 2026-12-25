@@ -307,6 +307,7 @@ const addonUpdates = [
   ['0.4.68', 'your own boss fights from the game\'s damage meter, and recipe lists opened during combat'],
   ['0.4.69', 'which bag and slot holds each item'],
   ['0.4.70', 'what each vendor you open sells, with prices and other costs'],
+  ['0.4.71', 'item stats and random suffixes of the gear in your auction house scan'],
 ]
 
 // Sections only a newer addon writes. The saved hello record can predate the running addon (the helper
@@ -316,7 +317,7 @@ const sectionAddonVersion = {legacy: '0.4.28', exploration: '0.4.28', legacyChal
   completedQuests: '0.4.66', questDetail: '0.4.66', mountList: '0.4.66', petList: '0.4.66', toyList: '0.4.66', appearances: '0.4.66', flightMap: '0.4.66',
   lockoutDetail: '0.4.66', auctionBids: '0.4.66',
   bossHealth: '0.4.67', timeLedger: '0.4.67', lootLedger: '0.4.67', ownfights: '0.4.68',
-  bagLayout: '0.4.69', bankLayout: '0.4.69', vendors: '0.4.70'}
+  bagLayout: '0.4.69', bankLayout: '0.4.69', vendors: '0.4.70', gearListings: '0.4.71'}
 
 // The same for a field that a newer addon added to an older section.
 const fieldAddonVersion = {skills: ['other', '0.4.66'], talents: ['specGroups', '0.4.66'], stats: ['dodge', '0.4.66'], rep: ['flags', '0.4.66'],

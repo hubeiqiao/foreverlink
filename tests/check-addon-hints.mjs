@@ -103,7 +103,7 @@ test('detected Auctionator needs a scan, even if the live price list is empty', 
   liveOnly.sections.prices = {...sections.player, data: {prices: []}}
   assert.equal(liveOnly.read('price_history', price).addonHint.action, 'capture')
 })
-test('equipment value identifies a missing gear catalog when the scan is current', () => {
+test('equipment value needs an addon update, not a gear catalog, when the scan is current', () => {
   const {read, input, scan, seen} = sample()
   scan()
   const value = () => read('upgrade_per_gold')
@@ -111,15 +111,16 @@ test('equipment value identifies a missing gear catalog when the scan is current
   delete input.gear
   delete input.db.gear
   assert.equal(value().status, 'unknown')
-  for (const view of ['gear_upgrades', 'upgrade_per_gold']) {
-    const hint = read(view).addonHint
-    assert.equal(hint?.addon, 'DungeonsForeverGear')
-    installStep(hint, 'DungeonsForever')
-    assert.match(hint.step, /DungeonsForeverGear/)
-  }
+  assert.equal(value().addonHint, undefined)
+  assert.match(value().reason, /ForeverLink addon 0\.4\.71 or later.*run a full scan/)
+  // The ranking in the upgrades view still comes from that catalog.
+  const hint = () => read('gear_upgrades').addonHint
+  assert.equal(hint()?.addon, 'DungeonsForeverGear')
+  installStep(hint(), 'DungeonsForever')
+  assert.match(hint().step, /DungeonsForeverGear/)
   seen('DungeonsForeverGear')
-  assert.equal(value().addonHint.action, 'capture')
-  assert.match(value().addonHint.step, /gear panel/i)
+  assert.equal(hint().action, 'capture')
+  assert.match(hint().step, /gear panel/i)
 })
 
 test('missing key ownership in a raid comparison and saved but empty sources give targeted steps', () => {

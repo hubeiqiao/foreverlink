@@ -61,7 +61,6 @@ const rows = [
   ['economy', potion, 'Auctionator', 'why', scan, ['reagentCostCopper']],
   ['economy', {view: 'listings'}, 'Auctionator', 'why', scan, ['recentPostings']],
   ['professions', {view: 'recipes'}, 'Auctionator', 'why', scan, []],
-  ['equipment', {view: 'value'}, 'DungeonsForeverGear', 'reason', /gear panel/, []],
   ['equipment', {view: 'upgrades'}, 'DungeonsForeverGear', 'upgradeReason', /gear panel/, []],
   ['journal', {view: 'quests'}, 'Questie', 'why', /Questie enabled and \/reload/, ['questieCompletedCount']],
   ['journal', {view: 'chain', quest: '90001'}, 'Questie', 'reason', /Enable QuestieDB/, ['doneCount', 'stepCount']],

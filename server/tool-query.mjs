@@ -31,6 +31,7 @@ import {isVendorSection, vendorsDetail} from './vendors.mjs'
 import {isHistorySection, isLootSection, lootDetail, paceSummary, progressDetail} from './histories.mjs'
 import {currenciesDetail, skillsDetail} from './character-panels.mjs'
 import {containerName} from './bag-layout.mjs'
+import {auctionGear, auctionGearPointer, GEAR_LISTINGS_ADDON, withAuctionGear} from './gear-listings.mjs'
 
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 const iso = t => Number.isFinite(t) && t > 0 ? new Date(t * 1000).toISOString() : null
@@ -466,6 +467,15 @@ function localRaid(combat) {
   }).filter(Boolean)}
 }
 
+// The newest auction scan's gear with its stats. Nothing for a character without the addon.
+function scannedGear(d, live, id, args, now, db) {
+  const character = live?.characters?.[id]
+  if (!character?.sections) return
+  const version = loadedAddonVersion(character)
+  return auctionGear({character, version, db, args, now, job: character.sections.player?.data?.class ?? d?.characters?.find(row => row.id === id)?.job,
+    needsUpdate: !version || version.localeCompare(GEAR_LISTINGS_ADDON, 'en', {numeric: true}) < 0})
+}
+
 function queryTool(name, args, input, now, reference = null) {
   const {snapshot: d, live, db, gear, farm, combat, raid, histories} = input
   const id = args.id || d?.characters?.find(c => c.context)?.id || defaultCharacter(live, d)
@@ -488,7 +498,7 @@ function queryTool(name, args, input, now, reference = null) {
   if (name === 'farm_report') {
     const out = farmReport(d, live, farm?.events ?? [], args, now, id ?? farm?.id, db)
     const upgrades = id ? upgradePerGold(gear, db, d, live, {id, lang: args.lang}, now, id) : null
-    out.upgrade_per_gold = upgrades?.upgrades?.length ? {status: 'available'} :
+    out.upgrade_per_gold = upgrades?.upgrades?.length || id && scannedGear(d, live, id, args, now, db)?.status === 'known' ? {status: 'available'} :
       {status: upgrades?.upgradeStatus ?? upgrades?.status ?? 'unknown',
         reason: upgrades?.upgradeReason ?? upgrades?.reason ?? 'No owner data for auction upgrades.'}
     return out
@@ -599,10 +609,15 @@ function queryTool(name, args, input, now, reference = null) {
     const coated = live?.characters?.[id]
     if (coated) out.weaponEnchants = weaponEnchants(live, coated, db, args.lang, now)
     if (preRaidRequest(name, args)) return preRaidEstimate(out, input, now)
+    const scanned = scannedGear(d, live, id, args, now, db)
+    if (scanned) Object.assign(out, auctionGearPointer(scanned, args))
     if (out.slots?.length) out.preRaidGuide = 'For a pre-raid budget, use equipment view upgrades with where "pre-raid".'
     return out
   }
-  if (name === 'upgrade_per_gold') return upgradePerGold(gear, db, d, live, args, now, id)
+  if (name === 'upgrade_per_gold') {
+    const out = upgradePerGold(gear, db, d, live, args, now, id), scanned = scannedGear(d, live, out.character ?? id, args, now, db)
+    return scanned ? withAuctionGear(out, scanned) : out
+  }
   if (name === 'quest_chain') return questChain(db, d, live, args, now, id)
   if (liveToolNames.has(name)) return liveQuery(d, live, name, args, now, db, reference, input.news, input)
   if (name === 'summary') {

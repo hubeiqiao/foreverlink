@@ -4,6 +4,7 @@ import {restoreRecipeColors} from './recipe-colors.mjs'
 import {cooldownSkillLine} from './feasibility.mjs'
 import {mergeBank} from './bank.mjs'
 import {readLayout} from './bag-layout.mjs'
+import {gearListingsData} from './gear-listings.mjs'
 import {guildBankData, mergeGuildBank} from './guild-bank.mjs'
 import {readClaim} from './namesakes.mjs'
 import {historySections, unpackHistory} from './history-schema.mjs'
@@ -557,7 +558,7 @@ function ownfights(value) {
 const layout = value => readLayout(value?.slots) ? {slots: value.slots} : undefined
 const rewardItems = rowList(12, 1, positive, positive, plainName)
 const journals = {
-  ownfights, bagLayout: layout, bankLayout: layout,
+  ownfights, bagLayout: layout, bankLayout: layout, gearListings: gearListingsData,
   // One unreadable ID makes every later one wrong, so the list is kept whole or not at all.
   completedQuests: value => positive(value?.base) && Array.isArray(value.ids) && value.ids.length ? {base: value.base, ids: value.ids.slice(0, 20000).filter(positive)} : undefined,
   completedQuestsNew: value => positive(value?.base) && Array.isArray(value.ids) ? {base: value.base, ids: value.ids.slice(0, 500).filter(positive)} : undefined,
@@ -629,6 +630,7 @@ const supplements = {
   completedQuests: ['base', 'gaps'], completedQuestsNew: ['base', 'gaps'], questDetail: ['logged', 'read', 'collapsed', 'rows'],
   mountList: ['total', 'unread', 'rows'], petList: ['total', 'rows'], toyList: ['total', 'of', 'listed', 'rows'], appearances: ['rows'],
   ownfights: ['v', 'fights', 'status', 'reason'], bagLayout: ['slots'], bankLayout: ['slots'],
+  gearListings: ['v', 'at', 'quick', 'level', 'seen', 'beaten', 'more', 'unread', 'stats', 'texts', 'rows', 'names', 'own', 'ownNames'],
   flightMap: ['total', 'rows'], lockoutDetail: ['rows', 'world'], auctionBids: ['own', 'bids'],
 }
 const standalone = new Set(['travel', 'exploration', 'legacyChallenges', 'auctionPending', 'gearAdvice', 'guildbank', 'deaths', 'ledgerDays', 'guideStep', 'statistics', 'hiddenNow',

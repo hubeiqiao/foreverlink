@@ -224,6 +224,7 @@ local supplementFields = {
   bossHealth = {"file", "since", "rows"}, ownfights = {"v", "fights"}, bagLayout = {"slots"}, bankLayout = {"slots"},
   timeLedger = {"file", "since", "first", "rows", "places", "quests", "levels", "gold"},
   lootLedger = {"file", "since", "rows", "names", "skipped"}, vendors = {"file", "since", "rows", "more", "skipped"},
+  gearListings = {"v", "at", "quick", "level", "seen", "beaten", "more", "unread", "stats", "texts", "rows", "names", "own", "ownNames"},
   skills = {"other", "collapsed"}, talents = {"specGroups", "unspentGroups", "unreadGroups"},
   statsSheet = {"dodge", "parry", "block", "blockValue", "defense", "spellPower", "spellHealing", "spellCrit", "hit", "haste", "expertise",
     "armorPenetration", "spellPenetration", "mainDamage", "offDamage", "itemLevel", "attributeBuffs"},
@@ -312,7 +313,7 @@ local supplementKiB = {guildbank = 32, recipeColors = 6, craftCooldowns = 16, tr
   stable = 8, gearSets = 12, titles = 8, legacyTrack = 8,
   completedQuests = 16, completedQuestsNew = 2, questDetail = 14, mountList = 12, petList = 12, toyList = 12, appearances = 4, flightMap = 12,
   lockoutDetail = 6, auctionBids = 10,
-  bossHealth = 4, ownfights = 16, bagLayout = 4, bankLayout = 12, timeLedger = 8, lootLedger = 8, vendors = 8}
+  bossHealth = 4, ownfights = 16, bagLayout = 4, bankLayout = 12, timeLedger = 8, lootLedger = 8, vendors = 8, gearListings = 16}
 local function supplement(kind, payload, now, targets)
   local missing = kind:match("^(.+)%.unavailable$")
   local key = missing or kind
@@ -336,7 +337,7 @@ local function supplement(kind, payload, now, targets)
     or key == "pet" or key == "pvp" or key == "group" or key == "guildbank" or key == "hello" or key == "deaths"
     or key == "bagSlots" or key == "bankSlots" or key == "owner"
     or key == "bankNames" or key == "equipQuality" or key == "ledgerDays" or key == "guideStep" or key == "statistics"
-    or key == "bossHealth" or key == "ownfights" or key == "bagLayout" or key == "bankLayout" or key == "timeLedger" or key == "lootLedger" or key == "vendors"
+    or key == "bossHealth" or key == "ownfights" or key == "bagLayout" or key == "bankLayout" or key == "timeLedger" or key == "lootLedger" or key == "vendors" or key == "gearListings"
     or key == "skills" or key == "talents" or key == "statsSheet" or key == "rep" or key == "currencies" or key == "spellbook" or key == "barExtras" or key == "hiddenNow"
     or key == "stable" or key == "gearSets" or key == "titles" or key == "legacyTrack" or key == "weaponEnchants" or key == "petCare"
     or key == "completedQuests" or key == "completedQuestsNew" or key == "questDetail" or key == "mountList" or key == "petList"
@@ -974,6 +975,19 @@ local function collectGroup()
     role = (role == "TANK" or role == "HEALER" or role == "DAMAGER") and role or nil, members = members[1] and members or nil }
 end
 
+-- What the client's own stats function returns for an item, and the global name of each stat.
+function frame.itemStats(link)
+  local stats, keys, observed = {}, {}, api(ItemStats, link)
+  for key, value in pairs(type(observed) == "table" and observed or {}) do
+    if type(key) == "string" then
+      local stat = key:match("^ITEM_MOD_([A-Z0-9_]+)_SHORT$")
+      stat = stat and stat:lower() or RESISTANCE_STATS[key:match("^RESISTANCE(%d)_NAME$")]
+      if stat and #stat <= 40 and itemNumber(value, -1e6, 1e6) and value ~= 0 then stats[stat], keys[stat] = value, key end
+    end
+  end
+  return stats, keys
+end
+
 local function itemDetail(link, id, gearOnly)
   local name, _, quality, baseLevel, _, _, _, _, equipLoc, _, _, classID, subclass, _, _, setID = api(ItemInfo, link or id)
   if gearOnly and (type(equipLoc) ~= "string" or not equipLoc:match("^INVTYPE_") or equipLoc == "INVTYPE_NON_EQUIP"
@@ -1005,18 +1019,8 @@ local function itemDetail(link, id, gearOnly)
         end
       end
     end
-    local observed = api(ItemStats, link)
-    if type(observed) == "table" then
-      local stats = {}
-      for key, value in pairs(observed) do
-        if type(key) == "string" then
-          local stat = key:match("^ITEM_MOD_([A-Z0-9_]+)_SHORT$")
-          stat = stat and stat:lower() or RESISTANCE_STATS[key:match("^RESISTANCE(%d)_NAME$")]
-          if stat and #stat <= 40 and itemNumber(value, -1e6, 1e6) and value ~= 0 then stats[stat] = value end
-        end
-      end
-      if next(stats) then detail.stats = stats end
-    end
+    local stats = frame.itemStats(link)
+    if next(stats) then detail.stats = stats end
   end
   detail.name = detail.name or detail.displayName
   return detail, equipLoc, classID, subclass
@@ -1081,7 +1085,7 @@ local function countBags(list, includeGear, previousNames, bankSizes)
   local out = {}
   for id, n in pairs(counts) do out[#out + 1] = { id, n } end
   table.sort(out, function(a, b) return a[1] < b[1] end)
-  local ordered, gear = {}, {}
+  local ordered, gear, kept = {}, {}, {}
   for link in pairs(links) do ordered[#ordered + 1] = link end
   table.sort(ordered)
   for _, link in ipairs(ordered) do
@@ -1090,9 +1094,10 @@ local function countBags(list, includeGear, previousNames, bankSizes)
     if detail then
       detail.equipLoc = loc
       row[3] = detail
-      gear[#gear + 1] = row
+      gear[#gear + 1], kept[#kept + 1] = row, link
     end
   end
+  if bankSizes then frame.bankLinks = kept end
   return out, #gear > 0 and gear or nil, names, readable and layout[1] and table.concat(layout, ";") or nil
 end
 
@@ -1276,6 +1281,8 @@ local function collectBank()
   -- Nil item info alone cannot distinguish a free slot from an item that hasn't loaded.
   if #items == 0 and not (C_Container and C_Container.GetContainerNumFreeSlots or GetContainerNumFreeSlots) then return end
   if tabbed then chardb.bankTabCount = loaded end
+  -- The bank is closed at the auction house. Its gear is compared from these links.
+  chardb.bankGear = frame.bankLinks
   containerUse.arranged("bankLayout", layout)
   local slots = containerUse.rows(list, function(bag)
     if not tabbed then return containerUse.worn(bag) end
@@ -2898,7 +2905,7 @@ do
 
   local function readRow(scan, i)
     -- GetReplicateItemInfo has 18 returns. The generic api() helper stops at 16.
-    local _, _, count, _, _, _, _, _, _, buyout, _, _, _, _, _, _, id, ready = C_AuctionHouse.GetReplicateItemInfo(i)
+    local _, _, count, _, usable, _, _, _, _, buyout, _, _, _, _, _, _, id, ready = C_AuctionHouse.GetReplicateItemInfo(i)
     if secret(count) or secret(buyout) or secret(id) or secret(ready) then return end
     if not count and not id and not buyout then return false end -- stale size after close
     if buyout == 0 or count == 0 or (ready and not buyout) then return end
@@ -2915,6 +2922,7 @@ do
       scan.pending[#scan.pending + 1] = i -- let the scanning addon warm the item cache
     elseif positive(count) and positive(buyout) then
       add(scan, id, count, buyout / count)
+      pcall(frame.gearSeen, scan, id, count, buyout / count, usable, i)
     end
   end
 
@@ -2955,6 +2963,7 @@ do
         scan.at, scan.byID, scan.pending = time(), nil, nil
         v.ready = scan
         v.fullAt = scan.at
+        pcall(frame.gearStart, scan, v.market)
       end
     end
     local function step()
@@ -2994,6 +3003,7 @@ do
           -- Item variants (suffixes, item levels) share one row, as in a listing scan.
           if price < item[2] then item[2], item[5] = price, price end
           item[4] = item[4] + count
+          pcall(frame.gearSeen, scan, id, count, price, nil, nil, row.itemKey)
         end
         index = i + 1
       end
@@ -3001,6 +3011,7 @@ do
       if #scan.items > 0 then
         scan.at = time()
         v.ready = scan
+        pcall(frame.gearStart, scan, v.market, true)
       end
     end
     local function step()
@@ -5746,6 +5757,313 @@ function frame.sendVendors(leaving)
   frame.vendorSent, frame.vendorDirty = now, waiting or nil
 end
 
+-- Gear in the auction list that the player's own scan downloaded, with the stats the game gives for each random suffix.
+-- Nothing is scanned, searched or bought here, and no seller or bidder is read. One row per item and suffix:
+-- ID, suffix ID, lowest price, units, item level, required level, equip place, class, subclass, 1 when the tooltip was
+-- read, then "stat:amount ..." and effect lines as "text" or "text=number". Stats and texts are numbers in the record's
+-- own lists. Rows of worn and carried gear start with the inventory slot, "b" (bags) or "k" (bank).
+frame.gearPlaces = { HEAD = "HEAD", NECK = "NECK", SHOULDER = "SHOULDER", CLOAK = "CLOAK", CHEST = "CHEST", ROBE = "CHEST", WAIST = "WAIST",
+  LEGS = "LEGS", FEET = "FEET", WRIST = "WRIST", HAND = "HAND", FINGER = "FINGER", TRINKET = "TRINKET", WEAPON = "WEAPON",
+  WEAPONMAINHAND = "WEAPONMAINHAND", WEAPONOFFHAND = "WEAPONOFFHAND", ["2HWEAPON"] = "2HWEAPON", HOLDABLE = "HOLDABLE", SHIELD = "SHIELD",
+  RANGED = "RANGED", RANGEDRIGHT = "RANGED", THROWN = "RANGED", RELIC = "RELIC" }
+
+-- Equip place, class and subclass from the client's static item data. False for anything that is not weapon or armor.
+function frame.gearKind(item)
+  local _, _, _, loc, _, class, sub = api(C_Item and C_Item.GetItemInfoInstant or GetItemInfoInstant, item)
+  local place = isPlainString(loc) and frame.gearPlaces[loc:gsub("^INVTYPE_", "")]
+  if not place or class ~= 2 and class ~= 4 then return false end
+  return { place = place, class = class, sub = itemNumber(sub, -1, 100) or 0 }
+end
+
+-- The parts of a link that change the item's stats: ID, suffix, the suffix strength of a negative suffix, and bonus IDs.
+function frame.gearKey(link)
+  local fields = {}
+  for field in ((link:match("item:([%d:%-]+)") or "") .. ":"):gmatch("([^:]*):") do fields[#fields + 1] = field end
+  local suffix = tonumber(fields[7]) or 0
+  local key = { fields[1] or "", suffix, suffix < 0 and (tonumber(fields[8]) or 0) % 65536 or 0 }
+  for i = 14, 13 + math.min(tonumber(fields[13]) or 0, 12) do key[#key + 1] = fields[i] or "" end
+  return table.concat(key, ":"), suffix
+end
+
+-- One listing of the scan that is being read. The caller already has its price, so this adds a link read for gear only.
+function frame.gearSeen(scan, id, count, price, usable, index, itemKey)
+  local gear = scan.gear
+  if not gear then gear = { kinds = {}, byKey = {}, list = {}, unread = 0 }; scan.gear = gear end
+  local kind = gear.kinds[id]
+  if kind == nil then kind = frame.gearKind(id); gear.kinds[id] = kind end
+  if not kind or not api(issecretvalue, usable) and usable == false then return end
+  local link, key = nil, nil
+  if itemKey then
+    key = table.concat({ id, itemNumber(itemKey.itemLevel, 0, 1e4) or 0, itemNumber(itemKey.itemSuffix, -2^31, 2^31) or 0 }, ":")
+  else
+    link = api(C_AuctionHouse.GetReplicateItemLink, index)
+    if not isPlainString(link) then gear.unread = gear.unread + 1; return end
+    key = frame.gearKey(link)
+  end
+  local row = gear.byKey[key]
+  if row then row.price, row.count = math.min(row.price, price), row.count + count; return end
+  row = { id = id, link = link, price = price, count = count, kind = kind }
+  if itemKey then row.level, row.suffix = itemNumber(itemKey.itemLevel, 0, 1e4) or 0, itemNumber(itemKey.itemSuffix, -2^31, 2^31) or 0 end
+  gear.byKey[key], gear.list[#gear.list + 1] = row, row
+end
+
+-- Fills in one row: "wait" while the client loads the item, false when this character cannot wear it, true when read.
+-- The tooltip is the authority, because the stats function can leave out a suffix or the school of spell damage.
+function frame.readGear(row, level, own)
+  local link, data = row.link, nil
+  if link then
+    -- Compare items, not enchants.
+    link = link:gsub("(item:%d+):%d*", "%1:", 1)
+    data = api(C_TooltipInfo and C_TooltipInfo.GetHyperlink, link)
+  else
+    data = api(C_TooltipInfo and C_TooltipInfo.GetItemKey, row.id, row.level, row.suffix)
+    link = type(data) == "table" and isPlainString(data.hyperlink) and data.hyperlink or nil
+    -- A plain item link would show a suffix item without its suffix.
+    if not link and row.suffix ~= 0 and type(data) ~= "table" then return "wait" end
+  end
+  local name, _, _, baseLevel, needs = api(ItemInfo, link or row.id)
+  if not isPlainString(name) then return "wait" end
+  needs = itemNumber(needs, -1, 1000) or 0
+  if needs > level and not own then return false end
+  local stats, keys = frame.itemStats(link or "item:" .. row.id)
+  local labels, sums, texts, lines = {}, {}, {}, type(data) == "table" and type(data.lines) == "table" and data.lines or nil
+  for _, stat in ipairs({ "STRENGTH", "AGILITY", "STAMINA", "INTELLECT", "SPIRIT", "SPELL_POWER" }) do keys[stat:lower()] = keys[stat:lower()] or "ITEM_MOD_" .. stat .. "_SHORT" end
+  for number, stat in pairs(RESISTANCE_STATS) do keys[stat] = keys[stat] or "RESISTANCE" .. number .. "_NAME" end
+  for stat, key in pairs(keys) do if isPlainString(_G[key]) then labels[_G[key]] = stat end end
+  local types = Enum and Enum.TooltipDataLineType or {}
+  for i, line in ipairs(lines or {}) do
+    local kind, text = line.type, isPlainString(line.leftText) and line.leftText:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "") or ""
+    if i == 1 and text ~= "" and not (row.link and row.link:find("|h[", 1, true)) then row.name = text end
+    local function is(name) return kind ~= nil and kind == types[name] end
+    if is("EquipSlot") and (line.isValidInvSlot == false or line.isValidItemType == false) then return false end
+    if is("UsageRequirement") then
+      -- Red means not met. The level has its own check above.
+      local color, level = type(line.leftColor) == "table" and line.leftColor or {}, Enum.TooltipDataUsageRequirementType
+      if (itemNumber(color.r, -1, 2) or 0) > 0.9 and (itemNumber(color.g, -1, 2) or 1) < 0.3
+        and not (level and line.requirementType == level.Level) then return false end
+    end
+    local amount, label = text:match("^%+(%d+)%s*(.-)%s*$")
+    local stat = amount and labels[label]
+    local function starts(global) return isPlainString(_G[global]) and text:sub(1, #_G[global]) == _G[global] end
+    if is("ItemEnchantmentPermanent") then text = ""
+    elseif stat then sums[stat] = (sums[stat] or 0) + tonumber(amount)
+    elseif amount or is("ItemSpellTriggerOnEquip") or is("ItemSpellTriggerOnUse") or is("ItemSpellTriggerOnProc")
+      or starts("ITEM_SPELL_TRIGGER_ONEQUIP") or starts("ITEM_SPELL_TRIGGER_ONUSE") or starts("ITEM_SPELL_TRIGGER_ONPROC") then
+      -- A line that only repeats a value of the stats function in the client's own wording says nothing new.
+      -- Spell lines always stay: they name the school.
+      local repeated = false
+      for name, value in pairs(stats) do
+        local format = keys[name] and _G[keys[name]:gsub("_SHORT$", "")]
+        if isPlainString(format) and format:find("%%[ds]") and not name:find("^spell_") then
+          local sentence = format:gsub("%%c", ""):gsub("%%[ds]", (tostring(value):gsub("%%", "%%%%")))
+          if text:find((sentence:gsub("%%%%", "%%")), 1, true) then repeated = true end
+        end
+      end
+      if not repeated then
+        local short = boundedText(text, 220)
+        texts[#texts + 1] = { text = short ~= text and short .. "..." or text, grows = amount ~= nil or is("ItemSpellTriggerOnEquip") or starts("ITEM_SPELL_TRIGGER_ONEQUIP") }
+      end
+    end
+  end
+  for stat, sum in pairs(sums) do stats[stat] = math.max(stats[stat] or 0, sum) end
+  row.compare = {}
+  for stat, value in pairs(stats) do row.compare[stat] = value end
+  for _, effect in ipairs(texts) do
+    -- "Up to 14" and "up to 27" of one effect share a text. The number stays with the row.
+    -- The full stop of the sentence is not part of the number.
+    local pattern = effect.text:find("%d%.%d") and "%d+%.%d+" or "%d+"
+    local short, times = effect.text:gsub(pattern, "#")
+    if times == 1 and not short:find("%d") and not effect.text:find("#", 1, true) then
+      effect.number, effect.text = effect.text:match(pattern), short
+    end
+    if effect.grows and effect.number then row.compare["=" .. effect.text] = (row.compare["=" .. effect.text] or 0) + tonumber(effect.number)
+    else row.compare["=" .. effect.text .. (effect.number or "")] = 1 end
+  end
+  row.name = row.link and boundedText(row.link:match("|h%[(.-)%]|h"), 100) or boundedText(row.name, 100) or name
+  row.stats, row.texts, row.known, row.needs = stats, texts, lines ~= nil, needs
+  row.itemLevel = itemNumber((api(DetailedItemLevel, link or row.id)), 0, 10000) or itemNumber(baseLevel, 0, 10000) or 0
+  if link then row.suffix = select(2, frame.gearKey(link)) end
+  row.suffix = row.suffix or 0
+  row.group = row.kind.class == 2 and row.kind.place .. row.kind.sub or row.kind.place
+  return true
+end
+
+-- Whether a gives at least everything b gives. An unread effect could be the difference.
+function frame.gearCovers(a, b)
+  if not b.known then return false end
+  for stat, value in pairs(b.compare) do if (a.compare[stat] or 0) < value then return false end end
+  return true
+end
+
+-- Worn gear first, then what the hands can hold, then the rest of the bags and the bank.
+function frame.gearOwn()
+  local rows, hands, others, seen = {}, {}, {}, {}
+  local function add(where, link)
+    local id = isPlainString(link) and #link <= 512 and itemIDFromLink(link)
+    local kind = id and frame.gearKind(id)
+    local key = kind and where .. " " .. frame.gearKey(link)
+    if not key or seen[key] then return end
+    seen[key] = true
+    local list = where ~= "b" and where ~= "k" and rows or (kind.class == 2 or kind.place == "HOLDABLE" or kind.place == "SHIELD") and hands or others
+    list[#list + 1] = { id = id, link = link, kind = kind, where = where }
+  end
+  for slot = 1, 18 do if slot ~= 4 then add(slot, api(GetInventoryItemLink, "player", slot)) end end
+  for _, bag in ipairs((containerLists())) do
+    for slot = 1, api(containerSlots, bag) or 0 do add("b", (select(3, api(containerItem, bag, slot)))) end
+  end
+  for _, link in ipairs(type(chardb.bankGear) == "table" and chardb.bankGear or {}) do add("k", link) end
+  for _, list in ipairs({ hands, others }) do for _, row in ipairs(list) do if #rows < 80 then rows[#rows + 1] = row end end end
+  return rows
+end
+
+-- A listing that another one matches in everything for no more gold is left out, and so is one that worn gear matches.
+-- Two rings, trinkets or one-handed weapons can be worn, so there two better ones are needed. Weapons and off-hand items are
+-- never measured against worn gear: a one-hander weaker than the worn staff can win together with an off-hand item.
+function frame.gearBeaten(job, row)
+  local place, better = row.kind.place, 0
+  local pair = place == "FINGER" or place == "TRINKET" or place == "WEAPON"
+  for _, other in ipairs(job.groups[row.group]) do
+    if other ~= row and other.price <= row.price and frame.gearCovers(other, row)
+      and (other.price < row.price or other.order < row.order or not frame.gearCovers(row, other)) then
+      better = better + 1
+      if better >= (pair and 2 or 1) then return true end
+    end
+  end
+  if row.kind.class == 2 and place ~= "RANGED" or place == "HOLDABLE" or place == "SHIELD" then return false end
+  better = 0
+  for _, worn in ipairs(job.own) do
+    if type(worn.where) == "number" and worn.read and worn.kind.place == place and frame.gearCovers(worn, row) then better = better + 1 end
+  end
+  return better >= (pair and 2 or 1)
+end
+
+function frame.gearRecord(job)
+  local statIDs, statNames, textIDs, texts, size = {}, {}, {}, {}, 0
+  local function index(ids, list, value)
+    if not ids[value] then list[#list + 1] = value; ids[value] = #list; size = size + #json(value) + 1 end
+    return ids[value]
+  end
+  local function cell(row)
+    local amounts, effects = {}, {}
+    for stat in pairs(row.stats) do amounts[#amounts + 1] = stat end
+    table.sort(amounts)
+    for i, stat in ipairs(amounts) do amounts[i] = index(statIDs, statNames, stat) .. ":" .. frame.number(row.stats[stat], 1) end
+    for i, effect in ipairs(row.texts) do effects[i] = index(textIDs, texts, effect.text) .. (effect.number and "=" .. effect.number or "") end
+    return table.concat({ row.id, row.suffix, row.price and ("%.0f"):format(math.max(1, row.price)) or "", row.count or "", row.itemLevel, row.needs,
+      row.kind.place, row.kind.class, row.kind.sub, row.known and 1 or 0, table.concat(amounts, " "), table.concat(effects, " ") }, ",")
+  end
+  local rows, names, own, ownNames, more, groups, order = {}, {}, {}, {}, 0, {}, {}
+  local function put(row, list, labels, prefix, limit)
+    if size > limit then return false end
+    local text, name = prefix .. cell(row), row.name:gsub('[|;"\\%c]', " ")
+    list[#list + 1], labels[#labels + 1], size = text, name, size + #text + #name + 2
+    return true
+  end
+  for _, row in ipairs(job.own) do if row.read then put(row, own, ownNames, row.where .. ",", 4000) end end
+  for _, row in ipairs(job.kept) do
+    if not groups[row.group] then groups[row.group] = {}; order[#order + 1] = row.group end
+    table.insert(groups[row.group], row)
+  end
+  table.sort(order)
+  for _, group in ipairs(order) do
+    table.sort(groups[group], function(a, b)
+      if a.itemLevel ~= b.itemLevel then return a.itemLevel > b.itemLevel end
+      if a.price ~= b.price then return a.price < b.price end
+      return a.order < b.order
+    end)
+  end
+  -- Every kind of item gets its turn, so a full record never drops a whole kind.
+  local turn, found = 1, true
+  while found do
+    found = false
+    for _, group in ipairs(order) do
+      local row = groups[group][turn]
+      if row then
+        found = true
+        if not put(row, rows, names, "", 12000) then more = more + 1 end
+      end
+    end
+    turn = turn + 1
+  end
+  return { v = 1, at = job.at, quick = job.quick and 1 or nil, level = job.level, seen = job.seen, beaten = job.beaten, more = more, unread = job.unread,
+    stats = table.concat(statNames, ","), texts = texts, rows = table.concat(rows, ";"), names = table.concat(names, ";"),
+    own = table.concat(own, ";"), ownNames = table.concat(ownNames, ";") }
+end
+
+-- One slice of work. Returns the delay before the next, or nothing when the record is sent.
+function frame.gearStep(job, now)
+  if not now and api(InCombatLockdown) then return 3 end
+  local began, done = api(debugprofilestop), 0
+  local function busy()
+    done = done + 1
+    if now then return true end
+    local clock = began and api(debugprofilestop)
+    return done <= 10 and not (clock and clock - began > 4)
+  end
+  while job.stage == "read" do
+    local row = job.queue[job.next]
+    if not row then
+      if job.waiting[1] and not now and job.tries < 8 then
+        job.queue, job.waiting, job.next, job.tries = job.waiting, {}, 1, job.tries + 1
+        return 1
+      end
+      for _, late in ipairs(job.waiting) do if not late.where then job.unread = job.unread + 1 end end
+      job.stage, job.next = "compare", 1
+    else
+      if not busy() then return 0 end
+      job.next = job.next + 1
+      local ok, state = pcall(frame.readGear, row, job.level, row.where ~= nil)
+      if not ok then state = "wait" end
+      if state == "wait" then
+        job.waiting[#job.waiting + 1] = row
+        -- Asks the client for the item's own data only. It is not an auction query.
+        if job.tries == 0 and not now then api(C_Item and C_Item.RequestLoadItemDataByID, row.id) end
+      elseif state then
+        row.read = true
+        if not row.where then
+          job.seen = job.seen + 1
+          job.groups[row.group] = job.groups[row.group] or {}
+          table.insert(job.groups[row.group], row)
+          row.order, job.listed[job.seen] = job.seen, row
+        end
+      end
+    end
+  end
+  while job.listed[job.next] do
+    if not busy() then return 0 end
+    local row = job.listed[job.next]
+    job.next = job.next + 1
+    if frame.gearBeaten(job, row) then job.beaten = job.beaten + 1 else job.kept[#job.kept + 1] = row end
+  end
+  frame.gearJob = nil
+  frame.sendHistory("gearListings", frame.gearRecord(job))
+end
+
+-- The rows were copied while the list was read, so this may go on after the window closed.
+function frame.gearStart(scan, market, quick)
+  local gear = scan.gear or { list = {}, unread = 0 }
+  scan.gear = nil
+  local level = itemNumber(api(UnitLevel, "player"), 0, 1000)
+  if market ~= "faction" or not level then return end
+  local job = { at = scan.at, quick = quick, level = level, stage = "read", queue = frame.gearOwn(), next = 1, tries = 0, waiting = {},
+    unread = gear.unread, seen = 0, beaten = 0, listed = {}, groups = {}, kept = {} }
+  job.own = {}
+  for i, row in ipairs(job.queue) do job.own[i] = row end
+  for _, row in ipairs(gear.list) do job.queue[#job.queue + 1] = row end
+  frame.gearJob = job -- a newer scan replaces an unfinished one
+  local function step()
+    if frame.gearJob ~= job then return end
+    local ok, delay = pcall(frame.gearStep, job)
+    if ok and delay then C_Timer.After(delay, step) else frame.gearJob = nil end
+  end
+  C_Timer.After(0, step)
+end
+
+-- No timer runs after logout. Items the client has not loaded stay out and are counted as unread.
+function frame.gearLeave()
+  if frame.gearJob then frame.gearStep(frame.gearJob, true) end
+end
+
 -- Panels the client can read at any time, and the stable while it is open. Each has its own small record. One value
 -- that is missing, restricted or of the wrong type drops the whole record, so a partial list is never sent as complete.
 -- Counts the hunter's pets as they change. The GUID only tells two pets with one name apart here and is never sent.
@@ -6798,6 +7116,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
         pcall(crafting.collect, true)
       end
       pcall(auctionScan.logout)
+      pcall(frame.gearLeave)
       pcall(frame.readJournalator, true)
       pcall(frame.readGuideStep)
       pcall(frame.readStatistics)

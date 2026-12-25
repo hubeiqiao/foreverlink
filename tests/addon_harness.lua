@@ -3086,6 +3086,196 @@ if scenario == "vendors" or scenario == "vendors-old-api" then
   eq(#calls, 0)
   return
 end
+-- Gear in the scanned auction list, with the stats of each random suffix. All items are invented.
+if scenario == "gear-listings" or scenario == "gear-quick" then
+  local quick = scenario == "gear-quick"
+  local secret, combat, forbidden, rows, level = {}, false, 0, {}, 40
+  function issecretvalue(v) return v == secret end
+  InCombatLockdown = function() return combat end
+  UnitLevel = function() return level end
+  ITEM_MOD_INTELLECT_SHORT, ITEM_MOD_STAMINA_SHORT, ITEM_MOD_SPELL_POWER_SHORT, ITEM_MOD_HIT_RATING = "Intellect", "Stamina", "Spell Power", "Improves hit rating by %s."
+  ITEM_SPELL_TRIGGER_ONEQUIP = "Equip:"
+  Enum = Enum or {}
+  Enum.TooltipDataLineType = { ItemEnchantmentPermanent = 15, EquipSlot = 21, UsageRequirement = 43, ItemSpellTriggerOnUse = 44, ItemSpellTriggerOnEquip = 45 }
+  Enum.TooltipDataUsageRequirementType = { RaceClass = 0, Level = 5 }
+  local fire14, fire27 = "Equip: Increases damage done by Fire spells and effects by up to 14.", "+27 Fire Spell Damage"
+  -- id: name, place, class, subclass, item level, required level, stats of the client's function, tooltip lines
+  local items = {
+    [50001] = { "Fixture Staff", "INVTYPE_2HWEAPON", 2, 10, 42, 37, { INTELLECT = 10, SPELL_POWER = 20, DAMAGE_PER_SECOND = 30.25 }, { "+10 Intellect" } },
+    [50002] = { "Fixture Dagger", "INVTYPE_WEAPON", 2, 15, 40, 35, { DAMAGE_PER_SECOND = 25 }, {} },
+    [50003] = { "Fixture Orb", "INVTYPE_HOLDABLE", 4, 0, 38, 33, { INTELLECT = 6 }, { "+6 Intellect", fire14 } },
+    [50004] = { "Fixture Robe", "INVTYPE_ROBE", 4, 1, 40, 35, { STAMINA = 5 }, { "+5 Stamina", "Equip: Improves hit rating by 8." } },
+    [50005] = { "Fixture Plate", "INVTYPE_CHEST", 4, 4, 40, 35, { STAMINA = 30 }, { "+30 Stamina" }, plate = true },
+    [50006] = { "Fixture Sword", "INVTYPE_WEAPON", 2, 7, 60, 55, { DAMAGE_PER_SECOND = 50 }, {} },
+    [50007] = { "Fixture Slow Ring", "INVTYPE_FINGER", 4, 0, 40, 35, { STAMINA = 3 }, { "+3 Stamina" }, wait = 2 },
+    [50008] = { "Fixture Lost Ring", "INVTYPE_FINGER", 4, 0, 40, 35, {}, {}, wait = 1e9 },
+    [50009] = { "Fixture Class Hood", "INVTYPE_HEAD", 4, 1, 40, 35, { STAMINA = 9 }, { "+9 Stamina" }, class = true },
+    [50010] = { "Fixture Cloth", "", 7, 5, 1, 0, {}, {} },
+    [50011] = { "Fixture Hood", "INVTYPE_HEAD", 4, 1, 30, 25, { STAMINA = 4 }, { "+4 Stamina" } },
+  }
+  -- The client's stats function leaves the suffix out. Only the tooltip names it.
+  local suffixes = { [101] = { "of Fixture Wrath", { fire27 } }, [102] = { "of the Fixture Eagle", { "+7 Intellect", "+7 Stamina" } } }
+  local reads, loads = {}, {}
+  local function parts(link)
+    if type(link) == "number" then return link, 0 end
+    local id, suffix = link:match("item:(%d+):[^:]*:[^:]*:[^:]*:[^:]*:[^:]*:(%-?%d*)")
+    return tonumber(id or link:match("item:(%d+)")), tonumber(suffix) or 0
+  end
+  local function named(id, suffix) return items[id][1] .. (suffixes[suffix] and " " .. suffixes[suffix][1] or "") end
+  local function link(id, suffix, unique, enchant)
+    return ("|cffffffff|Hitem:%d:%s:::::%s:%d:40:63|h[%s]|h|r"):format(id, enchant or "", suffix or "", unique or 0, named(id, suffix))
+  end
+  C_Item.GetItemInfoInstant = function(id) id = parts(id); local i = items[id]; if i then return id, "", "", i[2], 1, i[3], i[4] end end
+  C_Item.GetItemInfo = function(item)
+    local id = parts(item); local i = items[id]
+    if not i then return end
+    reads[id] = (reads[id] or 0) + 1
+    if reads[id] <= (i.wait or 0) then return end
+    return i[1], nil, 2, i[5], i[6], "", "", 1, i[2], 1, 1, i[3], i[4], 2, 0
+  end
+  C_Item.RequestLoadItemDataByID = function(id) loads[id] = (loads[id] or 0) + 1 end
+  C_Item.GetDetailedItemLevelInfo = nil
+  C_Item.GetItemStats = function(item)
+    local out = {}
+    for stat, value in pairs(items[(parts(item))][7]) do out["ITEM_MOD_" .. stat .. "_SHORT"] = value end
+    if (parts(item)) == 50004 then out.ITEM_MOD_HIT_RATING_SHORT = 8 end
+    return out
+  end
+  local function tooltip(id, suffix, enchanted)
+    local i = items[id]
+    if reads[id] and reads[id] < (i.wait or 0) then return end
+    local out = { { type = 22, leftText = named(id, suffix) }, { type = 21, leftText = "Slot", rightText = "Type", isValidInvSlot = true, isValidItemType = not i.plate } }
+    local function add(text) out[#out + 1] = { type = text:find("^Equip:") and 45 or 0, leftText = text } end
+    for _, text in ipairs(i[8]) do add(text) end
+    for _, text in ipairs(suffixes[suffix] and suffixes[suffix][2] or {}) do add("|cff00ff00" .. text .. "|r") end
+    if enchanted then out[#out + 1] = { type = 15, leftText = "+50 Intellect" } end
+    if i.class then out[#out + 1] = { type = 43, requirementType = 0, leftText = "Classes: Other", leftColor = { r = 1, g = 0.125, b = 0.125 } } end
+    return { lines = out }
+  end
+  C_TooltipInfo = {
+    GetHyperlink = function(text) local id, suffix = parts(text); return tooltip(id, suffix, text:find("item:%d+:%d") ~= nil) end,
+    GetItemKey = function(id, _, suffix) local data = tooltip(id, suffix); if data then data.hyperlink = link(id, suffix) end return data end,
+  }
+  local worn = { [16] = link(50001, nil, 5, 2504), [1] = link(50011) }
+  GetInventoryItemLink = function(_, slot) return worn[slot] end
+  GetInventoryItemID = function(_, slot) return worn[slot] and (parts(worn[slot])) end
+  local bag = { link(50003) }
+  C_Container = { GetContainerNumSlots = function(id) return id == 0 and 4 or 0 end, GetContainerNumFreeSlots = function(id) return id == 0 and 4 - #bag or 0, 0 end,
+    GetContainerItemInfo = function(id, slot) local l = id == 0 and bag[slot]; if l then return { itemID = (parts(l)), stackCount = 1, hyperlink = l } end end }
+  local function no() forbidden = forbidden + 1 end
+  local bus = {}
+  C_AuctionHouse = { ReplicateItems = no, SendSearchQuery = no, SendBrowseQuery = no, RequestMoreBrowseResults = no, PlaceBid = no, StartCommoditiesPurchase = no,
+    QueryOwnedAuctions = function() end, GetNumOwnedAuctions = function() return 0 end,
+    GetNumReplicateItems = function() return quick and 0 or #rows end,
+    GetReplicateItemInfo = function(i)
+      local r = rows[i + 1]
+      return "Fixture", nil, r.count or 1, nil, r.usable, nil, nil, nil, nil, r.price, nil, "PrivateBidder", nil, "PrivateSeller", "PrivateSeller-Full", nil, r.id, true
+    end,
+    GetReplicateItemLink = function(i) local r = rows[i + 1]; if not r.nolink then return link(r.id, r.suffix, i) end end }
+  Auctionator = { IncrementalScan = { Events = { ScanComplete = "done" } }, EventBus = { Register = function(_, l) bus[#bus + 1] = l end } }
+  local s = ledgerSession("gearListings")
+  local function eq(a, b) if a ~= b then error("got " .. tostring(a) .. ", expected " .. tostring(b), 2) end end
+  local function place(neutral)
+    GetRealZoneText = function() return neutral and "Tanaris" or "Elwynn Forest" end
+    C_Map.GetBestMapForUnit = function() return neutral and 1446 or 1429 end
+  end
+  local function begin()
+    if quick then
+      local list = {}
+      for i, r in ipairs(rows) do list[i] = { itemKey = { itemID = r.id, itemLevel = items[r.id][5], itemSuffix = r.suffix or 0 }, minPrice = r.price, totalQuantity = r.count or 1, private = "PrivateSeller" } end
+      for _, l in ipairs(bus) do l:ReceiveEvent("done", list) end
+    else fire("REPLICATE_ITEM_LIST_UPDATE") end
+  end
+  local function scan(neutral)
+    now = now + 1000; s.clear(); place(neutral)
+    fire("AUCTION_HOUSE_SHOW"); drain(); begin()
+  end
+  local function sent() local out = s.sent(); eq(forbidden, 0); return out[#out], #out end
+  local function field(body, name) return body and (body:match('"' .. name .. '":"([^"]*)"') or body:match('"' .. name .. '":(%-?[%d]+)')) end
+  local function row(body, id, suffix) for r in (field(body, "rows") or ""):gmatch("[^;]+") do if r:find("^" .. id .. "," .. (suffix or 0) .. ",") then return r end end end
+  -- Stats by name, because the numbers of a record's own lists depend on what else is in it.
+  local function stats(body, r)
+    local names, texts, out = {}, {}, {}
+    for n in field(body, "stats"):gmatch("[^,]+") do names[#names + 1] = n end
+    for t in (body:match('"texts":%[(.-)%]') or ""):gmatch('"([^"]*)"') do texts[#texts + 1] = t end
+    local amounts, effects = r:match("([^,]*),([^,]*)$")
+    for i, v in amounts:gmatch("(%d+):(%S+)") do out[#out + 1] = names[tonumber(i)] .. " " .. v end
+    for e in effects:gmatch("%S+") do local i, v = e:match("^(%d+)=?(.*)$"); out[#out + 1] = (texts[tonumber(i)]:gsub("#", v)) end
+    return table.concat(out, "|")
+  end
+  ForeverLinkDB, ForeverLinkCharDB = {}, { bankGear = { link(50002, 102) } }
+  s.login(); eq(#s.sent(), 0)
+  rows = {
+    { id = 50002, suffix = 101, price = 90000 }, { id = 50002, suffix = 101, price = 70000 }, { id = 50002, suffix = 102, price = 40000 },
+    { id = 50002, price = 80000 }, -- the plain dagger costs more than the same dagger with a suffix, but two one-handers can be worn
+    { id = 50003, price = 30000 }, { id = 50004, price = 20000 }, { id = 50005, price = 10, usable = false }, { id = 50006, price = 10, usable = false },
+    { id = 50007, price = 500 }, { id = 50008, price = 500 }, { id = 50009, price = 10 }, { id = 50010, price = 5, count = 20 },
+    { id = 50011, price = 10 }, -- the same hood is worn
+  }
+  if quick then rows[7].usable, rows[8].usable = nil, nil; table.remove(rows, 1) end
+  scan(); eq(#s.sent(), 0); fire("AUCTION_HOUSE_CLOSED"); drain()
+  local body, count = sent()
+  eq(count, 1); eq(field(body, "level"), "40"); eq(field(body, "quick"), quick and "1" or nil)
+  -- One price per suffix, the lowest one, and the units of that suffix.
+  assert(row(body, 50002, 101):find(quick and "^50002,101,70000,1,40,35,WEAPON,2,15,1," or "^50002,101,70000,2,40,35,WEAPON,2,15,1,"), row(body, 50002, 101))
+  eq(stats(body, row(body, 50002, 101)), "damage_per_second 25|" .. fire27)
+  eq(stats(body, row(body, 50002, 102)), "damage_per_second 25|intellect 7|stamina 7")
+  eq(stats(body, row(body, 50003)), "intellect 6|" .. fire14)
+  assert(row(body, 50003):find("=14$") and body:find("by up to #.", 1, true), "the number took the full stop")
+  -- An effect line that only repeats the stats function is not sent again.
+  eq(stats(body, row(body, 50004)), "hit_rating 8|stamina 5")
+  assert(not body:find("Improves hit", 1, true) and body:find("hit_rating", 1, true), body)
+  assert(row(body, 50007), "an item that loaded late was lost")
+  eq(row(body, 50008), nil); eq(field(body, "unread"), "1"); assert(loads[50008] == 1, "asked for the item more than once")
+  eq(row(body, 50005), nil); eq(row(body, 50006), nil); eq(row(body, 50009), nil); eq(row(body, 50010), nil)
+  eq(row(body, 50011), nil); eq(row(body, 50002, 0), nil); eq(field(body, "beaten"), "2"); eq(field(body, "seen"), "7"); eq(field(body, "more"), "0")
+  -- Worn gear without its enchant, the bags, and the bank from its last visit.
+  local own = {}
+  for r in field(body, "own"):gmatch("[^;]+") do own[r:match("^[^,]+")] = own[r:match("^[^,]+")] or r end
+  eq(stats(body, own["16"]), "damage_per_second 30.3|intellect 10|spell_power 20")
+  assert(own.b:find("^b,50003,0,,,38,33,HOLDABLE,4,0,1,") and own.k:find("^k,50002,102,"), field(body, "own"))
+  assert(field(body, "ownNames"):find("Fixture Dagger of the Fixture Eagle", 1, true))
+  assert(not table.concat(lines, "\n"):find("Private", 1, true), "another player's name was sent")
+  if arg[3] == "capture" then s.capture(); return end
+  -- The neutral auction house has its own prices, which these answers never use.
+  scan(true); fire("AUCTION_HOUSE_CLOSED"); drain(); eq(sent(), nil)
+  -- In combat nothing is read. The next scan replaces an unfinished one.
+  combat = true; scan(); for _ = 1, 30 do if timers[1] then table.remove(timers, 1)() end end
+  eq(#s.sent(), 0); combat = false; drain(); fire("AUCTION_HOUSE_CLOSED"); drain(); eq(select(2, sent()), 1)
+  -- A listing without a readable link is counted, never sent as the plain item.
+  if not quick then rows = { { id = 50002, nolink = true, price = 5 } }; scan(); drain(); body = sent(); eq(field(body, "rows"), ""); eq(field(body, "unread"), "1") end
+  -- Logging out at the open auction house still sends it, without a timer.
+  rows = { { id = 50003, price = 30000 } }; scan()
+  for _ = 1, 40 do if timers[1] and not s.sent()[1] then local n = #timers; table.remove(timers, 1)(); if C_AuctionHouse and #timers == n and n == 1 then break end end end
+  fire("PLAYER_LOGOUT"); eq(select(2, sent()), 1); fire("AUCTION_HOUSE_CLOSED"); drain()
+  -- A busy house: 7,400 rows, 1,200 kinds of gear. No callback reads more than ten of them, and the record keeps to its limit.
+  s.login(); rows = {}
+  local places = { "INVTYPE_HEAD", "INVTYPE_LEGS", "INVTYPE_WEAPON", "INVTYPE_HOLDABLE", "INVTYPE_FINGER", "INVTYPE_WRIST" }
+  for i = 1, 600 do
+    items[60000 + i] = { "Fixture Piece " .. i, places[i % 6 + 1], i % 6 == 2 and 2 or 4, i % 6 == 2 and 15 or 1, 30 + i % 11, 30, { STAMINA = i % 13 + 1, INTELLECT = (i * 7) % 17 + 1, SPIRIT = (i * 5) % 19 + 1 }, {} }
+  end
+  for i = 1, 7400 do local k = math.floor(i / 3); rows[i] = i % 3 == 0 and { id = 60001 + k % 600, suffix = math.floor(k / 600) % 2 == 0 and 101 or 102, price = 1000 + (i * 7919) % 90000 } or { id = 50010, price = 5 } end
+  local most, tips = 0, 0
+  for _, name in ipairs({ "GetHyperlink", "GetItemKey" }) do local f = C_TooltipInfo[name]; C_TooltipInfo[name] = function(...) tips = tips + 1; return f(...) end end
+  scan(); local steps = 0
+  while timers[1] do tips = 0; table.remove(timers, 1)(); most, steps = math.max(most, tips), steps + 1; assert(steps < 20000) end
+  body = sent()
+  assert(most <= 10 and most > 0, most)
+  assert(#body < 14 * 1024 and #body > 8 * 1024, #body)
+  assert(tonumber(field(body, "more")) > 0 or arg[3] == "size", "a full record must say what it left out")
+  -- Every kind of item is present, not only the first ones.
+  for _, kind in ipairs({ "HEAD", "LEGS", "WEAPON", "HOLDABLE", "FINGER", "WRIST" }) do assert(field(body, "rows"):find("," .. kind .. ",", 1, true), kind) end
+  if arg[3] == "size" then
+    local _, n = field(body, "rows"):gsub(";", ""); local wire = 0
+    for _, l in ipairs(lines) do if l:find(" recipes ", 1, true) then wire = wire + #l + 1 end end
+    io.write(("gear listings: %d bytes, %d of %s listings, %s beaten, %s more, %d log bytes\n"):format(#body, n + 1, field(body, "seen"), field(body, "beaten"), field(body, "more"), wire))
+  end
+  -- An old client without these functions sends nothing wrong.
+  C_TooltipInfo = nil; rows = { { id = 50003, price = 30000 } }; now = now + 1000; scan(); drain()
+  if not quick then body = sent(); assert(row(body, 50003):find("^50003,0,30000,1,38,33,HOLDABLE,4,0,0,"), "an unread tooltip must say so") end
+  C_Item.GetItemInfoInstant = nil; GetItemInfoInstant = nil; now = now + 1000; scan(); drain(); eq(field(sent(), "rows"), "")
+  return
+end
 -- Edges of the time and loot ledgers. Every check runs, so one failure does not hide the next.
 if scenario == "ledger-edges" then
   local failed, clock, slots, dead = {}, 5000, {}, nil

@@ -476,6 +476,23 @@ record is at most 8 KiB. Lists not sent yet go first, then vendors with recipes 
 records. The addon keeps 60 vendors. The server keeps 60 too, at most 48,000 characters of lists. A vendor with 20 plain items takes about 350 bytes in
 all, one with 20 schematics for a currency about 1,300. `false` means the record did not fit.
 
+## Gear in an auction scan
+
+`!FLK2:gearListings` is a standalone record from addon 0.4.71, one per scan at a faction auction house: `v` (1), `at` (scan time), `quick`
+(1 for Auctionator's quick scan), `level`, `seen` (listings read, one per item and suffix), `beaten` (left out because a cheaper listing or
+worn gear has at least the same of everything), `more` (no room), `unread` (no link or item data), `stats` (stat names, `a,b`), `texts`
+(effect lines), `rows`, `names`, `own` and `ownNames`.
+
+A row is `item,suffix,price,count,item level,required level,equip place,class,subclass,tooltip read,stats,effects`, separated by `;`, with
+its name at the same position of `names`. Stats are `number:amount` and effects `number` or `number=amount`, where the number is the position
+in `stats` or `texts` and the amount replaces `#` in the text. `own` rows start with the inventory slot, `b` (bags) or `k` (bank, from links
+the addon keeps in `ForeverLinkCharDB.bankGear`), and have no price or count. The server refuses the record when any row is unreadable.
+
+`GetItemStats` can leave out a suffix or the school of spell damage, so the tooltip lines decide. Rings, trinkets and one-handed weapons
+need two better listings before they are left out, and weapons and off-hand items are never left out because of worn gear.
+Rows are added one per kind of item in turn until the record has about 12 KB. A synthetic scan of 7,400 rows with 1,200 kinds of
+gear gives 12,220 bytes (13,384 in the log). The limit is 16 KiB.
+
 ## Current step in RestedXP Guides
 
 No released helper has a field for the guide step, so the standalone `!FLK2:guideStep` record carries it in every version.

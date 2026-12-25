@@ -35,7 +35,7 @@ const liveReads = {
   raid_ready: ['equip', 'bags', 'pet', 'stats', 'auras', 'rep', 'repair', 'lockouts'],
   reputation_plan: ['rep', 'quests', 'bags', 'ahScan'], reputation: ['rep'], net_worth: ['bags', 'player', 'auctions', 'ahScan', 'meta', 'ledgerDays'],
   summary: ['meta'],
-  next_steps: ['quests', 'equip', 'rep', 'guideStep', 'completedQuests'], gear_upgrades: ['equip', 'quests', 'weaponEnchants'], upgrade_per_gold: ['equip', 'ahScan'],
+  next_steps: ['quests', 'equip', 'rep', 'guideStep', 'completedQuests'], gear_upgrades: ['equip', 'quests', 'weaponEnchants'], upgrade_per_gold: ['equip', 'ahScan', 'gearListings'],
   quest_chain: ['quests', 'pos', 'offers', 'completedQuests'], dungeon_log: ['player', 'lockouts', 'lockoutDetail'],
   character: ['stats', 'equip', 'repair', 'pet', 'auras', 'played', 'meta', 'pvp', 'collections', 'bags', 'weaponEnchants', 'petCare'],
 }
@@ -267,8 +267,8 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
     if (typeof v === 'number' && v === 0) return 0
     if (typeof v === 'string') return limitString(v)
     if (typeof v !== 'object') return v
-    // The BiS table is a small printable table that bounds itself. Never cut it.
-    if (panels.has(v) || v === out.bis || v === out.activeSets || v === out.ownedFixes) return v
+    // The BiS table and the scanned gear bound themselves. Never cut it.
+    if (panels.has(v) || v === out.bis || v === out.activeSets || v === out.ownedFixes || v === out.auctionGear) return v
     if (depth > 16) { truncated = true; return null }
     if (v === challenges) {
       // All challenge rows and counts describe the same addon capture. Stamp the group once.
