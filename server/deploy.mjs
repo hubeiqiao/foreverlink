@@ -5,7 +5,7 @@ import {join} from 'node:path'
 import {parseArgs, stripVTControlCharacters} from 'node:util'
 import {fileURLToPath, pathToFileURL} from 'node:url'
 import {parse} from 'smol-toml'
-import {handle as siteRequest} from '../site/router.mjs'
+import {handle as siteRequest, manifestsFor} from '../site/router.mjs'
 import {byteLimit, globalByteLimit, globalRequestLimit, integer, liveInterval, protocolLimit, questionLimit, uploadLimit} from '../cloud/protocol.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
@@ -474,9 +474,10 @@ async function main(args) {
   if (!dryRun) releaseHead(options['skip-ci-check'])
   if (options.demo) return deployDemo(dryRun, accountId)
   if (options.site) {
-    if (!dryRun) await verifySiteDownloads()
+    // The site falls back to these verified releases when GitHub refuses its anonymous request.
+    const verified = dryRun ? null : await verifySiteDownloads() && JSON.stringify(await manifestsFor(fetch))
     const config = join(root, 'site', 'wrangler.site.toml')
-    const args = dryRun ? ['--dry-run', '--outdir', join(wranglerDir, 'site-dry-run')] : []
+    const args = dryRun ? ['--dry-run', '--outdir', join(wranglerDir, 'site-dry-run')] : ['--var', 'VERIFIED_RELEASES:' + verified]
     const output = wrangler(['deploy', ...args], {config, accountId})
     if (!dryRun && !/^Current Version ID: /m.test(stripVTControlCharacters(output))) throw new DeployError('Wrangler did not confirm the site version.')
     console.log(dryRun ? 'Site dry run passed.' : 'Site Worker version confirmed.')

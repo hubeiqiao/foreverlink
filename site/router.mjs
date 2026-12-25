@@ -147,8 +147,18 @@ const isRecord = value => value != null && typeof value === 'object' && !Array.i
 const manifestName = 'helper-manifest.json'
 const tagAsset = (tag, name) => `${releases}/download/${tag}/${name}`
 const manifests = new WeakMap()
+// GitHub's anonymous API allows 60 calls an hour per address, and Cloudflare addresses are shared, so a new
+// instance can be refused. It then uses the releases another instance verified, or those verified at deploy time.
+const savedReleases = 'https://wowforeverlink.com/download/verified-releases'
 
-async function manifestsFor(upstream) {
+async function verifiedBefore({cache, releases: text}) {
+  let atDeploy
+  try { atDeploy = JSON.parse(text) } catch { /* A build without a deploy-time record. */ }
+  const saved = await cache?.match(savedReleases).then(hit => hit?.json()).catch(() => null)
+  return Array.isArray(saved) && saved.length ? saved : Array.isArray(atDeploy) ? atDeploy : []
+}
+
+export async function manifestsFor(upstream, known = {}) {
   const now = Date.now()
   const state = manifests.get(upstream) ?? {manifests: [], checked: 0, pending: null}
   manifests.set(upstream, state)
@@ -156,7 +166,7 @@ async function manifestsFor(upstream) {
   state.pending ??= (async () => {
     const listing = await upstreamFile(upstream, releaseIndex, 60, {Accept: 'application/vnd.github+json', 'User-Agent': 'ForeverLink'})
     const entries = await listing?.json().catch(() => null)
-    if (!Array.isArray(entries)) return state.manifests
+    if (!Array.isArray(entries)) return state.manifests.length ? state.manifests : verifiedBefore(known)
     const next = []
     for (const release of entries.filter(entry => entry?.immutable === true && !entry.draft && !entry.prerelease &&
       releaseTag.test(entry.tag_name) && Array.isArray(entry.assets) && entry.assets.some(asset => asset.name === manifestName)).slice(0, 3)) {
@@ -178,18 +188,21 @@ async function manifestsFor(upstream) {
       for (const name of Object.keys(optionalAssets)) if (Object.hasOwn(doc.assets, name) && !published(name)) delete doc.assets[name]
       next.push(doc)
     }
+    if (!next.length) return state.manifests.length ? state.manifests : verifiedBefore(known)
     state.checked = Date.now()
-    if (next.length) state.manifests = next
-    return state.manifests
+    state.manifests = next
+    const saved = known.cache?.put(savedReleases, Response.json(next, {headers: {'Cache-Control': 'public, max-age=2592000'}})).catch(() => {})
+    if (saved) known.waitUntil ? known.waitUntil(saved) : await saved
+    return next
   })().finally(() => { state.pending = null })
   return state.pending
 }
 
-async function download(request, upstream, path, requestedTag) {
+async function download(request, upstream, path, requestedTag, known) {
   if (requestedTag !== null && !releaseTag.test(requestedTag)) {
     return respond(request, 'A valid release tag is required\n', 400, 'text/plain; charset=utf-8')
   }
-  const verified = await manifestsFor(upstream)
+  const verified = await manifestsFor(upstream, known)
   const candidates = requestedTag ? verified.filter(item => item.tag === requestedTag) : verified
   if (path === '/download/latest') {
     return candidates.length ? respond(request, candidates[0].tag + '\n', 200, 'text/plain; charset=utf-8',
@@ -325,7 +338,7 @@ export function handle(request, assets = {}) {
     return redirect(SITE + guidePath(request.headers.get('Accept-Language') || ''), 302, {Vary: 'Accept-Language'})
   }
   if (path === '/download/latest' || Object.hasOwn(assetRoutes, path)) {
-    return download(request, assets.upstream || fetch, path, url.searchParams.get('tag'))
+    return download(request, assets.upstream || fetch, path, url.searchParams.get('tag'), assets)
   }
   if (path === '/mac') return respond(request, macSetup, 200, 'text/plain; charset=utf-8', {'Cache-Control': 'no-store'})
   if (path === '/robots.txt') {

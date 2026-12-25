@@ -1349,6 +1349,32 @@ assert.equal((await handle(new Request('https://wowforeverlink.com/fonts/cinzel-
   }
   assert.equal((await proxy('windows', async () => new Response(null, {status: 503}))).status, 503)
 
+  // GitHub can refuse a new instance's anonymous request. Downloads then use a release verified earlier,
+  // by another instance or at deploy time, and keep the size check.
+  const refusing = size => async url => new URL(url).hostname === 'api.github.com' ? new Response('rate limit', {status: 403})
+    : new Response(names[url.split('/').at(-1)], {headers: {'Content-Length': String(size ?? names[url.split('/').at(-1)].length)}})
+  const from = (upstream, known, path = 'windows') => handle(new Request('https://wowforeverlink.com/download/' + path), {upstream, ...known})
+  const store = new Map()
+  const cache = {match: async key => store.get(key)?.clone(), put: async (key, value) => { store.set(key, value) }}
+  assert.equal((await from(refusing(), {cache})).status, 503, 'nothing verified yet')
+  assert.equal(store.size, 0, 'a refusal is never saved')
+  binaryFailure = false
+  assert.equal((await from((...args) => upstream(...args), {cache})).status, 200)
+  assert.equal(store.size, 1)
+  const bundled = JSON.stringify([{...manifest, tag: 'v1.2.2'}])
+  for (const [known, tag] of [[{cache}, 'v1.2.3'], [{cache, releases: bundled}, 'v1.2.3'], [{releases: bundled}, 'v1.2.2']]) {
+    const response = await from(refusing(), known)
+    assert.equal(response.status, 200)
+    assert.equal(response.headers.get('X-ForeverLink-Release'), tag)
+    assert.equal(await response.text(), 'MZ')
+    assert.equal(await (await from(refusing(), known, 'latest')).text(), tag + '\n')
+    assert.equal((await from(refusing(999), known)).status, 503, 'a wrong size is still refused')
+  }
+  const noManifest = async url => new URL(url).hostname === 'api.github.com' ? Response.json([good])
+    : url.endsWith('helper-manifest.json') ? new Response(null, {status: 503}) : refusing()(url)
+  for (let n = 0; n < 2; n++) assert.equal((await from(noManifest, {releases: bundled})).status, 200)
+  await assert.rejects(verifySiteDownloads(refusing()), /complete immutable helper release/)
+
   // A release without the plugin, or with a plugin entry that disagrees with GitHub, still serves the helpers,
   // and the plugin comes from the newest release whose entry checks out.
   const releaseFor = (tag, plugin) => {
