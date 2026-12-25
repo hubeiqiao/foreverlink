@@ -108,7 +108,10 @@ function readStats(row) {
     if (found) texts[found[0]] = (texts[found[0]] ?? 0) + found[1]
     else effects.push(text)
   }
+  // Damage of one school can come back as general spell power. The same amount without its own line is that damage.
+  const schoolOnly = !texts.spell_power && !texts.spell_damage && Object.keys(SCHOOLS).some(school => texts[school + '_damage'] === row.stats.spell_power)
   for (const [key, value] of Object.entries(row.stats)) {
+    if (key === 'spell_power' && schoolOnly) continue
     const name = ALIASES[key] ?? key
     if (key === 'spell_damage_done') {
       if (!DAMAGE.some(stat => texts[stat] || stat === 'spell_power' && row.stats.spell_power)) stats.spell_damage_school_unknown = value

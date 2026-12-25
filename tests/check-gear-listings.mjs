@@ -85,6 +85,12 @@ test('two suffixes of one item stay two listings, and an unread school or effect
   assert.equal(gear.listings.unread, 1)
 })
 
+test('one school of damage that also comes back as spell power counts once', () => {
+  const hood = (item, power) => [`Hood ${item}`, cell(item, {place: 'HEAD', sub: 1, price: 9000, stats: {spell_power: power}, texts: [[FIRE, 14]]})]
+  const [head] = ask(live(body([hood(50031, 14), hood(50032, 20)], owned)), {slot: 'head'}).auctionGear.slots
+  assert.deepEqual(Object.fromEntries(head.listings.map(row => [row.item, row.stats])), {50031: {fire_damage: 14}, 50032: {spell_power: 20, fire_damage: 14}})
+})
+
 test('the sort follows the class and its talents, and says so', () => {
   const frost = {active: 1, groups: [{group: 1, trees: [{points: 0}, {points: 0}, {points: 31}]}]}
   assert.equal(ask(live(body(), {talents: frost})).auctionGear.slots[0].listings[0].item, 50011)
