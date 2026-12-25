@@ -253,14 +253,20 @@ kernel.GetConsoleWindow.restype = ctypes.c_void_p
 window = kernel.GetConsoleWindow()
 visible = bool(window and ctypes.windll.user32.IsWindowVisible(ctypes.c_void_p(window)))
 Path(sys.argv[-1]).write_text(json.dumps([visible, sys.argv[1:]]))
+with Path(sys.argv[-1]).with_name('runs').open('a') as runs:
+    runs.write('.')
 sys.exit(7)
 """)
             args = [sys.executable, str(probe), '--config', str(config)]
             program, arguments = launch_agent.windows_action(args, log, install=True)
             self.assertEqual(program, processes.windows_utility('wscript'))
+            # One quick restart instead of five spread over half an hour.
+            script = home / 'ForeverLink-start.js'
+            script.write_text(script.read_text().replace('60000', '10').replace('failures === 5', 'failures === 1'))
             # Starting python.exe took about 19 seconds on a real home PC.
-            result = processes.run(f'"{program}" {arguments}', timeout=60)
+            result = processes.run(f'"{program}" {arguments}', timeout=120)
             self.assertEqual(result.returncode, 7)
+            self.assertEqual((home / 'runs').read_text(), '..')
             self.assertEqual(json.loads(log.read_text()), [False, [*args[2:], '--autostart-log', str(log)]])
 
     def test_real_whoami_and_tasklist(self):
@@ -296,7 +302,7 @@ class WindowsStartupTest(unittest.TestCase):
         self.assertEqual(task.findtext('.//{*}LogonType'), 'InteractiveToken')
         self.assertEqual(task.findtext('.//{*}Principal/{*}UserId'), SID)
         self.assertEqual(task.findtext('.//{*}LogonTrigger/{*}UserId'), SID)
-        self.assertIn('WScript.Quit', script.read_text())
+        self.assertEqual(task.findtext('.//{*}MultipleInstancesPolicy'), 'IgnoreNew')
         self.assertIn(', 0, true)', script.read_text())
         self.assertNotIn(str(self.home), script.read_text())
 

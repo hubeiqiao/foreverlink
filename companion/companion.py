@@ -1,6 +1,6 @@
 """Run snapshot refreshes and the live follower together."""
 import argparse
-from contextlib import ExitStack, redirect_stderr
+from contextlib import ExitStack, redirect_stderr, suppress
 import faulthandler
 import io
 import multiprocessing
@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import shutil
 import signal
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -18,8 +19,9 @@ from feedback import pull_feedback
 import live
 import processes
 from setup_step import waiting_step
-from state_files import file_lock
+from state_files import file_lock, log_fault
 from sync import NetworkStartup, StartupRetry, UPLOAD_ERRORS, http_detail, network_error, refresh, upload_status
+from wow_paths import UnsafeLink
 
 
 class Stamped:
@@ -35,11 +37,13 @@ class Stamped:
                 out.append(time.strftime('%Y-%m-%d %H:%M:%S '))
             out.append(part)
             self.fresh = part.endswith('\n')
-        self.stream.write(''.join(out))
+        with suppress(OSError):  # A full disk must not stop the thread that reports it.
+            self.stream.write(''.join(out))
         return len(text)
 
     def flush(self):
-        self.stream.flush()
+        with suppress(OSError):
+            self.stream.flush()
 
 
 def waiting_status(error, path=None):
@@ -331,6 +335,7 @@ def run(args):
                 if node:
                     threading.Thread(target=news_loop, args=(config.state_dir, config.region or player.region, node),
                                      daemon=True).start()
+        delay = 0
         try:
             while True:
                 cloud = {'cloud_interval': config.cloud_live_interval, 'config_path': config.config_path} if config.cloud else {}
@@ -340,6 +345,7 @@ def run(args):
                 if not args.once:
                     worker = threading.Thread(target=snapshot_loop, args=(player, stop), daemon=True)
                     worker.start()
+                started, fault = time.monotonic(), None
                 try:
                     if args.once:
                         live.run(config.game, config.origin, config.state_dir / 'live-state.json', once=True,
@@ -349,17 +355,27 @@ def run(args):
                                       player=player, token=config.write_token, region=config.region,
                                       config=config, startup=startup,
                                       stop_capture=stop_capture, **cloud)
+                except (OSError, sqlite3.OperationalError) as error:
+                    if args.once or isinstance(error, UnsafeLink):
+                        raise
+                    fault = error
                 finally:
                     stop.set()
                     if worker:
                         worker.join()
                 if bundle_lost.is_set():
                     return 1  # launchd and systemd start the helper again after any exit.
+                if fault is not None:
+                    # A locked file or a full disk passes. Capture resumes from its last checkpoint.
+                    log_fault(fault)
+                    delay = min(300, 2 * delay or 5) if time.monotonic() - started < 600 else 5
+                    time.sleep(delay)
+                    continue
                 if player is None:
                     if not config.cloud:
                         break
                     config, player = wait_for_player()
-        except (*UPLOAD_ERRORS, OSError, ValueError, subprocess.SubprocessError) as error:
+        except (*UPLOAD_ERRORS, OSError, ValueError, sqlite3.Error, subprocess.SubprocessError) as error:
             print(f'Live capture failed ({upload_status(error)})', file=sys.stderr)
             return 1
     return 0

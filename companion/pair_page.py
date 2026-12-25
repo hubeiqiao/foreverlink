@@ -1239,7 +1239,7 @@ def serve_in_background(config, port=PORT, *, retry=60):
         while True:
             try:
                 server = PairingServer(config, port)
-            except OSError as error:
+            except (OSError, subprocess.SubprocessError) as error:
                 if not warned:
                     print(f'ForeverLink Pairing page is waiting for port {port} ({type(error).__name__})', file=sys.stderr)
                     warned = True

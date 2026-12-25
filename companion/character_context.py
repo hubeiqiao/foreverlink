@@ -10,6 +10,7 @@ import unicodedata
 import zlib
 
 from journalator_archive import decode_archive
+from state_files import retry_sharing
 
 DAY = 86400
 WINDOW_LIMIT = 5
@@ -429,7 +430,7 @@ def saved_reputation(owner):
 
 def owner_instance_observations(path, owner_id):
     try:
-        data = json.loads(path.read_bytes())
+        data = json.loads(retry_sharing(path.read_bytes))
     except (OSError, ValueError):
         return ()
     events = table(table(table(data).get('characters')).get(owner_id)).get('events') or []

@@ -1,10 +1,12 @@
 """Atomic writes and process locks for private companion state."""
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 import gzip
 import io
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
+import sqlite3
+import sys
 import tempfile
 import time
 import urllib.request
@@ -13,6 +15,37 @@ import urllib.request
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args):
         return None
+
+
+# Windows refuses to replace or open a file while another handle is on it: antivirus, an indexer, a
+# backup or our own snapshot worker. Such a hold lasts milliseconds, so wait up to about a second.
+SHARING_TRIES = 20 if os.name == 'nt' else 1
+
+
+def retry_sharing(action, *args):
+    for left in range(SHARING_TRIES - 1, -1, -1):
+        try:
+            return action(*args)
+        except PermissionError:
+            if not left:
+                raise
+            time.sleep(0.05)
+
+
+faults = {}
+
+
+def log_fault(error, path=None):
+    """Log a local failure that will be retried, once until it has stayed away for an hour."""
+    path = path or getattr(error, 'filename2', None) or getattr(error, 'filename', None)
+    # The full path holds the user name and the account folder.
+    name = PureWindowsPath(str(path)).name if path else 'local history queue' if isinstance(error, sqlite3.Error) else 'a local file'
+    code = getattr(error, 'winerror', None) or getattr(error, 'errno', None) or getattr(error, 'sqlite_errorname', None)
+    detail = f'{type(error).__name__} {code}' if code else type(error).__name__
+    now = time.monotonic()
+    if now - faults.get((name, detail), float('-inf')) > 3600:
+        print(f'Could not use {name} ({detail}). The helper keeps running and tries again.', file=sys.stderr, flush=True)
+    faults[name, detail] = now
 
 
 def write_json(path, data, *, compressed=False):
@@ -25,18 +58,20 @@ def write_json(path, data, *, compressed=False):
             stream = gzip.open(output, 'wt', encoding='utf-8', compresslevel=3) if compressed else io.TextIOWrapper(output, encoding='utf-8')
             with stream:
                 json.dump(data, stream, ensure_ascii=False, separators=(',', ':'))
-        os.replace(temp, path)
+        retry_sharing(os.replace, temp, path)
+    except OSError as error:
+        error.filename, error.filename2 = str(path), None  # Name the file, not its random temporary copy.
+        raise
     finally:
         if temp is not None:
-            Path(temp).unlink(missing_ok=True)
+            with suppress(OSError):
+                Path(temp).unlink(missing_ok=True)
 
 
 def read_json(path, *, compressed=False):
     try:
-        if compressed:
-            with gzip.open(path, 'rt', encoding='utf-8') as stream:
-                return json.load(stream)
-        return json.loads(path.read_text(encoding='utf-8'))
+        raw = retry_sharing(path.read_bytes)
+        return json.loads((gzip.decompress(raw) if compressed else raw).decode('utf-8'))
     except FileNotFoundError:
         return None
 
