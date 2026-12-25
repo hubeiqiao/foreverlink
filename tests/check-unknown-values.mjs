@@ -46,7 +46,6 @@ const addonAllowed = [
   [/^\+toyList\.rows = \[\]/, 'the total stays, and "listed" is absent when the names were not read'],
   [/^recipes\.recipes\.\*\.mats( = \[\]|\.\*\.\* = 0)/, 'the server treats a recipe without readable reagents as incomplete'],
   [/^prices\.prices( = \[\]|\.\*\.id = 0)/, 'a list of the prices that are known, and item 0 is dropped by the server'],
-  [/^\+craftCooldowns\.rows = \[\]/, 'only with hidden recipe IDs, which the client does not accept as table keys'],
 ]
 const shards = 4
 const output = Promise.all(Array.from({length: shards}, (_, i) => new Promise((resolve, reject) => {
