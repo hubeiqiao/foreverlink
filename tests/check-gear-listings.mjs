@@ -54,6 +54,15 @@ test('the addon reads the gear in the list the player downloaded, with each suff
   for (const scenario of ['gear-listings', 'gear-quick']) execFileSync('luajit', ['tests/addon_harness.lua', 'addon/ForeverLink/ForeverLink.lua', scenario], {encoding: 'utf8', timeout: 30_000})
 })
 
+test('a scan that was read in part says so and asks for a full one', () => {
+  assert.equal(stored(body(listed, owned, {part: 75})).part, 75)
+  for (const part of [0, 100, 7.5, '75']) assert.equal(stored(body(listed, owned, {part})), undefined)
+  const {auctionGear: gear} = ask(live(body(listed, owned, {part: 75})))
+  assert.equal(gear.listings.percentOfListRead, 75)
+  assert.match(gear.incomplete, /75% of the list.*full scan again/)
+  assert.equal(ask(live(body())).auctionGear.incomplete, undefined)
+})
+
 test('a caster compares a one-hander plus an owned off hand with a staff, without a gear addon', () => {
   const out = ask(live(body())), {auctionGear: gear} = out
   assert.equal(out.status, 'known')

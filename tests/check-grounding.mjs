@@ -68,6 +68,7 @@ for (const [tool, args, alias, hasAdvice] of [
       assert.match(data.grounding, tool === 'economy' ? /^WoW Forever \(无限\), not 怀旧服/ : /^This is WoW Forever \(魔兽世界：无限\), never 怀旧服/)
       assert.match(data.grounding, /prefer Forever to Classic/i)
       if (tool !== 'economy') assert.match(data.grounding, /name only quests, items and drops a Forever source shows are open now/i)
+      if (tool !== 'economy' && args.view !== 'group') assert.match(data.grounding, /and only abilities in the player’s spellbook/)
       assert.match(data.grounding, /cite sources or say none found and flag advice unverified/i)
       assert.match(data.grounding, /never present memory as fact/i)
       assert.doesNotMatch(data.grounding, /[\r\n]/)

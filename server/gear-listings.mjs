@@ -50,8 +50,9 @@ export function gearListingsData(value) {
   // The addon's Lua writes an empty list and an empty table alike.
   const texts = Array.isArray(value.texts) ? value.texts : value.texts && typeof value.texts === 'object' && !Object.keys(value.texts).length ? [] : null
   if (!texts || texts.length > 300 || !texts.every(text => line(text, 1000))) return
-  const {v, at, level, seen, beaten, more, unread, stats, rows, names, own, ownNames} = value
-  const data = {v, at, ...(value.quick === 1 ? {quick: 1} : {}), level, seen, beaten, more, unread, stats, texts, rows, names, own, ownNames}
+  if (value.part !== undefined && !(Number.isInteger(value.part) && value.part > 0 && value.part < 100)) return
+  const {v, at, part, level, seen, beaten, more, unread, stats, rows, names, own, ownNames} = value
+  const data = {v, at, ...(value.quick === 1 ? {quick: 1} : {}), ...(part ? {part} : {}), level, seen, beaten, more, unread, stats, texts, rows, names, own, ownNames}
   return readGearListings(data) ? data : undefined
 }
 
@@ -236,13 +237,14 @@ export function auctionGear({character, job, version, db, args = {}, now, needsU
       if (first && !best.includes(first)) best.push(first)
     }
     return {status: 'known', scannedAt: new Date(data.at * 1000).toISOString(), house: 'faction',
-      listings: {read: data.seen, unread: data.unread, ...(data.beaten ? {matchedByCheaperOrWorn: data.beaten} : {}), ...(data.more ? {notSent: data.more} : {})},
+      listings: {...(data.part ? {percentOfListRead: data.part} : {}), read: data.seen, unread: data.unread, ...(data.beaten ? {matchedByCheaperOrWorn: data.beaten} : {}), ...(data.more ? {notSent: data.more} : {})},
       sortedBy: `${rule.text}, from ${rule.why}${rule.dps ? '; weapons by main-hand damage per second' : ''}${job === 'HUNTER' ? '; ranged weapons by damage per second' : ''}. Ties: ${rule.primary}, then price. The other stats are not weighed.`,
       ...(showHands && (best.length || hands.length) ? {weapons: {worn: {items: hands.map(facts), stats: now2},
         options: best.map(set => ({items: set.rows.map(row => ({from: row.from, ...facts(row)})), priceCopper: set.cost, stats: set.stats, change: set.change, ...perPoint(set.cost, set.gain)})),
         ...(sets.length > best.length ? {more: sets.length - best.length} : {})}} : {}),
       slots: slots.map(({rows, ...group}) => ({...group, listings: rows.slice(0, most).map(({row, change, gain, cost}) => ({...facts(row), stats: row.stats, change, ...perPoint(cost, gain)})),
         ...(rows.length > most ? {more: rows.length - most} : {})})),
+      ...(data.part ? {incomplete: `The auction house window closed or the list changed after ${data.part}% of the list was read, so better or cheaper gear can be missing. For all of it, run a full scan again and wait 10 seconds after it ends before closing the window.` + steps('auction_scan:faction')} : {}),
       note: 'price is copper for one item. change is against what is worn now, without enchants. effects are the game\'s own words and are not in the numbers. With effectsUnread, the item can do more than its stats say. Listings can be gone.' +
         (dual ? ' Dual wielding misses more and the off hand deals half damage; that is not calculated.' : '') +
         (data.unread ? ' unread listings had no item data yet, so their stats are unknown.' : ''),
