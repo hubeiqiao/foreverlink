@@ -7,6 +7,7 @@ import {ENCHANT_RULE, recipeEffect} from './enchant-effects.mjs'
 import {auctionPurchases} from './auction-purchases.mjs'
 import {levelingPlan, levelingRequest} from './leveling.mjs'
 import {recipeColors} from './recipe-colors.mjs'
+import {scanProblem} from './addon-hints.mjs'
 import {identityWarning} from './character-records.mjs'
 import {craftShopping} from './craft-shopping.mjs'
 import {crossHouseFlips} from './auction-flips.mjs'
@@ -52,10 +53,22 @@ const PROF_ZH = {Alchemy: '炼金术', Blacksmithing: '锻造', Enchanting: '附
   Mining: '采矿', Skinning: '剥皮', Tailoring: '裁缝', Cooking: '烹饪', 'First Aid': '急救', Fishing: '钓鱼', Poisons: '毒药', Lockpicking: '开锁'}
 const PROF_EN = Object.fromEntries(Object.entries(PROF_ZH).map(([en, cn]) => [cn, en]))
 const zh = args => args.lang !== 'en'
-// Live names follow the client locale (Chinese on this account); saved ones are English. Key by English, show in the asked language.
-const canonProf = prof => byKey(PROF_EN, prof) || prof
-export const profName = (prof, args, db, skillLine) => (zh(args) ? PROF_ZH[canonProf(prof)]
-  : english(db?.names?.skills?.[skillLine], byKey(db?.names?.professions, prof), canonProf(prof))) || prof
+// Game skill lines identify a profession in any client language.
+const PROF_LINES = {Alchemy: 171, Blacksmithing: 164, Enchanting: 333, Engineering: 202, Herbalism: 182, Leatherworking: 165,
+  Mining: 186, Skinning: 393, Tailoring: 197, Cooking: 185, 'First Aid': 129, Fishing: 356}
+const LINE_PROF = {...Object.fromEntries(Object.entries(PROF_LINES).map(([prof, line]) => [line, prof])), 40: 'Poisons', 633: 'Lockpicking'}
+// Live names follow the client locale; saved ones are English. Key by English, show in the asked language.
+// Pass the skill line whenever the record has one: only Chinese names can be resolved without it.
+const canonProf = (prof, skillLine) => LINE_PROF[skillLine] ?? (byKey(PROF_EN, prof) || prof)
+// A bare name (a cooldown record, the player's question): the character's own records say which line it is.
+function profOf(c, name) {
+  const same = other => other?.toLowerCase() === name?.toLowerCase()
+  const line = Object.entries(c?.recipes ?? {}).find(([other, row]) => same(other) && row?.data?.skillLine)?.[1].data.skillLine ??
+    c?.sections?.skills?.data?.skills?.find(row => same(row.name))?.skillLine
+  return canonProf(name, line)
+}
+export const profName = (prof, args, db, skillLine) => (zh(args) ? PROF_ZH[canonProf(prof, skillLine)]
+  : english(db?.names?.skills?.[skillLine], byKey(db?.names?.professions, prof), canonProf(prof, skillLine))) || prof
 export function recipeNamer(snapChar, args, db) {
   const saved = Object.values(snapChar?.savedRecipes?.professions || {}).flatMap(p => p.recipes || [])
   if (zh(args)) {
@@ -149,7 +162,7 @@ export const observedCharacterName = (character, saved) =>
   playerName(character?.sections?.player?.data?.name) ?? playerName(saved?.name)
 
 // The newest window read of a profession, even one that listed nothing: it still dates a rank.
-const windowRead = (c, prof) => Object.entries(c?.recipes ?? {}).filter(([name, row]) => name.trim() && canonProf(name) === prof && row)
+const windowRead = (c, prof) => Object.entries(c?.recipes ?? {}).filter(([name, row]) => name.trim() && row && canonProf(name, row.data?.skillLine) === prof)
   .map(([, row]) => row).sort((a, b) => (b.eventTime ?? 0) - (a.eventTime ?? 0))[0]
 
 // Every learned crafting profession has at least one recipe, so an empty list is a window that had
@@ -159,7 +172,7 @@ export function recipeSets(c, snapChar) {
   const sets = {}
   // Addons up to 0.4.42 could save a capture with an empty profession name while the window had no base profession.
   for (const [name, row] of Object.entries(c?.recipes || {})) {
-    const prof = canonProf(name)
+    const prof = canonProf(name, row?.data?.skillLine)
     const current = sets[prof]
     if (!name.trim() || !row?.data?.recipes?.length || (current && ((current.eventTime ?? 0) - (row.eventTime ?? 0) ||
       (current.lineTime ?? 0) - (row.lineTime ?? 0)) >= 0)) continue
@@ -170,7 +183,7 @@ export function recipeSets(c, snapChar) {
   }
   for (const p of Object.values(snapChar?.savedRecipes?.professions || {})) {
     if (typeof p.name !== 'string' || !p.name.trim() || !p.recipes?.length) continue
-    const prof = canonProf(p.name)
+    const prof = canonProf(p.name, p.skillLine)
     const cur = sets[prof]
     if (cur && (cur.eventTime || 0) >= (p.observedAt || 0)) continue
     sets[prof] = {eventTime: p.observedAt, source: 'savedvariables:DungeonsForeverProf',
@@ -307,7 +320,7 @@ const addonUpdates = [
   ['0.4.68', 'your own boss fights from the game\'s damage meter, and recipe lists opened during combat'],
   ['0.4.69', 'which bag and slot holds each item'],
   ['0.4.70', 'what each vendor you open sells, with prices and other costs'],
-  ['0.4.71', 'item stats and random suffixes of the gear in your auction house scan'],
+  ['0.4.71', 'item stats and random suffixes of the gear in your auction house scan, and the reason when a recipe list or full scan could not be read'],
 ]
 
 // Sections only a newer addon writes. The saved hello record can predate the running addon (the helper
@@ -317,7 +330,7 @@ const sectionAddonVersion = {legacy: '0.4.28', exploration: '0.4.28', legacyChal
   completedQuests: '0.4.66', questDetail: '0.4.66', mountList: '0.4.66', petList: '0.4.66', toyList: '0.4.66', appearances: '0.4.66', flightMap: '0.4.66',
   lockoutDetail: '0.4.66', auctionBids: '0.4.66',
   bossHealth: '0.4.67', timeLedger: '0.4.67', lootLedger: '0.4.67', ownfights: '0.4.68',
-  bagLayout: '0.4.69', bankLayout: '0.4.69', vendors: '0.4.70', gearListings: '0.4.71'}
+  bagLayout: '0.4.69', bankLayout: '0.4.69', vendors: '0.4.70', gearListings: '0.4.71', readFailures: '0.4.71'}
 
 // The same for a field that a newer addon added to an older section.
 const fieldAddonVersion = {skills: ['other', '0.4.66'], talents: ['specGroups', '0.4.66'], stats: ['dodge', '0.4.66'], rep: ['flags', '0.4.66'],
@@ -630,6 +643,7 @@ const DAY = 86400
 const dayOf = t => Math.floor(t / DAY)
 const today = now => iso(dayOf(now) * DAY)?.slice(0, 10)
 const fullSource = 'DungeonsForeverProf full scan'
+export const siblingScanner = 'another of your characters'
 const unknownHouse = 'house-unknown'
 const sellGuidance = 'For what to sell next, use economy craft without filters and compare sellRecommendations, including items with no recorded sales.'
 
@@ -644,6 +658,37 @@ export function fullScan(c, snapshot, snapChar, house) {
   return live && liveScanWins(live.at, saved?.at) ? live : saved
 }
 
+// Every character of an account and faction uses the same auction house. Like archiveStock, project one registered
+// record here: its two scans and what identifies the house, nothing else about that character.
+export function archiveScans(id, snapshot, live, identity) {
+  const char = snapshot?.characters?.[0]
+  if (!id || !char?.auctionMarket || char.id !== id || snapshot.characters.length !== 1 ||
+      (live && live.currentCharacter !== id) || identityWarning(identity)) return null
+  const c = live?.characters?.[id]
+  return {id, region: snapshot.region, auctionMarket: char.auctionMarket, market: char.market ?? null,
+    ...Object.fromEntries(['faction', 'neutral'].map(house => [house, fullScan(c, snapshot, char, house)]))}
+}
+
+// Adds the newest scan another character made to this answer's saved scans. fullScan keeps preferring a newer own scan.
+// auctionMarket names no realm, so the realm's own price record (market) must match too.
+export function withSiblingScans(snapshot, rows, now = Date.now() / 1000) {
+  const char = snapshot?.characters?.[0]
+  if (!char?.auctionMarket) return snapshot
+  const houses = {...snapshot.auctionScans?.[char.auctionMarket]}
+  let found = false
+  for (const row of rows) {
+    if (!row || row.id === char.id || row.auctionMarket !== char.auctionMarket || row.market !== (char.market ?? null) ||
+        !row.region || row.region.toUpperCase() !== snapshot.region?.toUpperCase()) continue
+    for (const house of ['faction', 'neutral']) {
+      const saved = houses[house] ?? char.savedRecipes?.[scanKey(house)]
+      if (!(row[house]?.at > (saved?.at ?? 0)) || row[house].at > now + 60) continue
+      houses[house] = {...row[house], sibling: true}
+      found = true
+    }
+  }
+  return found ? {...snapshot, auctionScans: {...snapshot.auctionScans, [char.auctionMarket]: houses}} : snapshot
+}
+
 // Keep split market data out of the character capture and its feed/section timestamps.
 export function marketScanTimes(market, owner) {
   const scans = market?.scans?.[owner]
@@ -654,11 +699,11 @@ export function fullScanSources(c, snapshot, char, scanTimes) {
   const result = {}
   for (const house of ['faction', 'neutral']) {
     const key = scanKey(house)
-    const saved = savedFullScan(snapshot, char, house)?.at
+    const scan = savedFullScan(snapshot, char, house), saved = scan?.at
     const live = scanTimes?.[key] ?? c?.sections?.[key]?.data?.at
     const useLive = liveScanWins(live, saved)
     const at = iso(useLive ? live : saved)
-    if (at) result[house] = {at, source: useLive ? 'live' : 'SavedVariables'}
+    if (at) result[house] = {at, source: useLive ? 'live' : scan.sibling ? siblingScanner : 'SavedVariables'}
   }
   return result
 }
@@ -678,7 +723,7 @@ function scanPrices(scan, house, now) {
     const summary = summaryRow(lowest, unitsAtLowest, totalUnits)
     if (summary) unitsAtLowest = null
     book[id] = {kind: lowest > 0 ? 'lowest' : 'reference', copper: lowest ?? reference, lowest, reference, depth,
-      ...(summary ? {estimate: 'lowest_price_only'} : {}), unitsAtLowest, totalUnits, listed: totalUnits, source: fullSource, house, seen: iso(scan.at), ageSeconds,
+      ...(summary ? {estimate: 'lowest_price_only'} : {}), unitsAtLowest, totalUnits, listed: totalUnits, source: scan.sibling ? 'full scan by ' + siblingScanner : fullSource, house, seen: iso(scan.at), ageSeconds,
       ageDays: ageSeconds === null ? null : ageSeconds / DAY}
   }
   for (const [id, row] of Object.entries(scan?.prices || {})) add(id, row.length === 2 ? [null, null, row[1], row[0]] : row)
@@ -737,6 +782,7 @@ export function priceBook(c, snapshot, snapChar, now, house = 'faction', wanted 
   if (scans) {
     scans.books[house] = {...book}
     scans.scanAt[house] = scanAt * 1000
+    if (newest?.sibling) (scans.siblingScan ??= {})[house] = true
   }
   const sec = c?.sections?.[house === 'neutral' ? 'pricesNeutral' : 'prices']
   const tagged = sec?.data?.market === house ? auctionatorBook(sec, house, now) : {}
@@ -1465,14 +1511,32 @@ const RECIPE_PROFS = new Set(['Alchemy', 'Blacksmithing', 'Enchanting', 'Enginee
   'Jewelcrafting', 'Cooking', 'First Aid', 'Poisons', 'Mining'])
 const NO_RECIPE_WINDOW = new Set(['Fishing', 'Herbalism', 'Skinning', 'Lockpicking'])
 // A client can name the window differently from the skill, but both carry the same skill line.
-const captureOf = (row, sets) => sets[canonProf(row.name)] ?? (canonProf(row.name) === 'Mining' ? sets.Smelting ?? sets['熔炼'] : null) ??
-  Object.values(sets).find(r => row.skillLine && r.data.skillLine === row.skillLine)
+const captureOf = (row, sets) => {
+  const prof = canonProf(row.name, row.skillLine)
+  return sets[prof] ?? (prof === 'Mining' ? sets.Smelting ?? sets['熔炼'] : null) ??
+    Object.values(sets).find(r => row.skillLine && r.data.skillLine === row.skillLine)
+}
+// Why the lists still missing did not arrive, when the addon said so or is too old to say. One sentence, or none.
+function recipeCause(c, missing) {
+  const failed = (c?.sections?.readFailures?.data?.rows ?? []).filter(row => row.kind === 'recipes' && missing(LINE_PROF[row.id]))
+    .sort((a, b) => b.at - a.at)[0]
+  if (failed) return `The last read of ${LINE_PROF[failed.id]} at ${iso(failed.at)} brought no list: ` + ({
+    combat: 'the game hid it during combat. Open the window out of combat.',
+    closed: 'the window closed before the list loaded. Keep it open for a few seconds.',
+    switched: 'another tab opened before the list loaded. Stay on each tab for a few seconds.',
+  }[failed.reason] ?? (failed.listed > 0 ? `the game listed ${failed.listed} recipes and marked none as learned. Clear the search and filters in that window, then open it again.`
+    : 'the game gave no recipes. Click the profession\'s own tab until its recipes show.'))
+  const version = loadedAddonVersion(c)
+  return version && versionOrder(version, '0.4.68') < 0
+    ? `The loaded ForeverLink addon is ${version}, which misses a list opened during combat. Stay out of combat, or update the addon to 0.4.68 or later.` : ''
+}
+const withCause = (step, cause) => cause ? `${step} ${cause}` : step
+
 // Per skill: captured, never captured (or read before its list loaded), or no recipe window at all.
 function recipeStatus(c, sets, args, db) {
   const out = {}
   for (const row of c?.sections?.skills?.data?.skills ?? []) {
-    // The skill line names the skill in any client language.
-    const prof = Object.keys(PROF_LINES).find(name => PROF_LINES[name] === row.skillLine) ?? canonProf(row.name)
+    const prof = canonProf(row.name, row.skillLine)
     if (captureOf(row, sets) || !(RECIPE_PROFS.has(prof) || NO_RECIPE_WINDOW.has(prof) || row.kind === 'profession')) continue
     const name = profName(row.name, args, db, row.skillLine)
     out[name] = NO_RECIPE_WINDOW.has(prof)
@@ -1494,7 +1558,8 @@ function recipeStep(c, sets, args, db, wanted = () => true) {
   const crafts = names.filter(name => canonProf(name) !== 'Mining')
   const windows = [...(crafts.length ? [`the ${crafts.join(', ').replace(/, ([^,]+)$/, ' and $1')} window${crafts.length > 1 ? 's' : ''}`] : []),
     ...(crafts.length < names.length ? ['Smelting'] : [])]
-  if (windows.length) return `Open ${windows.join(' and ')} in game once, wait for the recipe list, then ask again.`
+  if (windows.length) return withCause(`Open ${windows.join(' and ')} in game once, wait for the recipe list, then ask again.`,
+    recipeCause(c, prof => names.some(name => profOf(c, name) === prof)))
   if (missing.length && !Object.keys(sets).some(prof => wanted(profName(prof, args, db)))) {
     return `No recipe window exists for ${missing.map(([name]) => name).join(', ')}, so there is nothing to open.`
   }
@@ -1506,8 +1571,9 @@ function recipeGaps(c, sets, args, db) {
     .map(([name]) => canonProf(name) === 'Mining' ? `${name} (Smelting window)` : name)
   // A character has at most two primary professions. The cap keeps odd saves inside the craft answer's budget.
   const shown = names.slice(0, 6).join(', ') + (names.length > 6 ? ` and ${names.length - 6} more` : '')
+  const cause = names.length && recipeCause(c, prof => names.some(name => profOf(c, name.replace(' (Smelting window)', '')) === prof))
   return names.length ? {recipeCapture: `No recipe list yet for ${shown}. Open each window once in game and it stays recorded: click its own tab, not only the Professions overview. ` +
-    'Ranks, prices and leveling outlines still work.'} : {}
+    (cause ? cause + ' ' : '') + 'Ranks, prices and leveling outlines still work.'} : {}
 }
 
 // The planner, vendor comparisons and profession roster price the same
@@ -1535,10 +1601,6 @@ const craftingTools = {
   15846: ['Leatherworking', 'Salt Shaker'],
   17716: ['Engineering', 'Snowmaster 9000'],
 }
-const cooldownProf = name => name === '煉金術' ? 'Alchemy' : canonProf(name)
-// Game skill lines identify a profession in any client language.
-const PROF_LINES = {Alchemy: 171, Blacksmithing: 164, Enchanting: 333, Engineering: 202, Herbalism: 182, Leatherworking: 165,
-  Mining: 186, Skinning: 393, Tailoring: 197, Cooking: 185, 'First Aid': 129, Fishing: 356}
 const SECONDARY_PROFS = new Set(['Cooking', 'First Aid', 'Fishing'])
 const knownProf = (name, db) => [canonProf(name), byKey(db?.names?.professions, name)].filter(Boolean)
   .map(term => [...Object.keys(PROF_ZH), ...RECIPE_PROFS].find(prof => prof.toLowerCase() === term.toLowerCase())).find(Boolean)
@@ -1547,7 +1609,7 @@ const knownProf = (name, db) => [canonProf(name), byKey(db?.names?.professions, 
 function unlearnedProfession(c, prof, captured, args, db) {
   const sec = c?.sections?.skills, skills = sec?.data?.skills, skillLine = byKey(PROF_LINES, prof)
   if (!skillLine || !skills?.length || written(captured) > written(sec)) return null
-  const learned = skills.map(row => Object.keys(PROF_LINES).find(name => PROF_LINES[name] === row.skillLine) ?? knownProf(row.name, db))
+  const learned = skills.map(row => LINE_PROF[row.skillLine] ?? knownProf(row.name, db))
   if (learned.includes(prof) || skills.some((row, i) => row.kind === 'profession' && !learned[i])) return null
   const label = profName(prof, args, db, skillLine)
   return {skillLine, label, src: sec.source ?? 'ForeverLink/skills', as_of: iso(sec.eventTime),
@@ -1560,6 +1622,7 @@ export function professionCooldowns(c, now, args, db, recipeName, itemName) {
   const sec = c?.sections?.craftCooldowns
   const rows = sec?.data?.complete ? sec.data.rows : []
   const src = 'general.log/craftCooldowns'
+  const cooldownProf = name => name === '煉金術' ? 'Alchemy' : profOf(c, name)
   const unknown = {status: 'unknown', lastSeen: null, estimatedReadyAt: null, remainingSecondsNow: null, src, as_of: null, why: 'No cooldown observed.'}
   const gaps = new Map()
   for (const [name, scope] of Object.entries(sec?.data?.coverage ?? {})) {
@@ -1619,9 +1682,9 @@ export function professionCooldowns(c, now, args, db, recipeName, itemName) {
 // A roster refresh and a skill update are separate observations.
 export function skillRank(c, prof, roster) {
   const sec = c?.sections?.skills
-  const captures = [roster ?? {data: {}}, ...Object.entries(c?.recipes ?? {}).filter(([name]) => canonProf(name) === prof).map(([, r]) => r)]
+  const captures = [roster ?? {data: {}}, ...Object.entries(c?.recipes ?? {}).filter(([name, r]) => canonProf(name, r?.data?.skillLine) === prof).map(([, r]) => r)]
   const line = captures.find(r => r.data?.skillLine)?.data.skillLine
-  const skill = sec?.data?.skills?.find(row => line && row.skillLine ? row.skillLine === line : canonProf(row.name) === prof)
+  const skill = sec?.data?.skills?.find(row => line && row.skillLine ? row.skillLine === line : canonProf(row.name, row.skillLine) === prof)
   if (skill) captures.push({...sec, data: skill})
   const best = captures.filter(r => Number.isSafeInteger(r.data?.rank) && r.data.rank >= 0)
     .sort((a, b) => (b.eventTime ?? 0) - (a.eventTime ?? 0))[0]
@@ -1671,7 +1734,7 @@ function professions(live, snapshot, args, now, db, reference, news) {
       ...(x.color ? {color: x.color} : {}), item: x.item, itemName: itemName(x.item), makes: x.min === x.max ? x.min : [x.min, x.max],
       cooldown: timers.recipe(x, prof), ...recipeEffect(x, prof), ...reagentRows(x)})),
   }]))
-  const ranks = Object.entries({...Object.fromEntries(Object.keys(c?.recipes ?? {}).filter(name => name.trim()).map(canonProf)
+  const ranks = Object.entries({...Object.fromEntries(Object.entries(c?.recipes ?? {}).filter(([name]) => name.trim()).map(([name, r]) => canonProf(name, r?.data?.skillLine))
     .filter(prof => !sets[prof]).map(prof => [profName(prof, args, db, windowRead(c, prof)?.data?.skillLine), skillRank(c, prof)])), ...recipes})
     .filter(([, row]) => row.rank != null)
     .map(([name, {rank, max, rank_as_of, rank_source}]) => ({name, rank, max, rank_as_of, rank_source}))
@@ -1683,8 +1746,7 @@ function professions(live, snapshot, args, now, db, reference, news) {
       : missing(c, 'skills', 'No live skill list or dated profession rank yet. Log in with ForeverLink enabled. Skills are read automatically.'),
     ...(sec ? {otherSkills: 'Weapon, defense and other skills: character view detail with section "skills".'} : {}),
     ...timers.summary,
-    ...([...ranks, ...sec?.data?.skills ?? []].some(row => !NO_RECIPE_WINDOW.has(canonProf(row.name)) &&
-      ![182, 356, 393].includes(row.skillLine)) ? {levelingGuide: 'For a shopping list call economy view craft with profession and recipe "leveling" for the next bracket or "leveling 300" for a target.'} : {}),
+    ...([...ranks, ...sec?.data?.skills ?? []].some(row => !NO_RECIPE_WINDOW.has(canonProf(row.name, row.skillLine))) ? {levelingGuide: 'For a shopping list call economy view craft with profession and recipe "leveling" for the next bracket or "leveling 300" for a target.'} : {}),
     recipes: Object.keys(recipes).length ? recipes : {status: 'unknown', reason: recipeStep(c, sets, args, db) ?? 'Open each profession window once in game to capture its recipes.'},
     ...(() => {
       const status = recipeStatus(c, sets, args, db)
@@ -1860,7 +1922,7 @@ function vendorFlips(live, snapshot, args, now, db, reference, news, context) {
   // A recipe held back for a changed ingredient was checked. One without a single cost was not.
   const uncosted = plan.plans.length > 0 && plan.plans.every(p => !p.copper && !p.warnings.some(w => w.code.startsWith('recipe_')))
   return {character: id, buyAndVendor: list(books.faction, 'faction'), buyAtNeutralAndVendor: list(books.neutral, 'neutral'),
-    sellGuidance, priceSources: priceSources(markets, scans.scanAt, nowMs, {requested: !!context?.auctionMarkets, late: markets.late}),
+    sellGuidance, priceSources: priceSources(markets, {...scans, scanProblem: scanProblem(c)}, nowMs, {requested: !!context?.auctionMarkets, late: markets.late}),
     ...flips, craftAndVendor: uncosted ? null : crafts,
     ...((news?.checkedAt || news?.marketCheckedAt) && !news.marketUnavailable ? {} : {officialChanges: 'Official change notes were not available, so the 72-hour check did not run.'}),
     ...(reference?.used ? {regionReference: reference.summary()} : {}),
@@ -2206,7 +2268,7 @@ function learnedCraftSets(c, saved) {
   const sets = {}
   for (const [prof, r] of Object.entries(recipeSets(c, saved))) {
     const skill = skills.find(s => s.skillLine && r.data.skillLine
-      ? s.skillLine === r.data.skillLine : canonProf(s.name) === prof)
+      ? s.skillLine === r.data.skillLine : canonProf(s.name, s.skillLine) === prof)
     const current = written(c?.sections?.skills) > 0 && written(c.sections.skills) >= written(r)
     if (current && ((roster && !skill) || skill?.rank === 0)) continue
     if (r.data.count === 0 || (!(current && skill) && r.data.rank === 0)) continue
@@ -2290,7 +2352,7 @@ function craftPlan(live, snapshot, args, now, db, reference, news, context) {
   const term = compact ? String(args.item).trim().toLowerCase() : args.item
   const itemFilter = typeof term === 'string' && /^\d+$/.test(term) ? Number(term) : term
   const rank = RANKS[args.sort] ? args.sort : 'turnover'
-  const profTerm = String(args.profession || '').trim().toLowerCase()
+  const profTerm = profOf(c, String(args.profession || '').trim()).toLowerCase()
   const recommend = craftReportRequested(args)
   const scans = recommend ? {books: {}, scanAt: {}} : null
   const book = priceBook(c, snapshot, snapChar, now, 'faction', wanted, scans)
@@ -2331,14 +2393,14 @@ function craftPlan(live, snapshot, args, now, db, reference, news, context) {
   const makers = {...allMakers}
   for (const item of outdated.keys()) delete makers[item]
   if (leveling) {
-    const term = canonProf(args.profession.trim())
+    const term = profOf(c, args.profession.trim())
     const skills = c?.sections?.skills?.data?.skills ?? []
-    const prof = [...Object.keys(sets), ...skills.map(row => canonProf(row.name))].find(name =>
+    const prof = [...Object.keys(sets), ...skills.map(row => canonProf(row.name, row.skillLine))].find(name =>
       name?.toLowerCase() === term.toLowerCase()) ?? knownProf(term, db) ?? term
     const roster = Object.hasOwn(sets, prof) ? sets[prof] : null
     const skill = skillRank(c, prof, roster)
     if (!roster && skills.some(row => row.kind === 'profession') &&
-        !skills.some(row => canonProf(row.name) === prof)) skill.rank = null
+        !skills.some(row => canonProf(row.name, row.skillLine) === prof)) skill.rank = null
     const unlearned = roster ? null : unlearnedProfession(c, prof, recipeSets(c, snapChar)[prof] ?? windowRead(c, prof), args, db)
     return {character: id, feed, ...levelingPlan({args, prof, skill, roster, unlearned, limitOf, costBook, vendorPrice, unconfirmedVendor,
       unrecognized: !roster && skill.rank === null && !knownProf(prof, db),
@@ -2346,6 +2408,7 @@ function craftPlan(live, snapshot, args, now, db, reference, news, context) {
       lookup: context?.levelingLookup, catalog: context?.levelingRanges, professionZh: byKey(PROF_ZH, prof),
       skillLine: NO_RECIPE_WINDOW.has(prof) ? null : byKey(PROF_LINES, prof),
       window: prof === 'Mining' ? 'Smelting' : `the ${profName(prof, args, db)} window`,
+      readStep: roster ? undefined : recipeStep(c, sets, args, db, name => profOf(c, name) === prof),
       review: {outdated}, ...levelingInventory(id, bags, bank, context?.altStock, region, facts, now),
       book, publicPrices: context?.planPrices, facts, makers, itemName, recipeName: rname,
       recipeStamp: r => ({src: r.source, as_of: iso(r.eventTime)}), auctionCost, now})}
@@ -2403,7 +2466,7 @@ function craftPlan(live, snapshot, args, now, db, reference, news, context) {
   const discount = vendorDiscount(c) ? {src: (c.sections.legacy.source || 'ForeverLink') + '/legacy',
     as_of: iso(c.sections.legacy.eventTime)} : null
   for (const [prof, r] of Object.entries(sets)) {
-    if (profTerm && !prof.toLowerCase().includes(profTerm) && !String(profName(prof, {lang: 'zh'})).includes(profTerm) &&
+    if (profTerm && ![prof, r.data.profession].some(name => name?.toLowerCase().includes(profTerm)) && !String(profName(prof, {lang: 'zh'})).includes(profTerm) &&
         !String(profName(prof, {lang: 'en'}, db, r.data.skillLine)).toLowerCase().includes(profTerm)) continue
     for (const x of r.data.recipes) {
       if (compact ? !exactProduct(x) : itemFilter != null && x.item !== itemFilter) continue
@@ -2499,7 +2562,7 @@ function craftPlan(live, snapshot, args, now, db, reference, news, context) {
         return m?.sellThroughRate != null ? [[house, m]] : []
       }))
       const tradable = canTrade(f)
-      const bonus = makes && (canonProf(prof) === 'Cooking' || r.data.skillLine === 185) ? chef : null
+      const bonus = makes && prof === 'Cooking' ? chef : null
       // Value expected output without promising extra items in the shopping list.
       const expected = bonus ? makes + bonus.chancePercent / 100 : makes
       const product = {item: x.item, name: itemName(x.item), perCraft: makes, total: makes == null ? null : makes * qty, auction: priceOf(out),
@@ -2606,7 +2669,7 @@ function craftPlan(live, snapshot, args, now, db, reference, news, context) {
   const priced = plans.filter(p => p.copper)
   return {character: id, feed, quantity: qty, rankedBy: rank,
     ...(recommend ? {sellRecommendations: sellRecommendations({plans:plans.map(p => historical.get(p) ?? p), captured, news, db,
-      eventRecipes: Object.values(learnedCraftSets(c)).flatMap(row => row.data.recipes), eventNames: snapshot?.auctionItems?.itemNames, ...scans,
+      eventRecipes: Object.values(learnedCraftSets(c)).flatMap(row => row.data.recipes), eventNames: snapshot?.auctionItems?.itemNames, ...scans, scanProblem: scanProblem(c),
       captures: {bags, bank, mail}, saved: snapChar, facts, own, itemName, makers:allMakers, recipeName: rname,
       equipped: new Set([...(c?.sections?.equip?.data?.items ?? []).map(([, id]) => id),
         ...(snapChar?.readiness?.equip?.data?.items ?? []).map(([, id]) => id),

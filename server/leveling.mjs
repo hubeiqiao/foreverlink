@@ -109,7 +109,7 @@ function guideOutline({skillLine, from: start = 1}, target, catalog, itemName, r
 
 export function levelingPlan({args, prof, skill, roster, review, stock, inventory, stockIncomplete,
   catalog, lookup, professionZh, skillLine, window, observed,
-  unlearned, unrecognized, book, publicPrices, facts, makers, limitOf, costBook, vendorPrice, unconfirmedVendor, itemName, recipeName, recipeStamp, auctionCost, now}) {
+  unlearned, unrecognized, readStep, book, publicPrices, facts, makers, limitOf, costBook, vendorPrice, unconfirmedVendor, itemName, recipeName, recipeStamp, auctionCost, now}) {
   const {rank: from, max} = skill
   const bracket = brackets.find(n => n > from) ?? 300
   const target = Math.min(300, Number(args.recipe.trim().match(levelingText)?.[1] ?? bracket))
@@ -153,11 +153,14 @@ export function levelingPlan({args, prof, skill, roster, review, stock, inventor
     if (lookup) Object.assign(lookup, {outline: true, profession: professionZh})
     leveling.outline = guideOutline({skillLine, from}, target, catalog, itemName, recipeName)
     return stop('needs_capture', 'The learned recipe list has not been captured. The outline starts from the known rank.',
-      `Open ${window} in game once, wait for the recipe list, then ask again.`)
+      readStep ?? `Open ${window} in game once, wait for the recipe list, then ask again.`)
   }
-  if (!roster || !(at > 0) || at > now || now - at >= 86400) {
-    return stop('needs_capture', 'The learned recipe list is missing or stale.')
+  if (!roster || !(at > 0) || at > now) {
+    return stop('needs_capture', 'The learned recipe list is missing or has no usable date.')
   }
+  // Learned recipes stay learned. Only the observed colors age.
+  const recent = now - at < 86400
+  if (!recent) leveling.recipeListNote = `The recipe list is from ${leveling.as_of.slice(0, 10)}. A recipe learned since then is not compared.`
   const rows = roster.data.recipes
   if (!rows.length) return stop('route_incomplete', 'No learned recipes were captured.', training)
   // Leveling repeats one craft. Name what cannot be repeated, so its absence is not read as "not learned".
@@ -177,7 +180,7 @@ export function levelingPlan({args, prof, skill, roster, review, stock, inventor
   const resolved = eligible.map(row => {
     const prior = colors.get(row.id ?? row.spell)
     const sameProduct = prior && (!prior.item || !row.item || prior.item === row.item)
-    const current = roster.data.rank === from && row.color
+    const current = recent && roster.data.rank === from && row.color
     const color = current || (sameProduct ? prior.color : undefined)
     const r = color ? {...row, color, colorAsOf: new Date((current ? at : observed.eventTime) * 1000).toISOString()}
       : {...row, color: undefined}

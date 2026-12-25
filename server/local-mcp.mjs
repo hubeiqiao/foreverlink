@@ -18,7 +18,7 @@ import {capturedIdentity, describeCharacter, observeChanges, withMarketCapture} 
 import {withForeverRecipe} from './forever-recipe-result.mjs'
 import {preRaidRequest} from './pre-raid.mjs'
 import {levelingRequest} from './leveling.mjs'
-import {archiveStock, craftReportRequested, marketNotesRequested, marketScanTimes, observedCharacterName} from './live-tools.mjs'
+import {archiveScans, archiveStock, craftReportRequested, marketNotesRequested, marketScanTimes, observedCharacterName, withSiblingScans} from './live-tools.mjs'
 import {withPublicMarket} from './public-market-results.mjs'
 import {WuxianRecipeCache} from './wuxian-recipes.mjs'
 import {compactArgumentError, compactScalar, compactView, loadCatalog, needsCatalog, needsEquipmentNames, needsNews, resolveTool, normalizeArguments, toolErrorMessage, toolNames, toolRouteError, tools} from './tool-query.mjs'
@@ -153,18 +153,24 @@ async function localSelection(name, args, saved, live, market, cache, renderCard
   const otherNames = (args.id && args.id !== current && !alt) || armory?.status === 'known' ? [] : undefined
   const altStock = levelingRequest(name, args) ? [] : null
   if (altStock && alt) altStock.push(archiveStock(current, selected.snapshot, selected.live, selected.identity))
-  if (knownCharacters || otherNames || altStock) {
+  // Prices can come from another character's scan of the same auction house.
+  const scanRows = !options.health && (name === 'whoami' || needsMarket.has(name) || preRaidRequest(name, args)) && !compactScalar(name, args) ? [] : null
+  const scansOf = async (id, row, prices) => archiveScans(id, row.snapshot, withMarketCapture(row.live, prices, id), row.identity)
+  if (scanRows && alt) scanRows.push(await scansOf(current, selected, market ?? await readMarket()))
+  if (knownCharacters || otherNames || altStock || scanRows) {
     for (const file of (await readdir(stateDir)).sort()) {
       const id = /^character-([a-f0-9]{8}-[a-f0-9]{8})\.json$/.exec(file)?.[1]
       if (localScope(id) !== scope || id === current) continue
       const row = await load(id)
       if (!row) continue
       if (altStock && id !== alt?.id) altStock.push(archiveStock(id, row.snapshot, row.live, row.identity))
+      if (scanRows && id !== alt?.id) scanRows.push(await scansOf(id, row, await readMarket(id)))
       knownCharacters?.push(describeCharacter(row.snapshot, row.live, row.identity))
       otherNames?.push(observedCharacterName(row.live?.characters?.[id], row.snapshot?.characters?.[0]))
     }
   }
-  return {...(alt ?? selected), current, knownCharacters, altStock, otherNames, armory}
+  const chosen = alt ?? selected
+  return {...chosen, ...(scanRows ? {snapshot: withSiblingScans(chosen.snapshot, scanRows)} : {}), current, knownCharacters, altStock, otherNames, armory}
 }
 
 const readNews = region => readJson(resolve(stateDir, `forever-news-${region}.json`)).catch(() => null)

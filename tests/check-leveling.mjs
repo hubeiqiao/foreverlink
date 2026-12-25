@@ -227,6 +227,16 @@ test('missing colors use exact Forever spell ranges, with boundaries, source and
   assert.equal(f.calls.length, 1)
 })
 
+test('a list older than a day keeps its recipes, and client ranges replace its expired colors', async () => {
+  const state = fixture(25)
+  window(state).eventTime = now - 90 * 86400
+  const {structuredContent: {leveling}} = await rangeFixture().run(state, {recipe: 'leveling 30'})
+  assert.equal(leveling.status, 'estimate')
+  assert.deepEqual([leveling.steps[0].color, leveling.steps[0].colorSource, leveling.steps[0].learned], ['yellow', 'forever_client_range', true])
+  assert.equal(leveling.as_of, new Date((now - 90 * 86400) * 1000).toISOString())
+  assert.match(leveling.recipeListNote, /from 2026-09-21/)
+})
+
 test('120 learned recipes share a bounded lookup, CN auction budget and cached rerender', async () => {
   const state = fixture()
   state.snapshot.region = 'CN'

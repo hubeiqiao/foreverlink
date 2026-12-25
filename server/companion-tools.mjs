@@ -142,7 +142,7 @@ function onboarding({live, snapshot, char, id, c, base, tools, db, gear, histori
       live: liveSections, channels: Object.fromEntries(Object.entries(live?.sources || {}).map(([k, v]) => [k, iso(v.lastLineAt)])),
       snapshotFiles: snapshot?.savedUTC ?? {}, characterSections: char?.context?.saved_at ?? {},
       snapshotStatic: snapshot?.staticSources ?? {}, indexedAddons: snapshot?.knowledge?.sources ?? {},
-      savedAuctionScans: Object.fromEntries(Object.entries(scans).map(([house, s]) => [house, iso(s?.at)])),
+      savedAuctionScans: Object.fromEntries(Object.entries(scans).filter(([, s]) => !s?.sibling).map(([house, s]) => [house, iso(s?.at)])),
       auctionFullScans: fullScanSources(c, snapshot, char, scanTimes),
       questDatabase: db ? {as_of: db.as_of ?? null, build: db.build ?? null} : null,
       gearDatabase: advice ? {from: IN_GAME_GEAR, as_of: iso(advice.eventTime), version: null, spec: advice.data.spec}

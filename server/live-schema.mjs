@@ -280,6 +280,9 @@ const sections = {
   prices, pricesNeutral: prices, pricesSaved: prices,
   // Kinds the game hid from the addon at the last read. Their own record keeps the last readable values.
   hiddenNow: shape({kinds: list(oneOf('auras', 'stats'))}),
+  // The last recipe list or full scan the addon read and did not keep. Counts and a reason code only.
+  readFailures: strict({rows: every(strict({kind: oneOf('recipes', 'scan'), at: positive, listed: whole, read: whole,
+    reason: oneOf('combat', 'closed', 'switched', 'timeout', 'changed', 'unreadable')}, {id: positive, house: oneOf('faction', 'neutral')}), 16, 1)}),
   equip: equipment, repair, gearAdvice, ledgerDays, guideStep, statistics, ...panels, ...historySections,
   deaths: shape({list: list(shape({at: number, zone: text, instance: text, boss: boolean, maxHealth: number,
     hits: list(shape({before: number, id: number, spell: text, env: text, by: text, player: boolean, amount: number,
@@ -624,7 +627,7 @@ const supplements = {
   statsSheet: ['dodge', 'parry', 'block', 'blockValue', 'defense', 'spellPower', 'spellHealing', 'spellCrit', 'hit', 'haste', 'expertise',
     'armorPenetration', 'spellPenetration', 'mainDamage', 'offDamage', 'itemLevel', 'attributeBuffs'],
   rep: ['flags'], currencies: ['currencyDetails', 'currencyCollapsed'], spellbook: ['passive', 'lowRanks', 'future', 'futureTotal'],
-  barExtras: ['other', 'stances'], hiddenNow: ['kinds'],
+  barExtras: ['other', 'stances'], hiddenNow: ['kinds'], readFailures: ['rows'],
   stable: ['readAt', 'slots', 'maxSlots', 'nextCost', 'pets'], gearSets: ['usable', 'sets'], titles: ['current', 'known'],
   legacyTrack: ['level', 'levels'], weaponEnchants: ['readAt', 'rows'], petCare: ['name', 'level', 'xp', 'xpNeeded', 'foods', 'changed'],
   completedQuests: ['base', 'gaps'], completedQuestsNew: ['base', 'gaps'], questDetail: ['logged', 'read', 'collapsed', 'rows'],
@@ -633,13 +636,13 @@ const supplements = {
   gearListings: ['v', 'at', 'quick', 'level', 'seen', 'beaten', 'more', 'unread', 'stats', 'texts', 'rows', 'names', 'own', 'ownNames'],
   flightMap: ['total', 'rows'], lockoutDetail: ['rows', 'world'], auctionBids: ['own', 'bids'],
 }
-const standalone = new Set(['travel', 'exploration', 'legacyChallenges', 'auctionPending', 'gearAdvice', 'guildbank', 'deaths', 'ledgerDays', 'guideStep', 'statistics', 'hiddenNow',
+const standalone = new Set(['travel', 'exploration', 'legacyChallenges', 'auctionPending', 'gearAdvice', 'guildbank', 'deaths', 'ledgerDays', 'guideStep', 'statistics', 'hiddenNow', 'readFailures',
   'stable', 'gearSets', 'titles', 'legacyTrack', 'weaponEnchants', 'petCare', ...Object.keys(journals), 'bossHealth', 'timeLedger', 'lootLedger', 'vendors'])
 const header = shape(capture)
 // No released helper keeps gear advice or key bindings natively, so 0.4.35+ must not strip them.
 const secondCarrier = new Set(['gearAdvice', 'actionbars', 'pet', 'pvp', 'group', 'bank', 'guildbank', 'hello', 'deaths',
   'bagSlots', 'bankSlots', 'bankNames', 'equipQuality', 'ledgerDays', 'guideStep', 'statistics',
-  'skills', 'talents', 'statsSheet', 'rep', 'currencies', 'spellbook', 'barExtras', 'hiddenNow',
+  'skills', 'talents', 'statsSheet', 'rep', 'currencies', 'spellbook', 'barExtras', 'hiddenNow', 'readFailures',
   'stable', 'gearSets', 'titles', 'legacyTrack', 'weaponEnchants', 'petCare', ...Object.keys(journals), 'bossHealth', 'timeLedger', 'lootLedger', 'vendors'])
 // A carrier that extends another kind's native record.
 const carrierSection = {group: 'player', bagSlots: 'bags', bankSlots: 'bank', bankNames: 'bank', equipQuality: 'equip',

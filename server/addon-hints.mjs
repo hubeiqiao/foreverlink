@@ -91,9 +91,19 @@ const alternateScan = 'In Auctionator\'s options under Advanced, turn on "Use al
 const depthStep = 'The last scan was Auctionator\'s quick scan, which has only the lowest price and total quantity. For the quantity at each price: ' +
   alternateScan + ', run a full scan, then close the auction house window.'
 // Addons before 0.4.51 cannot read Auctionator's default quick scan, so a plain full scan would never arrive.
-export const scanStepFor = version => version && version.localeCompare('0.4.51', 'en', {numeric: true}) < 0
-  ? `The loaded ForeverLink addon is ${version}, which cannot read Auctionator's default quick scan. Update the ForeverLink addon to 0.4.51 or later and /reload. Or: ${alternateScan}. Then run a full scan and close the auction house window.`
-  : scanStep
+// A later addon says when it read a scan and could not keep it. Only a failure newer than every kept scan counts.
+export function scanProblem(c) {
+  const version = loadedAddonVersion(c)
+  if (version && version.localeCompare('0.4.51', 'en', {numeric: true}) < 0) return `The loaded ForeverLink addon is ${version}, which cannot read Auctionator's default quick scan. Update the ForeverLink addon to 0.4.51 or later and /reload. Or: ${alternateScan}. Then run a full scan and close the auction house window.`
+  const kept = Math.max(0, ...['ahScan', 'ahScanNeutral'].map(key => c?.sections?.[key]?.data?.at ?? 0))
+  const failed = (c?.sections?.readFailures?.data?.rows ?? []).filter(row => row.kind === 'scan' && row.at > kept).sort((a, b) => b.at - a.at)[0]
+  if (!failed) return
+  return `The full scan at ${new Date(failed.at * 1000).toISOString()} reached ForeverLink but was not kept: ` + ({
+    closed: 'the window closed before it was read.', changed: 'the listings changed while it was read.',
+  }[failed.reason] ?? `${failed.listed - failed.read} of ${failed.listed} listings came without an item or a price.`) +
+    ' Run a full scan again, wait 10 seconds after it ends, then close the auction house window.'
+}
+export const scanStepFor = c => scanProblem(c) ?? scanStep
 const questStep = 'Log in on this character with Questie enabled and /reload.'
 const gearStep = 'Open the DungeonsForever gear panel on this character with an active talent build.'
 const attuneStep = 'Open Attune on this character and /reload.'
@@ -124,7 +134,7 @@ export function addAddonHints(out, name, args, {snapshot, live, db, gear, armory
     const target = name === 'whoami' ? out.sources : out
     target.optionalAddons = summary(detectedAddons(snapshot, char, current, db), !!char)
     if (name === 'whoami' && id && !populated(target.auctionFullScans))
-      target.auctionScansReason = 'No full auction scan has reached ForeverLink. ' + need('Auctionator', scanStepFor(loadedAddonVersion(current)))
+      target.auctionScansReason = 'No full auction scan has reached ForeverLink. ' + need('Auctionator', scanStepFor(current))
     return
   }
   if (['ambiguous', 'not_found', 'not_in_forever', 'not_yet_available', 'unverified_for_forever'].includes(out.status)) return
@@ -181,11 +191,11 @@ export function addAddonHints(out, name, args, {snapshot, live, db, gear, armory
     // A scan without a listing isn't evidence of a missing addon.
     if (scan(house) || populated(snapshot?.markets?.[char?.market]) ||
         priceSections.some(key => sections?.[key]?.data?.prices?.some(p => p.min > 0))) return
-    return need('Auctionator', scanStepFor(loadedAddonVersion(current)))
+    return need('Auctionator', scanStepFor(current))
   }
   // ForeverLink 0.4.32 records an Auctionator full scan directly; DungeonsForeverProf is only an alternative.
   const depth = () => {
-    if (!scan('faction')) return need('Auctionator', scanStepFor(loadedAddonVersion(current)))
+    if (!scan('faction')) return need('Auctionator', scanStepFor(current))
     if (summaryScan(fullScan(current, snapshot, char, 'faction'))) capture('Auctionator', depthStep)
   }
   const ledger = () => {

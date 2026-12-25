@@ -276,7 +276,8 @@ for (const profession of ['煉金術', 'Alchimie']) {
       c.recipes[profession].data.skillLine = 171
       c.sections.skills = record({skills:[{name:profession, kind:'profession', rank:300, skillLine:171}]}, at + 1)
       const view = read(ingest(live))
-      const job = view.recipes[profession]
+      // The skill line names the profession, whatever the client calls it.
+      const [job] = Object.values(view.recipes)
       assert.deepEqual(job.recipes.map(x => x.cooldown.remainingSecondsNow), [90,90,90,null])
       assert.equal(view.cooldowns.length, 1)
     }

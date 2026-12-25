@@ -260,7 +260,9 @@ test('An empty recipe list never replaces a good one, in the addon, storage or a
   assert.match(craft({profession: '裁缝', lang: 'zh'}).reason, /^Open the 裁缝 window/)
   assert.match(craft({profession: 'Herbalism'}).reason, /No recipe window exists for Herbalism, so there is nothing to open/)
   // Only gathering skills: no step and no addon hint can name a window. The skill line names the skill in any language.
-  const gather = read(assembleState(snapshot, doc({Herbalism: list([], at - 10)}, skills(['Kräuterkunde', 182], ['Fishing', 356]))), 'professions', {view: 'recipes'})
+  const herbs = list([], at - 10)
+  Object.assign(herbs.data, {profession: 'Herbalism', skillLine: 182})
+  const gather = read(assembleState(snapshot, doc({Herbalism: herbs}, skills(['Kräuterkunde', 182], ['Fishing', 356]))), 'professions', {view: 'recipes'})
   assert.match(gather.recipes.reason, /^No recipe window exists for .*Fishing, so there is nothing to open/)
   assert.deepEqual(Object.values(gather.recipeStatus).map(row => row.status).filter(Boolean), ['no_recipe_window', 'no_recipe_window'])
   assert.doesNotMatch(JSON.stringify(gather), /Open (?:the|a|each|your)/)

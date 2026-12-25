@@ -22,7 +22,7 @@ import {baseId, claimRecord, derivedId, isolateLogin, isolateMarket, isolateSave
   renameLive, sameGear, saveOwner, separated, splitHistory, uncertainAfter, withoutUncertain} from './namesakes.mjs'
 import {preRaidRequest} from './pre-raid.mjs'
 import {levelingRequest} from './leveling.mjs'
-import {archiveStock, craftReportRequested, dungeonSince, feedStatus, inventoryNames, marketNotesRequested, marketScanTimes, observedCharacterName} from './live-tools.mjs'
+import {archiveScans, archiveStock, craftReportRequested, dungeonSince, feedStatus, inventoryNames, marketNotesRequested, marketScanTimes, observedCharacterName, withSiblingScans} from './live-tools.mjs'
 import {mergeSavedBank} from './bank.mjs'
 import {mergeHistories} from './history-schema.mjs'
 import {documentOrder, generation, latestAt, liveOrder} from './upload-order.mjs'
@@ -817,12 +817,19 @@ export class LiveState extends DurableObject {
     const otherNames = (args.id && args.id !== owner) || armory?.status === 'known' ? [] : undefined
     const altStock = levelingRequest(name, args) ? [] : null
     if (altStock && alt) altStock.push(archiveStock(current, activeSnapshot, activeLive, this.#identity(current)))
-    if (list || otherNames || altStock) {
+    // Prices can come from another character's scan of the same auction house.
+    const scanRows = market || name === 'whoami' ? [] : null
+    if (scanRows && alt) scanRows.push(archiveScans(current, activeSnapshot, this.get(true), this.#identity(current)))
+    if (list || otherNames || altStock || scanRows) {
       for (const {v} of this.ctx.storage.sql.exec("SELECT v FROM live_meta WHERE k GLOB 'alt:*' ORDER BY k").toArray()) {
         const {observedName, identity: prior, identityConflict, ...record} = JSON.parse(v)
         if (altStock && record.id !== owner && this.hasAlt(record.id)) {
           const old = this.#alt(record.id, false)
           altStock.push(archiveStock(record.id, old.snapshot, old.state, prior))
+        }
+        if (scanRows && record.id !== owner && this.hasAlt(record.id)) {
+          const old = this.#alt(record.id, true)
+          scanRows.push(archiveScans(record.id, old.snapshot, old.state, prior))
         }
         if (list) {
           const warning = identityWarning(known(prior))
@@ -864,7 +871,7 @@ export class LiveState extends DurableObject {
         }
       }
     }
-    const input = assembleState(snapshot, state, db, {
+    const input = assembleState(scanRows ? withSiblingScans(snapshot, scanRows) : snapshot, state, db, {
       armory, armoryOnly, referencePrices, cloudUpload, current, knownCharacters, altStock, identity, otherNames,
       news: await news,
       farm: name === 'farm_report' || name === 'next_steps' ? this.getFarm(owner) : null,

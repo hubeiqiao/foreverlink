@@ -4,7 +4,7 @@ import {auctionDeposit, saleCutPercent} from './auction-deposits.mjs'
 import {MAX_GAP} from './auction-flips.mjs'
 import {SHORT_HINT, BOARD_ROWS, atRecentPrice, board, boardRow, dailyDrops, recentChange, weekdayPattern, weekStats, expectedSales, FLOODED_DAYS, ownOutcomes, removalSales, THIN_UNITS, UNCOUNTED_DAILY_CAP} from './auction-economics.mjs'
 import {canTrade, isOneOffTool} from './feasibility.mjs'
-import {costBook, priceLevels, unconfirmedVendor, vendorPrice} from './live-tools.mjs'
+import {costBook, priceLevels, siblingScanner, unconfirmedVendor, vendorPrice} from './live-tools.mjs'
 import {craftShopping} from './craft-shopping.mjs'
 import {impactGraph, marketImpacts, priceEvents} from './market-impact.mjs'
 import {referenceScope, REFERENCE_SOURCE, REFERENCE_LINK, REFERENCE_CREDIT, REFERENCE_HISTORY_DAYS,
@@ -510,7 +510,7 @@ export function sellRecommendations(ctx) {
   }
   const first = comparison(graph)
   const initial = rank(first)
-  const block = report(first.ctx, initial, graph, region, undefined, undefined, priceSources([], ctx.scanAt, ctx.now))
+  const block = report(first.ctx, initial, graph, region, undefined, undefined, priceSources([], ctx, ctx.now))
   const wanted = new Set([...block.items.map(row => row.item), ...materials, ...items])
   // Public removal history can establish turnover even for a cross-house
   // listing with no personal sales or saved daily history. Give recipe, stock
@@ -532,7 +532,7 @@ export function sellRecommendations(ctx) {
       ? await withReferenceHistory(referencePrices, researchIds(current, changes)) : null
     const reference = scoped ? referenceLookup(scoped, now / 1000, REPORT_HISTORY_LIMIT) : ctx.reference
     return report({...selected.ctx, reference}, current, changes, marketRegion, listingTrends, inspectCandidate,
-      priceSources(markets, ctx.scanAt, now, {requested, late}))
+      priceSources(markets, ctx, now, {requested, late}))
   }})
   return block
 }
@@ -631,7 +631,7 @@ export function dailySeries(own, snapshot, item, house, quote) {
 }
 
 // Which view of each house the answer used, and whether another scan by hand would add anything.
-export function priceSources(snapshots, scanAt, now, {requested = false, late = false} = {}) {
+export function priceSources(snapshots, {scanAt, siblingScan, scanProblem}, now, {requested = false, late = false} = {}) {
   return houses.map(house => {
     const snapshot = snapshots.find(m => m.house === house && m.observedAt <= now && now - m.observedAt < AUCTION_MAX_AGE)
     const own = scanAt[house] > 0 && scanAt[house] <= now ? scanAt[house] : 0
@@ -639,14 +639,18 @@ export function priceSources(snapshots, scanAt, now, {requested = false, late = 
     const used = trusted && snapshot.observedAt > own ? 'public_snapshot' : own ? 'own_scan' : 'none'
     const at = used === 'public_snapshot' ? snapshot.observedAt : own
     const fresh = at > 0 && now - at < AUCTION_STALE
+    const waiting = late && !snapshot && at > 0
     const why = snapshot?.selection === 'assumed' ? 'One full scan identifies your house. Hourly snapshots then replace scans.'
       : fresh ? null
-      : late && !snapshot ? 'The hourly snapshot did not arrive in time. Ask again in a minute before scanning.'
-      : requested && !snapshot ? 'There is no hourly snapshot of this house yet. This question asked for one, and it usually arrives within the hour. An Auctionator full scan gives prices sooner.'
-      : !at ? 'No full scan of this house has arrived. Scan with Auctionator, then close the window.'
+      // Without a scan of the player's own there is nothing to match a snapshot to, so waiting alone never answers.
+      : !at && (late || !requested) ? 'No full scan of this house has arrived. ' + (scanProblem ?? 'Scan with Auctionator, then close the window.')
+      : waiting ? 'The hourly snapshot did not arrive in time. Ask again in a minute before scanning.'
+      : requested && !snapshot ? 'There is no hourly snapshot of this house yet. This question asked for one, and it usually arrives within the hour. ' +
+        (at || !scanProblem ? 'An Auctionator full scan gives prices sooner.' : 'For prices sooner: ' + scanProblem)
       : 'Nothing under 3 hours old. An Auctionator full scan would refresh it.'
     return {house, used, as_of: at ? new Date(at).toISOString() : null, ageHours: at ? round((now - at) / AUCTION_HOUR) : null,
-      ...(snapshot ? {selection: snapshot.selection} : {}), scanHelps: snapshot?.selection === 'assumed' || (!fresh && !(late && !snapshot)), ...(why ? {why} : {})}
+      ...(used === 'own_scan' && siblingScan?.[house] ? {scannedBy: siblingScanner} : {}),
+      ...(snapshot ? {selection: snapshot.selection} : {}), scanHelps: snapshot?.selection === 'assumed' || (!fresh && !waiting), ...(why ? {why} : {})}
   })
 }
 
