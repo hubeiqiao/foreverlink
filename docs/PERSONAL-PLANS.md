@@ -12,11 +12,19 @@ The guide and recipe pages share a ceiling of ten upstream requests. CN reserves
 
 If the captured skill list lacks the requested profession, `leveling.notLearned` is true and `nextAction` gives the steps to learn it, including a full pair of primary professions. `leveling.outline` then lists the public guide's bands up to the target from one cached guide request. It has recipe and material names only. Quantities and total cost stay unknown until the profession is learned and its window is captured. Gathering professions have no outline.
 
-Compare orange and yellow recipes by the remaining cost of complete shopping lists for the same skill interval. Use green only without either. Runed rods are tools to make once, so they are never a leveling step. A confirmed guide recipe wins ties. Budget 1, 1.5 or 3 crafts per skill point respectively. These multipliers are estimates. Stop at the end of the confirmed band, a known color change, the next bracket, the training cap or the target, whichever comes first. Recheck after skill or color changes. Grey recipes, observed cooldowns and incomplete reagent rows cannot advance the plan. If the route runs out, check the trainer and available recipes. There is no forecast of future unlocks.
+Compare orange and yellow recipes by the remaining cost of complete shopping lists for the same skill interval. Use green only without either. Tools made once (enchanting rods, the spanner) and recipes with a cooldown are never a leveling step. `notRepeatable` names the learned ones that were left out. A confirmed guide recipe wins ties. Budget 1, 1.5 or 3 crafts per skill point respectively. These multipliers are estimates. Stop at the end of the confirmed band, a known color change, the next bracket, the training cap or the target, whichever comes first. Recheck after skill or color changes. Grey recipes and incomplete reagent rows cannot advance the plan. If the route runs out, check the trainer and available recipes. There is no forecast of future unlocks.
 
 The crafting planner shares stock, intermediate yields and auction depth across the basket. Only this account's registered records contribute bags and bank. Check older transfers and unobserved binding before buying. The list excludes mail and training fees. `totalCopper` is null for incomplete routes or missing prices. `pricedSubtotalCopper` sums the priced purchases. Follow `page.nextOffset` with the same arguments for longer baskets. Totals apply once across all pages.
 
 Costs use the faction house and available vendor prices. A single existing public lookup can supplement the player's scans for up to 16 items on a detected house, starting with the selected basket and then alternatives. Public estimates use median unit prices within observed supply. Assumed-house and region-wide reference prices do not enter totals.
+
+## What a recommendation may assume
+
+`server/feasibility.mjs` holds what a character cannot repeat or trade: tools made once, recipes with a cooldown, and bind types that cannot be sold. Every view that ranks an action reads it, and `tests/check-feasibility.mjs` feeds the same impossible candidates to all of them. Add a new fact there, never in a view.
+
+- `cooldown` on a plan gives the timer, `maxCraftsNow` and `craftsPerDayAtMost`. Without an observed timer its length and readiness are unknown and one craft a day is the ceiling. A larger batch or a running timer gives the verdict `wait_for_cooldown`. An intermediate is bought when the cooldown cannot make enough of it (`craftLimit` in `decisions`).
+- `dailyLimit` appears when the reagents on sale do not support a day of sales at the batch price. `profitPerDayCopper` then uses its units and unit profit.
+- Carry limits (unique items) and a vendor's limited stock are not in the data, so no answer checks them.
 
 ## Pre-raid upgrades
 

@@ -1,5 +1,6 @@
 import {appliedSpell, enchantSlot, optionCost, orderEnchantOptions, primaryStat, singleStat, supportedEnchantSlot, thriftyOrder, UNKNOWN_EFFECT} from './enchant-effects.mjs'
 import {auctionCost, characterCashObservation, characterLevelObservation, priceBook, reagentQuantity, recipeReview, recipeSets, skillRank} from './live-tools.mjs'
+import {SCHEMATIC_NOTE} from './feasibility.mjs'
 import {recipeKey} from './market-impact.mjs'
 import {AUCTION_ITEM_LIMIT, validAuctionItem} from './public-auctions.mjs'
 import {REFERENCE_CREDIT, REFERENCE_LINK, REFERENCE_SOURCE} from './reference-prices.mjs'
@@ -256,6 +257,7 @@ export function addEnchantOptions(summary, targets, input, now, itemName, job, l
         reagents, reagentSource, ...(!complete ? {reagentNote: 'reagents unknown, check in game'} : {}),
         reagentCost, reagentCostCopper: reagentCost.copper})
     }
+    if (options.some(row => row.schematic && !row.recipeKnown)) summary.schematicNote = SCHEMATIC_NOTE
     if (options.length) group.options = orderEnchantOptions(options, slotKey === 'ranged' ? 'crit' : primary, budget)
     const unverified = options.filter(row => row.effectText === UNKNOWN_EFFECT).length
     if (unverified) group.unverifiedOptions = unverified

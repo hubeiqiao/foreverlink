@@ -1,6 +1,7 @@
 import {inventoryLookup} from './compact-reads.mjs'
 import {buildCompactResult, expandProvenance} from './evidence.mjs'
-import {auctionCost, englishItem, priceBook, profName, recipeNamer, recipeReview, recipeSets, vendorFacts} from './live-tools.mjs'
+import {craftLimit, SCHEMATIC_NOTE} from './feasibility.mjs'
+import {auctionCost, costBook, englishItem, priceBook, vendorPrice, profName, recipeNamer, recipeReview, recipeSets, vendorFacts} from './live-tools.mjs'
 import {validAuctionItem} from './public-auctions.mjs'
 import {recipeKey} from './market-impact.mjs'
 import {factMarketLimits, factRequest, withClientFacts} from './forever-facts.mjs'
@@ -39,10 +40,6 @@ function eligibleForFallback(name, args, out, input, saved) {
   return [args.item, out.name, catalogName(input, id), saved?.savedRecipes?.itemNamesZh?.[id]].some(isEnchantQuery)
 }
 
-// The client keeps recipes that no vendor sells: at launch players could not buy two schematics that databases listed.
-const SCHEMATIC_NOTE = 'A recipe in the game data does not prove that its schematic can be bought or found now, and database vendor lists can be wrong. ' +
-  'Before advising the player to spend gold or a currency on it, cite a dated WoW Forever player report that it is on sale, or have the player look at the vendor first.'
-
 function availability(recipe, live, sets, lang, db) {
   const {profession, skillLine} = recipe
   const skills = live?.sections?.skills?.data?.skills
@@ -76,10 +73,11 @@ function craftDetails(recipe, sets, live, saved, input, args, now) {
       'The external recipe conflicts with an official change. Verify its ingredients before buying.'}
   const book = priceBook(live, snapshot, saved, now, 'faction', recipe.reagents.map(row => row.item))
   const vendors = vendorFacts(live, saved, snapshot)
+  const costs = costBook(book, vendors)
   const cost = (item, count) => {
     if (count === null) return null
-    const vendor = vendors[item]?.buy
-    const auction = auctionCost(book[item], count)
+    const vendor = vendorPrice(vendors[item], book[item])
+    const auction = auctionCost(costs[item], count)
     return vendor > 0 && (auction === null || vendor * count < auction)
       ? {copper: vendor * count, source: 'vendor'} : auction === null ? null : {copper: auction, source: 'auction'}
   }
@@ -96,10 +94,12 @@ function craftDetails(recipe, sets, live, saved, input, args, now) {
         ...(all.source === 'vendor' ? {note:'DungeonsForeverProf catalog price unverified for Forever.'} : {})} : null, auction: book[item] ?? null,
       costForNeed: all?.copper ?? null, costForMissing: missing?.copper ?? null}
   })
+  const limit = craftLimit(recipe, null, now)
   const total = field => reagents.every(row => row[field] !== null) ? reagents.reduce((sum, row) => sum + row[field], 0) : null
   const reagentCostCopper = total('costForNeed'), missingReagentCostCopper = total('costForMissing')
   return {status: reagentCostCopper === null || reagents.some(row => row.stockStatus !== 'known') ? 'partial' : 'known',
     ...identity, reagentsComplete: true, reagents,
+    ...(limit ? {cooldown: limit.shown, ...(quantity > limit.max ? {warnings: ['cooldown_limits_quantity']} : {})} : {}),
     reagentCostCopper, missingReagentCostCopper, copper: {allReagentsCost: reagentCostCopper, buyMissingReagents: missingReagentCostCopper}}
 }
 

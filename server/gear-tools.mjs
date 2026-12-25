@@ -7,6 +7,7 @@ import {addEnchantOptions} from './enchant-options.mjs'
 import shippedSets from '../data/item_sets.json' with {type: 'json'}
 import gearFacts from '../data/gear_facts.json' with {type: 'json'}
 import {bisRoute, bisTable, statsText} from './bis-table.mjs'
+import {canTrade} from './feasibility.mjs'
 import {zoneBonus} from './biomes.mjs'
 import {preRaidRequest} from './pre-raid.mjs'
 import {observedDrops, preRaidSources, rankReward} from './pre-raid-sources.mjs'
@@ -891,12 +892,12 @@ export function upgradePerGold(gear, db, snapshot, live, args = {}, now = Date.n
   const facts = vendorFacts(c, char, snapshot)
   // A current auction listing proves the item is not soulbound, so catalogued gear needs no bind fact; DungeonsForeverProf
   // only knows bind types for profession items. Skip only items known to bind on pickup.
-  const wanted = Object.keys(gear?.items || {}).filter(item => facts[item]?.bind !== 1)
+  const wanted = Object.keys(gear?.items || {}).filter(item => canTrade(facts[item]) !== false)
   const {listings} = factionListings(c, snapshot, char, now, wanted)
   // Without a recent ForeverLink full scan, use today's Auctionator lowest prices. They carry no
   // quantity and may not name the house, so each row says where its price came from.
   const auctionator = Object.keys(listings).length ? null : Object.fromEntries(Object.entries(
-    priceBook(c, snapshot, char, now, 'faction', wanted)).filter(([item, p]) => facts[item]?.bind !== 1 &&
+    priceBook(c, snapshot, char, now, 'faction', wanted)).filter(([item, p]) => canTrade(facts[item]) !== false &&
     p.kind === 'lowest' && p.copper > 0 && String(p.source).startsWith('Auctionator') && p.ageDays != null && p.ageDays <= 1 &&
     (p.house === 'faction' || p.house === 'house-unknown')))
   if (auctionator && Object.keys(auctionator).length) {

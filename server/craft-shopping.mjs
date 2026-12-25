@@ -11,8 +11,9 @@ function cheaper(a, b) {
 }
 
 export function craftShopping({basketOnly = false, mats, quantity, product, recipe, makes, onlyAt, incomplete, stockIncomplete,
-  makers, stock, itemName, recipeName, recipeStamp, book, vendorPrice, vendorStamp, auctionCost, compact}) {
-  const owned = new Map(), surplus = new Map(), auctions = new Map()
+  limit, makers, stock, itemName, recipeName, recipeStamp, book, vendorPrice, vendorStamp, auctionCost, compact}) {
+  // A recipe on a cooldown spends its clock here, shared by every branch and by the product itself.
+  const owned = new Map(limit ? [[limit.key, quantity]] : []), surplus = new Map(), auctions = new Map()
   const end = {copper: 0, unpriced: 0}
   const memo = new WeakMap(), dependencies = new Map()
   let comparisons = MAX_COMPARISONS, limited = false
@@ -49,6 +50,7 @@ export function craftShopping({basketOnly = false, mats, quantity, product, reci
     if (!dependencies.has(key)) {
       const items = new Set([item])
       if (depth < 4) for (const maker of makers[item] ?? []) {
+        if (maker.limit) items.add(maker.limit.key)
         for (const [part] of maker.mats) for (const id of reachable(part, depth + 1)) items.add(id)
       }
       dependencies.set(key, items)
@@ -90,16 +92,21 @@ export function craftShopping({basketOnly = false, mats, quantity, product, reci
           if (cheaper(alternate, buy.result)) buy = {quote: quotes[1], result: alternate}
         }
       }
-      let make
+      let make, onCooldown = false
       for (const maker of recipes) {
-        if ((buy?.quote || make) && !compareMore()) break
         // A variable-yield recipe may produce only its minimum. Budget enough crafts for that result.
         const crafts = Math.ceil(quotedNeed / maker.x.min)
+        if (rest && maker.limit && (owned.get(maker.limit.key) ?? 0) + crafts > maker.limit.max) {
+          onCooldown = true
+          continue
+        }
+        if ((buy?.quote || make) && !compareMore()) break
         const produces = crafts * maker.x.min
         const via = recipeName(maker.x)
         const finish = {finish: step(item, via, crafts, produces, recipeStamp(maker.r), maker.onlyAt),
           item, extra: produces - quotedNeed, next: rest ? next : null}
-        const parts = solve(needs(maker.mats, crafts, depth + 1, new Set(path).add(item), finish))
+        const inputs = needs(maker.mats, crafts, depth + 1, new Set(path).add(item), finish)
+        const parts = rest && maker.limit ? use(owned, maker.limit.key, crafts, () => solve(inputs)) : solve(inputs)
         // Compare the full remaining cart, but quote only the cost of this recipe's inputs.
         let after = parts
         while (after.event !== finish) after = after.next
@@ -119,6 +126,7 @@ export function craftShopping({basketOnly = false, mats, quantity, product, reci
         buyUnitCopper: quote ? quote.total / quotedNeed : null, ...(quote ? {buySource: quote.source, ...quote.stamp} : {}),
         makeUnitCopper: make?.total == null ? null : make.total / quotedNeed,
         chosen: rest ? (useRecipe ? 'craft' : buy.quote?.source ?? null) : fromStock ? 'stock' : 'craft',
+        ...(onCooldown ? {craftLimit: 'cooldown'} : {}),
         via: make?.via ?? null, savingCopper: rest ? saving : Number.isFinite(paidAlternative) ? paidAlternative : null}
       return prepend({decision}, selected)
     }))

@@ -3,7 +3,8 @@
 import {auctionDeposit, saleCutPercent} from './auction-deposits.mjs'
 import {MAX_GAP} from './auction-flips.mjs'
 import {SHORT_HINT, BOARD_ROWS, atRecentPrice, board, boardRow, dailyDrops, recentChange, weekdayPattern, weekStats, expectedSales, FLOODED_DAYS, ownOutcomes, removalSales, THIN_UNITS, UNCOUNTED_DAILY_CAP} from './auction-economics.mjs'
-import {costBook, priceLevels, unconfirmedVendor, vendorDoubtful} from './live-tools.mjs'
+import {canTrade, isOneOffTool} from './feasibility.mjs'
+import {costBook, priceLevels, unconfirmedVendor, vendorPrice} from './live-tools.mjs'
 import {craftShopping} from './craft-shopping.mjs'
 import {impactGraph, marketImpacts, priceEvents} from './market-impact.mjs'
 import {referenceScope, REFERENCE_SOURCE, REFERENCE_LINK, REFERENCE_CREDIT, REFERENCE_HISTORY_DAYS,
@@ -189,13 +190,15 @@ function replacement(plan, ctx, book, mats, quantity) {
     makes: plan.product.perCraft, incomplete: !plan.reagentsComplete,
     makers, stock: () => ({total: 0}), itemName, recipeName, book, auctionCost,
     recipeStamp: r => ({src: r.source, as_of: iso(r.eventTime)}),
-    vendorPrice: id => vendorDoubtful(facts[id], book[id]) ? null : facts[id]?.buy,
+    vendorPrice: id => vendorPrice(facts[id], book[id]),
     vendorStamp: id => facts[id].buyStamp ?? {src: 'DungeonsForeverProf vendor catalog (unverified for Forever)', as_of: null}})
 }
 
 function craftCost(plan, ctx, book) {
   const {discount, own, facts} = ctx
   const {item, perCraft, masterChef, expectedPerCraft: expectedYield = perCraft} = plan.product
+  // The day's ceiling of a recipe on a cooldown. Its clock, not demand, decides how many can be sold.
+  const limit = ctx.limitOf(plan)
   const recipe = {id:plan.recipeId, name:plan.recipe, crafts:plan.quantity, src:plan.recipeSource, as_of:plan.as_of}
   if (ctx.outdated.has(item)) return {source:'craft', unitCostCopper:null, expectedYield, recipe,
     reagents:[], warnings:['unpriced_reagent']}
@@ -205,7 +208,8 @@ function craftCost(plan, ctx, book) {
   if (shoppingList.totalCopper == null) warnings.add('unpriced_reagent')
   if (!expectedYield) warnings.add('unknown_yield')
   if (shoppingList.comparisonLimitReached) warnings.add('craft_comparison_limit')
-  let batches = Infinity
+  if (limit && !limit.max) warnings.add('on_cooldown')
+  let batches = limit ? limit.perDay / plan.quantity : Infinity
   const reagents = shoppingList.items.map(({item, name, quantity, totalCopper, source, src, as_of}) => {
     const line = {item, name, quantity, unitCopper: round(totalCopper / quantity), source, src, as_of}
     if (source === 'vendor') return as_of ? line : {...line, why: 'Catalog price with no capture time.', ...(discount ? {discount} : {})}
@@ -222,7 +226,7 @@ function craftCost(plan, ctx, book) {
   const upside = unconfirmedVendor(shoppingList.items.filter(line => line.source === 'auction')
     .map(line => [line.item, line.quantity, line.totalCopper]), unitCostCopper == null ? null : shoppingList.totalCopper, facts, book)
   const intermediates = craftSteps.filter(step => step.item !== item).map(({item, crafts, src, as_of}) => ({item, crafts, src, as_of}))
-  return {source: 'craft', unitCostCopper, expectedYield, ...(masterChef ? {masterChef} : {}),
+  return {source: 'craft', unitCostCopper, expectedYield, ...(masterChef ? {masterChef} : {}), ...(limit ? {cooldown: limit.shown} : {}),
     ...(Number.isFinite(batches) && expectedYield ? {availableUnits: round(batches * expectedYield * plan.quantity)} : {}),
     recipe,
     reagents, ...(intermediates.length ? {intermediates} : {}),
@@ -231,14 +235,6 @@ function craftCost(plan, ctx, book) {
     warnings: [...warnings]}
 }
 
-// The compact quest catalog often has only names, and the saved recipe
-// format carries reagents but no required tools. Keep core tool IDs usable
-// in either locale even when class metadata and names are both missing.
-const professionTools = new Set([
-  10498, 6219, 5956, 2901, 7005, 15846, // adjustor, spanner, hammer, pick, knife, salt shaker
-  6218, 6339, 11130, 11145, 16207, // enchanting rods
-])
-const toolName = /^(Gyromatic Micro-Adjustor|Arclight Spanner|Blacksmith Hammer|Mining Pick|Skinning Knife|Salt Shaker|Runed .+ Rod|侏儒微调器|扳手|铁匠之锤|矿工锄|剥皮小刀|熟化器|符文.+棒)$/i
 const consumableName = /\b(potion|elixir|flask|bandage|antidote|draught)\b|药水|药剂|合剂|绷带|解毒剂/i
 
 function holdingUse(ctx, item) {
@@ -247,9 +243,9 @@ function holdingUse(ctx, item) {
   const category = catalog?.class ?? catalog?.[4]
   const sub = catalog?.subclass ?? catalog?.[5]
   const name = ctx.englishName(item) || ctx.itemName(item) || ''
-  if (fact?.bop || fact?.bind === 4 || category === 12 || category === 'Quest' ||
+  if (canTrade(fact) === false || category === 12 || category === 'Quest' ||
       ctx.equipped.has(item) || ctx.saved?.context?.bindings?.[item]?.equipped ||
-      professionTools.has(item) || toolName.test(name) || /^tools?$/i.test(sub) ||
+      isOneOffTool(item, name) || /^tools?$/i.test(sub) ||
       ((category === 7 || category === 'Trade Goods') && (sub === 3 || sub === 'Devices'))) return 'exclude'
   // A consumable can be valuable to keep even without a recorded use.
   // Never infer that a mana or health potion is surplus from its price.
@@ -278,7 +274,7 @@ function stockCosts(captures, saved, facts) {
 }
 
 const unsafe = ['mixed_age', 'stale_scan', 'insufficient_depth', 'check_binding', 'check_mail', 'unknown_deposit',
-  'unpriced_reagent', 'unknown_yield', 'craft_comparison_limit']
+  'unpriced_reagent', 'unknown_yield', 'craft_comparison_limit', 'on_cooldown']
 const priority = {post: 3, test_batch: 2, verify: 1, avoid: 0}
 const compare = (a, b) => priority[b.action] - priority[a.action] ||
   (b.profitPerDayCopper ?? -Infinity) - (a.profitPerDayCopper ?? -Infinity) ||
@@ -298,7 +294,8 @@ function candidate(item, cost, market, quotes, previouslySold, name) {
   const profitPerDayCopper = salesPerDay == null || profitPerUnitCopper == null ? null : round(salesPerDay * profitPerUnitCopper)
   const action = verify ? 'verify' : !(profitPerUnitCopper > 0) || spike || salesPerDay === 0 || warnings.includes('vendor_pays_more') ? 'avoid'
     : salesPerDay == null ? 'test_batch' : 'post'
-  const reason = action === 'verify' ? 'Recheck ' + warnings.filter(code => unsafe.includes(code)).join(', ').replaceAll('_', ' ') + ' before posting.'
+  const reason = warnings.includes('on_cooldown') ? 'On cooldown' + (cost.cooldown.readyAt ? ' until ' + cost.cooldown.readyAt : '') + '.'
+    : action === 'verify' ? 'Recheck ' + warnings.filter(code => unsafe.includes(code)).join(', ').replaceAll('_', ' ') + ' before posting.'
     : warnings.includes('vendor_pays_more') ? 'The vendor pays more than the expected auction proceeds.'
     : action === 'avoid' && spike ? 'Loses money at the recent price.'
     : action === 'avoid' ? 'No positive return with observed turnover and listing costs.'
@@ -499,7 +496,9 @@ export function sellRecommendations(ctx) {
   }
   for (const [item, row] of stock) for (const lot of row.stock) hold(item, lot.units, lot.as_of)
   for (const h of Object.values(own.houses)) for (const r of h.items) hold(r.item, r.quantity, iso(h.at))
-  ctx = {...ctx, own, holdings, stock, recipes, excluded, reserve}
+  // One use of a cooldown cannot supply a daily rate, so these comparisons buy what such a recipe would make.
+  const makers = Object.fromEntries(Object.entries(ctx.makers).map(([item, rows]) => [item, rows.filter(maker => !maker.limit)]))
+  ctx = {...ctx, makers, own, holdings, stock, recipes, excluded, reserve}
   const region = ctx.region?.toUpperCase() || 'US'
   const graph = impactGraph(ctx, region, ctx.news)
   // Never let a changed recipe lower another product's cost. Keep auction
@@ -567,7 +566,7 @@ function rank({ctx, stock, recipes, sold, items, materials}, snapshots = [], now
   const provisional = (a,b) => compareCraft(a,b,volumes)
   const candidates = byHouse.size ? new Set([...items, ...requested]) : items
   for (const item of candidates) {
-    if (facts[item]?.bop || facts[item]?.bind === 4 || ctx.excluded.has(item)) continue
+    if (canTrade(facts[item]) === false || ctx.excluded.has(item)) continue
     const prices = {faction: price(item, 'faction'), neutral: price(item, 'neutral')}
     if (!stock.has(item) && !recipes.has(item)) {
       const {faction, neutral} = prices
@@ -939,7 +938,8 @@ function sellBoard(ctx, {items, routes, held, byHouse}, picks, outdated, region,
     const marketSalesPerDay = Math.max(liquidity.marketSalesPerDay ?? 0, liquidity.sold > 0 ? liquidity.salesPerDay : 0)
     const [action, reason] = sellAction(row, {stats, changed, outdated: outdated.has(item), supplyDays: marketSalesPerDay > 0 ? quote.totalUnits / marketSalesPerDay : null})
     const daily = liquidity.salesPerDay ?? 0
-    const units = Math.min(row.availableUnits ?? Infinity, liquidity.sold > 0 ? Math.max(1, Math.ceil(daily))
+    // One craft is ready even where the daily rate is below one unit.
+    const units = Math.min(row.cooldown ? row.expectedYield : row.availableUnits ?? Infinity, liquidity.sold > 0 ? Math.max(1, Math.ceil(daily))
       : trialUnits(daily, marketSalesPerDay, row.profitPerUnitCopper ?? row.netPerUnitCopper))
     return boardRow({item, name: row.name, house, copper: quote.unitPriceCopper, stats, unitsOnSale: quote.totalUnits, marketSalesPerDay,
       salesPerDay: liquidity.salesPerDay, netCopper: row.profitPerUnitCopper ?? row.netPerUnitCopper,

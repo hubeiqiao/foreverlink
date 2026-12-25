@@ -109,6 +109,7 @@ test('equipped sniper scope offers the different crit effect with a dated detect
     [409000, '无限图鉴 wuxianwow.com', seen, 'cn/normal/alliance'])
   assert.equal(option.canCraft, null)
   assert.equal(enchants.enchanted[0].options.length, 1)
+  assert.match(enchants.schematicNote, /does not prove that its schematic can be bought/)
   assert.equal(f.markets.length, 1)
   assert.deepEqual(f.markets[0].keys, ['cn/pvp/alliance'])
   assert.ok(f.markets[0].items.length <= 16)

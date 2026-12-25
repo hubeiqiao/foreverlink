@@ -1,6 +1,7 @@
 // The live wire format comes from companion/live.py, including records produced by the addon.
 // Project at the Worker boundary before writing state, market observations, or activity history.
 import {restoreRecipeColors} from './recipe-colors.mjs'
+import {cooldownSkillLine} from './feasibility.mjs'
 import {mergeBank} from './bank.mjs'
 import {readLayout} from './bag-layout.mjs'
 import {guildBankData, mergeGuildBank} from './guild-bank.mjs'
@@ -762,8 +763,6 @@ const craftKey = '!FLK2:craftCooldowns'.padEnd(121, '_')
 const craftLabel = value => text(value) && value.length <= 120 && !/[\p{Cc}\p{Cf}|]/u.test(value) ? value : undefined
 const craftRow = shape({spell: positive, item: oneOf(15846, 17716), profession: craftLabel, name: craftLabel, remainingSeconds: whole})
 const craftScope = row => row.item ? '@tools' : row.profession
-const craftLine = row => row.spell === 18560 ? 197 : [11479,11480,17187,25146,1317279].includes(row.spell) ||
-  (row.spell >= 17559 && row.spell <= 17566) ? 171 : undefined
 
 // Stamp at the first server boundary. Only server storage can supply a receipt
 // on a later read. The addon's FLK1 ordering field is never a timer date.
@@ -830,7 +829,7 @@ function retainUncovered(next, prior) {
   const coverage = next.data.coverage
   if (!coverage) return true
   const old = prior.data.coverage ?? Object.fromEntries(prior.data.rows.map(row => {
-    const line = craftLine(row)
+    const line = cooldownSkillLine(row.spell)
     return [craftScope(row), line ? [prior.data.sequence, line] : [prior.data.sequence]]
   }))
   const seen = lastSequence(prior, next.data.installationId)
@@ -902,7 +901,7 @@ export function restoreCraftCooldowns(character, previous, raw, local = false) {
       }
     }
     best.data.rows = best.data.rows.filter(row => {
-      const line = best.data.coverage?.[craftScope(row)]?.[1] ?? craftLine(row)
+      const line = best.data.coverage?.[craftScope(row)]?.[1] ?? cooldownSkillLine(row.spell)
       const id = row.item ? 'item:' + row.item : 'profession:' + (line ?? row.profession)
       const at = best.receipts[craftScope(row)]?.lineTime ?? best.lineTime ?? best.eventTime
       if (row.item) {

@@ -1,3 +1,4 @@
+import {canTrade} from './feasibility.mjs'
 import {locationNames} from './name-catalog.mjs'
 import { ledgerView } from './context-tools.mjs'
 import { AH_CUT, characterCash, englishItem, feedStatus, itemNames, ownAuctionData, priceBook, vendorFacts } from './live-tools.mjs'
@@ -13,7 +14,6 @@ const RAW_KINDS = new Set(['Looting', 'LootContainers'])
 // Explicitly identifiable vendor supplies. Purchases can stock more than the current session uses.
 const SUPPLIES = new Set([2512, 2515, 2516, 2519, 3030, 3033, 8067, 8068, 8069, 11284, 11285,
   118, 858, 929, 1710, 3928, 13446, 2455, 3385, 3827, 6149, 13443, 13444])
-const TRADEABLE = new Set([0, 2, 3])
 const iso = t => new Date(t * 1000).toISOString()
 const round = n => Math.round(n * 100) / 100
 const sum = (rows, get) => rows.reduce((n, row) => n + get(row), 0)
@@ -174,7 +174,7 @@ function valueLoot({id, count, bind, vendor, name}, {facts, book, names, days, s
   const unitVendor = vendor ?? fact?.sell
   const vendorCopper = Number.isFinite(unitVendor) ? unitVendor * count : null
   const p = book[id]
-  const auction = TRADEABLE.has(bind ?? fact?.bind) && !fact?.bop && p?.kind === 'lowest' &&
+  const auction = canTrade({bind: bind ?? fact?.bind, bop: fact?.bop}) && p?.kind === 'lowest' &&
     p.house === 'faction' && !p.stale && p.copper > 0
   const ahCopper = auction ? Math.floor(p.copper * count * (1 - AH_CUT)) : vendorCopper
   const historyDays = (days[id] || []).filter(([day]) => day >= Math.floor((now - 30 * DAY) / DAY) && day <= Math.floor(now / DAY)).length

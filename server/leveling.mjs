@@ -1,4 +1,5 @@
 import {craftShopping} from './craft-shopping.mjs'
+import {isOneOffTool} from './feasibility.mjs'
 import {recipeKey} from './market-impact.mjs'
 import {alternativeItems, planBook, priceAge} from './plan-prices.mjs'
 import {WUXIAN_SOURCE} from './wuxian-client.mjs'
@@ -6,10 +7,6 @@ import {WUXIAN_SOURCE} from './wuxian-client.mjs'
 const encoder = new TextEncoder()
 const brackets = [75, 150, 225, 300]
 const factors = {orange: 1, yellow: 1.5, green: 3}
-// An enchanter keeps one of each rod, so making dozens of them is no way to level.
-const rods = new Set([6218, 6339, 11130, 11145, 16207])
-const rodName = /^Runed .+ Rod$|^符文.+棒$/i
-const isRod = row => rods.has(row.item) || [row.name, row.nameZh].some(name => rodName.test(name ?? ''))
 const freshWindow = 'Open your own profession window with ForeverLink enabled to refresh learned recipes, colors and reagent counts.'
 // These rise by use. They have no recipe window, crafting route or shopping list.
 const gathering = {Fishing: 'fishing', Herbalism: 'picking herbs', Skinning: 'skinning beasts', Lockpicking: 'picking locks'}
@@ -110,9 +107,9 @@ function guideOutline({skillLine, from: start = 1}, target, catalog, itemName, r
     bands}
 }
 
-export function levelingPlan({args, prof, skill, roster, review, timers, stock, inventory, stockIncomplete,
+export function levelingPlan({args, prof, skill, roster, review, stock, inventory, stockIncomplete,
   catalog, lookup, professionZh, skillLine, window, observed,
-  unlearned, unrecognized, book, publicPrices, facts, makers, itemName, recipeName, recipeStamp, auctionCost, now}) {
+  unlearned, unrecognized, book, publicPrices, facts, makers, limitOf, costBook, vendorPrice, unconfirmedVendor, itemName, recipeName, recipeStamp, auctionCost, now}) {
   const {rank: from, max} = skill
   const bracket = brackets.find(n => n > from) ?? 300
   const target = Math.min(300, Number(args.recipe.trim().match(levelingText)?.[1] ?? bracket))
@@ -163,9 +160,13 @@ export function levelingPlan({args, prof, skill, roster, review, timers, stock, 
   }
   const rows = roster.data.recipes
   if (!rows.length) return stop('route_incomplete', 'No learned recipes were captured.', training)
-  const eligible = rows.filter(r => !isRod(r) && !review.outdated.has(recipeKey(r)) &&
-    r.mats?.length && r.mats.every(m => m?.[0] > 0 && Number.isSafeInteger(m[1]) && m[1] > 0) &&
-    !timers.recipe(r, prof).lastSeen)
+  // Leveling repeats one craft. Name what cannot be repeated, so its absence is not read as "not learned".
+  const once = r => isOneOffTool(r.item, r.name, r.nameZh) ? 'one_off_tool' : limitOf(r, prof) ? 'cooldown' : null
+  const leftOut = rows.filter(r => r.color !== 'grey' && once(r))
+  if (leftOut.length) leveling.notRepeatable = leftOut.slice(0, 5).map(r =>
+    ({recipeId: r.id ?? r.spell ?? null, name: recipeName(r) || itemName(r.item), reason: once(r)}))
+  const eligible = rows.filter(r => !once(r) && !review.outdated.has(recipeKey(r)) &&
+    r.mats?.length && r.mats.every(m => m?.[0] > 0 && Number.isSafeInteger(m[1]) && m[1] > 0))
   const ranges = new Map((catalog?.ranges ?? []).map(r => [r.spell, r]))
   // A newer SavedVariables roster may have no color column. Only reuse
   // the live window's color at this exact skill and for the same spell.
@@ -216,10 +217,10 @@ export function levelingPlan({args, prof, skill, roster, review, timers, stock, 
     : candidates.filter(r => factors[r.color] === tier && r.until).map(r => r.until)
   const to = Math.min(target, bracket, max || 300, ...stopAt)
   const craftsOf = r => Math.ceil((to - from) * factors[r.color])
-  const prices = planBook(book, publicPrices)
+  const prices = costBook(planBook(book, publicPrices), facts)
   const basket = r => craftShopping({mats: r.mats, quantity: craftsOf(r), basketOnly: true,
     stockIncomplete, makers, stock, itemName, recipeName, recipeStamp, book: prices, auctionCost,
-    vendorPrice: item => facts[item]?.buy, vendorStamp: item => facts[item].buyStamp ?? {src: 'DungeonsForeverProf vendor catalog (unverified for Forever)', as_of: null}})
+    vendorPrice: item => vendorPrice(facts[item], prices[item]), vendorStamp: item => facts[item].buyStamp ?? {src: 'DungeonsForeverProf vendor catalog (unverified for Forever)', as_of: null}})
   // Compare complete baskets, including owned intermediates and actual depth. An unpriced basket never costs zero.
   // Yellow competes with orange at its extra crafts. Green gains are too uncertain, so it counts only without them.
   const widest = Math.max(tier, factors.yellow)
@@ -262,6 +263,9 @@ export function levelingPlan({args, prof, skill, roster, review, timers, stock, 
     return {item, name: itemName(item), quantity, bags, bank, alts: quantity - bags - bank}
   })
   shoppingList.pricedSubtotalCopper = shoppingList.items.reduce((sum, x) => sum + x.totalCopper, 0)
+  const upside = unconfirmedVendor(shoppingList.items.filter(x => x.source === 'auction').map(x => [x.item, x.quantity, x.totalCopper]),
+    shoppingList.totalCopper, facts, prices)
+  if (upside) shoppingList.unconfirmedVendor = upside
   if (partial) shoppingList.totalCopper = null
   return {leveling, inventory, shoppingList, intermediates: craftSteps}
 }

@@ -3,6 +3,7 @@ import {englishQuest, englishStanding, factionName, placeName} from './name-cata
 import {blockedInstance, blockedQuest, classicOrigin, foreverRaids, gateBeforeOpen, instanceInfo, raidGateFor, raidSummary} from './forever-content.mjs'
 import { characterCashObservation, characterCurrencies, characterLevelObservation, defaultCharacter, feedStatus, inventoryCapture, loadedAddonVersion, locationObservation, englishItem, itemNames, ownListingPricer, pendingAuctionSales, priceBook, restedXpGuide, vendorFacts } from './live-tools.mjs'
 import { gearUpgrades } from './gear-tools.mjs'
+import {canTrade} from './feasibility.mjs'
 import {recordedGold} from './histories.mjs'
 import { primeQuestIndex, questAllowedFor } from './quest-tools.mjs'
 
@@ -92,7 +93,7 @@ function netWorth({snapshot, live, ctx, char, c, now, args, name, book}) {
   const items = []
   for (const item of Object.keys(ctx.bindings || {}).map(Number)) {
     const qty = countOwned(ctx, item, 'unbound')
-    if (!qty || vendor[item]?.bop) continue
+    if (!qty || canTrade(vendor[item]) === false) continue
     const p = quote(book, item)
     const unit = p?.copper ?? vendor[item]?.sell
     if (!(unit > 0)) {
