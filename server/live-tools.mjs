@@ -1487,18 +1487,18 @@ function quests(live, snapshot, snapChar, args, now, questdb = null) {
   const names = inventoryNames(snapshot, snapChar, c, questdb, zh(args) ? 'zh' : 'en')
   const {rows: details, ...detail} = questDetails(c, args.lang, (item, seen) => names.name(item) ?? seen)
   const list = sec.data.quests.filter(q => !blockedQuest(q.id ?? q.questID, q.title) && !blockedInstance(q.zone)).map(q => {
-    const objectives = (q.objectives || []).map(o => ({
+    const objectives = q.objectives?.map(o => ({
       ...(o.objectiveText ? {text: o.objectiveText} : {}),
       type: o.type ?? null, done: o.done ?? null,
       have: o.have ?? null, need: o.need ?? null,
       remaining: Number.isFinite(o.need) && Number.isFinite(o.have) ? Math.max(0, o.need - o.have) : null,
-    }))
+    })) ?? null
     const state = q.failed ? 'failed' : (q.complete || q.readyForTurnIn) ? 'ready_to_turn_in' : 'in_progress'
     const id = q.id ?? q.questID
     const zq = questdb?.quests?.[id]
     const localTitle = q.title && (zh(args) === /[\u3400-\u9fff]/.test(q.title))
     return {id, title: localTitle ? q.title : zh(args) ? zq?.zn || q.title : englishQuest(questdb, id, q.title),
-      ...(zh(args) && zq?.zo && !q.objectiveSummary && !objectives.length ? {descriptionZh: zq.zo, descriptionSource: 'QuestieDB (unverified for Forever)'} : {}), level: q.level,
+      ...(zh(args) && zq?.zo && !q.objectiveSummary && !objectives?.length ? {descriptionZh: zq.zo, descriptionSource: 'QuestieDB (unverified for Forever)'} : {}), level: q.level,
       zone: zh(args) ? questdb?.zonesZh?.[q.zone] || q.zone : placeName(questdb, q.zone), state,
       ...(q.objectiveSummary ? {objectiveSummary: q.objectiveSummary} : {}), objectives, ...details.get(id)}
   })
@@ -2110,11 +2110,13 @@ export const inventoryStamp = capture => ({src: capture?.meta.src ?? null, as_of
 
 // Mailbox stock from the last inbox read. daysLeft counts down from that read; COD letters are kept apart
 // because their items are not the player's until paid.
-export const MAIL_UNREAD = 'The mailbox has not been read yet. Open the mailbox once in game.'
+export const MAIL_UNREAD = 'The mailbox has not been read yet, or not in the last 30 days. Open the mailbox once in game.'
 export function mailboxCapture(liveChar, now) {
   const sec = liveChar?.sections?.mail
   if (!Array.isArray(sec?.data?.mails)) return null
   const elapsed = Math.max(0, (now - sec.eventTime) / 86400) || 0
+  // Every letter read then has expired since. That does not make the mailbox empty now.
+  if (elapsed > 30) return null
   const counts = new Map(), items = new Map()
   let money = 0, uncertain = false
   for (const m of sec.data.mails) {

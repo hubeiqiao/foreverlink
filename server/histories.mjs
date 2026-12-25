@@ -103,9 +103,9 @@ export function recordedGold(c, now, days = 30) {
   if (!rows.length) return section ? undefined : unread(historyNeeds(c, 'the first gold change'))
   const [quests, lootedCoins, vendorSales, vendorCosts, mailReceived, mailSent, auctionHouse, net] = Array.from({length: 8}, (_, i) => total(rows, i + 1))
   return {...source(section, 'timeLedger'), since: iso(section.data.since), days: new Set(rows.map(row => row[0])).size, net,
-    bySource: {quests, lootedCoins, vendorSales, vendorCosts, mailReceived, mailSent, auctionHouse,
-      other: net - quests - lootedCoins - vendorSales - vendorCosts - mailReceived - mailSent - auctionHouse},
-    note: 'Copper, by the window that was open. vendorCosts include repairs. Auction sales arrive by mail, so they are in mailReceived. ' +
+    bySource: Object.fromEntries(Object.entries({quests, lootedCoins, vendorSales, vendorCosts, mailReceived, mailSent, auctionHouse,
+      other: net - quests - lootedCoins - vendorSales - vendorCosts - mailReceived - mailSent - auctionHouse}).filter(([, copper]) => copper !== 0)),
+    note: 'Copper, by the window that was open. Only sources with a recorded change are listed. vendorCosts include repairs. Auction sales arrive by mail, so they are in mailReceived. ' +
       'other is trainers, flights, trades and changes without a window. Do not add this to Journalator’s totals: both count the same gold.'}
 }
 

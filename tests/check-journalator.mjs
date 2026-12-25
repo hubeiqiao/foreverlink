@@ -34,6 +34,8 @@ test('daily totals from the addon answer when the helper matched nothing', () =>
   assert.deepEqual([out.ledger_as_of, out.ledger.status, out.ledger.covers_from], [iso(now - 60), 'daily_totals', iso(window)])
   assert.match(out.ledger.detail, /cannot show play sessions, items, single transactions/)
   assert.equal(out.sessions, null)
+  assert.match(ask(snapshot(dropped), live({...totals, unread: 2})).ledger.detail, /2 entries had an amount that could not be read/)
+  assert.doesNotMatch(out.ledger.detail, /could not be read/)
   // The same answer without any saved context, as before the first /reload.
   assert.equal(ask(null, live(totals)).net_copper, 1445)
   const text = JSON.stringify(callTool('income', {lang: 'en'}, assembleState(snapshot(dropped), live(totals)), now).structuredContent)

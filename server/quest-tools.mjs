@@ -156,7 +156,7 @@ function place(db, ref, L) {
 
 export const logState = q => q.failed ? 'failed' : q.complete || q.readyForTurnIn ? 'ready_to_turn_in' : 'in_log'
 const logProgress = q => ({...(q.objectiveSummary ? {objectiveSummary: q.objectiveSummary} : {}),
-  progress: (q.objectives || []).map(o => ({text: o.objectiveText, done: o.done, have: o.have, need: o.need}))})
+  progress: q.objectives?.map(o => ({text: o.objectiveText, done: o.done, have: o.have, need: o.need})) ?? null})
 
 export function questChain(db, snapshot, live, args, now = Date.now() / 1000, defaultId = null) {
   const excluded = blockedQuest(args.quest, args.quest)

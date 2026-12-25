@@ -31,3 +31,5 @@ Addon releases are tag-driven. See [CURSEFORGE.md](docs/CURSEFORGE.md).
 ## Client compatibility
 
 Cached ChatGPT clients keep the tool names, argument meanings, template `_meta`, and widget URIs they received. `tools/call` must keep accepting every shipped tool name and argument. `tools/list` may change. Make additive changes to the call contract and preserve the result fields that cached templates read. Give changed widget HTML a new URI and keep the previous URI readable. Only `character_card` advertises a template today, while `character` still supplies the v1 card for cached clients.
+
+A value that could not be read must never look like a fact. In the addon, read the client through `frame.fetch("C_Item.GetItemCount|GetItemCount", …)`, which gives nil after a missing function, an error or a hidden value, and leave the field out. On the server, use `sumKnown` and `ownedCounter` from `server/known.mjs`, which name the parts that are missing. `tests/check-unknown-values.mjs` takes each client function and each source away in turn. When it reports a value, fix the read. Add an exception only with a reason.

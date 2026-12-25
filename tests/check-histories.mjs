@@ -137,6 +137,8 @@ test('gold sources and their rest are in progress and in income', () => {
   const {gold} = progress()
   assert.deepEqual(gold.bySource, {quests: 150, lootedCoins: 205, vendorSales: 700, vendorCosts: -200, mailReceived: 1000, mailSent: -30, auctionHouse: -45, other: 9500})
   assert.equal(gold.net, 11280)
+  const quests = progress({...ledger, gold: '0,150,0,0,0,0,0,0,150,1'}).gold
+  assert.deepEqual(quests.bySource, {quests: 150}, 'a source without a recorded change is not listed as 0')
   const income = ask('economy', {view: 'income', lang: 'en'}, live({timeLedger: ledger}, {player}))
   assert.deepEqual(income.recordedGold.bySource, gold.bySource)
 })

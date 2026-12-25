@@ -6,7 +6,8 @@ import {enchantGaps, equipmentLoadout, IN_GAME_GEAR, shootsAmmo} from './gear-to
 import {ENCHANT_RULE} from './enchant-effects.mjs'
 import {activeGearAdvice, closestEncounter} from './live-schema.mjs'
 import {statCaptures} from './compact-reads.mjs'
-import {ownCounts} from './context-tools.mjs'
+import {ownsKey} from './context-tools.mjs'
+import {ownedCounter} from './known.mjs'
 import {falseStart, reviewFight, reviewGroup, uncountedPetDeath} from './combat-review.mjs'
 import {lifetimeBossKills} from './statistics.mjs'
 import {wipeHealth} from './histories.mjs'
@@ -338,7 +339,8 @@ function hitComponents(data) {
   const hitModifier = Number.isFinite(data?.hitModifier) ? data.hitModifier : null
   const rangedHitModifier = Number.isFinite(data?.rangedHitModifier) ? data.rangedHitModifier : null
   const rangedHitRatingBonus = Number.isFinite(data?.ratingBonus?.rangedHit) ? data.ratingBonus.rangedHit : null
-  const itemHitPercent = Number.isFinite(data?.itemHitPercent) ? data.itemHitPercent : null
+  // Addons before 0.4.71 sent 0 when no equip line had wording they know. That is not a hit of 0.
+  const itemHitPercent = data?.itemHitPercent > 0 ? data.itemHitPercent : null
   // Forever's PaperDollFrame_SetHitChance adds the ranged modifier and rating conversion.
   // Captures without the ranged API use the melee modifier. The equip lines repeat what the rating bonus already holds
   // (5.7 and 5.7 on a real character), so they count only when the rating is missing.
@@ -380,9 +382,7 @@ function raidReady({snapshot, live, c, char, id, args, now, base, names, db, gea
   const date = iso(now).slice(0, 10)
   const goalDates = snapshot?.goals?.raid_dates ?? []
   const lockouts = c?.sections?.lockouts
-  const bindings = char?.context?.bindings, own = ownCounts(snapshot, char, c, now)
-  const owned = item => bindings?.[item] ? Object.values(bindings[item])
-    .reduce((total, counts) => total + Object.values(counts || {}).reduce((a, n) => a + (Number(n) || 0), 0), 0) : bindings ? 0 : own(item)
+  const owned = ownsKey(ownedCounter(snapshot, char, c, now))
   const level = c?.sections?.player?.data?.level ?? char?.level ?? null
   const raids = foreverRaids.map(raid => ({
     ...raidSummary(raid, now, owned), meets_level: level == null || raid.level == null ? null : level >= raid.level,
@@ -465,15 +465,19 @@ const honorGain = ({honorGained, honorChange}) => honorGained > 0 ? honorGained 
 // Own battleground results: each match, then totals per map for efficiency comparisons.
 function battlegrounds(matches) {
   if (!Array.isArray(matches) || !matches.length) return {}
-  const rows = matches.map(({honorChange, ...m}) => ({...m, honorGained: honorGain({...m, honorChange}), startedAt: iso(m.startedAt), endedAt: iso(m.endedAt),
+  const rows = matches.map(({honorChange, winner, ...m}) => ({...m, ...(m.result !== 'win' && m.result !== 'loss' && winner > 1 ? {result: 'draw'} : {}),
+    ...(m.result === 'loss' && winner === undefined ? {resultUnconfirmed: true} : {}), honorGained: honorGain({...m, honorChange}), startedAt: iso(m.startedAt), endedAt: iso(m.endedAt),
     ...(m.marks ? {marks: m.marks.map(([item, count]) => ({item, name: bgMarks[item] ?? null, count}))} : {}),
     ...(m.reputation ? {reputation: m.reputation.map(([faction, gained]) => ({faction, name: bgFactions[faction] ?? null, gained}))} : {})}))
   const byMap = new Map()
   for (const m of matches) {
-    const t = byMap.get(m.map ?? 'unknown') ?? {map: m.map ?? null, matches: 0, wins: 0, losses: 0, seconds: 0, timed: 0, honor: 0, honorKnown: 0, rankPoints: 0, rankKnown: 0, queueSeconds: 0, queued: 0}
+    const t = byMap.get(m.map ?? 'unknown') ?? {map: m.map ?? null, matches: 0, wins: 0, losses: 0, draws: 0, unknownResults: 0, unconfirmedLosses: 0, seconds: 0, timed: 0, honor: 0, honorKnown: 0, rankPoints: 0, rankKnown: 0, queueSeconds: 0, queued: 0}
     t.matches++
     if (m.result === 'win') t.wins++
+    // Addons before 0.4.71 wrote every match that was not a win as a loss, draws too. Only a row with the winner is certain.
     if (m.result === 'loss') t.losses++
+    if (m.result === 'loss' && m.winner === undefined) t.unconfirmedLosses++
+    if (m.result !== 'win' && m.result !== 'loss') m.winner > 1 ? t.draws++ : t.unknownResults++
     if (Number.isFinite(m.durationSeconds)) { t.seconds += m.durationSeconds; t.timed++ }
     if (Number.isFinite(m.queueSeconds)) { t.queueSeconds += m.queueSeconds; t.queued++ }
     const honor = honorGain(m)
@@ -484,6 +488,8 @@ function battlegrounds(matches) {
   const perMap = [...byMap.values()].map(t => {
     const hours = (t.seconds + t.queueSeconds) / 3600
     return {map: t.map, matches: t.matches, wins: t.wins, losses: t.losses,
+      ...(t.draws ? {draws: t.draws} : {}), ...(t.unknownResults ? {unknownResults: t.unknownResults} : {}),
+      ...(t.unconfirmedLosses ? {unconfirmedLosses: t.unconfirmedLosses} : {}),
       averageMinutes: t.timed ? Math.round(t.seconds / t.timed / 6) / 10 : null,
       averageQueueMinutes: t.queued ? Math.round(t.queueSeconds / t.queued / 6) / 10 : null,
       honorGained: t.honorKnown ? t.honor : null, rankPointsGained: t.rankKnown ? t.rankPoints : null,
@@ -494,7 +500,9 @@ function battlegrounds(matches) {
   })
   return {battlegrounds: {matches: rows, perMap,
     note: 'The player\'s own results from the last 20 battlegrounds this character finished with ForeverLink 0.4.41 or later. Per hour counts match time plus queue time. Reputation and marks are what the character had more of after leaving.' +
-      (matches.some(m => honorGain(m) === null) ? ' A null honorGained was not measured. It is not a gain of 0.' : '')}}
+      (matches.some(m => honorGain(m) === null) ? ' A null honorGained was not measured. It is not a gain of 0.' : '') +
+      (matches.some(m => m.result === 'loss' && m.winner === undefined) ? ' Addons before 0.4.71 also wrote a draw as a loss, so unconfirmedLosses and resultUnconfirmed can be draws.' : '') +
+      (matches.some(m => !m.marks || !m.reputation) ? ' A match without marks or reputation has no confirmed change there. Do not call it 0.' : '')}}
 }
 
 // Spendable Honor from the newer of the PvP and currency reads.
@@ -689,13 +697,13 @@ function combat({encounters, args, snapshot, base, db, c, now, char, groupBlock}
   const recap = c?.sections?.deaths
   const recentDeaths = uniqueDeaths((recap?.data?.list ?? []).filter(d => d.at > 0 && !blockedInstance(d.instance) &&
     (!term || placeMatches(args.instance, [d.instance ?? d.zone, placeName(db, d.instance ?? d.zone, d.instanceID, 'instances')]))))
-    .slice(0, 5).map(({at, hits, ...d}) => ({diedAt: iso(at), ...d, hits: (hits ?? []).map(({before, id, spell, env, by, player, ...h}) => ({
+    .slice(0, 5).map(({at, hits, bossRead, ...d}) => ({diedAt: iso(at), ...d, hits: (hits ?? []).map(({before, id, spell, env, by, player, ...h}) => ({
       secondsBeforeDeath: Math.round((before ?? 0) * 10) / 10,
       ...(id ? {spellId: id} : {}), what: (id && named({id, name: spell}).name) || spell || env || 'Melee',
       source: by ?? (player ? 'a player' : env ? 'environment' : null), ...h}))}))
   const addon = loadedAddonVersion(c)
   const deathInfo = recentDeaths.length ? {recentDeaths, recentDeathsSource: {src: 'ForeverLink/deaths', as_of: iso(recap.eventTime)},
-    recentDeathsGuide: 'Up to 8 last hits per death from the game\'s death recap, newest first. boss false means no boss fight was active. hp is health at the hit.'}
+    recentDeathsGuide: 'Up to 8 last hits per death from the game\'s death recap, newest first. boss false means no boss fight was active. A death without boss was not checked: say unknown. hp is health at the hit.'}
     : !groupBlock && addon && addon.localeCompare('0.4.51', 'en', {numeric: true}) < 0
       ? {recentDeathsNote: `The loaded ForeverLink addon is ${addon}. Version 0.4.51 or later also records the last hits before a death outside boss fights.`} : {}
   const known = rows.length || recentKnown || recentDeaths.length

@@ -1,10 +1,11 @@
 import {completedQuests} from './journals.mjs'
 import {englishQuest, englishStanding, factionName, placeName} from './name-catalog.mjs'
 import {blockedInstance, blockedQuest, classicOrigin, foreverRaids, gateBeforeOpen, instanceInfo, raidGateFor, raidSummary} from './forever-content.mjs'
-import { characterCashObservation, characterCurrencies, characterLevelObservation, defaultCharacter, feedStatus, inventoryCapture, loadedAddonVersion, locationObservation, englishItem, itemNames, ownListingPricer, pendingAuctionSales, priceBook, restedXpGuide, vendorFacts } from './live-tools.mjs'
+import { characterCashObservation, characterCurrencies, characterLevelObservation, defaultCharacter, feedStatus, loadedAddonVersion, locationObservation, englishItem, itemNames, ownListingPricer, pendingAuctionSales, priceBook, restedXpGuide, vendorFacts } from './live-tools.mjs'
 import { gearUpgrades } from './gear-tools.mjs'
 import {canTrade} from './feasibility.mjs'
 import {recordedGold} from './histories.mjs'
+import {ownedCounter, sumKnown} from './known.mjs'
 import { primeQuestIndex, questAllowedFor } from './quest-tools.mjs'
 
 const DAY = 86400
@@ -49,22 +50,14 @@ export const contextTools = [
 ]
 export const contextToolNames = new Set(contextTools.map(t => t.name))
 
-// Without Syndicator, count from the bags and bank the ForeverLink addon read. Those captures leave out the
-// key ring, so a key they do not show is unknown, not missing.
-export function ownCounts(snapshot, char, c, now) {
-  const [bags, bank] = ['bags', 'bank'].map(kind => inventoryCapture(snapshot, char, c, kind, now))
-  return (item, key = true) => {
-    const total = (bags?.counts.get(item) ?? 0) + (bank?.counts.get(item) ?? 0)
-    if (key) return total || null
-    return bags && bank && !bank.partial ? total : null
-  }
+// The amulet is worn or carried. Every other item here can sit on the key ring.
+const NECK = 16309
+// One owned item counts even when a place is unread: "owned" is then the least the character has.
+export const ownsKey = own => item => {
+  const {owned, atLeast} = own(item, {key: item !== NECK})
+  return owned ?? atLeast
 }
-
-function countOwned(ctx, id, state, key = true) {
-  if (id == null) return null
-  if (!ctx.bindings) return state ? null : ctx.own?.(id, key) ?? null
-  return sum(Object.values(ctx.bindings[id] || {}), counts => state ? counts[state] : sum(Object.values(counts), n => n))
-}
+const unboundCount = (ctx, item) => sum(Object.values(ctx.bindings?.[item] ?? {}), counts => counts.unbound)
 
 function makeNames(snapshot, char, c, args, db, gear) {
   const names = itemNames(c, char, args)
@@ -85,14 +78,16 @@ function netWorth({snapshot, live, ctx, char, c, now, args, name, book}) {
   const houses = c?.sections?.auctions?.data?.houses || {}
   const active = Object.fromEntries(Object.entries(houses).filter(([, h]) => h.at <= now && h.at > now - 2 * DAY))
   const lotPrice = ownListingPricer(live, char?.id ?? args.id, c, snapshot, char, now)
-  const lots = Object.entries(active).flatMap(([house, h]) => (h.items || []).map(r => r.buyout === 0 ? {lotCopper: 0} : lotPrice(r, house, h.at)))
-  const unknownLots = lots.filter(r => r.lotCopper === null).length
-  const auctions = Object.keys(active).length && !unknownLots ? sum(lots, r => r.lotCopper) : null
+  const lots = Object.entries(active).flatMap(([house, h]) => (h.items || []).map(r => r.buyout === 0 ? {bidOnly: true} : lotPrice(r, house, h.at)))
+  // A lot without a buyout sells for its highest bid, which nobody knows yet. It is left out, never worth 0.
+  const bidOnly = lots.filter(r => r.bidOnly).length, priced = lots.filter(r => !r.bidOnly)
+  const unknownLots = priced.filter(r => r.lotCopper === null).length
+  const auctions = Object.keys(active).length && !unknownLots && !(bidOnly && !priced.length) ? sum(priced, r => r.lotCopper) : null
   const vendor = vendorFacts(c, char, snapshot)
   let unpriced = 0
   const items = []
   for (const item of Object.keys(ctx.bindings || {}).map(Number)) {
-    const qty = countOwned(ctx, item, 'unbound')
+    const qty = unboundCount(ctx, item)
     if (!qty || canTrade(vendor[item]) === false) continue
     const p = quote(book, item)
     const unit = p?.copper ?? vendor[item]?.sell
@@ -104,8 +99,10 @@ function netWorth({snapshot, live, ctx, char, c, now, args, name, book}) {
       source: p?.source ?? 'vendor sell', ...(p ? {quote_kind: p.kind, quote_as_of: p.seen ?? p.day ?? null} : {})})
   }
   const inventory = ctx.bindings ? sum(items, x => x.value_copper) : null
-  const values = [cash, auctions, inventory].filter(Number.isFinite)
-  const total = values.length ? sum(values, n => n) : null
+  // Without the cash there is no net worth to name. Without another part the total is the least it can be.
+  const {known, missing} = sumKnown({cash, auctions, inventory})
+  const total = missing.includes('cash') ? null : known
+  const least = total !== null && (missing.length > 0 || bidOnly > 0)
   const goal = snapshot.goals || {}
   const target = goal.gold_target_copper > 0 ? goal.gold_target_copper : null
   const remaining = target != null && total != null ? Math.max(0, target - total) : null
@@ -119,12 +116,15 @@ function netWorth({snapshot, live, ctx, char, c, now, args, name, book}) {
       ...Object.values(active).map(h => iso(h.at))),
     cash_copper: copper(cash), cash_as_of: cashAt, cash_source: cashSource,
     auctions_copper: copper(auctions), ...(unknownLots ? {auctions_unknown_lots: unknownLots,
-      auctions_why: 'The stack price of these listings could be per unit or in total, and nothing dated settles it.'} : {}), auctions_as_of: Object.fromEntries(Object.entries(houses).map(([k, h]) => [k, iso(h.at)])),
+      auctions_why: 'The stack price of these listings could be per unit or in total, and nothing dated settles it.'} : {}),
+    ...(bidOnly ? {auctions_bid_only_lots: bidOnly, auctions_bid_only_why: 'These listings have no buyout price. Their worth is unknown and not in the total.'} : {}), auctions_as_of: Object.fromEntries(Object.entries(houses).map(([k, h]) => [k, iso(h.at)])),
     inventory_copper: inventory, inventory_as_of: ctx.saved_at?.bindings ?? null,
     inventory: ctx.bindings ? limit(items.sort((a, b) => b.value_copper - a.value_copper), args) : null,
     unpriced_item_types: ctx.bindings ? unpriced : null, total_copper: total,
+    ...(missing.length ? {total_missing: missing, total_why: total === null ? 'The cash was not read, so there is no total.' : 'A lower bound: the parts in total_missing were not read and are not in it.'} : {}),
     goal: target == null ? null : {target_copper: target, remaining_copper: remaining,
       percent: total == null ? null : Math.round(1000 * total / target) / 10, deadline: goal.deadline ?? null,
+      ...(least ? {lower_bound: true, lower_bound_why: 'Part of the net worth is unknown, so at least this percent is reached and at most remaining_copper is left.'} : {}),
       avg_daily_net_copper: copper(average), eta_days: remaining === 0 ? 0
         : remaining != null && average > 0 && (days || !ctx.ledger.unreadable_archives) ? Math.round(remaining / average * 100) / 100 : null,
       ledger_days_with_events: source || week.length ? new Set(week.map(e => e.day)).size : null},
@@ -156,7 +156,7 @@ function addonLedger(c, now) {
   if (!row || !(row.eventTime > now - 30 * DAY) || c.unavailable?.ledgerDays?.eventTime >= row.eventTime) return null
   const {from, recorded, days} = row.data
   const first = Math.floor(now / DAY) - 29
-  return {at: row.eventTime, from: Math.max(from, first * DAY), recorded, whole: from <= first * DAY,
+  return {at: row.eventTime, from: Math.max(from, first * DAY), recorded, unread: row.data.unread, whole: from <= first * DAY,
     days: days.filter(d => d.day >= first && d.day * DAY <= now)}
 }
 
@@ -183,7 +183,8 @@ function ledgerNote({ctx, c}, {source, daily}) {
   if (source === 'addon') return {status: daily.days.length ? 'daily_totals' : 'empty', ...covers,
     detail: (daily.days.length ? '' : 'Journalator was read in the game. That is a measured zero. ') +
       'The ForeverLink addon added up Journalator’s entries by UTC day and type. Daily totals cannot show play sessions, items, single transactions or income per dungeon run.' +
-      (daily.whole ? '' : ' Days before covers_from are not included.')}
+      (daily.whole ? '' : ' Days before covers_from are not included.') +
+      (daily.unread ? ` ${daily.unread} entries had an amount that could not be read. They are not in the totals.` : '')}
   if (source === 'helper') return ledger.entries?.length ? undefined
     : {status: 'empty', detail: 'The Journalator save was read. That is a measured zero.'}
   if (daily) return {status: 'nothing_recorded', ...covers,
@@ -268,7 +269,7 @@ function attuneStep(step, ctx, name, zh) {
   const item = String(row.type).toLowerCase() === 'item' && row.wowhead
   return {...row, name: (zh && nameZh) || (item && name(item)) || row.name,
     location: (zh && locationZh) || row.location,
-    ...(item ? {owned: countOwned(ctx, item)} : {})}
+    ...(item ? {owned: ctx.own ? ownsKey(ctx.own)(item) : null} : {})}
 }
 
 function catalogAttunement(a, db, snapshot) {
@@ -299,7 +300,7 @@ function attunements({ctx, args, name, zh, db, snapshot, now}) {
       (b.percent > 0 && b.percent < 100) - (a.percent > 0 && a.percent < 100) ||
       (a.percent === 100) - (b.percent === 100) || b.percent - a.percent)
   const raidAccess = foreverRaids.filter(r => !search || [r.name, ...r.aliases].some(n => term(n).includes(search)))
-    .map(r => raidSummary(r, now, item => countOwned(ctx, item)))
+    .map(r => raidSummary(r, now, ownsKey(ctx.own)))
   return {as_of: latest(ctx.saved_at?.attune, ctx.saved_at?.bindings),
     attune_as_of: ctx.saved_at?.attune ?? null, inventory_as_of: ctx.saved_at?.bindings ?? null,
     // Raid access is published. Only Attune's save says what this character finished.
@@ -313,7 +314,7 @@ function attunements({ctx, args, name, zh, db, snapshot, now}) {
           .slice(0, 4).map(s => ({...attuneStep(s, ctx, name, zh), ...classicOrigin})),
         ...(a.key_items ? {key_items: a.key_items} : {}), ...(a.hidden_in_addon ? {hidden_in_addon: true} : {})}
     }),
-    key_items: Object.keys(KEY_NAMES).map(Number).map(item => ({item, name: name(item), owned: countOwned(ctx, item), ...classicOrigin})),
+    key_items: Object.keys(KEY_NAMES).map(Number).map(item => ({item, name: name(item), owned: ownsKey(ctx.own)(item), ...classicOrigin})),
   }
 }
 
@@ -394,12 +395,13 @@ function reputationPlan(view, eligible = eligibleReputationQuests(view)) {
     const quests = matches.slice(0, 5).map(([quest, {info, rep, hint, inLog}]) => {
       const turnIn = (info?.f?.npc || hint?.finish || []).slice(0, 3).map(id => npcInfo(snapshot, db, id, zh))
       const client = db?.foreverQuests?.[quest]
-      const requirements = (client?.requirements ?? hint?.requirements ?? []).map(r => ({
+      const requirements = (client?.requirements ?? hint?.requirements ?? []).map(r => [r, ctx.own(r.item, {key: false})]).map(([r, have]) => ({
         item: r.item, ...(client?.requirements ? {source: client.source, forever_verified:true} : classicOrigin),
-        name: (zh && client?.requirements && r.nameZh) || name(r.item) || r.nameZh, qty: r.qty, owned: countOwned(ctx, r.item, undefined, false),
+        name: (zh && client?.requirements && r.nameZh) || name(r.item) || r.nameZh, qty: r.qty, owned: have.owned,
+        ...(have.owned === null && have.atLeast ? {owned_at_least: have.atLeast} : {}),
         ah_unit_copper: quote(book, r.item)?.copper ?? null,
       }))
-      const ready = requirements.length > 0 && requirements.every(r => r.owned != null && r.owned >= r.qty)
+      const ready = requirements.length > 0 && requirements.every(r => (r.owned ?? r.owned_at_least ?? 0) >= r.qty)
       return {quest, ...classicOrigin, name: (zh && info?.zn) || info?.n || null, rep_per_turn_in: rep[f.id] ?? null, rep,
         zone: turnIn.find(n => n.zone)?.zone || locateZone(db, info?.z, zh), turn_in: turnIn,
         start_npc_ids: (info?.s?.npc || hint?.start || []).slice(0, 3), requirements: requirements.slice(0, 5),
@@ -603,7 +605,7 @@ export function contextQuery(snapshot, live, toolName, args = {}, now = Date.now
     char ?? snapshot?.characters?.find(saved => saved.id === id), args, now, db, live, id)} : {}
   const feed = feedStatus(live, c, now)
   if (!char && toolName === 'attunements') {
-    return {character: args.id ?? null, feed, ...attunements({ctx: {own: ownCounts(snapshot, null, live?.characters?.[args.id], now)}, args, name: () => null, db, snapshot: snapshot ?? {}, now})}
+    return {character: args.id ?? null, feed, ...attunements({ctx: {own: ownedCounter(snapshot, null, live?.characters?.[args.id], now)}, args, name: () => null, db, snapshot: snapshot ?? {}, now})}
   }
   if (!char && toolName === 'net_worth' && id === (snapshot?.characters?.[0]?.id ?? live?.currentCharacter)) {
     const saved = snapshot?.characters?.find(row => row.id === id)
@@ -617,7 +619,7 @@ export function contextQuery(snapshot, live, toolName, args = {}, now = Date.now
     const current = live?.characters?.[owner]
     const byLevel = levelZones({snapshot, char: snapshot?.characters?.find(row => row.id === owner), c: current, now, args, db, zh: args.lang !== 'en'})
     return {character: owner ?? null, status: byLevel ? 'partial' : 'unknown', feed: feedStatus(live, current, now),
-      as_of: byLevel?.level_as_of ?? null, ...(byLevel ? {count: 0, groups: [], byLevel} : {nextAction: questLogStep}),
+      as_of: byLevel?.level_as_of ?? null, ...(byLevel ? {count: null, groups: null, byLevel} : {nextAction: questLogStep}),
       reason: byLevel ? 'Ranked steps need your saved game data. Type /reload in game, then ask again.' : 'No level or quest log was captured.'}
   }
   if (!char && toolName === 'income') {
@@ -625,7 +627,7 @@ export function contextQuery(snapshot, live, toolName, args = {}, now = Date.now
   }
   if (!char) return {character: id ?? null, status: 'unknown', feed, as_of: null, ...balances, ...pending,
     reason: 'No saved game data has reached ForeverLink yet. Type /reload in game, then ask again.'}
-  const view = {snapshot, ctx: {...char.context, own: ownCounts(snapshot, char, c, now)}, char, live, c, args, now, db, gear, zh: args.lang !== 'en',
+  const view = {snapshot, ctx: {...char.context, own: ownedCounter(snapshot, char, c, now)}, char, live, c, args, now, db, gear, zh: args.lang !== 'en',
     name: makeNames(snapshot, char, c, args, db, gear), book: {}}
   if (['net_worth', 'reputation_plan', 'next_steps'].includes(toolName)) {
     const wanted = toolName === 'net_worth' ? Object.keys(char.context.bindings || {})

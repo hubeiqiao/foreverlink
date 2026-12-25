@@ -256,6 +256,15 @@ const panels = {
   weaponEnchants: strict({readAt: positive, rows: every(strict({slot: within(16, 18), id: positive}, {expiresAt: positive, charges: positive}), 3)}),
   petCare: value => value?.changed === true ? {changed: true} : strict({name: label, level: whole}, {xp: whole, xpNeeded: positive, foods})(value),
 }
+const death = shape({at: number, zone: text, instance: text, boss: boolean, bossRead: boolean, maxHealth: number,
+  hits: list(shape({before: number, id: number, spell: text, env: text, by: text, player: boolean, amount: number,
+    overkill: number, hp: number}))})
+// Addons before 0.4.71 wrote boss false when the read failed too. Without the mark, false says nothing.
+const deathRow = value => {
+  const row = death(value)
+  if (row?.boss === false && row.bossRead !== true) delete row.boss
+  return row
+}
 const sections = {
   player: shape({name: playerName, class: text, race: text, faction: text, region: number, level: number, money: number,
     zone: text, subzone: text, xp: number, xpMax: number, rested: whole,
@@ -284,9 +293,7 @@ const sections = {
   readFailures: strict({rows: every(strict({kind: oneOf('recipes', 'scan'), at: positive, listed: whole, read: whole,
     reason: oneOf('combat', 'closed', 'switched', 'timeout', 'changed', 'unreadable')}, {id: positive, house: oneOf('faction', 'neutral')}), 16, 1)}),
   equip: equipment, repair, gearAdvice, ledgerDays, guideStep, statistics, ...panels, ...historySections,
-  deaths: shape({list: list(shape({at: number, zone: text, instance: text, boss: boolean, maxHealth: number,
-    hits: list(shape({before: number, id: number, spell: text, env: text, by: text, player: boolean, amount: number,
-      overkill: number, hp: number}))}))}),
+  deaths: shape({list: list(deathRow)}),
   rep: shape({factions: list(shape({id: number, name: text, group: text, groupID: number, standing: number, label: text,
     value: number, min: number, max: number})), collapsed: list(text),
     flags: shape({atWar: list(number), inactive: list(number), accountWide: list(number), watched: number})}),
@@ -334,7 +341,7 @@ const sections = {
     season: shape({number: positive, week: positive, points: whole, weekMaxRank: positive, weekMaxPoints: positive, maxRank: positive, maxPoints: positive, endsAt: positive}),
     nextReward: shape({rank: positive, rewards: list(text)}),
     matches: value => Array.isArray(value) ? list(shape({map: text, startedAt: number, endedAt: number, queueSeconds: number,
-      durationSeconds: number, result: oneOf('win', 'loss', 'unknown'), killingBlows: number, honorableKills: number, deaths: number,
+      durationSeconds: number, result: oneOf('win', 'loss', 'unknown'), winner: whole, killingBlows: number, honorableKills: number, deaths: number,
       honorGained: number, honorChange: number, rankPointsGained: number, marks: list(tuple(2, number, number)), reputation: list(tuple(2, number, number))}))(value.slice(-20)) : undefined}),
   achievements,
   collections: shape({mounts: number, companionPets: number, battlePets: number, toys: number}),
@@ -507,7 +514,7 @@ export const raidRecord = e => {
 const ledgerKinds = new Set(['Questing', 'Looting', 'LootContainers', 'Vendoring', 'Invoices', 'Posting', 'Failures', 'Repairing',
   'VendorRepairs', 'Taxis', 'Training', 'TrainingCosts', 'Trades', 'BasicMailSent', 'BasicMailReceived'])
 function ledgerDays(value) {
-  const {from, recorded, days} = value ?? {}
+  const {from, recorded, days, unread} = value ?? {}
   if (!positive(from) || typeof recorded !== 'boolean' || !Array.isArray(days) || days.length > 31 || (days.length && !recorded)) return
   const clean = []
   for (const row of days) {
@@ -516,7 +523,7 @@ function ledgerDays(value) {
       !kinds.every(([kind, copper]) => ledgerKinds.has(kind) && Number.isSafeInteger(copper))) return
     clean.push({day: row.day, kinds: Object.fromEntries(kinds)})
   }
-  return {from, recorded, days: clean}
+  return {from, recorded, days: clean, ...(positive(unread) ? {unread} : {})}
 }
 // The steps RestedXP Guides shows on screen, sent by the addon. Text without a guide is not a step.
 function guideStep(value) {
@@ -619,7 +626,7 @@ const supplements = {
   meta: ['hearthCooldown'], stats: ['rangedHitModifier'], legacy: ['earned', 'spent', 'max'],
   exploration: ['zones'], legacyChallenges: ['items'], achievements: ['open', 'openTruncated'],
   auctionPending: ['notices', 'owned', 'lots'], auctionResults: ['items', 'pendingDeposits'],
-  ledgerDays: ['from', 'recorded', 'kinds', 'first', 'days'],
+  ledgerDays: ['from', 'recorded', 'kinds', 'first', 'days', 'unread'],
   guideStep: ['state', 'guide', 'group', 'step', 'total', 'steps'], statistics: ['rows'],
   bossHealth: ['file', 'since', 'rows'], timeLedger: ['file', 'since', 'first', 'rows', 'places', 'quests', 'levels', 'gold'],
   lootLedger: ['file', 'since', 'rows', 'names', 'skipped'], vendors: ['file', 'since', 'rows', 'more', 'skipped'],

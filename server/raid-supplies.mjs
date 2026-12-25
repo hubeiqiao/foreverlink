@@ -46,6 +46,8 @@ export function raidSupplies({snapshot, live, c, char, args, now, db, enchants, 
           : `Not fully read yet: ${unread.join(' and ')}. Bags are read at login, the bank when the player opens it.`})}]
   }))
   const lockouts = c?.sections?.lockouts
+  // A reading older than the longest raid reset only shows raids that have reset since.
+  const recent = lockouts && now - lockouts.eventTime <= 7 * 86400
   return {
     note: 'What the player has, not what the raid needs. For each group, search a current Forever guide for this class, spec and raid, cite it, then list what is missing. Say what no source settles. ' +
       'Price what is missing with economy {"view":"history","item":"<name>","days":1}. A null price is unknown, not free. Mail is not counted.',
@@ -56,7 +58,7 @@ export function raidSupplies({snapshot, live, c, char, args, now, db, enchants, 
     lockouts: raids.map(raid => {
       const row = lockouts?.data?.lockouts?.find(row => instanceInfo(row.name)?.name === raid.name)
       const resets = row && Number.isFinite(row.resetIn) ? lockouts.eventTime + row.resetIn : null
-      return {instance: raid.name, status: !lockouts ? 'unknown' : !row || (resets !== null && resets <= now) ? 'not_locked' : 'locked',
+      return {instance: raid.name, status: !lockouts ? 'unknown' : !row || (resets !== null && resets <= now) ? recent ? 'not_locked' : 'unknown' : 'locked',
         ...(row && !(resets <= now && resets !== null) ? {killed: row.killed ?? null, bosses: row.bosses ?? null, resetsAt: iso(resets)} : {})}
     }),
     lockouts_as_of: iso(lockouts?.eventTime),
