@@ -1072,7 +1072,12 @@ await test('a fast heartbeat alone is clamped and a small clock lead cannot repl
   assert.equal(stored.updatedAt, now - 1)
   assert.ok(stored.heartbeat.at <= Date.now() / 1000)
   assert.equal(await put(now + 20), 204)
+  const first = (await (await f.account(account.account_id)).fixtureStoredCapture()).updatedAt
   await f.reconfigure({FIXTURE_RESTART: 'skew'})
+  // Two uploads from one moment: a Windows clock moves in steps. The second is taken and looks no newer. Later it is a replay.
+  assert.equal(await put(now + 20), 204)
+  assert.equal((await (await f.account(account.account_id)).fixtureStoredCapture()).updatedAt, first)
+  await new Promise(done => setTimeout(done, 2_100))
   assert.equal(await put(now + 20), 409)
   assert.equal(await put(now + 10), 409)
   assert.equal(await put(now + 21), 204)

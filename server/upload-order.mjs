@@ -5,6 +5,9 @@ export const generation = (d, kind) => Number.isSafeInteger(d?.generation) ? (d.
 export const latestAt = d => d?.updatedAt ?? d?.heartbeat?.at ?? 0
 
 const skew = 60_000
+// A Windows helper's clock moves in steps of about 16 ms, so an answer over the socket and the upload after it can carry
+// the same time. Both show the same moment.
+const twinWindow = 2_000
 const recoveryWindow = 5 * 60_000 // One helper save-refresh interval.
 
 // Older Cloud versions did not keep a per-document receipt. In that case
@@ -38,7 +41,7 @@ function order(doc, clock, kind, now, next, stored, legacyAdvanced) {
   if (retired && retired[1] <= now) retired = undefined
   if (retired && next > now + skew && next >= retired[0] && next <= retired[1]) return older
   if (next === prior && clock) {
-    if (kind === 'live' && clock.stamp) return older
+    if (kind === 'live' && clock.stamp && !(now - clock.received < twinWindow)) return older
     // An idempotent retry retains the original receipt, even across a cold start.
     doc.uploadClock = clock
     return
@@ -106,10 +109,11 @@ export function liveOrder(doc, previous, id, receivedAt) {
         ...Object.values(old ?? {}).map(row => row.eventTime * 1000)])
   })
   if (rejected) return rejected
-  const received = now / 1000
-  if (next > now) doc.updatedAt = received
+  // The second of two uploads from one moment keeps the first one's receipt, so it never looks newer.
+  const received = (doc.uploadClock?.stamp === next ? doc.uploadClock.received : now) / 1000
+  if (next > received * 1000) doc.updatedAt = received
   if (doc.heartbeat?.at > received) doc.heartbeat.at = received
-  if (next > now) {
+  if (next > received * 1000) {
     for (const row of Object.values(doc.characters ?? {})) {
       for (const section of Object.values(row.sections ?? {})) boundSection(section, next / 1000, received)
       for (const tab of row.sections?.guildbank?.data?.tabs ?? []) tab.at = boundTime(tab.at, next / 1000, received)
