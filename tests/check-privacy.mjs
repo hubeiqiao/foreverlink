@@ -23,7 +23,7 @@ test('every play record is named on both privacy pages', () => {
 })
 test('slots, scanned gear and failed reads are named too', () => {
   for (const [english, chinese] of [[/bag or bank slot/, /背包或银行的哪一格/], [/gear listed in your own auction house scans/, /扫描拍卖行时列出的装备/],
-    [/could not be read/, /读取失败/]]) {
+    [/could not be read/, /读取失败/], [/counts its own chat suggestions/, /统计它自己在聊天里的提醒/]]) {
     assert.match(en, english)
     assert.match(zh, chinese)
   }

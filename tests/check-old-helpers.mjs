@@ -253,6 +253,10 @@ for (const tag of ['v0.4.25', 'v0.4.2', 'v0.4.4', 'v0.4.9', 'v0.4.10', 'v0.4.31'
         expected.readFailures = character.sections.readFailures.data
       }
       if (scenario === 'vendors') {
+        // The counts of suggestions pass every helper, reach the upload boundary, and stop there.
+        const sent = projectLive(structuredClone(requests['/live'])).characters.fixture
+        assert.deepEqual(sent.hintUse, [[20000, 'off', 1, 0], [20000, 'wipe', 2, 1]])
+        assert.doesNotMatch(JSON.stringify(live), /hintUse/, 'a self-hosted Worker stored the counts')
         // No released helper has this kind either. The list has to arrive whole, with its other costs.
         const {data} = character.sections.vendors
         expected.vendors = data

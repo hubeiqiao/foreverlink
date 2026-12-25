@@ -33,12 +33,16 @@ export const uploadReportSql = `SELECT day,
   FROM (SELECT *, live_bytes + market_bytes + combat_bytes AS http FROM daily_uploads
     WHERE day BETWEEN ? AND ?) GROUP BY day`
 
+// players: one per account and day. No account hash leaves the store.
+export const hintSql = `SELECT day, kind, COUNT(*) AS players, SUM(shown) AS shown, SUM(opened) AS opened,
+  SUM(opened > 0) AS openers FROM daily_hints WHERE day BETWEEN ? AND ? GROUP BY day, kind`
+
 export const pullAccountSql = `SELECT day, COUNT(*) AS asked, SUM(late) AS late, SUM(timedOut) AS timedOut,
   SUM(timedOut AND outcomes = 1) AS onlyTimedOut
   FROM (SELECT day, MAX(outcome = 'late') AS late, MAX(outcome = 'timeout') AS timedOut, COUNT(*) AS outcomes
     FROM daily_pull_accounts WHERE day BETWEEN ? AND ? GROUP BY day, account_hash) GROUP BY day`
 
-export function aggregateReport(metrics, accounts, feedback, first, last, clients = [], pulls = [], invalid = [], uploads = [], pullAccounts = []) {
+export function aggregateReport(metrics, accounts, feedback, first, last, clients = [], pulls = [], invalid = [], uploads = [], pullAccounts = [], hints = []) {
   const daily = new Map()
   for (let day = first; day <= last; day++) daily.set(day, {day, accounts: 0, calls: 0, errors: 0, savedAnswers: 0,
     quota429: emptyQuota(), questionLimitedAccounts: 0, global503: 0, sampledQuota: false,
@@ -95,7 +99,19 @@ export function aggregateReport(metrics, accounts, feedback, first, last, client
     viewStats: [...stats.values()].map(({buckets, invalidReasons, ...stat}) => ({
       ...stat, ...timing({buckets, calls: stat.calls}), invalidReasons: ranked(invalidReasons),
     })).sort((a, b) => latency(b.p95) - latency(a.p95) || b.calls - a.calls || a.toolView.localeCompare(b.toolView)),
-  })), outcomes: ranked(outcomes).slice(0, 5), feedback, clients: clientTotals(clients, first, last)}
+  })), outcomes: ranked(outcomes).slice(0, 5), feedback, clients: clientTotals(clients, first, last),
+    hints: hintTotals(hints, first, last)}
+}
+
+function hintTotals(rows, first, last) {
+  const totals = new Map()
+  for (const {day, kind, ...counts} of rows) {
+    if (day < first || day > last) continue
+    const total = totals.get(kind) ?? {kind, players: 0, shown: 0, opened: 0, openers: 0}
+    totals.set(kind, total)
+    for (const key of ['players', 'shown', 'opened', 'openers']) total[key] += counts[key]
+  }
+  return [...totals.values()].sort((a, b) => b.shown - a.shown || a.kind.localeCompare(b.kind))
 }
 
 // Calls per AI client family over the period, from the coarse family recorded with each call.
@@ -113,7 +129,7 @@ const date = day => new Date(day * dayMs).toISOString().slice(0, 10)
 const duration = bucket => bucket === null ? '—' : bucket === -1 ? '>30000 ms' : `≤${bucket} ms`
 const plain = value => stripVTControlCharacters(String(value ?? '')).replace(/[\p{Cc}\p{Cf}]/gu, ' ')
 
-export function formatReport({daily, outcomes, feedback, clients = []}) {
+export function formatReport({daily, outcomes, feedback, clients = [], hints = []}) {
   const lines = ['ForeverLink Cloud usage (UTC)', '']
   if (daily.some(row => row.sampledQuota)) {
     lines.push('Edge and protocol-only quota refusals are sampled per account per minute. Repeated refusals are omitted from call and error totals.', '')
@@ -148,6 +164,9 @@ export function formatReport({daily, outcomes, feedback, clients = []}) {
     }
   }
   lines.push('', 'Calls by AI client', ...(clients.length ? clients.map(([client, count]) => `  ${plain(client)}: ${count}`) : ['  None']))
+  if (hints.length) lines.push('', 'Chat suggestions in game (players counted once per day)', ...hints.map(row => row.kind === 'off'
+    ? `  switched off: ${row.shown} times by ${row.players} players`
+    : `  ${plain(row.kind)}: shown ${row.shown} to ${row.players} players, opened ${row.opened} by ${row.openers}`))
   lines.push('', 'Top error outcomes across the selected UTC days', ...(outcomes.length ? outcomes.map(([outcome, count]) => `  ${outcome}: ${count}`) : ['  None']),
     '', 'Latest feedback')
   for (const {timestamp, kind, tool, view, message} of feedback) {
@@ -191,7 +210,7 @@ export async function readCloudUsage({account, token, days, last = utcDay(), fet
       params: [first, last]},
     {sql: `SELECT day, tool, view, outcome, SUM(calls) AS calls FROM daily_pulls
       WHERE day BETWEEN ? AND ? AND outcome <> '-' GROUP BY day, tool, view, outcome`, params: [first, last]},
-    {sql: "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='daily_uploads') AS hasUploads, EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='daily_pull_accounts') AS hasPullAccounts", params: []},
+    {sql: "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='daily_uploads') AS hasUploads, EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='daily_pull_accounts') AS hasPullAccounts, EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='daily_hints') AS hasHints", params: []},
   ]})
   if (result.error || result.results?.length !== 6) throw new UsageError('Cloudflare could not query the usage tables. Try again after the deployed Worker records its first call.')
   const unpack = ({columns, rows}) =>
@@ -211,6 +230,13 @@ export async function readCloudUsage({account, token, days, last = utcDay(), fet
     if (result.error || !result.results?.[0]) throw new UsageError('Cloudflare could not query live refresh counts per account.')
     pullAccounts = unpack(result.results[0])
   }
+  let hints = []
+  if (schema[0]?.hasHints) {
+    const {result} = await request(`/${namespace.id}/query/v2`, {durable_object_name: usageObject, jurisdiction: 'none',
+      queries: [{sql: hintSql, params: [first, last]}]})
+    if (result.error || !result.results?.[0]) throw new UsageError('Cloudflare could not query suggestion counts.')
+    hints = unpack(result.results[0])
+  }
   // Reports must also work before the first post-upgrade usage write creates this table.
   let invalid = []
   if (accounts.some(row => row.hasReasons)) {
@@ -227,7 +253,7 @@ export async function readCloudUsage({account, token, days, last = utcDay(), fet
     const limited = new Map(unpack(result.results[0]).map(row => [row.day, row.questionLimitedAccounts]))
     for (const row of accounts) row.questionLimitedAccounts = limited.get(row.day) ?? 0
   }
-  return aggregateReport(metrics, accounts, feedback, first, last, clients, pulls, invalid, uploads, pullAccounts)
+  return aggregateReport(metrics, accounts, feedback, first, last, clients, pulls, invalid, uploads, pullAccounts, hints)
 }
 
 async function main(args, env) {

@@ -125,8 +125,11 @@ export function normalizeUpload(path, doc, {hosted = false} = {}) {
   const market = path === '/live/market'
   if (doc.version !== 1 || !(market ? validMarket(doc) : validLive(doc))) return null
   const projected = market ? projectMarket(doc) : projectLive(doc)
-  // Only Cloud separates characters that share a helper ID. A self-hosted Worker stores the token from neither route.
-  if (!hosted) for (const row of Object.values(projected.characters ?? {})) delete row.claim
+  // Only Cloud separates characters that share a helper ID, or counts suggestions. A self-hosted Worker stores neither.
+  if (!hosted) for (const row of Object.values(projected.characters ?? {})) {
+    delete row.claim
+    delete row.hintUse
+  }
   return {doc: projected, market}
 }
 

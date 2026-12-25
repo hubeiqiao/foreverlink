@@ -2463,7 +2463,8 @@ local function ledgerSession(kind)
     for i = #handlers, 1, -1 do handlers[i] = nil end
     h.clear()
     timers, h.ticks = {}, {}
-    assert(loadfile(path))("ForeverLink", {})
+    h.addon = {}
+    assert(loadfile(path))("ForeverLink", h.addon)
     fire("ADDON_LOADED", "ForeverLink"); fire("PLAYER_ENTERING_WORLD", true, false); drain()
     assert(#h.ticks == 1, "exactly one 15-second ticker")
   end
@@ -3002,7 +3003,10 @@ if scenario == "vendors" or scenario == "vendors-old-api" then
   assert(body:find('"' .. cells .. '","9001 Schematic: Fixture   Gadget ;4306 Fixture Silk"]', 1, true), body)
   assert(body:find('"since":' .. start, 1, true) and body:find('"skipped":0', 1, true) and not body:find('"more"', 1, true), body)
   assert(not body:find("Creature", 1, true) and not body:find("Player", 1, true))
-  if arg[3] == "capture" then s.capture(); return end
+  if arg[3] == "capture" then
+    s.addon.sendHintUse({ { 20000, "off", 1, 0 }, { 20000, "wipe", 2, 1 } }) -- what Hints.lua sends
+    s.capture(); return
+  end
   -- The same list is not sent again, by the clock, by an event or by another visit.
   eq(tick(1200), nil); fire("MERCHANT_UPDATE"); settle(); eq(tick(600), nil)
   close(); open(); eq(tick(600), nil)

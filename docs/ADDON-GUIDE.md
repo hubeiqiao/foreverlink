@@ -107,7 +107,7 @@ Once the ForeverLink client is installed, the addon also suggests one of these i
 | A profession skill went up while its window was open | The cheapest way to 300 |
 | First login after the weekly reset, at level 60 | What to do first this week |
 
-Click the link and a small box opens with the question selected. Copy it and paste it into your AI. Nothing is sent by the click.
+Click the link and a small box opens with the question selected. Copy it and paste it into your AI. Your question is never sent. From 0.4.75 the addon counts how often each kind of hint is shown and opened, and the ForeverLink client sends those counts with your data, so that we can keep the useful ones. Turning hints off ends the count.
 
 Hints never appear in combat. You get at most three a day about wipes, and three about everything else, at least ten minutes apart. A kind stops after five days in a row without a click. Hints are on by default. To turn them off, untick the box under Options → AddOns → ForeverLink.
 

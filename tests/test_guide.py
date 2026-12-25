@@ -494,7 +494,7 @@ def play(locale, scenario):
 class HintTest(unittest.TestCase):
     def test_moments_limits_and_links(self):
         for scenario in ('combat', 'leader', 'assistant', 'party', 'kill', 'reset', 'release', 'limits', 'ignored',
-                         'clicked', 'wipes', 'scan', 'told', 'reward', 'quests', 'stuck', 'bags', 'level', 'craft', 'week', 'links', 'no-client', 'no-registry', 'off', 'auction', 'improve', 'log-off',
+                         'clicked', 'wipes', 'scan', 'told', 'use', 'reward', 'quests', 'stuck', 'bags', 'level', 'craft', 'week', 'links', 'no-client', 'no-registry', 'off', 'auction', 'improve', 'log-off',
                          'china', 'relog', 'ask'):
             for locale in ('enUS', 'zhCN'):
                 with self.subTest(scenario=scenario, locale=locale):

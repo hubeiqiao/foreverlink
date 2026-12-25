@@ -142,6 +142,7 @@ const options = {
             [table, this.ctx.storage.sql.exec('SELECT * FROM ' + table).toArray()]))
         }
         uploadRows() { return this.ctx.storage.sql.exec('SELECT * FROM daily_uploads').toArray() }
+        hintRows() { return this.ctx.storage.sql.exec('SELECT * FROM daily_hints ORDER BY day, kind').toArray() }
         pullRows() { return this.ctx.storage.sql.exec('SELECT * FROM daily_pulls').toArray() }
         seedExpired() {
           const old = Math.floor(Date.now() / 86400000) - 31
@@ -897,6 +898,45 @@ await test('a helper that lost its saves can still switch characters from live d
   assert.equal(await put('/live', capture('fixture-a', now - 5, now - 3, {class: 'WARRIOR'})), 429)
   assert.equal((await status()).character, 'fixture-c')
 }))
+
+await test('suggestion counts are stored apart from the character, once per change, and only for recent days', () => runtime(async f => {
+  const account = await f.signUp()
+  const token = (await f.link(account, await (await f.register(callbacks[0])).json())).access_token
+  const stub = await f.account(account.account_id), now = Math.floor(Date.now() / 1000), today = Math.floor(now / 86400)
+  const key = '!FLK2:hintUse'.padEnd(121, '_'), id = 'aaaaaaaa-bbbbbbbb'
+  const at = data => ({eventTime: now - 60, lineTime: now - 60, source: 'general.log', data})
+  let seen = now - 50
+  const live = async rows => {
+    await stub.expire('usage', {lastLive: 0})
+    return (await f.put('/live', account.upload_token, {version: 1, updatedAt: ++seen, currentCharacter: id, region: 'US',
+      sources: {'general.log': {lastLineAt: seen}}, heartbeat: {at: seen, gameRunning: true, companionVersion: '0.4.61'},
+      characters: {[id]: {client: at({version: '0.4.75'}), sections: {player: at({name: 'Oak', class: 'MAGE', level: 30, race: 'Gnome', money: 100})},
+        recipes: {[key]: at({profession: key, count: 1, recipes: [{name: JSON.stringify({rows})}]})}}}},
+    {'X-ForeverLink-Live-Checkpoint': '1'})).status
+  }
+  const usage = await f.usage()
+  const stored = async want => {
+    for (let i = 0; i < 50; i++) {
+      const rows = (await usage.hintRows()).map(row => [row.day - today, row.kind, row.shown, row.opened])
+      if (JSON.stringify(rows) === JSON.stringify(want) || i === 49) return assert.deepEqual(rows, want)
+      await new Promise(done => setTimeout(done, 20))
+    }
+  }
+  assert.equal(await live([[today - 30, 'sell', 9, 9], [today - 1, 'wipe', 1, 0], [today, 'wipe', 2, 0]]), 204)
+  await stored([[-1, 'wipe', 1, 0], [0, 'wipe', 2, 0]])
+  assert.equal(await live([[today - 1, 'wipe', 1, 0], [today, 'wipe', 2, 1]]), 204)
+  await stored([[-1, 'wipe', 1, 0], [0, 'wipe', 2, 1]])
+  // An unknown kind or a broken count is not stored, and never costs the player the upload.
+  assert.equal(await live([[today, 'PrivatePlayer', 1, 0]]), 204)
+  assert.equal(await live([[today, 'wipe', 5000, 0]]), 204)
+  await stored([[-1, 'wipe', 1, 0], [0, 'wipe', 2, 1]])
+  const hashes = new Set((await usage.hintRows()).map(row => row.account_hash))
+  assert.equal(hashes.size, 2, 'the hash changes every day')
+  for (const view of ['status', 'detail', 'overview']) {
+    const answer = await (await f.mcp(token, 'tools/call', {name: 'character', arguments: {view}})).text()
+    assert.doesNotMatch(answer, /hintUse|FLK2/)
+  }
+}, {}, {durableObjects: {...options.durableObjects, USAGE: {className: 'CloudUsage', useSQLite: true}}}))
 
 await test('returning to a namesake from a third character is immediate, and its refused login save leaves no warning', () => runtime(async f => {
   const account = await f.signUp()

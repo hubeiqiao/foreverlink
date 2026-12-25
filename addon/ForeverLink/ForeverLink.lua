@@ -3,7 +3,7 @@
 -- Read-only: it never acts on the character, the auction house or other players.
 
 local ADDON_NAME, addon = ...
-local VERSION = "0.4.74"
+local VERSION = "0.4.75"
 local PREFIX = "FLK1"
 local CHUNK = 800        -- characters of payload per line
 local session = string.format("%x", (time() % 1048576) * 1000 + math.random(0, 999))
@@ -235,7 +235,7 @@ local supplementFields = {
   legacyTrack = {"level", "levels"}, weaponEnchants = {"readAt", "rows"}, petCare = {"name", "level", "xp", "xpNeeded", "foods", "changed"},
   completedQuests = {"base", "gaps"}, completedQuestsNew = {"base", "gaps"}, questDetail = {"logged", "read", "collapsed", "rows"},
   mountList = {"total", "unread", "rows"}, petList = {"total", "rows"}, toyList = {"total", "of", "listed", "rows"}, appearances = {"rows"},
-  flightMap = {"total", "rows"}, lockoutDetail = {"rows", "world"}, auctionBids = {"own", "bids"},
+  flightMap = {"total", "rows"}, lockoutDetail = {"rows", "world"}, auctionBids = {"own", "bids"}, hintUse = {"rows"},
 }
 local packSupplement
 do
@@ -313,7 +313,7 @@ local supplementKiB = {guildbank = 32, recipeColors = 6, craftCooldowns = 16, tr
   skills = 6, statsSheet = 2, rep = 4, currencies = 10, spellbook = 24, barExtras = 4,
   beastTraining = 16, stable = 8, gearSets = 12, titles = 8, legacyTrack = 8,
   completedQuests = 16, completedQuestsNew = 2, questDetail = 14, mountList = 12, petList = 12, toyList = 12, appearances = 4, flightMap = 12,
-  lockoutDetail = 6, auctionBids = 10, readFailures = 2,
+  lockoutDetail = 6, auctionBids = 10, readFailures = 2, hintUse = 2,
   bossHealth = 4, ownfights = 16, bagLayout = 4, bankLayout = 12, timeLedger = 8, lootLedger = 8, vendors = 8, gearListings = 16}
 local function supplement(kind, payload, now, targets)
   local missing = kind:match("^(.+)%.unavailable$")
@@ -342,7 +342,7 @@ local function supplement(kind, payload, now, targets)
     or key == "skills" or key == "talents" or key == "statsSheet" or key == "rep" or key == "currencies" or key == "spellbook" or key == "barExtras" or key == "hiddenNow" or key == "readFailures"
     or key == "beastTraining" or key == "stable" or key == "gearSets" or key == "titles" or key == "legacyTrack" or key == "weaponEnchants" or key == "petCare"
     or key == "completedQuests" or key == "completedQuestsNew" or key == "questDetail" or key == "mountList" or key == "petList"
-    or key == "toyList" or key == "appearances" or key == "flightMap" or key == "lockoutDetail" or key == "auctionBids"
+    or key == "toyList" or key == "appearances" or key == "flightMap" or key == "lockoutDetail" or key == "auctionBids" or key == "hintUse"
   local name = (second and "!FLK2:" or "!FLK1:") .. key
   name = name .. string.rep("_", 121 - #name)
   -- A separate key per window prevents another profession from overwriting it.
@@ -413,6 +413,11 @@ function frame.readFailed(row)
   end
   frame.failures = rows
   supplement("readFailures", {rows = rows}, row.at, activeSinks())
+end
+
+-- How often each suggestion was shown and opened (Hints.lua). Counts only.
+if type(addon) == "table" then
+  function addon.sendHintUse(rows) supplement("hintUse", {rows = rows}, time(), activeSinks()) end
 end
 
 ---------------------------------------------------------------------------

@@ -22,6 +22,14 @@ export async function recordUpload(env, identity, kind, bytes = 0, day = utcDay(
   await usageStub(env).recordUpload({day, kind, bytes}, hash)
 }
 
+// Another salt per day, so one account's suggestions cannot be followed from day to day.
+export async function recordHints(env, identity, rows, today = utcDay()) {
+  const kept = rows.filter(([day]) => day > today - 7 && day <= today + 1)
+  if (!kept.length) return
+  await usageStub(env).recordHints(await Promise.all(kept.map(async ([day, kind, shown, opened]) => ({day, kind, shown, opened,
+    hash: await accountHash(env.CLOUD_USAGE_SALT ?? env.CLOUD_SIGNING_KEY, identity, 'hints:' + day)}))))
+}
+
 // Best-effort carry-in for accounts already playing when the pacer ships.
 export async function earlierHelperBytes(env, identity, day) {
   return usageStub(env).helperBytes(day, await uploadHash(env, identity, day))
@@ -47,6 +55,11 @@ export class CloudUsage extends DurableObject {
   async recordUpload(row, hash) {
     await this.#retain()
     this.#store.recordUpload(row, hash)
+  }
+
+  async recordHints(rows) {
+    await this.#retain()
+    this.#store.recordHints(rows)
   }
 
   helperBytes(day, hash) {

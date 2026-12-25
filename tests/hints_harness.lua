@@ -199,6 +199,33 @@ function S.wipes()
   later(); fire("AUCTION_HOUSE_SHOW"); fire("AUCTION_HOUSE_AUCTION_CREATED", 1); fire("AUCTION_HOUSE_CLOSED")
   expect("lost lost lost sell", "wipes leave the quiet moments their own three")
 end
+function S.use()
+  local sent = {}
+  function shared.sendHintUse(rows)
+    local out = {}
+    for i, row in ipairs(rows) do out[i] = table.concat(row, ",") end
+    sent[#sent + 1] = table.concat(out, " ")
+  end
+  local today = math.floor(now / 86400)
+  local function last(want, why) assert(sent[#sent] == want, why .. ": " .. tostring(sent[#sent])) end
+  boss(0); peace()
+  last(today .. ",lost,1,0", "shown")
+  click("addon:ForeverLink:lost"); click("addon:ForeverLink:lost")
+  last(today .. ",lost,1,2", "opened")
+  click("addon:ForeverLink:nosuch"); assert(#sent == 3, "an unknown link was counted")
+  now, day = now + 86400, 2
+  boss(0, 60, false, 1085); peace()
+  last(today .. ",lost,1,2 " .. today + 1 .. ",lost,1,0", "yesterday stays, so a missed upload is made up")
+  local n = #sent
+  enter("none", false, true); assert(#sent == n, "a reload sends nothing")
+  enter("none", true); assert(#sent == n + 1, "a login repeats the counts")
+  now = now + 3 * 86400
+  shared.hintsEnabled(false); shared.hintsEnabled(false)
+  last(today + 4 .. ",off,1,0", "old days go, and switching off counts once")
+  n = #sent
+  boss(0, 60, false, 1086); peace(); click("addon:ForeverLink:lost")
+  assert(#sent == n, "counted while suggestions are off")
+end
 function S.reward()
   enter("none")
   function GetNumQuestChoices() return 1 end

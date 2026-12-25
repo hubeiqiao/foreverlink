@@ -10,7 +10,7 @@ import {feedbackInput} from '../server/feedback.mjs'
 import {localUsage} from '../server/local-usage.mjs'
 import {metricRoute, toolNames, tools} from '../server/tool-query.mjs'
 import {accountHash, clientFamily, latencyBucket, startMetric, utcDay} from '../server/usage-metrics.mjs'
-import {aggregateReport, formatReport, readCloudUsage, uploadReportSql, pullAccountSql} from '../server/usage-report.mjs'
+import {aggregateReport, formatReport, readCloudUsage, uploadReportSql, pullAccountSql, hintSql} from '../server/usage-report.mjs'
 import {reserveFeedback, UsageStore} from '../server/usage-store.mjs'
 import {dispatchMcp} from '../server/worker.mjs'
 
@@ -261,6 +261,33 @@ test('upload buckets count distinct accounts, ignore other traffic and expire wi
     assert.doesNotMatch(uploadReportSql, /account_hash/)
     const report = aggregateReport([], [], [], day, day, [], [], [], [row])
     assert.match(formatReport(report), /<6 MiB 1.*6–12 MiB 1.*≥12 MiB 1.*quota hits 1/)
+  } finally { db.close() }
+})
+
+test('suggestions keep the highest total per account and day, and are reported without an account', () => {
+  const db = new DatabaseSync(':memory:')
+  const sql = {exec(statement, ...params) {
+    const query = db.prepare(statement)
+    if (statement.startsWith('PRAGMA')) return {toArray: () => query.all(...params)}
+    query.run(...params)
+  }}
+  try {
+    const store = new UsageStore({sql, transactionSync: work => work()})
+    const push = (hash, kind, shown, opened, at = day) => store.recordHints([{day: at, hash, kind, shown, opened}])
+    push('a', 'wipe', 1, 0)
+    push('a', 'wipe', 2, 1)
+    push('a', 'wipe', 1, 0) // an older record that arrives late
+    push('b', 'wipe', 3, 0)
+    push('b', 'off', 1, 0)
+    push('a', 'wipe', 1, 1, day - 1)
+    push('a', 'sell', 1, 1, day - 31)
+    store.prune(day * 86400_000)
+    assert.doesNotMatch(hintSql, /account_hash/)
+    const rows = db.prepare(hintSql).all(day - 31, day)
+    const report = aggregateReport([], [], [], day - 6, day, [], [], [], [], [], rows)
+    assert.deepEqual(report.hints, [{kind: 'wipe', players: 3, shown: 6, opened: 2, openers: 2}, {kind: 'off', players: 1, shown: 1, opened: 0, openers: 0}])
+    assert.match(formatReport(report), /wipe: shown 6 to 3 players, opened 2 by 2\n  switched off: 1 times by 1 players/)
+    assert.doesNotMatch(formatReport(aggregateReport([], [], [], day, day)), /Chat suggestions/)
   } finally { db.close() }
 })
 

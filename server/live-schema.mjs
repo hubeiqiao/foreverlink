@@ -945,12 +945,28 @@ export function restoreCraftCooldowns(character, previous, raw, local = false) {
   if (character.recipes) delete character.recipes[craftKey]
 }
 
+// How often the addon's chat suggestions were shown and opened: [UTC day, kind, shown, opened]. Not character data. Only the
+// upload boundary reads it, so it never reaches storage of the character or a tool answer.
+export const hintKinds = ['off', 'log', 'wipe', 'lost', 'reward', 'bags', 'stuck', 'fight', 'improve', 'sell', 'cap', 'level', 'quests',
+  'craft', 'week']
+const hintKey = '!FLK2:hintUse'.padEnd(121, '_')
+const hintCount = value => whole(value) <= 999 ? value : undefined
+const hintRows = every(tuple(4, positive, oneOf(...hintKinds), hintCount, hintCount), 60, 1)
+function readHintUse(row) {
+  const parts = row?.data?.recipes
+  if (!Array.isArray(parts) || !parts.length || parts.length > 8 || !parts.every(p => typeof p?.name === 'string' && p.name.length <= 500)) return
+  try { return hintRows(JSON.parse(parts.map(p => p.name).join('')).rows) } catch { return }
+}
+
 // Local MCP reads the helper's unprojected recipes. Consume the same reserved
 // record there, too, so it cannot appear as a profession.
 export function restoreLocalGearAdvice(character) {
   restoreRecipeColors(character)
   restoreCraftCooldowns(character)
-  if (character?.recipes) delete character.recipes[ownerKey]
+  if (character?.recipes) {
+    delete character.recipes[ownerKey]
+    delete character.recipes[hintKey]
+  }
   for (const kind of secondCarrier) {
     const key = supplementName(kind)
     const row = character?.recipes?.[key]
@@ -982,6 +998,8 @@ export function projectLive(value) {
     }
     const claim = readClaim(raw.recipes?.[ownerKey], c)
     if (claim) c.claim = claim
+    const hintUse = readHintUse(raw.recipes?.[hintKey])
+    if (hintUse) c.hintUse = hintUse
     if (c.sections?.guildbank) mergeGuildBank(c.sections)
     if (c.sections?.bank) {
       // Filtering malformed pairs must never manufacture a verified empty bank.

@@ -7,7 +7,7 @@ import {feedbackName} from '../server/feedback.mjs'
 import {normalizeArguments, resolveTool} from '../server/tool-query.mjs'
 import {allowQuotaSample, background, clientFamily, startMetric, utcDay} from '../server/usage-metrics.mjs'
 import {reserveFeedback} from '../server/usage-store.mjs'
-import {earlierHelperBytes, recordUpload, usageStub, usageWriter} from './usage.mjs'
+import {earlierHelperBytes, recordHints, recordUpload, usageStub, usageWriter} from './usage.mjs'
 import {needsLivePull} from './live-pull.mjs'
 import {helperDelay, helperKind, recordHelperUpload, refusalDelay} from './helper-budget.mjs'
 import {auctionCoordinator, cnAuctionCoordinator, cnAuctionsEnabled, publicAuctionsEnabled} from './public-auctions.mjs'
@@ -1017,6 +1017,15 @@ export class CloudAccount extends DurableObject {
     background(job => this.ctx.waitUntil(job), () => recordUpload(this.env, this.ctx.id.toString(), kind, bytes, day))
   }
 
+  // The helper repeats the counts with every capture. Only a change is worth a write.
+  #noteHints(rows) {
+    if (!rows || !this.env.USAGE) return
+    const text = JSON.stringify(rows)
+    if (this.#kv.get('hintUse') === text) return
+    this.#kv.put('hintUse', text)
+    background(job => this.ctx.waitUntil(job), () => recordHints(this.env, this.ctx.id.toString(), rows))
+  }
+
   #noteUploadFailure(status, error, retryAt, path, reason) {
     // Do not advance lastLive for a quota refusal or serve a cached healthy status after a failure.
     const usage = this.#usage()
@@ -1115,6 +1124,11 @@ export class CloudAccount extends DurableObject {
     }
     const {kind, market, doc} = upload
     clean(doc)
+    let hintUse
+    if (!kind) for (const row of Object.values(doc.characters ?? {})) {
+      hintUse ??= row.hintUse
+      delete row.hintUse
+    }
     const state = this.#live()
     if (pull && !pull.followed) pull.gap = combatGap(doc, pull.combat, state)
     const saved = kind ? await state.putDocument(kind, doc, account.lastUpload)
@@ -1139,6 +1153,7 @@ export class CloudAccount extends DurableObject {
       }
       return fail(409, 'outdated_upload', 'Cloud kept the existing record (' + reason + '). Check character status.')
     }
+    this.#noteHints(hintUse)
     const usage = this.#usage()
     // A save from the moment of a login cannot tell namesakes apart. Live data that proves the login answers that refusal.
     const recovered = usage.uploadFailure?.path === path || (saved?.proven && usage.uploadFailure?.path === '/snapshot' &&

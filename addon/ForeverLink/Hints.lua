@@ -1,5 +1,5 @@
 -- One chat line at the moment a question to the AI helps. Its link opens a small box with the question
--- selected, ready to copy. Everything here is local: nothing is logged or sent.
+-- selected, ready to copy. All that leaves the game is a count per day and kind: lines shown and links opened.
 -- A moment is worth a line when the player has a question right then, has their hands free, and can still act on the answer.
 -- Never in combat, and nothing before the client is installed.
 
@@ -12,6 +12,8 @@ local PER_DAY, WIPES_PER_DAY, MAX_IGNORED, GAP = 3, 3, 5, 600
 local MAX_LEVEL, MAX_SKILL = 60, 300
 -- When two wait for the end of combat, the first wins: what holds the player up now goes before what can wait.
 local ORDER = { "log", "wipe", "lost", "reward", "bags", "stuck", "fight", "improve", "sell", "cap", "level", "quests", "craft", "week" }
+local USED = { "off" } -- the kinds that are counted. "off" is the player switching suggestions off
+for _, kind in ipairs(ORDER) do USED[#USED + 1] = kind end
 local COUNTED = { lost = "wipe" } -- the leader's line and a member's are one kind
 local QUESTION = { lost = "fight", cap = "improve" } -- a member asks about their own play
 local ONCE = { log = true } -- the combat log may be off on purpose: say it a single time
@@ -65,9 +67,38 @@ local function safe(fn, ...)
 end
 local function secret(value) return issecretvalue and issecretvalue(value) end
 
+-- Counts for the last USE_DAYS days (UTC). They are sent whole each time, so a repeat changes nothing on the server.
+local USE_DAYS = 3
+local function sendUse()
+  local use = ForeverLinkDB.hintUse
+  if type(use) ~= "table" or not addon.sendHintUse then return end
+  local today, rows = math.floor(time() / 86400), {}
+  for day in pairs(use) do
+    if type(day) ~= "number" or day <= today - USE_DAYS or day > today then use[day] = nil end
+  end
+  for day = today - USE_DAYS + 1, today do
+    for _, kind in ipairs(USED) do
+      local one = use[day] and use[day][kind]
+      if one then rows[#rows + 1] = { day, kind, one[1], one[2] } end
+    end
+  end
+  if rows[1] then pcall(addon.sendHintUse, rows) end
+end
+local function count(kind, opened)
+  if type(ForeverLinkDB.hintUse) ~= "table" then ForeverLinkDB.hintUse = {} end
+  local use, today = ForeverLinkDB.hintUse, math.floor(time() / 86400)
+  use[today] = use[today] or {}
+  local one = use[today][kind] or { 0, 0 }
+  use[today][kind] = one
+  local i = opened and 2 or 1
+  one[i] = math.min(one[i] + 1, 999)
+  sendUse()
+end
+
 local function enabled() return type(ForeverLinkDB) == "table" and not ForeverLinkDB.hintsOff end
 function addon.hintsEnabled(value)
   if value ~= nil then
+    if not value and enabled() then count("off") end
     ForeverLinkDB.hintsOff = not value or nil
     -- Switched on by hand: lines that had stopped after being ignored come back.
     if value and type(ForeverLinkDB.hints) == "table" then ForeverLinkDB.hints.kinds = nil end
@@ -113,6 +144,7 @@ local function show(kind)
   if not again then one.day, one.ignored = all.day, one.ignored + 1 end
   local t = words()
   print(t.prefix .. string.format(t[kind][1], string.format(LINK, kind, t[kind][2])))
+  count(kind)
   if not all.told and not ONCE[kind] then
     all.told = true
     print(t.prefix .. t.off)
@@ -179,6 +211,7 @@ if EventRegistry then
     if kind ~= "log" and not ForeverLinkGuideText().questions[QUESTION[kind] or kind] then return end
     local _, one = record(kind)
     one.ignored = 0
+    if enabled() then count(kind, true) end
     if kind == "log" then
       noticed.logOn = nil
       if addon.combatLogEnabled then addon.combatLogEnabled(true) end
@@ -337,7 +370,10 @@ function addon.scanned() if auction then hint("sell") end end
 local function moved() afterRaid(); beforeRaid() end
 on.GROUP_ROSTER_UPDATE, on.PLAYER_UPDATE_RESTING = moved, moved
 function on.PLAYER_ENTERING_WORLD(login)
-  if login then C_Timer.After(30, newWeek) end -- after the greetings of every other addon
+  if login then
+    C_Timer.After(30, newWeek) -- after the greetings of every other addon
+    C_Timer.After(30, sendUse) -- counts of a session that ended before they were read
+  end
   local here = place()
   -- Releasing outside after a wipe takes the player away before the client reports the end of the fight.
   if pull and pull.died and here == "none" then reviewed(false) end

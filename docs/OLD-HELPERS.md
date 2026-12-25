@@ -475,6 +475,13 @@ Reasons: `combat`, `closed`, `switched` (another profession tab), `timeout` (20 
 was replaced while it was read) and `unreadable` (more than 5% of the auctions had no item, count or price). Nothing clears a row. The
 server uses it only while no newer list or scan exists.
 
+## How often suggestions are used
+
+`!FLK2:hintUse` is a standalone record from addon 0.4.75 with one field, `rows`: `[UTC day, kind, shown, opened]` for the last three days.
+The kinds are those in `hintKinds` (`server/live-schema.mjs`). `off` counts how often the player switched suggestions off. Each record has the whole totals, so a
+repeat changes nothing. Cloud takes the record out of the capture on arrival and keeps the highest totals per day in `daily_hints`,
+apart from the character. A self-hosted Worker and local mode drop it. `npm run usage` prints the totals.
+
 ## What vendors sell
 
 `!FLK2:vendors` is a standalone record from addon 0.4.70: `file`, `since`, `skipped` (vendor windows whose NPC had no readable ID),

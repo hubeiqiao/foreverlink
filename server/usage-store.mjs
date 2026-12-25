@@ -33,6 +33,11 @@ export class UsageStore {
     this.sql.exec(`CREATE TABLE IF NOT EXISTS daily_pull_accounts (
       day INTEGER, account_hash TEXT, outcome TEXT, PRIMARY KEY (day, account_hash, outcome)
     ) WITHOUT ROWID`)
+    // Suggestions the addon showed in chat, and how often their link was opened.
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS daily_hints (
+      day INTEGER, account_hash TEXT, kind TEXT, shown INTEGER NOT NULL, opened INTEGER NOT NULL,
+      PRIMARY KEY (day, account_hash, kind)
+    ) WITHOUT ROWID`)
     this.sql.exec(`CREATE TABLE IF NOT EXISTS feedback (
       id INTEGER PRIMARY KEY AUTOINCREMENT, timestamp TEXT NOT NULL, kind TEXT NOT NULL, tool TEXT, view TEXT,
       message TEXT NOT NULL, server_version TEXT NOT NULL, account_hash TEXT NOT NULL
@@ -82,6 +87,17 @@ export class UsageStore {
     Number(kind === 'limited'))
   }
 
+  // The addon sends a day's totals again and again. The highest one counts.
+  recordHints(rows) {
+    this.storage.transactionSync(() => {
+      for (const {day, hash, kind, shown, opened} of rows) {
+        this.sql.exec(`INSERT INTO daily_hints VALUES (?, ?, ?, ?, ?)
+          ON CONFLICT DO UPDATE SET shown = MAX(shown, excluded.shown), opened = MAX(opened, excluded.opened)`,
+        day, hash, kind, shown, opened)
+      }
+    })
+  }
+
   save(row, hash) {
     this.sql.exec(`INSERT INTO feedback (timestamp, kind, tool, view, message, server_version, account_hash)
       VALUES (?, ?, ?, ?, ?, ?, ?)`, row.timestamp, row.kind, row.tool, row.view, row.message, row.serverVersion, hash)
@@ -107,6 +123,7 @@ export class UsageStore {
       this.sql.exec('DELETE FROM daily_pull_accounts WHERE day < ?', oldest)
       this.sql.exec('DELETE FROM daily_accounts WHERE day < ?', oldest)
       this.sql.exec('DELETE FROM daily_uploads WHERE day < ?', oldest)
+      this.sql.exec('DELETE FROM daily_hints WHERE day < ?', oldest)
       this.sql.exec('DELETE FROM feedback WHERE timestamp < ?', new Date(oldest * dayMs).toISOString())
     })
   }
