@@ -3274,6 +3274,46 @@ if scenario == "gear-listings" or scenario == "gear-quick" then
     rows = { { id = 50003, price = 1 } }; drain(); body = sent()
     eq(row(body, 50003), nil); eq(row(body, 50002, 101), nil); eq(field(body, "unread"), "1")
   end
+  if not quick then
+    -- DungeonsForeverProf finishes the same scan first. Its batch has prices but no links, so our own read goes on for the gear.
+    fire("AUCTION_HOUSE_CLOSED"); drain()
+    local tickers, made, open = {}, C_Timer.NewTicker, C_AuctionHouse.GetNumReplicateItems
+    C_Timer.NewTicker = function(_, fn) tickers[#tickers + 1] = fn; return { Cancel = function() end } end
+    DungeonsForeverProfDB = { prof = { auctionFullScans = {} } }
+    local function filler(n) rows = {}; for i = 1, n do rows[i] = { id = 50010, price = 5 } end end
+    filler(5000); rows[4999] = { id = 50003, price = 30000 }
+    scan(); table.remove(timers, 1)()
+    DungeonsForeverProfDB.prof.auctionFullScans.house = { c = true, t = now, completedAt = now, items = { [50010] = { p = 5, q = 9, d = { { 5, 9 } } } }, ref = {} }
+    now = now + 6; tickers[#tickers](); drain()
+    body, count = sent(); eq(count, 1); assert(row(body, 50003), "a batch of another addon ended the read of the gear"); eq(field(body, "part"), nil)
+    fire("AUCTION_HOUSE_CLOSED"); drain(); eq(select(2, sent()), 1)
+    DungeonsForeverProfDB, C_Timer.NewTicker = nil, made
+    -- The client repeats the notification while the list is read. That is no reason to start over.
+    local reads, info = 0, C_AuctionHouse.GetReplicateItemInfo
+    C_AuctionHouse.GetReplicateItemInfo = function(i) reads = reads + 1; return info(i) end
+    scan(); for _ = 1, 15 do table.remove(timers, 1)(); fire("REPLICATE_ITEM_LIST_UPDATE") end
+    drain(); body, count = sent(); eq(count, 1); assert(row(body, 50003)); assert(reads < 6000, "started over " .. reads)
+    fire("AUCTION_HOUSE_CLOSED"); drain()
+    -- Another list of the same size does start over.
+    scan(); table.remove(timers, 1)(); filler(5000); rows[1] = { id = 50004, price = 20000 }; rows[4999] = { id = 50003, price = 7 }
+    fire("REPLICATE_ITEM_LIST_UPDATE"); drain(); body = sent()
+    assert(row(body, 50004) and row(body, 50003):find("^50003,0,7,"), "kept rows of the replaced list"); fire("AUCTION_HOUSE_CLOSED"); drain()
+    C_AuctionHouse.GetReplicateItemInfo = info
+    -- The window closes early: at least half a list is worth a record that says so, less is not.
+    for steps, part in pairs({ [3] = "75", [1] = false }) do
+      filler(1000); rows[2] = { id = 50003, price = 30000 }
+      scan(); for _ = 1, steps do table.remove(timers, 1)() end
+      C_AuctionHouse.GetNumReplicateItems = function() return 0 end
+      fire("AUCTION_HOUSE_CLOSED"); drain(); body, count = sent()
+      C_AuctionHouse.GetNumReplicateItems = open
+      if part then eq(count, 1); eq(field(body, "part"), part); assert(row(body, 50003))
+      else eq(count, 0); assert(table.concat(lines, "\n"):find("closed at 25%", 1, true), "no reason in the local log") end
+    end
+    -- With the client's clock a quick frame reads more rows.
+    local clock = 0; debugprofilestop = function() return clock end
+    filler(2000); scan(); table.remove(timers, 1)(); fire("REPLICATE_ITEM_LIST_UPDATE"); local left = #timers; drain(); assert(left == 1); eq(select(2, sent()), 1)
+    fire("AUCTION_HOUSE_CLOSED"); drain(); debugprofilestop = nil
+  end
   -- Logging out at the open auction house still sends it, without a timer.
   rows = { { id = 50003, price = 30000 } }; scan()
   for _ = 1, 40 do if timers[1] and not s.sent()[1] then local n = #timers; table.remove(timers, 1)(); if C_AuctionHouse and #timers == n and n == 1 then break end end end

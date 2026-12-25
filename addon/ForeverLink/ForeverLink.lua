@@ -224,7 +224,7 @@ local supplementFields = {
   bossHealth = {"file", "since", "rows"}, ownfights = {"v", "fights"}, bagLayout = {"slots"}, bankLayout = {"slots"},
   timeLedger = {"file", "since", "first", "rows", "places", "quests", "levels", "gold"},
   lootLedger = {"file", "since", "rows", "names", "skipped"}, vendors = {"file", "since", "rows", "more", "skipped"},
-  gearListings = {"v", "at", "quick", "level", "seen", "beaten", "more", "unread", "stats", "texts", "rows", "names", "own", "ownNames"},
+  gearListings = {"v", "at", "quick", "part", "level", "seen", "beaten", "more", "unread", "stats", "texts", "rows", "names", "own", "ownNames"},
   skills = {"other", "collapsed"}, talents = {"specGroups", "unspentGroups", "unreadGroups"},
   statsSheet = {"dodge", "parry", "block", "blockValue", "defense", "spellPower", "spellHealing", "spellCrit", "hit", "haste", "expertise",
     "armorPenetration", "spellPenetration", "mainDamage", "offDamage", "itemLevel", "attributeBuffs"},
@@ -2917,8 +2917,23 @@ do
     end, now)
   end
 
+  -- The rows read so far still hold gear. Half a list or more is worth a record that says how much of it was read.
+  local function gearLeft(v, scan, reason)
+    local gear = scan.gear
+    if not gear or #gear.list + #gear.late == 0 then return end
+    local part = math.floor((scan.done or 0) * 100 / scan.listed)
+    if part >= 50 then
+      frame.gearRun(frame.gearStart, {at = time(), gear = gear, part = math.min(part, 99)}, v.market)
+    else
+      emit("error", {kind = "gearListings", err = "list_lost", stage = "scan", detail = reason .. " at " .. part .. "%"}, true)
+    end
+    scan.gear = nil
+  end
+
   local function lost(v, scan, reason, read)
     if scan and scan.listed then
+      gearLeft(v, scan, v.close and reason == "changed" and "closed" or reason)
+      if scan.gearOnly then return end -- the prices of this list went out with a batch
       v.failed = {kind = "scan", house = v.market, at = time(), listed = scan.listed, read = read or 0, reason = v.close and reason == "changed" and "closed" or reason}
     end
   end
@@ -2948,7 +2963,9 @@ do
       if not batch or time() - batch.completedAt < 5 then return end
       v.reading = nil
       finish(v)
-      if reading.began > batch.completedAt then v.reading = reading end
+      -- The batch has no links, so our read goes on for the gear.
+      if reading.began <= batch.completedAt then reading.gearOnly = true end
+      v.reading = reading
     else finish(v) end
   end
 
@@ -2979,6 +2996,7 @@ do
     local _, _, count, _, usable, _, _, _, _, buyout, _, _, _, _, _, _, id, ready = C_AuctionHouse.GetReplicateItemInfo(i)
     if secret(count) or secret(buyout) or secret(id) or secret(ready) then return end
     if not count and not id and not buyout then return false end -- stale size after close
+    if scan.every and i % scan.every == 0 and positive(id) and positive(count) and positive(buyout) then scan.probe[i] = id .. ":" .. count .. ":" .. buyout end
     if buyout == 0 or count == 0 or (ready and not buyout) then return end
     if not positive(id) then
       local link = api(C_AuctionHouse.GetReplicateItemLink, i)
@@ -2999,6 +3017,19 @@ do
     end
   end
 
+  -- The client repeats the notification while item data loads. Starting over each time would never finish a large list,
+  -- so rows spread over the part already read decide whether this is still the same list.
+  local function sameList(scan)
+    if not scan.done then return true end -- nothing was read yet
+    local found = false
+    for i, old in pairs(scan.probe) do
+      local _, _, count, _, _, _, _, _, _, buyout, _, _, _, _, _, _, id = C_AuctionHouse.GetReplicateItemInfo(i)
+      if not (positive(id) and positive(count) and positive(buyout)) or id .. ":" .. count .. ":" .. buyout ~= old then return false end
+      found = true
+    end
+    return found
+  end
+
   function auctionScan.update()
     if not openAuction then
       -- A notification after close can replace a buffer even at the same size.
@@ -3012,17 +3043,23 @@ do
     if not positive(n) or n % 1 ~= 0 or at <= (db.lastAuctionScanAt or 0) then return end
     local v = visit
     if (v.ready and at <= v.ready.at) or (v.writing and at <= v.writing) then return end
-    local scan = {items = {}, ref = {}, byID = {}, pending = {}, listing = true, began = at, listed = n}
+    if v.reading and v.reading.listing and v.reading.listed == n and api(sameList, v.reading) then return end
+    local scan = {items = {}, ref = {}, byID = {}, pending = {}, listing = true, began = at, listed = n, probe = {}, every = math.ceil(n / 32)}
     local indices, index, limit, retries = nil, 1, n, 0
     local function slice(now)
-      local current = C_AuctionHouse.GetNumReplicateItems()
+      local current, from = C_AuctionHouse.GetNumReplicateItems(), index
       if secret(current) or current ~= n then return nil, "changed" end
-      for i = index, math.min(index + 249, limit) do
+      -- At least 250 rows a frame, and up to 1,000 while they take less than 4 ms.
+      local started = api(debugprofilestop)
+      for i = index, math.min(index + (started and 999 or 249), limit) do
         if readRow(scan, indices and indices[i] or i - 1) == false then return nil, "changed" end
         index = i + 1
+        if started and (i % 50 == 0) and index - from >= 250 and (api(debugprofilestop) or math.huge) - started > 4 then break end
       end
+      if not indices then scan.done = index - 1 end
       if index <= limit then return 0 end
       local unresolved = #scan.pending
+      scan.done = n - unresolved
       if unresolved > 0 and retries < (now and 1 or 8) then
         indices, index, limit, retries = scan.pending, 1, unresolved, retries + 1
         scan.pending = {}
@@ -3033,8 +3070,10 @@ do
       if #scan.items > 0 then
         scan.unresolved = unresolved > 0 and unresolved or nil
         scan.at, scan.byID, scan.pending = time(), nil, nil
-        v.ready = scan
-        v.fullAt = scan.at
+        if not scan.gearOnly then
+          v.ready = scan
+          v.fullAt = scan.at
+        end
         frame.gearRun(frame.gearStart, scan, v.market)
       end
     end
@@ -6085,7 +6124,7 @@ function frame.gearRecord(job)
     end
     turn = turn + 1
   end
-  return { v = 1, at = job.at, quick = job.quick and 1 or nil, level = job.level, seen = job.seen, beaten = job.beaten, more = more, unread = job.unread,
+  return { v = 1, at = job.at, quick = job.quick and 1 or nil, part = job.part, level = job.level, seen = job.seen, beaten = job.beaten, more = more, unread = job.unread,
     stats = table.concat(statNames, ","), texts = texts, rows = table.concat(rows, ";"), names = table.concat(names, ";"),
     own = table.concat(own, ";"), ownNames = table.concat(ownNames, ";") }
 end
@@ -6176,7 +6215,7 @@ function frame.gearStart(scan, market, quick)
   scan.gear = nil
   local level = itemNumber(api(UnitLevel, "player"), 0, 1000)
   if market ~= "faction" or not level then return end
-  local job = { at = scan.at, quick = quick, level = level, stage = "links", gear = gear, asked = {}, queue = frame.gearOwn(), next = 1, tries = 0, waiting = {},
+  local job = { at = scan.at, quick = quick, part = scan.part, level = level, stage = "links", gear = gear, asked = {}, queue = frame.gearOwn(), next = 1, tries = 0, waiting = {},
     unread = 0, seen = 0, beaten = 0, listed = {}, groups = {}, kept = {} }
   job.own = {}
   for i, row in ipairs(job.queue) do job.own[i] = row end

@@ -499,7 +499,8 @@ all, one with 20 schematics for a currency about 1,300. `false` means the record
 ## Gear in an auction scan
 
 `!FLK2:gearListings` is a standalone record from addon 0.4.71, one per scan at a faction auction house: `v` (1), `at` (scan time), `quick`
-(1 for Auctionator's quick scan), `level`, `seen` (listings read, one per item and suffix), `beaten` (left out because a cheaper listing or
+(1 for Auctionator's quick scan), `part` (from addon 0.4.74, the percentage of the list that was read when the window closed or the list
+changed; absent for a full read), `level`, `seen` (listings read, one per item and suffix), `beaten` (left out because a cheaper listing or
 worn gear has at least the same of everything), `more` (no room), `unread` (no link or item data), `stats` (stat names, `a,b`), `texts`
 (effect lines), `rows`, `names`, `own` and `ownNames`.
 
