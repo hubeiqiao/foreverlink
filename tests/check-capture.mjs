@@ -153,8 +153,10 @@ test('The reason record is stored whole or not at all, and carries no text of it
   }
   const row = {kind: 'recipes', id: 171, at: now - 60, listed: 4, read: 0, reason: 'timeout'}
   assert.deepEqual(store([row]), {rows: [row]})
+  const {listed, read, ...unread} = row // a count that could not be read is left out, never 0
+  assert.deepEqual(store([unread]), {rows: [unread]})
   assert.deepEqual(store([{...row, name: 'PrivatePlayer'}]), {rows: [row]})
-  for (const bad of [{...row, reason: 'PrivatePlayer'}, {...row, kind: 'other'}, {...row, id: 'x'}, {...row, listed: undefined}]) assert.equal(store([bad]), undefined)
+  for (const bad of [{...row, reason: 'PrivatePlayer'}, {...row, kind: 'other'}, {...row, id: 'x'}, {...row, listed: 'x'}]) assert.equal(store([bad]), undefined)
 })
 
 // Two characters of one account. The first scans, the second plays now and has no scan.

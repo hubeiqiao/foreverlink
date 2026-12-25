@@ -1524,7 +1524,8 @@ function recipeCause(c, missing) {
     combat: 'the game hid it during combat. Open the window out of combat.',
     closed: 'the window closed before the list loaded. Keep it open for a few seconds.',
     switched: 'another tab opened before the list loaded. Stay on each tab for a few seconds.',
-  }[failed.reason] ?? (failed.listed > 0 ? `the game listed ${failed.listed} recipes and marked none as learned. Clear the search and filters in that window, then open it again.`
+  }[failed.reason] ?? (failed.listed > 0 && failed.read === 0 ? `the game listed ${failed.listed} recipes and marked none as learned. Clear the search and filters in that window, then open it again.`
+    : failed.read === undefined ? 'the game did not answer. Close the window and open it again.'
     : 'the game gave no recipes. Click the profession\'s own tab until its recipes show.'))
   const version = loadedAddonVersion(c)
   return version && versionOrder(version, '0.4.68') < 0

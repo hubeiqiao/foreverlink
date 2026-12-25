@@ -158,7 +158,7 @@ const serverAllowed = [
   [/^(journal standing\.evidence|(character detail|activity dungeon)\.evidence\.\*) = /, 'the list of sources itself'],
   [/^readiness raid\.raidSupplies\.groups\.potion\.status = "none_found"/, 'the older saved bags were read, and the fixture has no potion there'],
   [/^economy craft\.(counts\.priced = 0|plans\.)/, 'counts what has a price, beside missingPrices'],
-  [/^economy craft\.sellRecommendations\./, 'advice, with the missing scan named in priceSources'],
+  [/^economy craft\.sellRecommendations\.(board\.rows|items|researchHints|risks)\b/, 'advice: 0 units says to sell none now, and priceSources names the missing scan'],
   [/^character overview\.characters = \[\]/, 'nothing was saved, so there is no saved character to list'],
   [/^equipment upgrades\.enchants\.unenchanted = \[\]/, 'the fixture’s saved gear is one neck, which takes no enchant'],
 ]

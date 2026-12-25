@@ -130,6 +130,8 @@ From addon 0.4.69 it can also say which bag and slot an item is in, in your bags
 
 From addon 0.4.70 it remembers what each vendor you open sells and what it costs, special currencies included.
 
+From addon 0.4.71 it compares gear in your auction house scan by its real stats, random suffixes included.
+
 ### Addons
 
 | Addon | | Unlocks |

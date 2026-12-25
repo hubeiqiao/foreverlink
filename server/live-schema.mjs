@@ -290,8 +290,8 @@ const sections = {
   // Kinds the game hid from the addon at the last read. Their own record keeps the last readable values.
   hiddenNow: shape({kinds: list(oneOf('auras', 'stats'))}),
   // The last recipe list or full scan the addon read and did not keep. Counts and a reason code only.
-  readFailures: strict({rows: every(strict({kind: oneOf('recipes', 'scan'), at: positive, listed: whole, read: whole,
-    reason: oneOf('combat', 'closed', 'switched', 'timeout', 'changed', 'unreadable')}, {id: positive, house: oneOf('faction', 'neutral')}), 16, 1)}),
+  readFailures: strict({rows: every(strict({kind: oneOf('recipes', 'scan'), at: positive,
+    reason: oneOf('combat', 'closed', 'switched', 'timeout', 'changed', 'unreadable')}, {listed: whole, read: whole, id: positive, house: oneOf('faction', 'neutral')}), 16, 1)}),
   equip: equipment, repair, gearAdvice, ledgerDays, guideStep, statistics, ...panels, ...historySections,
   deaths: shape({list: list(deathRow)}),
   rep: shape({factions: list(shape({id: number, name: text, group: text, groupID: number, standing: number, label: text,

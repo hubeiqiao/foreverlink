@@ -3,7 +3,7 @@
 -- Read-only: it never acts on the character, the auction house or other players.
 
 local ADDON_NAME, addon = ...
-local VERSION = "0.4.70"
+local VERSION = "0.4.71"
 local PREFIX = "FLK1"
 local CHUNK = 800        -- characters of payload per line
 local session = string.format("%x", (time() % 1048576) * 1000 + math.random(0, 999))
@@ -866,7 +866,7 @@ local function collectRecipes()
     end
     -- Blizzard's own window skips updates while the client swaps the list between professions.
     if api(ui.IsDataSourceChanging) == true then return nil, "loading" end
-    local ids = read(ui.GetAllRecipeIDs())
+    local ids = shown(ui.GetAllRecipeIDs())
     if not ids then return nil, "no recipe list" end
     readable = #ids > 0
     local partial = false
@@ -918,7 +918,8 @@ local function collectRecipes()
         recipes[#recipes + 1] = r
       end
     end
-    if crafting.visit then crafting.visit.ids, crafting.visit.learned = #ids, #recipes end
+    -- "None learned" needs an answer for every recipe.
+    if crafting.visit then crafting.visit.ids, crafting.visit.learned = #ids, (recipes[1] or readable) and #recipes or nil end
     -- Wait for the rest of the list, but never let one unreadable recipe hide the others.
     if partial and #recipes > 0 and (crafting.emptyReads or 0) < 3 then return nil, "loading" end
   elseif GetNumTradeSkills and GetTradeSkillInfo then
@@ -4598,7 +4599,7 @@ function crafting.missed(visit, reason)
     reason = visit.combat and "combat" or reason, last = visit.reason, changing = api(C_TradeSkillUI and C_TradeSkillUI.IsDataSourceChanging) == true,
     seconds = math.floor((api(GetTime) or 0) - visit.at), events = table.concat(visit.events, " ") }, true)
   if visit.id then
-    frame.readFailed({ kind = "recipes", id = visit.id, at = time(), listed = visit.ids or 0, read = visit.learned or 0,
+    frame.readFailed({ kind = "recipes", id = visit.id, at = time(), listed = visit.ids, read = visit.learned,
       reason = visit.combat and "combat" or reason })
   end
 end

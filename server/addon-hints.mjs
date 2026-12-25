@@ -100,7 +100,7 @@ export function scanProblem(c) {
   if (!failed) return
   return `The full scan at ${new Date(failed.at * 1000).toISOString()} reached ForeverLink but was not kept: ` + ({
     closed: 'the window closed before it was read.', changed: 'the listings changed while it was read.',
-  }[failed.reason] ?? `${failed.listed - failed.read} of ${failed.listed} listings came without an item or a price.`) +
+  }[failed.reason] ?? (failed.listed === undefined || failed.read === undefined ? 'too many listings came without an item or a price.' : `${failed.listed - failed.read} of ${failed.listed} listings came without an item or a price.`)) +
     ' Run a full scan again, wait 10 seconds after it ends, then close the auction house window.'
 }
 export const scanStepFor = c => scanProblem(c) ?? scanStep

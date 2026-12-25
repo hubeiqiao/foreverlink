@@ -460,7 +460,8 @@ old counter and adds it to the new one once. An upload with an earlier start cha
 Released helpers replace the text of every `error` record, so the server never learned why a recipe list or full scan was missing.
 `!FLK2:readFailures` is a standalone record from addon 0.4.71 with one field, `rows`: the newest failure for each profession or auction
 house of this session, at most eight. A row has `kind` (`recipes` or `scan`), `at`, `listed` (recipes or auctions in the list), `read`
-(learned recipes, or auctions with an item and a price), `reason`, and `id` (skill line) or `house`. It has no names.
+(learned recipes, or auctions with an item and a price), `reason`, and `id` (skill line) or `house`. It has no names. A count that could
+not be read is left out.
 
 Reasons: `combat`, `closed`, `switched` (another profession tab), `timeout` (20 seconds without a learned recipe), `changed` (the list
 was replaced while it was read) and `unreadable` (more than 5% of the auctions had no item, count or price). Nothing clears a row. The
