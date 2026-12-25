@@ -1,4 +1,5 @@
 import registry from '../data/forever_content.json' with {type: 'json'}
+import questRegistry from '../data/forever_quests.json' with {type: 'json'}
 
 export const classicOrigin = {origin: 'classic-addon-data', forever_verified: false}
 export const foreverRaids = registry.raids.filter(raid => raid.status === 'confirmed')
@@ -45,6 +46,24 @@ export const dungeonSource = sourceMatcher(ofKind('dungeon'), ['Scholomance', 'D
 // Classic raids that no Forever announcement confirms yet.
 export const unconfirmedRaid = sourceMatcher(entries.filter(row => row.status === 'unconfirmed'), ["Ahn'Qiraj", '安其拉'])
 export const blockedQuest = (value, name) => removedQuest.get(String(value)) ?? blockedInstance(name)
+
+// Quests in the Forever quest data that the game does not offer: their content is not open, or Forever replaced them.
+const closedQuests = new Map([...questRegistry.replaced.map(id => [id, {status: 'replaced_in_forever'}]),
+  ...questRegistry.notOpen.flatMap(({quests, content, contentZh}) => quests.map(id => [id, {status: 'not_open_in_forever', content, contentZh}]))])
+export const closedQuest = id => closedQuests.get(Number(id))
+const notOpenNames = zh => questRegistry.notOpen.map(row => zh ? row.contentZh : row.content).join(zh ? '、' : ', ')
+export const forever = 'World of Warcraft: Forever (魔兽世界：无限)'
+export const questRule = zh => `The game is ${forever}, never Classic Era, Anniversary or 怀旧服. Suggest only quests listed here. ` +
+  `Quest databases, including ones labelled Forever, also list quests that are not open: ${notOpenNames(zh)}. Never offer those as "check whether it is open".`
+
+// Where a quest row comes from. What the game itself showed this character is proof. The rest is a Forever database.
+export const questOrigin = (db, seen) => seen ? {origin: 'live-game', forever_verified: true}
+  : /\(Forever\)/.test(db?.source ?? '') ? {origin: 'forever-quest-data', forever_verified: false} : classicOrigin
+
+export const closedQuestAnswer = (id, name, row) => ({quest: Number(id), ...(name ? {name} : {}), status: row.status, ...(row.content ? {content: row.content} : {}),
+  forever_verified: false, checked_at: questRegistry.verified_at, source: questRegistry.source,
+  reason: row.content ? `This quest belongs to ${row.content}, which is not open in ${forever}. Do not suggest it or its materials.`
+    : `${forever} replaced this quest with a new one of its own. Search the quest by name for the current version.`})
 
 export function unavailableInstance(row) {
   return {requested_instance: row.name, status: 'not_in_forever', reason: row.why, forever_verified: false, source: row.source}

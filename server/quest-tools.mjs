@@ -1,5 +1,5 @@
 import {completedQuests, journalNeeds} from './journals.mjs'
-import {blockedQuest, blockedInstance, classicOrigin, unavailableInstance} from './forever-content.mjs'
+import {blockedQuest, blockedInstance, closedQuest, closedQuestAnswer, questOrigin, unavailableInstance} from './forever-content.mjs'
 import {readAgain} from './player-steps.mjs'
 // quest_chain: where the character stands in a quest chain, using QuestieDB data decoded locally
 // (questdb.py), the Questie completed-quest history (snapshot) and the live quest log (ForeverLink).
@@ -115,12 +115,19 @@ export const questToolNames = new Set(questTools.map(t => t.name))
 const bit = n => (n ? 2 ** (n - 1) : 0)
 const has = (mask, b) => !mask || (!!b && Math.floor(mask / b) % 2 === 1)
 
-// Predicate: can this character take quest q at all (race and class masks)?
+// Quests the game itself showed this character, in the log or in a quest giver's dialog. They override any list.
+export function questsSeen(liveChar) {
+  const {quests, offers} = liveChar?.sections ?? {}
+  return new Set([...(quests?.data?.quests || []).map(q => q.id ?? q.questID), ...(offers?.data?.npcs || []).flatMap(o => o.q || [])])
+}
+
+// Predicate: can this character take quest q at all (open in Forever, race and class masks)?
 export function questAllowedFor(db, snapChar, liveChar) {
   const me = who(snapChar, liveChar)
+  const seen = questsSeen(liveChar)
   return q => {
     const d = db?.quests?.[q]
-    return !!d && !blockedQuest(q, d.n) && !blockedInstance(d.zn) && !blockedInstance(d.z) &&
+    return !!d && (!closedQuest(q) || seen.has(Number(q))) && !blockedQuest(q, d.n) && !blockedInstance(d.zn) && !blockedInstance(d.z) &&
       has(d.r, me.raceBit) && has(d.c, me.classBit)
   }
 }
@@ -150,7 +157,7 @@ function place(db, ref, L) {
   }
   for (const i of ref.item || []) {
     const e = db.items?.[i]
-    if (e) out.push({item: L.name(e), ...classicOrigin, droppedBy: (e.d || []).map(n => db.npcs?.[n]).filter(Boolean).map(x => ({npc: L.name(x), ...classicOrigin, zone: L.zone(x.at?.[0])}))})
+    if (e) out.push({item: L.name(e), ...questOrigin(db), droppedBy: (e.d || []).map(n => db.npcs?.[n]).filter(Boolean).map(x => ({npc: L.name(x), ...questOrigin(db), zone: L.zone(x.at?.[0])}))})
   }
   return out.slice(0, 4)
 }
@@ -198,7 +205,12 @@ export function questChain(db, snapshot, live, args, now = Date.now() / 1000, de
   const logOnly = logged && !quests[logged.id]
   const Q = logOnly ? {...quests, [logged.id]: {n: logged.title, l: logged.level, z: logged.zone}} : quests
   const me = who(snapChar, liveChar)
-  const allowed = (q, observed = false) => q && ![q.n, q.zn, q.z].some(blockedInstance) &&
+  const history = completedQuests(snapChar, liveChar, snapshot, db)
+  const doneIds = new Set(history?.ids)
+  const gameShowed = questsSeen(liveChar)
+  const proven = new Set([...gameShowed, ...doneIds])
+  const closed = new Set(Object.keys(Q).filter(q => closedQuest(q) && !proven.has(Number(q))).map(q => Q[q]))
+  const allowed = (q, observed = false) => q && (observed || !closed.has(q)) && ![q.n, q.zn, q.z].some(blockedInstance) &&
     (observed || (has(q.r, me.raceBit) && has(q.c, me.classBit)))
   const useZh = args.lang !== 'en'
   const posSec = liveChar?.sections?.pos
@@ -218,14 +230,15 @@ export function questChain(db, snapshot, live, args, now = Date.now() / 1000, de
     candidates = (exactNames.get(term) || []).filter(q => allowed(Q[q]))
     if (!candidates.length) for (const [qid, q] of Object.entries(Q)) if (allowed(q) && hit(q)) candidates.push(Number(qid))
     candidates.sort((a, b) => exact(Q[b]) - exact(Q[a]) || (Q[a].l || 0) - (Q[b].l || 0))
-    target = candidates[0] ?? null
+    const shutIds = Object.keys(Q).filter(q => closed.has(Q[q])).map(Number)
+    target = candidates[0] ?? shutIds.find(q => exact(Q[q])) ?? shutIds.find(q => hit(Q[q])) ?? null
   }
+  const shut = target && !proven.has(target) && closedQuest(target)
+  if (shut) return {character: id, ...closedQuestAnswer(target, L.name(Q[target]), shut)}
   const targetExcluded = blockedQuest(target, Q[target]?.n) ?? blockedInstance(Q[target]?.zn) ?? blockedInstance(Q[target]?.z)
   if (targetExcluded) return unavailableInstance(targetExcluded)
   if (!target || !Q[target]) return {character: id, status: 'not_found', reason: 'No quest for this character matched. Use the English quest name.'}
 
-  const history = completedQuests(snapChar, liveChar, snapshot, db)
-  const doneIds = new Set(history?.ids)
   const completionObserved = Boolean(history)
   const isDone = q => doneIds.has(q)
 
@@ -343,7 +356,7 @@ export function questChain(db, snapshot, live, args, now = Date.now() / 1000, de
     const zone = L.zone(d.z) ?? locations.turnInTo?.[0]?.zone ?? locations.pickUpFrom?.[0]?.zone ?? null
     const log = inLog.get(q)
     const name = (log?.title && (useZh === /[\u3400-\u9fff]/.test(log.title)) && log.title) || L.name(d) || log?.title
-    return {...(logOnly && q === target ? {origin: 'live-game'} : classicOrigin), quest: q, name, level: log?.level ?? d.l,
+    return {...(logOnly && q === target ? {origin: 'live-game'} : questOrigin(db, proven.has(q))), quest: q, name, level: log?.level ?? d.l,
       minLevel: d.rl, zone: L.zone(log?.zone) ?? zone, state, ...locations,
       ...(client[q] ? {clientSource: client[q].source,
         ...(client[q].requirements && !log?.objectives?.length ? {requirements: client[q].requirements} : {})} : {}),

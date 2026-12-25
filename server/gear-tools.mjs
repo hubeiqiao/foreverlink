@@ -11,10 +11,10 @@ import {canTrade} from './feasibility.mjs'
 import {zoneBonus} from './biomes.mjs'
 import {preRaidRequest} from './pre-raid.mjs'
 import {observedDrops, preRaidSources, rankReward} from './pre-raid-sources.mjs'
-import {blockedInstance, blockedQuest, classicOrigin, developerItem, unavailableInstance, unconfirmedRaid} from './forever-content.mjs'
+import {blockedInstance, blockedQuest, classicOrigin, closedQuest, developerItem, unavailableInstance, unconfirmedRaid} from './forever-content.mjs'
 // gear_upgrades: compares the character's equipped items with DungeonsForeverGear's item list
 // (item level, slot, source, BiS rank) and links quest rewards to quest_chain progress.
-import { logState, questChain, questAllowedFor } from './quest-tools.mjs'
+import { logState, questChain, questAllowedFor, questsSeen } from './quest-tools.mjs'
 import { characterLevelObservation, englishItem, factionListings, fullScan, inventoryCapture, mailboxCapture, priceBook, vendorFacts } from './live-tools.mjs'
 import { scanStepFor } from './addon-hints.mjs'
 import {readAgain, steps} from './player-steps.mjs'
@@ -724,7 +724,7 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
   const done = new Set(completedQuests(snapChar, liveChar, snapshot, db)?.ids)
   // Without quest data every reward is kept; with it, rewards of quests this race or class cannot take are dropped.
   const questChar = eq.source.src === 'armory' ? {race: armory.data.race, faction: armory.data.faction, ...snapChar, job, level} : snapChar
-  const questOk = db?.quests ? questAllowedFor(db, questChar, liveChar) : () => true
+  const questOk = db?.quests ? questAllowedFor(db, questChar, liveChar) : q => !closedQuest(q) || questsSeen(liveChar).has(q)
   const inLog = new Set((liveChar?.sections?.quests?.data?.quests || []).map(q => q.questID ?? q.id).filter(Boolean))
   for (const quest of inLog) done.delete(quest)
   const worst = g => {

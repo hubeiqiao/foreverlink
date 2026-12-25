@@ -12,7 +12,7 @@ export function factRequest(name, args, out) {
   const add = (kind, id) => {
     if (validAuctionItem(id) && ids.size < 4) ids.add(kind + ':' + id)
   }
-  if (name === 'quest_chain' && out.status !== 'not_in_forever') {
+  if (name === 'quest_chain' && !['not_in_forever', 'not_open_in_forever', 'replaced_in_forever'].includes(out.status)) {
     add('quest', out.target?.quest ?? Number(args.quest))
     for (const row of out.next ?? []) add('quest', row.quest)
   }

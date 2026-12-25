@@ -274,6 +274,8 @@ The default Worker name is `foreverlink`. To choose another name for a new Worke
 
 Installed addons can contain Classic Era raid chains, loot tables, and quest definitions. Results with `origin: "classic-addon-data"` and `forever_verified: false` are references to those inputs. A saved Attune percentage for an unverified raid is shown as `addon_percent` and does not establish your Forever progress. Dungeon keys can be corroborated by the installed Forever quest or item catalog.
 
+[Quests that are not open in Forever](data/forever_quests.json) are never suggested, even when a quest database lists them; the player's own quest log and quest givers always win over that list. `node tools/check_forever_quests.mjs` compares it with Questie's list for Forever.
+
 The [Forever content registry](data/forever_content.json) tracks sources, verification dates, and known access requirements. Raid readiness uses the published December 9 lineup of Barrow Deeps, Hyjal Summit, and Onyxia’s Lair. Barrow Deeps and Hyjal Summit need no entrance attunement. The Barrow Deeps section shows your observed standing with The Watchers. Onyxia’s Lair requires the Drakefire Amulet in your bags, and readiness reports whether you own it. [Blizzard launch guide](https://news.blizzard.com/en-us/article/24320506/world-of-warcraft-forever-raids-go-live-december-9) · [Launch attunement interview](https://www.wowhead.com/forever/news/no-raid-attunements-for-launch-raids-but-why-tho-interview-on-wow-forever-382964)
 
 <details>

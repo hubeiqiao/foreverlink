@@ -246,7 +246,7 @@ test('catalog_and_ranking preserves unknown equipped levels and ready follow-up 
     c.sections.equip.data.items[0][1] = 890000 + random(400)
     const out = gearUpgrades(f.gear, f.db, f.snapshot, f.live, {slot: 'neck'}, NOW, f.id)
     assert.equal(out.slots[0].upgrades.find(r => r.item === 101).gain, null)
-    const follow = 8200 + i
+    const follow = 90200 + i
     char.context.reputation = []
     f.db.quests[90001].nx = follow
     f.db.quests[follow] = {n: 'Next', p1: [90001]}

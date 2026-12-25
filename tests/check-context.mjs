@@ -63,7 +63,7 @@ test('Questie reputation merges turn-ins, filters eligibility and prefers the qu
   const quests = {...db.quests,
     5402: {n: 'Scourgestones', rl: 50, repeatable: true, rp: [[529, 25], [92, -10]]},
     8466: {n: 'Feathers', rl: 45, repeatable: true, rp: [[576, 50]]},
-    6642: {n: 'Dark Iron', rl: 60, repeatable: true, rp: [[59, 50]]},
+    6005: {n: 'Dark Iron', rl: 60, repeatable: true, rp: [[59, 50]]},
     6001: {n: 'Completed', rp: [[529, 5000]]},
     6002: {n: 'High level', rl: 61, rp: [[529, 5000]]},
     6003: {n: 'Wrong race', r: 178, rp: [[529, 5000]]},
@@ -78,7 +78,7 @@ test('Questie reputation merges turn-ins, filters eligibility and prefers the qu
   assert.equal(dawn[0].rep[92], -10)
   assert.equal(dawn[0].requirements[0].owned, 12)
   assert.equal(result.factions.find(f => f.id === 576).quests[0].quest, 8466)
-  assert.equal(result.factions.find(f => f.id === 59).quests[0].quest, 6642)
+  assert.equal(result.factions.find(f => f.id === 59).quests[0].quest, 6005)
   const onlyRepeatable = contextQuery(save, state, 'reputation_plan',
     {faction: '529', repeatable_only: true}, now, {...db, quests})
   assert.deepEqual(onlyRepeatable.factions[0].quests.map(q => q.quest), [5402])

@@ -1,12 +1,12 @@
 import {completedQuests} from './journals.mjs'
 import {englishQuest, englishStanding, factionName, placeName} from './name-catalog.mjs'
-import {blockedInstance, blockedQuest, classicOrigin, foreverRaids, gateBeforeOpen, instanceInfo, raidGateFor, raidSummary} from './forever-content.mjs'
+import {blockedInstance, blockedQuest, classicOrigin, closedQuest, questOrigin, questRule, foreverRaids, gateBeforeOpen, instanceInfo, raidGateFor, raidSummary} from './forever-content.mjs'
 import { characterCashObservation, characterCurrencies, characterLevelObservation, defaultCharacter, feedStatus, loadedAddonVersion, locationObservation, englishItem, itemNames, ownListingPricer, pendingAuctionSales, priceBook, restedXpGuide, vendorFacts } from './live-tools.mjs'
 import { gearUpgrades } from './gear-tools.mjs'
 import {canTrade} from './feasibility.mjs'
 import {recordedGold} from './histories.mjs'
 import {ownedCounter, sumKnown} from './known.mjs'
-import { primeQuestIndex, questAllowedFor } from './quest-tools.mjs'
+import { primeQuestIndex, questAllowedFor, questsSeen } from './quest-tools.mjs'
 import {readAgain, steps} from './player-steps.mjs'
 
 const DAY = 86400
@@ -329,7 +329,7 @@ function npcInfo(snapshot, db, id, zh) {
   const n = db?.npcs?.[id]
   const saved = snapshot.rep_npcs?.[id]
   const place = n?.at?.[0] || saved?.place?.split(' · ')[0] || (saved?.map ? `Map ${saved.map}` : null)
-  return {id, ...classicOrigin, name: (zh && (n?.zn || saved?.name)) || n?.n || saved?.name || null,
+  return {id, ...(n ? questOrigin(db) : classicOrigin), name: (zh && (n?.zn || saved?.name)) || n?.n || saved?.name || null,
     zone: locateZone(db, place, zh), x: n?.at?.[1] ?? saved?.x ?? null, y: n?.at?.[2] ?? saved?.y ?? null}
 }
 
@@ -354,17 +354,36 @@ function eligibleReputationQuests({snapshot, char, c, db}) {
   }
   const ids = new Set(hints.keys())
   for (const id of primeQuestIndex(db, false)?.repIds || []) ids.add(id)
-  const eligible = new Map()
+  const eligible = new Map(), closed = new Map(), seen = questsSeen(c), known = completedQuests(char, c, snapshot, db)
+  const quests = primeQuestIndex(db, false)?.quests
   for (const id of ids) {
     const info = db?.quests?.[id]
     if (completed.has(id) && !info?.repeatable) continue
+    // Not open in Forever, and the game never showed it to this character.
+    const shut = !seen.has(id) && !completed.has(id) && closedQuest(id)
+    if (shut) {
+      if (shut.content) closed.set(id, {info, rep: {...Object.fromEntries(info?.rp || []), ...hints.get(id)?.rep}})
+      continue
+    }
+    if (!inLog.has(id) && info?.ex?.some(q => completed.has(q))) continue
     if (info && (!questAllowed(id) || (info.rl > 0 && !(level >= info.rl)) ||
         (info.maxl > 0 && !(level <= info.maxl)))) continue
     const hint = hints.get(id)
     const rep = {...Object.fromEntries(info?.rp || []), ...hint?.rep}
-    eligible.set(id, {info, rep, hint, inLog: inLog.has(id)})
+    // Steps that must come first. Only known when the completed quests are.
+    const missing = !known || inLog.has(id) || seen.has(id) ? [] : [...(info?.pg || []).filter(q => !completed.has(q)),
+      ...(info?.p1?.length && !info.p1.some(q => completed.has(q)) ? info.p1.slice(0, 1) : [])]
+    eligible.set(id, {info, rep, hint, inLog: inLog.has(id), seen: seen.has(id) || completed.has(id),
+      after: missing.map(q => ({quest: q, info: quests?.[q]}))})
   }
+  eligible.closed = closed
   return eligible
+}
+
+// Named, so an assistant that finds them in another database knows they are not a tip.
+function notOpenQuests(closed, faction, zh) {
+  const names = [...closed ?? []].filter(([, q]) => q.rep[faction] > 0).map(([, {info}]) => (zh && info?.zn) || info?.n).filter(Boolean)
+  return names.length ? {notOpenInForever: {count: names.length, examples: [...new Set(names)].slice(0, 12)}} : {}
 }
 
 function reputationPlan(view, eligible = eligibleReputationQuests(view)) {
@@ -393,7 +412,8 @@ function reputationPlan(view, eligible = eligibleReputationQuests(view)) {
     })
     matches.sort(([, a], [, b]) => Number(b.inLog) - Number(a.inLog) ||
       (b.rep[f.id] ?? 0) - (a.rep[f.id] ?? 0))
-    const quests = matches.slice(0, 5).map(([quest, {info, rep, hint, inLog}]) => {
+    // Asked about one faction, the player wants every quest left, not the first few.
+    const quests = matches.slice(0, args.faction ? 25 : 5).map(([quest, {info, rep, hint, inLog, seen, after}]) => {
       const turnIn = (info?.f?.npc || hint?.finish || []).slice(0, 3).map(id => npcInfo(snapshot, db, id, zh))
       const client = db?.foreverQuests?.[quest]
       const requirements = (client?.requirements ?? hint?.requirements ?? []).map(r => [r, ctx.own(r.item, {key: false})]).map(([r, have]) => ({
@@ -403,15 +423,17 @@ function reputationPlan(view, eligible = eligibleReputationQuests(view)) {
         ah_unit_copper: quote(book, r.item)?.copper ?? null,
       }))
       const ready = requirements.length > 0 && requirements.every(r => (r.owned ?? r.owned_at_least ?? 0) >= r.qty)
-      return {quest, ...classicOrigin, name: (zh && info?.zn) || info?.n || null, rep_per_turn_in: rep[f.id] ?? null, rep,
+      return {quest, ...questOrigin(db, seen), name: (zh && info?.zn) || info?.n || null, rep_per_turn_in: rep[f.id] ?? null, rep,
         zone: turnIn.find(n => n.zone)?.zone || locateZone(db, info?.z, zh), turn_in: turnIn,
         start_npc_ids: (info?.s?.npc || hint?.start || []).slice(0, 3), requirements: requirements.slice(0, 5),
         ...(requirements.length > 5 ? {requirementsTotal: requirements.length} : {}),
-        ...(inLog ? {in_log: true} : {}), ...(info?.repeatable ? {repeatable: true} : {}),
+        ...(inLog ? {in_log: true} : {}), ...(after.length ? {first_do: after.slice(0, 3).map(({quest, info}) => ({quest, name: (zh && info?.zn) || info?.n || null}))} : {}),
+        ...(info?.repeatable ? {repeatable: true} : {}),
         ...(ready ? {materials_owned: true} : {})}
     })
     const standing = (zh ? STANDINGS_ZH[f.standing - 1] : englishStanding(f.standing)) ?? f.label ?? f.standing
-    rows.push({id: f.id, faction: displayFaction, standing, to_next: toNext, as_of: at ?? null, quests})
+    rows.push({id: f.id, faction: displayFaction, standing, to_next: toNext, as_of: at ?? null, quests, ...(matches.length > quests.length ? {questsTotal: matches.length} : {}),
+      ...(args.faction ? notOpenQuests(eligible.closed, f.id, zh) : {})})
   }
   // With no quest catalog at all, an empty list would claim that no quest gives this reputation.
   if (!snapshot.rep_quests?.length && !Object.keys(db?.quests ?? {}).length && !eligible.size) for (const row of rows) row.quests = null
@@ -422,7 +444,7 @@ function reputationPlan(view, eligible = eligibleReputationQuests(view)) {
     faction: gate.gate.faction, raid: gate.raid.name, available_from: pending.available_from,
     reason: pending.why, count: 0, factions: []}
   return {as_of: latest(savedAt, liveAt, ctx.saved_at?.bindings), status: rows.length ? 'known' : 'unknown',
-    count: rows.length, factions: limit(rows, args), collapsed_groups: live?.data?.collapsed?.slice(0, 12) || []}
+    count: rows.length, ...(rows.some(row => row.quests?.length) ? {questRule: questRule(zh)} : {}), factions: limit(rows, args), collapsed_groups: live?.data?.collapsed?.slice(0, 12) || []}
 }
 
 const categoryOrder = ['gold', 'gear', 'rep', 'attunement']
@@ -465,7 +487,7 @@ function levelZones({snapshot, char, c, now, args, db, zh}) {
   return {basis: 'No quest log was captured, so this uses the level and the quest catalog.', level, level_as_of, level_source,
     race, class: attribute(player?.data?.class, char?.job), faction: attribute(player?.data?.faction, char?.faction),
     ...(where ? {lastLocation: {zone: where.zone, src: where.source, as_of: where.eventTime}} : {}),
-    ...classicOrigin,
+    ...questOrigin(db),
     zones: quests ? [...zones].sort(([, a], [, b]) => b.quests - a.quests).slice(0, 5)
       .map(([zone, row]) => ({zone: locateZone(db, zone, zh), ...row})) : null,
     note: 'Zones with the most quests within 3 levels below and 2 above, for this race and class. ' +
@@ -509,8 +531,9 @@ function nextSteps(view) {
     const rep = repByQuest.get(id)
     const rewards = {...Object.fromEntries(info?.rp || []), ...eligible.get(id)?.rep}
     const gold = copper(q.rewardMoney ?? q.gold_copper)
-    const followUp = db?.quests?.[info?.nx]
-    const followUpItems = questRewardItems(snapshot, info?.nx, name).map(item => {
+    const nextQuest = closedQuest(info?.nx) ? null : info?.nx
+    const followUp = db?.quests?.[nextQuest]
+    const followUpItems = questRewardItems(snapshot, nextQuest, name).map(item => {
       const upgrade = gearByItem.get(item.item)
       if (!upgrade) return item
       return {...item, item_level_gain: upgrade.gain, bis: upgrade.bis,
@@ -524,13 +547,13 @@ function nextSteps(view) {
       unlockGain: Math.max(...followUpItems.map(item => item.item_level_gain ?? -Infinity)),
       unlockBis: Math.min(...followUpItems.flatMap(item => Object.values(item.bis || {}))),
       value: {gold_copper: gold, items, ...(items.length ? {rewardOrigin: 'Addon rewards unverified for Forever'} : {}), rep: Object.keys(rewards).length ? rewards : null},
-      ...(info?.nx ? {unlocks: {...classicOrigin, quest: info.nx, name: (zh && followUp?.zn) || followUp?.n || null,
+      ...(nextQuest ? {unlocks: {...questOrigin(db), quest: nextQuest, name: (zh && followUp?.zn) || followUp?.n || null,
         objective: ((zh && followUp?.zo) || followUp?.o || '').slice(0, 160) || null,
         rewards: followUpItems}} : {})})
   }
   for (const q of repByQuest.values()) {
     if (readyIds.has(q.quest)) continue
-    candidates.push({kind: 'reputation', ...classicOrigin, quest: q.quest, name: q.name, where: q.zone, categories: ['rep'],
+    candidates.push({kind: 'reputation', origin: q.origin, forever_verified: q.forever_verified, quest: q.quest, name: q.name, where: q.zone, categories: ['rep'],
       rankValue: q.rep_per_turn_in ?? 0, ready: q.materials_owned,
       value: {rep: q.rep, requirements: q.requirements}})
   }
