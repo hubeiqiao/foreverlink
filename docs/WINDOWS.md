@@ -34,7 +34,7 @@ WoW addons run in a sandbox without network access. ForeverLink's desktop helper
 
 ### Sign-in and network startup
 
-The task uses Windows Script Host to run `ForeverLink-start.js` from the settings folder. It starts the helper hidden under your existing Windows account and waits for it to exit. Interactive setup and terminal commands keep their console.
+The task uses Windows Script Host to run `ForeverLink-start.js` from the settings folder. It starts the helper hidden under your existing Windows account and waits for it to exit. If the helper stops with an error, the script starts it again after 1, 2, 4, 8 and 16 minutes, then waits for your next sign-in. To stop it yourself, end or disable the **Forever MCP Companion** task in Task Scheduler. Interactive setup and terminal commands keep their console.
 
 On its first start, an updated helper checks for the old task that launched it directly. It hides its own task console and updates that task in place without administrator access or another setup run. You may briefly see the old window on that first start. Older helper binaries cannot repair themselves. The updated helper must be present and run before the change takes effect.
 
