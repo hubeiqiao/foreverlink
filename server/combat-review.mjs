@@ -22,6 +22,7 @@ export const samePull = (a, b) => a.id === b.id && (a.difficulty ?? null) === (b
 
 const REVIEW_GUIDE = 'Computed from the recorded fight, largest first. Seconds count from the pull. secondsAffected is measured time in a state, ' +
   'not all of it lost. Fields starting with estimated are estimates by the method in estimate. They overlap, so never add them up. ' +
+  'Cast and hit rates count only the time alive. dps and ownDps cover the whole fight, so after a death compare ownDpsWhileAlive, and name the death before any cast rate. ' +
   'Only pulls with build similar are used for comparisons. onlyInReviewed and onlyInThisPull name what the build check found in one pull alone. Talents, gear, role, boss phases and other players’ actions are not recorded.'
 
 // One pull with ranks of the same spell merged, so a trained rank does not look like another ability.
@@ -68,7 +69,15 @@ function deadTime(pull) {
   // No action follows a death until the player is back up, so the gap around it measures the time dead.
   const death = (pull.taken?.killedBy ?? []).find(k => k.at >= from - 1 && k.at < from + gap)
   return death ? {seconds: Math.max(0, from + gap - death.at), idle: Math.max(0, Math.min(from + gap - death.at, gap - IDLE_GAP)),
-    untilEnd: from + gap >= pull.duration - 1} : null
+    at: death.at, untilEnd: from + gap >= pull.duration - 1} : null
+}
+
+// Seconds the player was alive, or null when a death left no measurable gap. A rate over the whole fight would call
+// the time dead a mistake in casting.
+function aliveSeconds(pull) {
+  if (!(pull.deaths > 0)) return pull.duration
+  const dead = deadTime(pull)
+  return dead && pull.deaths === 1 ? Math.max(1, pull.duration - dead.seconds) : null
 }
 
 function personalFindings(now, earlier, similar, best, {job, named}) {
@@ -83,32 +92,38 @@ function personalFindings(now, earlier, similar, best, {job, named}) {
   const byDamage = damage => perActive > 0 ? damage / perActive : 0
 
   const dead = deadTime(pull)
+  const alive = aliveSeconds(pull), bestAlive = best && aliveSeconds(best.pull)
+  const died = pull.deaths > 0 || best?.pull.deaths > 0
+  // Pet damage goes on for a while after a death or stops with it, so the shorter time never invents a loss.
+  const petSeconds = alive ?? duration, bestPetDps = best ? best.petDamage / best.pull.duration : 0
   if (pull.deaths > 0) {
     const damage = dead && perActive ? dead.seconds * perActive : null
     add('died', dead?.seconds, {deaths: pull.deaths, atSeconds: (taken?.killedBy ?? []).map(k => k.at),
       killedBy: (taken?.killedBy ?? []).map(name),
       ...(dead ? {secondsAffected: round(dead.seconds), untilEnd: dead.untilEnd} : {timeDead: 'not measurable from this record'}),
+      ...(alive === null && best ? {castRates: 'Not compared with other pulls, because the time dead is unknown.'} : {}),
       ...(damage ? {estimatedDamage: Math.round(damage), estimate: 'time without an action after the death x own damage per active second'} : {})}, true)
   }
 
   if (pull.petDeaths > 0 || own.get('revive')?.casts) {
     const revive = own.get('revive')
-    const lost = best && best.petDamage > 0 ? (best.petDamage / best.pull.duration - now.petDamage / duration) * duration : 0
+    const lost = best && best.petDamage > 0 ? (bestPetDps - now.petDamage / petSeconds) * petSeconds : 0
     add('pet_died', lost > 0 ? byDamage(lost) : null, {petDeaths: pull.petDeaths ?? 0, note: uncountedPetDeath(pull), revives: revive?.casts,
       firstReviveAtSeconds: revive?.firstAt, petDamageSharePct: percent(now.petDamage, now.damage + now.petDamage),
-      ...(lost > 0 ? {...lostDamage(lost), estimate: 'pet damage per second below your best similar pull x duration'} : {})}, true)
-  } else if (best && best.petDamage > 0 && now.petDamage / duration < best.petDamage / best.pull.duration * 0.85) {
-    const lost = (best.petDamage / best.pull.duration - now.petDamage / duration) * duration
-    add('lower_pet_damage', byDamage(lost), {petDps: round(now.petDamage / duration), bestPullPetDps: round(best.petDamage / best.pull.duration),
-      ...lostDamage(lost), estimate: 'pet damage per second below your best similar pull x duration'})
+      ...(lost > 0 ? {...lostDamage(lost), estimate: `pet damage per second below your best similar pull x ${alive && alive < duration ? 'time alive' : 'duration'}`} : {})}, true)
+  } else if (best && best.petDamage > 0 && now.petDamage / petSeconds < bestPetDps * 0.85) {
+    const lost = (bestPetDps - now.petDamage / petSeconds) * petSeconds
+    add('lower_pet_damage', byDamage(lost), {petDps: round(now.petDamage / petSeconds), bestPullPetDps: round(best.petDamage / best.pull.duration),
+      ...lostDamage(lost), estimate: `pet damage per second below your best similar pull x ${alive && alive < duration ? 'time alive' : 'duration'}`})
   } else if (['HUNTER', 'WARLOCK'].includes(job) && !now.petDamage) {
     add('no_pet_damage', null, {note: 'No pet damage was recorded. This can be a build choice.'})
   }
 
   if (mana?.pct?.length) {
     // Windows count only inside the fight, and from the moment mana first fell under 10%.
+    const end = dead?.untilEnd ? dead.at : duration
     const under = (limit, since = 0) => round(mana.pct.reduce((sum, v, i) => sum + (v === null || v >= limit ? 0
-      : Math.max(0, Math.min(duration, (i + 1) * mana.bucketSeconds) - Math.max(since, i * mana.bucketSeconds))), 0))
+      : Math.max(0, Math.min(end, (i + 1) * mana.bucketSeconds) - Math.max(since, i * mana.bucketSeconds))), 0))
     const under10 = under(10, mana.below10At ?? 0), under20 = under(20)
     if (Number.isFinite(mana.below10At) || under20 >= 30) {
       add('low_mana', under10 || under20, {firstUnder10AtSeconds: mana.below10At, secondsUnder10: under10, secondsUnder20: under20,
@@ -128,8 +143,8 @@ function personalFindings(now, earlier, similar, best, {job, named}) {
         estimate: 'upper bound: idle seconds x own damage per active second. Movement, channels and empty mana also read as idle'} : {})})
   }
 
-  if (best) {
-    const minutes = duration / 60, bestMinutes = best.pull.duration / 60
+  if (best && alive && bestAlive) {
+    const minutes = alive / 60, bestMinutes = bestAlive / 60
     const fewer = [], late = []
     for (const e of own.values()) {
       const b = best.own.get(e.key)
@@ -140,14 +155,15 @@ function personalFindings(now, earlier, similar, best, {job, named}) {
           bestPullCastsPerMinute: round(b.casts / bestMinutes, 2), estimatedMissingCasts: round(missing)}])
       }
       const delay = e.firstAt - b.firstAt
-      if (b.firstAt <= 20 && delay >= 10) {
-        const damage = e.damage > 0 ? delay * e.damage / Math.max(1, duration - e.firstAt) : 0
+      if (b.firstAt <= 20 && delay >= 10 && !(dead?.at < e.firstAt)) {
+        const damage = e.damage > 0 ? delay * e.damage / Math.max(1, alive - e.firstAt) : 0
         late.push([damage, delay, {id: e.id, ability: name(e), firstUseAtSeconds: e.firstAt, bestPullFirstUseAtSeconds: b.firstAt}])
       }
     }
     for (const [damage, data] of fewer.sort((a, b) => b[0] - a[0]).slice(0, 2)) {
       add('fewer_casts', byDamage(damage), {...data, ...lostDamage(damage),
-        estimate: 'missing casts against your best similar pull x damage per cast in this fight. Extra casts of other abilities are not subtracted', ...outOfMana})
+        estimate: 'missing casts against your best similar pull x damage per cast in this fight. Extra casts of other abilities are not subtracted',
+        ...(died ? {timeDeadExcluded: true} : {}), ...outOfMana})
     }
     for (const [damage, delay, data] of late.sort((a, b) => b[0] - a[0] || b[1] - a[1]).slice(0, 1)) {
       add('late_first_use', damage ? byDamage(damage) : null, {...data, delaySeconds: round(delay),
@@ -155,14 +171,14 @@ function personalFindings(now, earlier, similar, best, {job, named}) {
     }
   }
 
-  if (similar.length && now.unlisted !== null) {
+  if (similar.length && now.unlisted !== null && alive) {
     const unused = new Map()
     for (const p of similar) for (const e of p.own.values()) if (e.casts && !own.has(e.key)) {
       const u = unused.get(e.key) ?? {id: e.id, ability: name(e), pulls: 0, casts: 0, seconds: 0, damage: 0}
-      u.pulls++; u.casts += e.casts; u.seconds += p.pull.duration; u.damage += e.damage
+      u.pulls++; u.casts += e.casts; u.seconds += aliveSeconds(p.pull) ?? p.pull.duration; u.damage += e.damage
       unused.set(e.key, u)
     }
-    const rows = [...unused.values()].map(u => ({...u, expected: u.casts / u.seconds * duration}))
+    const rows = [...unused.values()].map(u => ({...u, expected: u.casts / u.seconds * alive}))
       .filter(u => u.pulls * 2 >= similar.length && u.expected >= 1 && u.expected > now.unlisted * 2)
       .map(u => ({...u, lost: u.expected * u.damage / u.casts})).sort((a, b) => b.lost - a.lost || b.expected - a.expected)
     // Without mana, an unused ability is not a loss.
@@ -170,7 +186,7 @@ function personalFindings(now, earlier, similar, best, {job, named}) {
     if (rows.length) add('ability_not_used', damage ? byDamage(damage) : null, {
       abilities: rows.slice(0, 3).map(u => ({id: u.id, ability: u.ability, usedInPulls: u.pulls, estimatedCasts: round(u.expected)})),
       ...(now.unlisted ? {castsAtMost: now.unlisted} : {}),
-      ...(damage ? {...lostDamage(damage), estimate: 'earlier cast rate x duration x earlier damage per cast. Whatever was cast instead is not subtracted'} : {}), ...outOfMana})
+      ...(damage ? {...lostDamage(damage), estimate: 'earlier cast rate x time alive x earlier damage per cast. Whatever was cast instead is not subtracted'} : {}), ...outOfMana})
   }
 
   if (threat?.aggroCount > 0) {
@@ -179,10 +195,10 @@ function personalFindings(now, earlier, similar, best, {job, named}) {
   const hit = (taken?.abilities ?? []).filter(a => a.id !== 0 && a.hits >= 3 && a.damage >= taken.total * 0.15)
     .sort((a, b) => b.damage - a.damage)[0]
   if (hit) {
-    const before = earlier.flatMap(p => (p.pull.taken?.abilities ?? []).filter(a => a.id === hit.id).map(a => [a.hits, p.pull.duration]))
+    const before = earlier.flatMap(p => (p.pull.taken?.abilities ?? []).filter(a => a.id === hit.id).map(a => [a.hits, aliveSeconds(p.pull) ?? p.pull.duration]))
     const seconds = before.reduce((sum, [, s]) => sum + s, 0)
     add('repeated_hits', null, {id: hit.id, ability: name(hit), hits: hit.hits, damage: hit.damage, damageTakenSharePct: percent(hit.damage, taken.total),
-      hitsPerMinute: round(hit.hits * 60 / duration, 2),
+      hitsPerMinute: round(hit.hits * 60 / (alive ?? duration), 2),
       ...(seconds ? {earlierHitsPerMinute: round(before.reduce((sum, [n]) => sum + n, 0) * 60 / seconds, 2)} : {}),
       note: 'Whether these hits can be avoided is not recorded.'})
   }
@@ -193,7 +209,11 @@ function personalFindings(now, earlier, similar, best, {job, named}) {
 }
 
 // dps in a review is both together. The parts show which of them changed.
-const parts = p => ({ownDps: round(p.damage / p.pull.duration), petDps: round(p.petDamage / p.pull.duration)})
+const parts = p => {
+  const alive = p.pull.deaths > 0 ? aliveSeconds(p.pull) : null
+  return {ownDps: round(p.damage / p.pull.duration), petDps: round(p.petDamage / p.pull.duration),
+    ...(alive ? {aliveSeconds: round(alive), ownDpsWhileAlive: round(p.damage / alive)} : p.pull.deaths > 0 ? {aliveSeconds: 'not measurable'} : {})}
+}
 const isRevive = a => a.id === REVIVE_PET || /^(revive pet|复活宠物)$/i.test(label(a.name))
 /** A pet death the log did not count, shown by the revive. */
 export const uncountedPetDeath = pull => !pull.petDeaths && pull.casts?.abilities?.some(a => a.casts && isRevive(a))

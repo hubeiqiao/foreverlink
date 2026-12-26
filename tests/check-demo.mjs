@@ -128,8 +128,8 @@ try {
   assert.ok(textBytes['character/detail'] <= 10 * 1024, 'character detail ' + textBytes['character/detail'])
   // 1638 before the answer named the addon for a guide step, which takes 46 bytes.
   // Then the source of the completed quests and the addon version that reads quest rewards: 205 more.
-  // Then the reason why the quest rewards are unknown: 58 more.
-  assert.ok(textBytes['journal/quests'] <= 1946, 'journal quests ' + textBytes['journal/quests'])
+  // Then the reason why the quest rewards are unknown: 58 more. Then the call that names the completed quests: 80 more.
+  assert.ok(textBytes['journal/quests'] <= 2026, 'journal quests ' + textBytes['journal/quests'])
   assert.ok(Buffer.byteLength(JSON.stringify(samples.sources)) < 8 * 1024, 'sources structured result budget')
   const {src, as_of, why, ...availableViews} = samples.sources.tools
   assert.deepEqual(availableViews, Object.fromEntries(tools.filter(tool => tool.annotations.readOnlyHint)

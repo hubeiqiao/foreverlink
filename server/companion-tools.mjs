@@ -52,7 +52,7 @@ const ordinary = (c, nameOf) => {
   const fights = mobFights(c, nameOf, loadedAddonVersion(c)), measured = fights?.status === 'known'
   return {...ordinaryKills(c, measured), ...(fights ? {ordinaryFights: fights} : {}), ...spellEstimates(c, nameOf)}
 }
-const COMBAT_FIELD_GUIDE = 'Times are seconds from the pull. In encounters, dps is the player alone, petDps the pet and totalDps both; dps in review is both. casts: total and perMinute count the player’s successful casts; ' +
+const COMBAT_FIELD_GUIDE = 'Times are seconds from the pull. In encounters, dps is the player alone, petDps the pet and totalDps both; dps in review is both. casts: total and perMinute count the player’s successful casts, and perMinute and activePct cover the whole fight, time dead included; ' +
   'activePct is the share of the fight not idle, where idle is any gap beyond 2.5 s between the player’s casts, cast starts, swings ' +
   'or shots (a cast start to its own cast success counts as active; channels and movement can read as idle). ' +
   'mana.pct is mana percent at the end of each bucketSeconds window (null where no sample), below10At is when mana first fell under 10%, ' +

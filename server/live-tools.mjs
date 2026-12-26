@@ -1515,6 +1515,7 @@ function quests(live, snapshot, snapChar, args, now, questdb = null) {
   const sec = c?.sections?.quests
   const out = {character: id, feed, questieCompletedCount: snapChar?.questieCompleted?.length ?? null,
     completedQuests: completedSummary(snapshot, snapChar, c, id, questdb)}
+  if (out.completedQuests.count > 0 && questdb?.quests) out.completedQuests.names = 'journal chain, quest "dungeon quests" or "<place> quests"'
   if (c) out.restedXp = restedXpGuide(c, now)
   if (!sec) return {...out, ...missing(c, 'quests', 'No quest log received yet for this character.')}
   const names = inventoryNames(snapshot, snapChar, c, questdb, zh(args) ? 'zh' : 'en')

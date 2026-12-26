@@ -94,6 +94,43 @@ test('time dead is measured only when a gap follows the death', () => {
   assert.equal(finding(unknown, 'idle_time').timeDeadIncluded, true)
 })
 
+// 340 s long, dead from second 88 to the end: the case where the time dead was read as missing shots.
+const early = (over = {}) => pull(100, 340, {deaths: 1, damage: 22000, petDamage: 13000, abilities: damage(12000, 6000, 4000, 13000),
+  taken: {total: 9000, abilities: [{id: 9001, name: 'Fixture Wave', damage: 6000, hits: 8}], killedBy: [{id: 9001, name: 'Fixture Wave', at: 88}]},
+  casts: {total: 40, perMinute: 7, petTotal: 10, activePct: 25, idleSeconds: 255, longestGapSeconds: 253, longestGapAt: 87, abilities: shots(7, 5)},
+  mana: {bucketSeconds: 10, pct: [...Array(8).fill(60), ...Array(26).fill(5)], minPct: 5, below10At: null, gains: {count: 0, total: 0}}, ...over})
+
+test('time dead never lowers a cast rate, a hit rate or the pet, and adds no mana finding', () => {
+  const out = read([early({casts: {...early().casts, abilities: shots(7, 5).map(a => a.id === 75 ? {...a, casts: 26} : a)}}), pull(2000, 600)])
+  assert.equal(out.review.compared.pulls[0].build, 'similar')
+  // Arcane Shot: 7 in 88 s is 4.8 a minute alive against 5. Over the whole fight it read as 1.2.
+  for (const code of ['fewer_casts', 'ability_not_used', 'lower_pet_damage', 'low_mana', 'idle_time']) assert.equal(finding(out, code), undefined, code)
+  assert.equal(out.review.findings[0].code, 'died')
+  assert.deepEqual([out.review.fight.aliveSeconds, out.review.fight.ownDpsWhileAlive, out.review.fight.ownDps], [88, 250, 64.7])
+  const hits = finding(out, 'repeated_hits')
+  assert.deepEqual([hits.hitsPerMinute, hits.earlierHitsPerMinute], [5.45, 0.6])
+})
+
+test('casts really missing while alive are still found after a death', () => {
+  const fewer = finding(read([early({casts: {...early().casts, abilities: shots(1, 5)}}), pull(2000, 600)]), 'fewer_casts')
+  assert.deepEqual([fewer.ability, fewer.casts, fewer.castsPerMinute, fewer.bestPullCastsPerMinute, fewer.timeDeadExcluded], ['Arcane Shot', 1, 0.68, 5, true])
+})
+
+test('a best pull that ended in a death is compared by its time alive too', () => {
+  const best = pull(2000, 300, {deaths: 1, taken: {total: 1, abilities: [], killedBy: [{id: 1, name: 'Slam', at: 150}]},
+    casts: {...pull(1, 300).casts, idleSeconds: 152, longestGapSeconds: 150, longestGapAt: 150, abilities: shots(25, 15).map(a => a.id === 75 ? {...a, casts: 45} : a)}})
+  const fewer = finding(read([pull(100, 600, {casts: {...pull(1, 600).casts, abilities: shots(50, 30)}}), best]), 'fewer_casts')
+  assert.deepEqual([fewer.castsPerMinute, fewer.bestPullCastsPerMinute, fewer.ability], [5, 10, 'Arcane Shot'])
+})
+
+test('an unknown time dead gives no cast comparison and says so', () => {
+  const twice = early({deaths: 2, casts: {...early().casts, abilities: shots(1, 1)}})
+  const out = read([twice, pull(2000, 600)])
+  assert.equal(finding(out, 'fewer_casts'), undefined)
+  assert.match(finding(out, 'died').castRates, /Not compared/)
+  assert.equal(out.review.fight.aliveSeconds, 'not measurable')
+})
+
 test('a review works for a healer, for an old record and for a fight asked for by key', () => {
   const healer = pull(100, 300, {damage: 0, petDamage: 0, abilities: [], threat: {maxPct: 100, aggroCount: 2, samples: 90},
     casts: {...kill.casts, abilities: [{id: 8000, name: 'Fixture Heal', casts: 90, firstAt: 2}]}})

@@ -1,6 +1,7 @@
 import {completedQuests, journalNeeds} from './journals.mjs'
 import {blockedQuest, blockedInstance, closedQuest, closedQuestAnswer, questOrigin, unavailableInstance} from './forever-content.mjs'
 import {readAgain} from './player-steps.mjs'
+import {CHECKLIST_HINT, checklistPlaces, questChecklist} from './quest-checklist.mjs'
 // quest_chain: where the character stands in a quest chain, using QuestieDB data decoded locally
 // (questdb.py), the Questie completed-quest history (snapshot) and the live quest log (ForeverLink).
 
@@ -166,6 +167,8 @@ export const logState = q => q.failed ? 'failed' : q.complete || q.readyForTurnI
 const logProgress = q => ({...(q.objectiveSummary ? {objectiveSummary: q.objectiveSummary} : {}),
   progress: q.objectives?.map(o => ({text: o.objectiveText, done: o.done, have: o.have, need: o.need})) ?? null})
 
+const inLogTitle = (log, term) => [...log.values()].some(q => q.title?.toLowerCase() === term)
+
 export function questChain(db, snapshot, live, args, now = Date.now() / 1000, defaultId = null) {
   const excluded = blockedQuest(args.quest, args.quest)
   if (excluded) return unavailableInstance(excluded)
@@ -187,6 +190,9 @@ export function questChain(db, snapshot, live, args, now = Date.now() / 1000, de
     db = {...db, quests}
   }
   const hasQuestDb = Object.keys(db?.quests ?? {}).length > 0
+  // A place instead of a quest: its quests, done and left. A quest with exactly that name wins.
+  const placeAsked = hasQuestDb && !numeric && !inLogTitle(inLog, term) && !primeQuestIndex(db, false).exactNames.has(term) && checklistPlaces(db, args.quest, ALIASES.some(a => a.words.some(w => term.includes(w))))
+  if (placeAsked) return questChecklist(db, placeAsked, {snapshot, char: snapChar, live: liveChar, id, lang: args.lang})
   const active = [...inLog.values()].filter(q => !blockedQuest(q.id, q.title) && !blockedInstance(q.zone))
   const exact = numeric ? inLog.get(numeric) : active.find(q => q.title?.toLowerCase() === term)
   const partial = !hasQuestDb && !numeric && term && !exact ? active.filter(q => q.title?.toLowerCase().includes(term)) : []
@@ -237,7 +243,7 @@ export function questChain(db, snapshot, live, args, now = Date.now() / 1000, de
   if (shut) return {character: id, ...closedQuestAnswer(target, L.name(Q[target]), shut)}
   const targetExcluded = blockedQuest(target, Q[target]?.n) ?? blockedInstance(Q[target]?.zn) ?? blockedInstance(Q[target]?.z)
   if (targetExcluded) return unavailableInstance(targetExcluded)
-  if (!target || !Q[target]) return {character: id, status: 'not_found', reason: 'No quest for this character matched. Use the English quest name.'}
+  if (!target || !Q[target]) return {character: id, status: 'not_found', reason: 'No quest for this character matched. Use the English quest name. ' + CHECKLIST_HINT}
 
   const completionObserved = Boolean(history)
   const isDone = q => doneIds.has(q)
