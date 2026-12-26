@@ -12,6 +12,25 @@ export function rosterCheck(rows) {
   return check
 }
 
+// What the profession window lists under "Requires": names of [type, name] (0 station, 1 tool, 2 place) and one entry per recipe,
+// "1.2,,?". The whole list is dropped when one part cannot be read, because every later row would name the wrong station.
+function readNeeds(needs, count) {
+  const names = Array.isArray(needs?.names) ? needs.names : null
+  if (!names || names.length > 200 || typeof needs.rows !== 'string' || needs.rows.length > 4096) return
+  if (!names.every(row => Array.isArray(row) && [0, 1, 2].includes(row[0]) && typeof row[1] === 'string' &&
+    row[1].trim() && row[1].length <= 120 && !/[\x00-\x1f\x7f|<>]/.test(row[1]))) return
+  const rows = needs.rows.split(',')
+  if (rows.length !== count || !rows.every(row => row === '?' || row === '' ||
+    row.split('.').every(i => /^[1-9]\d{0,2}$/.test(i) && i <= names.length))) return
+  return {names: names.map(([type, name]) => [type, name]), rows: needs.rows}
+}
+
+// The requirements of each recipe in list order. An empty list is an answer: nothing is needed. null is unknown.
+export function recipeNeeds(needs, count) {
+  const read = readNeeds(needs, count)
+  return read ? read.rows.split(',').map(row => row === '?' ? null : row ? row.split('.').map(i => read.names[i - 1]) : []) : null
+}
+
 export const recipeColors = {o: 'orange', y: 'yellow', g: 'green', t: 'grey'}
 export function restoreRecipeColors(character, raw = character) {
   const recipes = character?.recipes
@@ -35,5 +54,7 @@ export function restoreRecipeColors(character, raw = character) {
         body.colors.length !== data.count || !/^[oygt?]+$/.test(body.colors) ||
         body.check !== rosterCheck(data.recipes)) continue
     data.colors = body.colors
+    const needs = readNeeds(body.needs, data.count)
+    if (needs) data.needs = needs
   }
 }

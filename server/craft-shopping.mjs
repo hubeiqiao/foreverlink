@@ -10,7 +10,7 @@ function cheaper(a, b) {
   return a.unpriced < b.unpriced || a.unpriced === b.unpriced && a.copper < b.copper
 }
 
-export function craftShopping({basketOnly = false, mats, quantity, product, recipe, makes, onlyAt, incomplete, stockIncomplete,
+export function craftShopping({basketOnly = false, mats, quantity, product, recipe, makes, onlyAt, station, incomplete, stockIncomplete,
   limit, makers, stock, itemName, recipeName, recipeStamp, book, vendorPrice, vendorStamp, auctionCost, compact}) {
   // A recipe on a cooldown spends its clock here, shared by every branch and by the product itself.
   const owned = new Map(limit ? [[limit.key, quantity]] : []), surplus = new Map(), auctions = new Map()
@@ -18,9 +18,9 @@ export function craftShopping({basketOnly = false, mats, quantity, product, reci
   const memo = new WeakMap(), dependencies = new Map()
   let comparisons = MAX_COMPARISONS, limited = false
   const name = item => itemName(item) ?? null
-  const step = (item, via, crafts, produced, stamp, place) =>
+  const step = (item, via, crafts, produced, stamp, place, beside) =>
     ({item, name: name(item), recipe: via, crafts, produces: produced,
-      ...stamp, ...(place ? {onlyAt: place} : {})})
+      ...stamp, ...(place ? {onlyAt: place} : {}), ...(beside ? {station: beside.name} : {})})
   const use = (ledger, item, change, run) => {
     if (!change) return run()
     const before = ledger.get(item) ?? 0
@@ -103,7 +103,7 @@ export function craftShopping({basketOnly = false, mats, quantity, product, reci
         if ((buy?.quote || make) && !compareMore()) break
         const produces = crafts * maker.x.min
         const via = recipeName(maker.x)
-        const finish = {finish: step(item, via, crafts, produces, recipeStamp(maker.r), maker.onlyAt),
+        const finish = {finish: step(item, via, crafts, produces, recipeStamp(maker.r), maker.onlyAt, maker.station),
           item, extra: produces - quotedNeed, next: rest ? next : null}
         const inputs = needs(maker.mats, crafts, depth + 1, new Set(path).add(item), finish)
         const parts = rest && maker.limit ? use(owned, maker.limit.key, crafts, () => solve(inputs)) : solve(inputs)
@@ -172,7 +172,7 @@ export function craftShopping({basketOnly = false, mats, quantity, product, reci
       unpriced.set(order.item, (unpriced.get(order.item) ?? 0) + order.need)
     }
   }
-  if (!incomplete && !basketOnly) craftSteps.push(step(product, recipe, quantity, makes == null ? null : makes * quantity, null, onlyAt))
+  if (!incomplete && !basketOnly) craftSteps.push(step(product, recipe, quantity, makes == null ? null : makes * quantity, null, onlyAt, station))
   const quantities = counts => [...counts].filter(([, quantity]) => quantity > 0)
     .map(([item, quantity]) => ({item, name: name(item), quantity}))
   const items = [...bought.values()]

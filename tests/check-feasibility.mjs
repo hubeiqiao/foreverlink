@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import {readdirSync, readFileSync} from 'node:fs'
 import {test} from 'node:test'
 import {craftShopping} from '../server/craft-shopping.mjs'
+import {craftLimit} from '../server/feasibility.mjs'
 import {eveningPlan} from '../server/evening-plan.mjs'
 import {withForeverRecipe} from '../server/forever-recipe-result.mjs'
 import {upgradePerGold} from '../server/gear-tools.mjs'
@@ -98,7 +99,7 @@ test('a transmute is planned at most once per cooldown and never while it cools'
   assert.match(unseen.cooldown.why, /unknown/)
   assert.ok(unseen.warnings.some(w => w.code === 'cooldown_limits_quantity'))
   assert.equal(unseen.verdict, 'wait_for_cooldown')
-  assert.equal(unseen.profitPerDayCopper, unseen.profitPerUnitCopper)
+  assert.equal(unseen.profitPerDayCopper, Math.round(unseen.profitPerUnitCopper * unseen.cooldown.craftsPerDayAtMost))
   const cooling = world({timer: 172800})
   const [plan] = craft(cooling, {item: COOLDOWN})
   assert.deepEqual([plan.cooldown.status, plan.cooldown.maxCraftsNow, plan.cooldown.craftsPerDayAtMost], ['cooling', 0, 0.5])
@@ -183,6 +184,10 @@ test('a catalog vendor price that the auction house contradicts is not a cheap l
   assert.deepEqual(plan.warnings, ['cooldown_limits_quantity'])
   assert.equal(plan.cooldown.maxCraftsNow, 1)
   assert.match(plan.schematicNote, /does not prove/)
+  // An unlearned recipe that needs a placed object names it too, even when that object has no price here.
+  const bench = {...recipeRow, spell: 1293849, reagents: [{item: 203, qty: 1, name: 'Ore'}]}
+  const beside = await withForeverRecipe(callTool, async () => ({recipe: bench, siblings: []}), 'craft_plan', {item: '110', lang: 'en'}, input, now)
+  assert.deepEqual(beside.structuredContent.plans[0].stations.map(s => [s.name, s.costCopper]), [["Anarchist's Workbench", null]])
 })
 
 test('these facts live in one module', () => {
@@ -193,4 +198,13 @@ test('these facts live in one module', () => {
     for (const id of [6218, 16207, 10498, 17187, 17566, 11479, 18560]) assert.ok(!new RegExp(`\\b${id}\\b`).test(text), `${file} keeps its own ${id}`)
     assert.doesNotMatch(text, /!\w+(\[\w+\])?\??\.bop\b|\?\.bind [!=]== [14]\b|if \([^)]*\.bop\)/, file + ' decides itself what can be traded')
   }
+})
+
+test('a ready clock still limits crafts per day by its real length', () => {
+  const ready = {lastSeen: {remainingSeconds: 0}, status: 'was_ready_at_capture', estimatedReadyAt: null, as_of: null}
+  const rate = id => craftLimit({id}, ready, 0).shown.craftsPerDayAtMost
+  assert.deepEqual([17187, 1317279, 18560, 17559].map(rate), [0.51, 0.51, 0.25, 1])
+  assert.equal(craftLimit({id: 18560}, null, 0).shown.cooldownHours, 95)
+  assert.equal(craftLimit({id: 22430}, null, 0).key, craftLimit({id: 17187}, null, 0).key, 'one shared transmute clock')
+  assert.equal(craftLimit({id: 5}, null, 0), null)
 })

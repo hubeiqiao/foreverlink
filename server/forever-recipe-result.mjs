@@ -1,6 +1,7 @@
 import {inventoryLookup} from './compact-reads.mjs'
 import {buildCompactResult, expandProvenance} from './evidence.mjs'
 import {craftLimit, SCHEMATIC_NOTE} from './feasibility.mjs'
+import {pricedStation, stationNote, stationOf} from './stations.mjs'
 import {auctionCost, costBook, englishItem, priceBook, vendorPrice, profName, recipeNamer, recipeReview, recipeSets, vendorFacts} from './live-tools.mjs'
 import {validAuctionItem} from './public-auctions.mjs'
 import {recipeKey} from './market-impact.mjs'
@@ -94,12 +95,14 @@ function craftDetails(recipe, sets, live, saved, input, args, now) {
         ...(all.source === 'vendor' ? {note:'DungeonsForeverProf catalog price unverified for Forever.'} : {})} : null, auction: book[item] ?? null,
       costForNeed: all?.copper ?? null, costForMissing: missing?.copper ?? null}
   })
-  const limit = craftLimit(recipe, null, now)
+  const limit = craftLimit(recipe, null, now), zh = (args.lang ?? 'zh') === 'zh', beside = stationOf(recipe, zh)
+  const station = beside && pricedStation(beside, (item, need) => cost(item, need)?.copper ?? null)
   const total = field => reagents.every(row => row[field] !== null) ? reagents.reduce((sum, row) => sum + row[field], 0) : null
   const reagentCostCopper = total('costForNeed'), missingReagentCostCopper = total('costForMissing')
   return {status: reagentCostCopper === null || reagents.some(row => row.stockStatus !== 'known') ? 'partial' : 'known',
     ...identity, reagentsComplete: true, reagents,
     ...(limit ? {cooldown: limit.shown, ...(quantity > limit.max ? {warnings: ['cooldown_limits_quantity']} : {})} : {}),
+    ...(station ? {stations: [station], stationCostCopper: station.costCopper, ...(station.usedUp ? {stationNote: stationNote(zh)} : {})} : {}),
     reagentCostCopper, missingReagentCostCopper, copper: {allReagentsCost: reagentCostCopper, buyMissingReagents: missingReagentCostCopper}}
 }
 

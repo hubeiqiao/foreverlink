@@ -4,6 +4,7 @@ import {recipeKey} from './market-impact.mjs'
 import {alternativeItems, planBook, priceAge} from './plan-prices.mjs'
 import {WUXIAN_SOURCE} from './wuxian-client.mjs'
 import {readAgain, steps} from './player-steps.mjs'
+import {pricedStation} from './stations.mjs'
 
 const encoder = new TextEncoder()
 const brackets = [75, 150, 225, 300]
@@ -110,7 +111,7 @@ function guideOutline({skillLine, from: start = 1}, target, catalog, itemName, r
 
 export function levelingPlan({args, prof, skill, roster, review, stock, inventory, stockIncomplete,
   catalog, lookup, professionZh, skillLine, window, observed,
-  unlearned, unrecognized, readStep, book, publicPrices, facts, makers, limitOf, costBook, vendorPrice, unconfirmedVendor, itemName, recipeName, recipeStamp, auctionCost, now}) {
+  unlearned, unrecognized, readStep, book, publicPrices, facts, makers, limitOf, costBook, vendorPrice, unconfirmedVendor, itemName, recipeName, recipeStamp, auctionCost, now, stationOf = () => null}) {
   const {rank: from, max} = skill
   const bracket = brackets.find(n => n > from) ?? 300
   const target = Math.min(300, Number(args.recipe.trim().match(levelingText)?.[1] ?? bracket))
@@ -223,13 +224,19 @@ export function levelingPlan({args, prof, skill, roster, review, stock, inventor
   const to = Math.min(target, bracket, max || 300, ...stopAt)
   const craftsOf = r => Math.ceil((to - from) * factors[r.color])
   const prices = costBook(planBook(book, publicPrices), facts)
-  const basket = r => craftShopping({mats: r.mats, quantity: craftsOf(r), basketOnly: true,
+  const shop = (mats, quantity) => craftShopping({mats, quantity, basketOnly: true,
     stockIncomplete, makers, stock, itemName, recipeName, recipeStamp, book: prices, auctionCost,
     vendorPrice: item => vendorPrice(facts[item], prices[item]), vendorStamp: item => facts[item].buyStamp ?? {src: 'DungeonsForeverProf vendor catalog (unverified for Forever)', as_of: null}})
+  const basket = r => shop(r.mats, craftsOf(r))
+  // A recipe that needs a placed object also costs that object, so it only wins when the whole step is still cheaper.
+  const beside = r => {
+    const station = stationOf(r)
+    return station && pricedStation(station, (item, need) => shop([[item, need]], 1).shoppingList.totalCopper)
+  }
   // Compare complete baskets, including owned intermediates and actual depth. An unpriced basket never costs zero.
   // Yellow competes with orange at its extra crafts. Green gains are too uncertain, so it counts only without them.
   const widest = Math.max(tier, factors.yellow)
-  let best, chosen
+  let best, chosen, spent
   const alternatives = new Set()
   for (const r of candidates.toSorted((a, b) => factors[a.color] - factors[b.color])) {
     if (factors[r.color] > widest || (r.until && r.until < to)) continue
@@ -238,10 +245,12 @@ export function levelingPlan({args, prof, skill, roster, review, stock, inventor
     for (const row of [...(unpriced ?? []), ...items]) {
       if (row.source !== 'vendor') alternatives.add(row.item)
     }
-    if (!chosen || (candidate.shoppingList.totalCopper ?? Infinity) < (chosen.shoppingList.totalCopper ?? Infinity)) {
+    const station = beside(r), total = (candidate.shoppingList.totalCopper ?? Infinity) + (station ? station.costCopper ?? Infinity : 0)
+    if (!chosen || total < spent) {
       best = r
+      spent = total
       chosen = candidate
-      if (chosen.shoppingList.totalCopper === 0) break
+      if (spent === 0) break
     }
   }
   const partial = to < target
@@ -253,7 +262,7 @@ export function levelingPlan({args, prof, skill, roster, review, stock, inventor
   if (!publicPrices && chosen.shoppingList.totalCopper !== 0) alternativeItems.set(leveling, alternatives)
   Object.assign(leveling, {to, status: partial ? 'route_incomplete' : 'estimate',
     steps: [{from, to, recipeId: best.id ?? best.spell ?? null, name: recipeName(best) || itemName(best.item),
-      learned: true, color: best.color, colorSource: best.colorSource, crafts: craftsOf(best),
+      learned: true, color: best.color, colorSource: best.colorSource, crafts: craftsOf(best), ...(beside(best) ? {station: beside(best)} : {}),
       ...(best === guided ? {guideCheck: {url: guide.url, as_of: guide.as_of, recipeId: band.recipeId,
         from: band.from, to: band.to, color: band.color, agrees}} : {}),
       ...(best.range ? {range: best.range} : {colorAsOf: best.colorAsOf})}], trainAt: partial && max === to ? [to] : [],
