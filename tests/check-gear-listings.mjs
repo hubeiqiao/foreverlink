@@ -60,7 +60,10 @@ test('a scan that was read in part says so and asks for a full one', () => {
   const {auctionGear: gear} = ask(live(body(listed, owned, {part: 75})))
   assert.equal(gear.listings.percentOfListRead, 75)
   assert.match(gear.incomplete, /75% of the list.*full scan again/)
-  assert.equal(ask(live(body())).auctionGear.incomplete, undefined)
+  assert.equal(ask(live(body(listed, owned, {seen: 95, unread: 5}))).auctionGear.incomplete, undefined)
+  // A /reload before the addon had read the stats: a real scan had 14,524 read and 19,225 unread.
+  const cut = ask(live(body(listed, owned, {seen: 14524, beaten: 7862, unread: 19225})))
+  assert.match(cut.auctionGear.incomplete, /about 57% of the gear listings were not read.*do not \/reload/)
 })
 
 test('a caster compares a one-hander plus an owned off hand with a staff, without a gear addon', () => {

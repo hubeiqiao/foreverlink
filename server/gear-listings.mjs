@@ -146,13 +146,15 @@ function sortRule(job, talents, worn) {
 const typeOf = row => row.weapon ? WEAPONS[row.sub] : row.place === 'HOLDABLE' ? 'held in off hand' : row.place === 'SHIELD' ? 'shield' : ARMOR[row.sub]
 const cjk = /[\u3400-\u9fff]/
 
+const gearScan = ['auction_scan:faction', 'auction_scan:gear']
+
 // The scanned gear against what is worn, or the one step that is missing.
 export function auctionGear({character, job, version, db, args = {}, now, needsUpdate}) {
   const section = character?.sections?.gearListings, data = section?.data
   if (!data || !(data.at <= now + 300 && now - data.at <= DAY)) {
     return {status: 'unknown', ...(data ? {scannedAt: new Date(data.at * 1000).toISOString()} : {}), ...(needsUpdate && !data ? {addonUpdate: true} : {}),
-      step: needsUpdate && !data ? `Item stats and random suffixes need ForeverLink addon ${GEAR_LISTINGS_ADDON} or later${version ? ` (loaded: ${version})` : ''}. ${version ? 'Update the addon, restart the game' : 'Log in first'}, then run a full scan at a faction auction house.` + steps(version ? 'update_addon' : 'login', 'auction_scan:faction')
-        : `${data ? 'The newest scan with item stats is over 24 hours old.' : 'No scan with item stats has arrived yet.'} Run a full scan at a faction auction house and stay logged in for a minute after it ends.` + steps('auction_scan:faction')}
+      step: needsUpdate && !data ? `Item stats and random suffixes need ForeverLink addon ${GEAR_LISTINGS_ADDON} or later${version ? ` (loaded: ${version})` : ''}. ${version ? 'Update the addon, restart the game' : 'Log in first'}, then run a full scan at a faction auction house.` + steps(version ? 'update_addon' : 'login', ...gearScan)
+        : `${data ? 'The newest scan with item stats is over 24 hours old.' : 'No scan with item stats has arrived yet.'} Run a full scan at a faction auction house and stay logged in for 5 minutes after it ends, without /reload.` + steps(...gearScan)}
   }
   const zh = args.lang === 'zh', listings = readGearListings(data)
   const listed = listings.rows.map(readStats), own = listings.own.map(readStats)
@@ -230,6 +232,7 @@ export function auctionGear({character, job, version, db, args = {}, now, needsU
     }).sort(order)
   const showHands = !wanted || ['weapon', 'main', 'off', 'main hand', 'off hand', 'offhand', 'two-hand', '武器', '主手', '副手'].includes(wanted)
 
+  const missed = Math.round(data.unread * 100 / Math.max(1, data.seen + data.unread))
   const build = most => {
     const best = sets.slice(0, most)
     // Whatever wins, show the best of each way to fill the hands, and the best that costs nothing.
@@ -245,7 +248,8 @@ export function auctionGear({character, job, version, db, args = {}, now, needsU
         ...(sets.length > best.length ? {more: sets.length - best.length} : {})}} : {}),
       slots: slots.map(({rows, ...group}) => ({...group, listings: rows.slice(0, most).map(({row, change, gain, cost}) => ({...facts(row), stats: row.stats, change, ...perPoint(cost, gain)})),
         ...(rows.length > most ? {more: rows.length - most} : {})})),
-      ...(data.part ? {incomplete: `The auction house window closed or the list changed after ${data.part}% of the list was read, so better or cheaper gear can be missing. For all of it, run a full scan again and wait 10 seconds after it ends before closing the window.` + steps('auction_scan:faction')} : {}),
+      ...(data.part ? {incomplete: `The auction house window closed or the list changed after ${data.part}% of the list was read, so better or cheaper gear can be missing. For all of it, run a full scan again and wait 10 seconds after it ends before closing the window.` + steps(...gearScan)}
+        : missed >= 10 ? {incomplete: `The stats of about ${missed}% of the gear listings were not read, so better or cheaper gear can be missing. Say this with the answer. A /reload, logout or fight soon after the scan can cut the reading short. For all of it, run a full scan again and do not /reload or log out for 5 minutes after it ends.` + steps(...gearScan)} : {}),
       note: 'price is copper for one item. change is against what is worn now, without enchants. effects are the game\'s own words and are not in the numbers. With effectsUnread, the item can do more than its stats say. Listings can be gone.' +
         (dual ? ' Dual wielding misses more and the off hand deals half damage; that is not calculated.' : '') +
         (data.unread ? ' unread listings had no item data yet, so their stats are unknown.' : ''),

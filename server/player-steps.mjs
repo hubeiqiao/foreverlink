@@ -97,12 +97,16 @@ const PROCEDURES = {
     ['Click Open Addon Options, then Advanced in the list on the left under Auctionator.', '点击「打开插件选项」，再点左侧列表里 Auctionator 下面的「高级」。'],
     ['Tick “Use alternate slower scan mode by default” and close the options.', '勾选「默认使用较慢的备用扫描模式」，关闭选项。']],
   wait: ['None. This scan can run once every 15 minutes.', '不用等。这种扫描每 15 分钟可以做一次。'], worked: ['The box stays ticked. Then do the scan.', '勾选保留着就成功了。然后做扫描。']}),
-  auction_scan: names => ({goal: ['Scan the auction house', '扫描拍卖行'], steps: [auctioneer(names),
+  // 'gear' stands beside the house: reading the stats of a whole house takes the addon longer than the prices.
+  auction_scan: names => ({goal: ['Scan the auction house', '扫描拍卖行'], steps: [auctioneer(names.filter(name => name !== 'gear')),
     ['Right-click the auctioneer.', '右键点击拍卖师。'], autoscan,
     ['Click the Full Scan button at the top right.', '点击右上角的「完整扫描」按钮。'],
     ['Do not close the window. A percentage above the button shows the progress.', '不要关窗口。按钮上方的百分比是进度。'],
-    ['When the chat says “Finished processing … items.”, wait 10 seconds, then close the window. Stay logged in for 1 minute.', '聊天框出现「已完成处理 … 件物品。」后等 10 秒，再关窗口。保持在线 1 分钟。']],
-  wait: ['Until the chat message, then about 1 minute.', '等到聊天框出现那句话，再过约 1 分钟。'], worked: ['You saw the chat message. Ask again. The answer then has prices with today’s date.', '看到了那句话就成功了。再问一次，答案里会有今天的价格。']}),
+    names.includes('gear')
+      ? ['When the chat says “Finished processing … items.”, wait 10 seconds, then close the window. You can play on, but do not type /reload, log out or fight for 5 minutes.', '聊天框出现「已完成处理 … 件物品。」后等 10 秒，再关窗口。之后可以继续玩，但 5 分钟内不要输入 /reload、不要退出、不要战斗。']
+      : ['When the chat says “Finished processing … items.”, wait 10 seconds, then close the window. Stay logged in for 1 minute.', '聊天框出现「已完成处理 … 件物品。」后等 10 秒，再关窗口。保持在线 1 分钟。']],
+  wait: names.includes('gear') ? ['Until the chat message, then about 5 minutes.', '等到聊天框出现那句话，再过约 5 分钟。']
+    : ['Until the chat message, then about 1 minute.', '等到聊天框出现那句话，再过约 1 分钟。'], worked: ['You saw the chat message. Ask again. The answer then has prices with today’s date.', '看到了那句话就成功了。再问一次，答案里会有今天的价格。']}),
   own_auctions: names => ({goal: names.includes('bids') ? ['Read your auctions and bids', '读取你的拍卖和竞标'] : ['Read your own auctions', '读取你自己的拍卖'], steps: [
     ['Go to the auction house where you sell and right-click the auctioneer.', '去你上架的那个拍卖行，右键点击拍卖师。'],
     ['Click the Transactions tab at the bottom of the window. The Auctions list opens.', '点击窗口底部的「交易」标签页，会显示「拍卖」列表。'],
