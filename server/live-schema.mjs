@@ -577,10 +577,15 @@ function ownfights(value) {
   if (value.status === 'unavailable') return {v: 1, status: value.status, ...(creature(value.reason) ? {reason: value.reason} : {})}
   return Array.isArray(value.fights) ? {v: 1, fights: list(ownFight)(value.fights.slice(0, 10))} : undefined
 }
+// The player's other fights, one short row each. The creature is the one targeted at the start.
+const mobFight = strict({start: positive, secs: fightSeconds, done: meterTotal()},
+  {level: positive, foe: value => creature(value) ?? undefined, foeLevel: positive, group: boolean, taken: amount, heal: amount,
+    casts: meterRows(positive, positive), mana: amount, manaEnd: amount})
+const mobfights = value => value?.v === 1 && Array.isArray(value.fights) ? {v: 1, fights: list(mobFight)(value.fights.slice(0, 40))} : undefined
 const layout = value => readLayout(value?.slots) ? {slots: value.slots} : undefined
 const rewardItems = rowList(12, 1, positive, positive, plainName)
 const journals = {
-  ownfights, bagLayout: layout, bankLayout: layout, gearListings: gearListingsData,
+  ownfights, mobfights, bagLayout: layout, bankLayout: layout, gearListings: gearListingsData,
   // One unreadable ID makes every later one wrong, so the list is kept whole or not at all.
   completedQuests: value => positive(value?.base) && Array.isArray(value.ids) && value.ids.length ? {base: value.base, ids: value.ids.slice(0, 20000).filter(positive)} : undefined,
   completedQuestsNew: value => positive(value?.base) && Array.isArray(value.ids) ? {base: value.base, ids: value.ids.slice(0, 500).filter(positive)} : undefined,
@@ -652,7 +657,7 @@ const supplements = {
   legacyTrack: ['level', 'levels'], weaponEnchants: ['readAt', 'rows'], petCare: ['name', 'level', 'xp', 'xpNeeded', 'foods', 'changed'],
   completedQuests: ['base', 'gaps'], completedQuestsNew: ['base', 'gaps'], questDetail: ['logged', 'read', 'collapsed', 'rows'],
   mountList: ['total', 'unread', 'rows'], petList: ['total', 'rows'], toyList: ['total', 'of', 'listed', 'rows'], appearances: ['rows'],
-  ownfights: ['v', 'fights', 'status', 'reason'], bagLayout: ['slots'], bankLayout: ['slots'],
+  ownfights: ['v', 'fights', 'status', 'reason'], mobfights: ['v', 'fights'], bagLayout: ['slots'], bankLayout: ['slots'],
   gearListings: ['v', 'at', 'quick', 'part', 'level', 'seen', 'beaten', 'more', 'unread', 'stats', 'texts', 'rows', 'names', 'own', 'ownNames'],
   flightMap: ['total', 'rows'], lockoutDetail: ['rows', 'world'], auctionBids: ['own', 'bids'],
 }

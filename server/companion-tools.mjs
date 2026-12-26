@@ -15,6 +15,8 @@ import {wipeHealth} from './histories.mjs'
 import {raidSupplies} from './raid-supplies.mjs'
 import {GROUP_DATA_REASONS} from './group-data.mjs'
 import {placeMatches, textMatches} from './instance-names.mjs'
+import {mobFights} from './mob-fights.mjs'
+import {spellEstimates} from './spell-damage.mjs'
 import {attacksOf, classHit, hitNeeds, unknownHit, WEAPON_SKILL_NOTE as HIT_BOSS_NOTE} from './class-hit.mjs'
 import {readAgain, steps} from './player-steps.mjs'
 
@@ -38,11 +40,17 @@ export const companionTools = [
   tool('pvp_status', 'PvP status', 'Read the owner’s honorable kills, current rank, progress, honor and Forever rank thresholds.'),
 ]
 // Only boss fights are encounters. Point a question about ordinary kills at what is recorded.
-const ordinaryKills = c => {
+const ordinaryKills = (c, measured) => {
   const loot = c?.sections?.lootLedger?.data, totals = c?.sections?.statistics?.data
-  return loot || totals ? {ordinaryKills: ['Encounters are boss fights. Kills of ordinary creatures are not recorded one by one or by time. Closest, in character view detail:',
+  return loot || totals ? {ordinaryKills: ['Encounters are boss fights. ' + (measured ? 'ordinaryFights has the newest other fights. For counts of kills, in character view detail:'
+    : 'Kills of ordinary creatures are not recorded one by one or by time. Closest, in character view detail:'),
     loot && 'section loot has the corpses this player looted per creature since recording began, which is fewer than the kills.',
     totals && 'section statistics.Creatures has the game’s lifetime creature kill totals, not split by creature name.'].filter(Boolean).join(' ')} : {}
+}
+// What is known about fights outside boss encounters: the measured ones, and what the player's spells should do.
+const ordinary = (c, nameOf) => {
+  const fights = mobFights(c, nameOf, loadedAddonVersion(c)), measured = fights?.status === 'known'
+  return {...ordinaryKills(c, measured), ...(fights ? {ordinaryFights: fights} : {}), ...spellEstimates(c, nameOf)}
 }
 const COMBAT_FIELD_GUIDE = 'Times are seconds from the pull. In encounters, dps is the player alone, petDps the pet and totalDps both; dps in review is both. casts: total and perMinute count the player’s successful casts; ' +
   'activePct is the share of the fight not idle, where idle is any gap beyond 2.5 s between the player’s casts, cast starts, swings ' +
@@ -697,6 +705,8 @@ function combat({encounters, args, snapshot, base, db, c, now, char, groupBlock}
   const rows = matching.slice(0, shown)
   const dps = (damage, duration) => Math.round(damage / duration * 10) / 10
   const named = a => ({...a, name: args.lang === 'en' ? english(spellNames[a.id], db?.names?.spells?.[a.id]) || a.name : spellNames[a.id] || a.name})
+  const bookNames = new Map((c?.sections?.spellbook?.data?.tabs ?? []).flatMap(tab => tab.spells ?? []).map(row => [row.id, row.name]))
+  const spellNamed = row => ({id: row.id, name: named({id: row.id, name: row.name ?? bookNames.get(row.id) ?? null}).name})
   const pending = c?.pendingThreat
   const match = closestEncounter(encounters, pending)
   const recentDamageTaken = !term ? recentDamage(c, now, groupBlock) : null
@@ -733,7 +743,7 @@ function combat({encounters, args, snapshot, base, db, c, now, char, groupBlock}
     ...(groupBlock && encounters.length ? {rankNote: GROUP_DATA_REASONS[groupBlock]} : {}),
     ...missed, ...(review ? {review} : args.encounter ? {review: {status: 'unknown', reason: 'No measured fight with that encounter key in the last 14 days.'}} : {}),
     // Totals do not change from page to page.
-    ...(args.offset > 0 || args.instance || args.encounter ? {} : ordinaryKills(c)),
+    ...(args.offset > 0 || args.instance || args.encounter ? {} : ordinary(c, spellNamed)),
     ...(args.offset > 0 ? {} : {lifetimeBossKills: lifetimeBossKills(c, args.lang, args.instance),
       ...(matching.length ? {measuredFights: fightTally(matching, bossName, health, now)} : {})}),
     ...(term && matching.some(r => scope(r.instance, r) === 'wing') ? {wingNote: 'The game logs both wings of Blackrock Spire under one name, so these fights can be from either wing.'} : {}),

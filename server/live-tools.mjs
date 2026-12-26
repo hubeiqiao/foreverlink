@@ -27,6 +27,7 @@ import {auctionDeposit, depositNote, saleCutPercent} from './auction-deposits.mj
 import {atRecentPrice, dailyDrops, expectedSales, listingUnitPrice, ownOutcomes, recentChange, round2, UNCOUNTED_DAILY_CAP, weekStats} from './auction-economics.mjs'
 import {dailySeries, depthPrice, market as houseMarket, masterChef, newestQuotes, priceSources, sellRecommendations, weeklyOutcomes} from './sell-recommendations.mjs'
 import {canTrade, cooldownKey, craftLimit} from './feasibility.mjs'
+import {spellEstimates} from './spell-damage.mjs'
 import {pricedStation, requiredNames, stationNote, stationOf, stationShare, stationTotal} from './stations.mjs'
 import {reputationVendors} from './reputation-vendors.mjs'
 import fishingItems from '../data/fishing-items.json' with {type: 'json'}
@@ -351,7 +352,7 @@ const sectionAddonVersion = {legacy: '0.4.28', exploration: '0.4.28', legacyChal
   stable: '0.4.66', gearSets: '0.4.66', titles: '0.4.66', legacyTrack: '0.4.66', weaponEnchants: '0.4.66', petCare: '0.4.66',
   completedQuests: '0.4.66', questDetail: '0.4.66', mountList: '0.4.66', petList: '0.4.66', toyList: '0.4.66', appearances: '0.4.66', flightMap: '0.4.66',
   lockoutDetail: '0.4.66', auctionBids: '0.4.66',
-  bossHealth: '0.4.67', timeLedger: '0.4.67', lootLedger: '0.4.67', ownfights: '0.4.68',
+  bossHealth: '0.4.67', timeLedger: '0.4.67', lootLedger: '0.4.67', ownfights: '0.4.68', mobfights: '0.4.76',
   bagLayout: '0.4.69', bankLayout: '0.4.69', vendors: '0.4.70', gearListings: '0.4.71', readFailures: '0.4.71', beastTraining: '0.4.72'}
 
 // The same for a field that a newer addon added to an older section.
@@ -542,6 +543,7 @@ export function characterState(live, id, now = Date.now() / 1000, includeLoadout
     ? `${out.actionbars.slots.length} buttons with a spell, item or macro, from slots 1-120 and bars 6 to 8 (145-180). ` + 'other lists buttons that hold something else, such as a mount or a spell menu.' +
       (out.actionbars.stances ? '' : ' The stance bar was not read.')
     : `Only spells, items and macros in slots 1-120. Bars 6 to 8, the stance bar and other buttons need ${panelNeeds(c, 'actionbars')}.`
+  if (out.stats && !out.stats.status) Object.assign(out.stats, spellEstimates(c, row => ({id: row.id, name: local ? spellName(local.db, row.id, row.name) : row.name})))
   if (out.pet) out.pet = withPetRoster(withPetCare(out.pet, c), c, local?.db)
   const bags = c.sections?.bags
   if (bags?.data?.ammo) out.ammo = {...bags.data.ammo, ...sectionMeta(bags, now), ...sectionFreshness(c, 'bags', out.feed.confirmedAt)}
