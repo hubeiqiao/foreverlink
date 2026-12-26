@@ -2536,6 +2536,91 @@ if scenario == "boss-health" then
   body = pull(now + 5, 0, { boss(7) }); assert(body[1]:find('"since":' .. again, 1, true), body[1])
   return
 end
+if scenario == "mob-fights" then
+  -- Ordinary fights: the player's own numbers and the creature at the start, never another player.
+  local secret, combat, hidden, place, target, grouped, power, asked = {}, false, 0, "none", "Fixture Boar", false, 500, 0
+  function issecretvalue(v) return v == secret end
+  function InCombatLockdown() return combat end
+  local targetGuid = "Creature-0-1-1-1-3100-0000000001"
+  function UnitGUID(unit) return unit == "player" and "Player-1-00000001" or unit == "target" and targetGuid or unit ~= "pet" and "Player-1-PrivatePlayer" or nil end
+  function SetCVar() error("the addon changed a setting") end
+  function IsInInstance() return place ~= "none", place end
+  function GetInstanceInfo() return "Fixture Vale", place, 1, "5", 5, 0, false, 36 end
+  function IsInGroup() return grouped end
+  function UnitIsPlayer(unit) return unit == "player" or target == "PrivatePlayer" end
+  local oldName, oldLevel = UnitName, UnitLevel
+  function UnitName(unit) if unit == "target" then return target end return oldName(unit) end
+  function UnitLevel(unit) if unit == "target" then return 13 end return oldLevel(unit) end
+  function UnitPower() return power end
+  Enum = Enum or {}
+  Enum.DamageMeterSessionType = { Overall = 0, Current = 1, Expired = 2 }
+  Enum.DamageMeterType = { DamageDone = 0, HealingDone = 2, Interrupts = 5, Dispels = 6, DamageTaken = 7 }
+  local function everyone() error("this call lists every player") end
+  local done = 300
+  C_DamageMeter = { GetCombatSessionFromType = everyone, GetCombatSessionFromID = everyone, ResetAllCombatSessions = everyone,
+    IsDamageMeterAvailable = function() return true, "" end,
+    GetSessionDurationSeconds = function() return 9.96 end,
+    GetCombatSessionSourceFromType = function(session, kind, guid)
+      assert(session == 1 and guid == "Player-1-00000001", "asked for someone else")
+      asked = asked + 1
+      if combat or hidden > 0 then hidden = hidden - 1; return { totalAmount = secret, combatSpells = secret } end
+      if kind ~= 0 then return { totalAmount = kind == 7 and 30 or 0, combatSpells = {} } end
+      return { totalAmount = done, combatSpells = { { spellID = 6603, totalAmount = 40, overkillAmount = 0 }, { spellID = 5177, totalAmount = 260, overkillAmount = 3 } } }
+    end }
+  local s = ledgerSession("mobfights")
+  ForeverLinkDB, ForeverLinkCharDB = {}, {}
+  s.login(); assert(#s.sent() == 0)
+  local function saved() return ForeverLinkCharDB.mobfights and ForeverLinkCharDB.mobfights.rows or {} end
+  local function kill(during)
+    fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cast", 5177)
+    combat, power = true, 480; fire("PLAYER_REGEN_DISABLED")
+    fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cast", 5177)
+    if during then during() end
+    now, power = now + 10, 420
+    combat = false; fire("PLAYER_REGEN_ENABLED"); drain()
+  end
+  kill()
+  local row = saved()[1]
+  assert(#saved() == 1 and row.secs == 10 and row.foe == "Fixture Boar" and row.foeLevel == 13 and not row.group)
+  assert(row.done.total == 300 and row.done.spells[1][1] == 5177 and #row.done.spells[1] == 2 and row.taken == 30 and row.heal == 0)
+  assert(row.casts[1][1] == 5177 and row.casts[1][2] == 2 and row.mana == 480 and row.manaEnd == 420)
+  assert(#s.sent() == 1, "the first fight is sent at once")
+  kill(); assert(#s.sent() == 1, "then at most every two minutes")
+  now = now + 121; s.ticks[1](); drain(); assert(#s.sent() == 2)
+  now = now + 121; s.ticks[1](); drain(); assert(#s.sent() == 2, "nothing new to send")
+  hidden = 2; kill(); assert(#saved() == 3, "read once the numbers show")
+  if arg[3] == "capture" then now = now + 121; s.ticks[1](); drain(); s.capture(); return end
+  hidden = math.huge; asked = 0; kill(); assert(#saved() == 3 and asked == 6, "a hidden fight leaves no row"); hidden = 0
+  done = 0; kill(); assert(#saved() == 3, "a fight without damage leaves no row"); done = 300
+  local creatureGuid = targetGuid
+  target, targetGuid = "PrivatePlayer", "Player-1-PrivatePlayer"; kill(); assert(#saved() == 4 and not saved()[4].foe)
+  -- Another player's pet carries a name that player chose.
+  for _, guid in ipairs({ "Pet-0-1-1-1-417-0100000001", secret }) do
+    target, targetGuid = "PrivatePet", guid; kill(); assert(not saved()[#saved()].foe and not saved()[#saved()].foeLevel, "named a pet")
+    table.remove(saved())
+  end
+  target, targetGuid = "Fixture Boar", "Vehicle-0-1-1-1-3101-0000000001"; kill(); assert(saved()[5].foe == "Fixture Boar"); table.remove(saved())
+  target, targetGuid = "Fixture Boar", creatureGuid
+  for _, where in ipairs({ "pvp", "arena" }) do place = where; kill(); assert(#saved() == 4, where) end
+  place = "party"; kill(function() fire("ENCOUNTER_START", 700, "Fixture Boss", 9, 5) end)
+  assert(#saved() == 4, "a boss fight has its own record")
+  fire("ENCOUNTER_END", 700, "Fixture Boss", 9, 5, 1); drain()
+  place, grouped = "none", true; kill(); assert(#saved() == 5 and saved()[5].group == true); grouped = false
+  kill(function() fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cast", secret) end)
+  assert(saved()[6].casts == nil and saved()[6].done, "a hidden cast leaves the counts unknown")
+  power = secret
+  local old = UnitPower; function UnitPower() return secret end
+  kill(); assert(saved()[7].mana == nil and saved()[7].manaEnd == nil); UnitPower = old
+  target = string.rep("雪", 40)
+  for _ = 1, 50 do kill() end
+  assert(#saved() == 40)
+  s.clear(); fire("PLAYER_LOGOUT")
+  local body = s.sent()[1]
+  assert(body and #body < 9000, body and #body)
+  assert(not body:find("Private", 1, true))
+  C_DamageMeter = nil; kill(); assert(#saved() == 40)
+  return
+end
 if scenario == "own-fights" then
   -- arg[4] is the region. The meter must never be asked for anyone else.
   function GetCurrentRegion() return arg[4] == "cn" and 5 or 1 end
@@ -3343,6 +3428,28 @@ if scenario == "gear-listings" or scenario == "gear-quick" then
     local _, n = field(body, "rows"):gsub(";", ""); local wire = 0
     for _, l in ipairs(lines) do if l:find(" recipes ", 1, true) then wire = wire + #l + 1 end end
     io.write(("gear listings: %d bytes, %d of %s listings, %s beaten, %s more, %d log bytes\n"):format(#body, n + 1, field(body, "seen"), field(body, "beaten"), field(body, "more"), wire))
+  end
+  -- With the client's clock, time limits a frame and not a count: a /reload soon after the scan loses nothing.
+  if not quick then
+    local clock, asked = 0, 0
+    debugprofilestop = function() return clock end
+    local real, ask, cold = C_TooltipInfo.GetHyperlink, C_Item.RequestLoadItemDataByID, {}
+    C_TooltipInfo.GetHyperlink = function(...) clock = clock + 0.2; return real(...) end
+    C_Item.RequestLoadItemDataByID = function(...) asked = asked + 1; return ask(...) end
+    scan(); steps = 0; most = 0
+    while timers[1] do local at = clock; table.remove(timers, 1)(); steps = steps + 1; most = math.max(most, clock - at) end
+    body = sent(); eq(field(body, "unread"), "0"); eq(field(body, "seen"), "1200")
+    assert(steps < 200, steps .. " frames"); assert(most < 4.5, most .. " ms in one frame"); eq(asked, 0)
+    -- Items that load over many seconds are all read. None is asked for twice or gets a tooltip before it is there.
+    for i = 1, 600 do items[60000 + i].wait = math.huge end
+    local loaded = 0
+    fire("AUCTION_HOUSE_CLOSED"); drain(); scan(); tips = 0
+    -- Ten more are there each second: every pass finds some, over a minute in all.
+    while timers[1] do for i = loaded + 1, math.min(loaded + 10, 600) do items[60000 + i].wait = 0 end; loaded = loaded + 10; table.remove(timers, 1)() end
+    body = sent(); eq(field(body, "unread"), "0"); eq(field(body, "seen"), "1200")
+    assert(asked > 0 and asked <= 600, asked .. " requests"); assert(tips <= 1300, tips .. " tooltips")
+    C_TooltipInfo.GetHyperlink, C_Item.RequestLoadItemDataByID, debugprofilestop = real, ask, nil
+    fire("AUCTION_HOUSE_CLOSED"); drain()
   end
   -- A failure names its step in the local log, once, and the next scan works again.
   rows = { { id = 50003, price = 30000 } }
@@ -5431,6 +5538,12 @@ if scenario == "recipe-colors" then
   C_TradeSkillUI.GetRecipeInfo = function(id)
     return {name = "Fixture " .. id, learned = id ~= 9999,
       relativeDifficulty = id == 3171 and 0 or id - 990000}
+  end
+  -- The window's own "Requires" line: a consumable station, a shared tool, nothing at all, and one the client hides.
+  C_TradeSkillUI.GetRecipeRequirements = function(id)
+    assert(id ~= 9999, "an unlearned recipe was read")
+    return ({[3171] = {{name = "Alchemy Lab", met = false, type = 0}, {name = "Stone", met = true, type = 1}},
+      [990001] = {}, [990002] = {{name = "Stone", met = true, type = 1}}, [990003] = {{name = "", met = true, type = 0}}})[id]
   end
   fire("TRADE_SKILL_SHOW"); drain()
   fire("TRADE_SKILL_CLOSE")

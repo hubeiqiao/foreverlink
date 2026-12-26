@@ -387,10 +387,14 @@ for (const tag of ['v0.4.25', 'v0.4.2', 'v0.4.4', 'v0.4.9', 'v0.4.10', 'v0.4.31'
           const carrier = sent[key]
           assert.ok(carrier, tag + ' omitted ' + prof)
           assert.equal(advice(carrier.data).colors, colors)
-          assert.ok(JSON.stringify(carrier.data).length < 400)
+          assert.ok(JSON.stringify(carrier.data).length < 500)
           assert.equal(sent[prof].data.colors, undefined)
           assert.equal(character.recipes[prof].data.colors, colors)
-          recipes[prof] = {...recipes[prof], colors}
+          // What a recipe requires rides with its color. Older trade windows cannot say, so nothing is claimed for them.
+          const needs = prof === 'Alchemy' ? {names: [[0, 'Alchemy Lab'], [1, 'Stone']], rows: '1.2,,2,?'} : undefined
+          assert.deepEqual(advice(carrier.data).needs, needs)
+          assert.deepEqual(character.recipes[prof].data.needs, needs)
+          recipes[prof] = {...recipes[prof], colors, ...(needs ? {needs} : {})}
         }
         assert.deepEqual(recipes['附魔'].recipes[0].mats, [[88880, 3]])
         assert.equal(recipes['附魔'].recipes[0].id, 990102)

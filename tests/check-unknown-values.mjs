@@ -35,7 +35,7 @@ const note = (found, line, by) => found.has(line) ? found.get(line).add(by) : fo
 // ---------------------------------------------------------------------------------------------------------------
 // Addon: each client function is missing, fails, or returns hidden values, in the first of these runs that calls it.
 const scenarios = ['basic', 'character-panels', 'journals', 'pvp-location', 'deaths', 'pet-modern', 'traits', 'mail', 'bags-forever', 'guildbank', 'travel-mage',
-  'modern-loadout', 'statistics', 'hearthstone', 'no-state-apis', 'bank-readability', 'gear-advice', 'sales', 'recipe-colors', 'warlock-pet', 'party', 'beast-training']
+  'modern-loadout', 'statistics', 'hearthstone', 'no-state-apis', 'bank-readability', 'gear-advice', 'sales', 'recipe-colors', 'warlock-pet', 'party', 'beast-training', 'mob-fights']
 const addonAllowed = [
   [/^hello\.caps\./, 'states which functions this client has'],
   [/^error\./, 'the error record itself'],

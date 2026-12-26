@@ -40,6 +40,8 @@ const recentContact = 45_000
 // A helper that is alive can stay away this long: its longest wait between two connection attempts is 512 s, and a
 // refused request pauses it for at most 600 s plus 60 s of jitter. A deploy or a short network drop is over much sooner.
 const helperGoneAfter = 12 * 60_000
+// Nothing at all for this long, while the last report did not say the game closed: no reconnect explains that.
+const helperLost = day
 // Helpers ping every 15 s and give up after 23 s. Allow one lost ping and scheduling delay.
 const socketSilence = 40_000
 // The candidate budget from the latency audit; keep the full deadline while measuring late successes.
@@ -816,21 +818,26 @@ export class CloudAccount extends DurableObject {
     return at > Date.now() - recentContact && !recentGameClose(this.#live().get(false), Date.now() / 1000)
   }
 
-  // Only a helper that has used a socket can be missed: older ones upload on a timer and never leave a contact.
+  // For the first hours only a helper that has used a socket can be missed: older ones upload on a timer and never
+  // leave a contact.
   #helperGone(socket) {
     const contact = this.#kv.get('socketContact')
     const live = this.#live().get(false)
-    if (!contact || live?.heartbeat?.gameRunning !== true) return false
+    if (!live?.heartbeat || live.heartbeat.gameRunning === false) return false
     // A quota refusal pauses the helper until the date it was given.
     const usage = this.#usage()
     if (usage.uploadFailure?.retryAt * 1000 > Date.now()) return false
+    const heard = Math.max(usage.lastSocketAt ?? 0, usage.lastLive ?? 0, live.updatedAt * 1000)
+    // A refused capture came from a helper that runs, and has no time of its own. Its reason is in the answer.
+    if (!socket && !usage.uploadFailure?.path && Date.now() - Math.max(heard, contact?.at ?? 0) > helperLost) return true
+    if (!contact || live.heartbeat.gameRunning !== true) return false
     // A deploy ends the connection without a close event, so its absence counts from the first question that meets it.
     if (!socket && !contact.missing) {
       this.#kv.put('socketContact', {...contact, missing: Date.now()})
       return false
     }
     const seen = socket ? this.lastPing(socket) : contact.missing
-    return Date.now() - Math.max(seen, usage.lastSocketAt ?? 0, usage.lastLive ?? 0, live.updatedAt * 1000) > helperGoneAfter
+    return Date.now() - Math.max(seen, heard) > helperGoneAfter
   }
 
   #waitForSocket(deadline) {
@@ -1020,10 +1027,13 @@ export class CloudAccount extends DurableObject {
   // The helper repeats the counts with every capture. Only a change is worth a write.
   #noteHints(rows) {
     if (!rows || !this.env.USAGE) return
-    const text = JSON.stringify(rows)
-    if (this.#kv.get('hintUse') === text) return
-    this.#kv.put('hintUse', text)
-    background(job => this.ctx.waitUntil(job), () => recordHints(this.env, this.ctx.id.toString(), rows))
+    background(job => this.ctx.waitUntil(job), async () => {
+      // The account keeps a digest, never the counts themselves.
+      const seen = await digest(JSON.stringify(rows))
+      if (this.#kv.get('hintUse') === seen) return
+      this.#kv.put('hintUse', seen)
+      await recordHints(this.env, this.ctx.id.toString(), rows)
+    })
   }
 
   #noteUploadFailure(status, error, retryAt, path, reason) {

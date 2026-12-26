@@ -37,6 +37,21 @@ class OldHelperFightTest(unittest.TestCase):
                     else:
                         self.assertEqual(fights, [])
 
+    def test_ordinary_fights_pass_released_helpers(self):
+        key = '!FLK2:mobfights'.ljust(121, '_')
+        self.assertNotIn('Private', '\n'.join(addon_lines('mob-fights', 'all', 'us')))
+        source = Path(self.enterContext(tempfile.TemporaryDirectory())) / 'lines.json'
+        source.write_text(json.dumps({'fights': addon_lines('mob-fights', 'capture', 'us')}), encoding='utf-8')
+        for tag in ('v0.4.13', 'v0.4.36', 'v0.4.67'):
+            with self.subTest(tag=tag):
+                result = subprocess.run([sys.executable, 'tests/legacy_addon.py', tag], cwd=ROOT, capture_output=True,
+                                        encoding='utf-8', env={**os.environ, 'FORLINK_TEST_INPUT': str(source)})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                _, requests = json.loads(result.stdout.splitlines()[0])
+                carrier = requests['/live']['characters']['fixture']['recipes'][key]['data']
+                fights = json.loads(''.join(row['name'] for row in carrier['recipes']))['fights']
+                self.assertEqual([len(fights), fights[0]['done']['total'], fights[0]['foe']], [3, 300, 'Fixture Boar'])
+
     def test_own_fights_name_nobody_else_and_pass_released_helpers(self):
         key = '!FLK2:ownfights'.ljust(121, '_')
         for region in ('us', 'cn'):

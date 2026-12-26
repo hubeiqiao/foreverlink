@@ -262,7 +262,7 @@ export function feedStatus(live, c, now) {
   if (live.reconnecting && !recentGameClose(live, now)) {
     status = 'reconnecting'
     explain = reconnectMessage
-  } else if (live.helperGone && hb?.gameRunning === true) {
+  } else if (live.helperGone && hb?.gameRunning !== false) {
     status = 'companion_offline'
     explain = helperGoneMessage(live)
   } else if (hbAge !== null && hbAge > HEARTBEAT_OK && hb.gameRunning === false) {
@@ -344,6 +344,7 @@ const addonUpdates = [
   ['0.4.71', 'item stats and random suffixes of the gear in your auction house scan, and the reason when a recipe list or full scan could not be read'],
   ['0.4.72', 'the pet abilities you have learned, from the Beast Training window'],
   ['0.4.74', 'item stats from an auction scan that DungeonsForeverProf reads at the same time'],
+  ['0.4.76', 'your ordinary fights while leveling, what each recipe requires, and faster reading of the gear in a large auction house'],
 ]
 
 // Sections only a newer addon writes. The saved hello record can predate the running addon (the helper

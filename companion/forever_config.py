@@ -19,6 +19,7 @@ DEFAULT_CONFIG = REPO_ROOT / 'forever.config.json'
 # New registrations use the custom domain. Saved configs keep their cloud_origin; the original
 # https://foreverlink-cloud.hubeiqiao.workers.dev host keeps serving them.
 DEFAULT_CLOUD_ORIGIN = 'https://mcp.wowforeverlink.com'
+LEGACY_CLOUD_ORIGIN = 'https://foreverlink-cloud.hubeiqiao.workers.dev'
 REGIONS = {1: 'US', 2: 'KR', 3: 'EU', 4: 'TW', 5: 'CN'}
 
 

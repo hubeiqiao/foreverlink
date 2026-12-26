@@ -34,11 +34,11 @@ from urllib.parse import parse_qs
 import processes
 from wow_paths import UnsafeLink
 from cloud_client import (
-    cloud_request, ensure_cloud_account, link_browser, pairing, request_browser_link, revoke_cloud_connections,
+    choose_cloud_origin, cloud_request, ensure_cloud_account, link_browser, pairing, request_browser_link, revoke_cloud_connections,
     valid_renewed_token, write_private_bytes, write_private_config,
 )
 from forever_config import (
-    DEFAULT_CLOUD_ORIGIN, GameNotFound, NoCharacterSave, account_scope, approval_candidates, client_is_chinese,
+    DEFAULT_CLOUD_ORIGIN, LEGACY_CLOUD_ORIGIN, GameNotFound, NoCharacterSave, account_scope, approval_candidates, client_is_chinese,
     cloud_interval, cloud_origin, load_config, save_account_settings,
 )
 from setup_step import STEPS, missing_step
@@ -63,7 +63,7 @@ CONNECT_SECRET = re.compile(r'[A-Za-z0-9_-]{43}')
 CONNECT_REVIEW = re.compile(r'/connect/review\?view=([A-Za-z0-9_-]{32})')
 CONNECT_LANGUAGE = re.compile(r'(/connect/review\?view=[A-Za-z0-9_-]{32})&lang=(en|zh)')
 PAGE_LANGUAGE = re.compile(r'/\?lang=(en|zh)')
-CONNECT_ISSUERS = {DEFAULT_CLOUD_ORIGIN, 'https://foreverlink-cloud.hubeiqiao.workers.dev'}
+CONNECT_ISSUERS = {DEFAULT_CLOUD_ORIGIN, LEGACY_CLOUD_ORIGIN}
 DESKTOP_PROVIDER = 'a desktop app'
 CONNECT_FINISH_SCRIPT = "document.getElementById('connect-finish').requestSubmit();"
 CONNECT_FINISH_HASH = b64encode(hashlib.sha256(CONNECT_FINISH_SCRIPT.encode()).digest()).decode('ascii')
@@ -648,6 +648,7 @@ def retire_previous_account(path, data, scope):
 
 def complete_approval(path, data, account, expected, *, browser_link):
     """Keep the companion pending through enrollment and the first upload."""
+    choose_cloud_origin(path, data)
     config = load_config(path)
     player = dict(approval_candidates(config)).get(account)
     if not player or player.id != expected:
@@ -1118,6 +1119,8 @@ class Handler(BaseHTTPRequestHandler):
                 if not any(player for _, player in candidates):
                     # Nothing to approve yet, so leave Cloud alone while this page keeps checking.
                     return self.connect_step(200, t, copy, missing_step(config.game) or 'save', self.path)
+                choose_cloud_origin(self.server.config, data)
+                config = load_config(self.server.config)
                 token = connect_preview_token(self.server.config, data, config, candidates)
                 provider, expires = connect_summary(config, token, request)
                 request.expires = min(request.expires, expires)

@@ -3,7 +3,7 @@
 -- Read-only: it never acts on the character, the auction house or other players.
 
 local ADDON_NAME, addon = ...
-local VERSION = "0.4.75"
+local VERSION = "0.4.76"
 local PREFIX = "FLK1"
 local CHUNK = 800        -- characters of payload per line
 local session = string.format("%x", (time() % 1048576) * 1000 + math.random(0, 999))
@@ -212,7 +212,7 @@ end
 -- put a whole player, mailbox, chat, combat identity or other unrestricted record here.
 local supplementFields = {
   guildbank = {"guild", "viewableTabs", "tabs"},
-  bank = {"emptySlots"}, bagSlots = {"slots"}, bankSlots = {"slots"}, bankNames = {"itemNames", "slots"}, equipQuality = {"items"}, recipeColors = {"rank", "check", "colors"},
+  bank = {"emptySlots"}, bagSlots = {"slots"}, bankSlots = {"slots"}, bankNames = {"itemNames", "slots"}, equipQuality = {"items"}, recipeColors = {"rank", "check", "colors", "needs"},
   craftCooldowns = {"complete", "installationId", "sequence", "coverage", "rows"},
   encounterEnd = {"id"}, deaths = {"list"}, gearAdvice = {"class", "spec", "slots"}, actionbars = {"bindings"}, pet = {"demons"}, pvp = {"rankPoints", "matches", "season", "nextReward"},
   travel = {"flights", "options"}, player = {"name"}, group = {"group", "rested"}, hello = {"caps"},
@@ -221,7 +221,7 @@ local supplementFields = {
   auctionPending = {"notices", "owned", "lots"}, auctionResults = {"items", "pendingDeposits"},
   owner = {"token", "since", "siblings", "open"}, ledgerDays = {"from", "recorded", "kinds", "first", "days", "unread"},
   guideStep = {"state", "guide", "group", "step", "total", "steps"}, statistics = {"rows"},
-  bossHealth = {"file", "since", "rows"}, ownfights = {"v", "fights"}, bagLayout = {"slots"}, bankLayout = {"slots"},
+  bossHealth = {"file", "since", "rows"}, ownfights = {"v", "fights"}, mobfights = {"v", "fights"}, bagLayout = {"slots"}, bankLayout = {"slots"},
   timeLedger = {"file", "since", "first", "rows", "places", "quests", "levels", "gold"},
   lootLedger = {"file", "since", "rows", "names", "skipped"}, vendors = {"file", "since", "rows", "more", "skipped"},
   gearListings = {"v", "at", "quick", "part", "level", "seen", "beaten", "more", "unread", "stats", "texts", "rows", "names", "own", "ownNames"},
@@ -314,7 +314,7 @@ local supplementKiB = {guildbank = 32, recipeColors = 6, craftCooldowns = 16, tr
   beastTraining = 16, stable = 8, gearSets = 12, titles = 8, legacyTrack = 8,
   completedQuests = 16, completedQuestsNew = 2, questDetail = 14, mountList = 12, petList = 12, toyList = 12, appearances = 4, flightMap = 12,
   lockoutDetail = 6, auctionBids = 10, readFailures = 2, hintUse = 2,
-  bossHealth = 4, ownfights = 16, bagLayout = 4, bankLayout = 12, timeLedger = 8, lootLedger = 8, vendors = 8, gearListings = 16}
+  bossHealth = 4, ownfights = 16, mobfights = 12, bagLayout = 4, bankLayout = 12, timeLedger = 8, lootLedger = 8, vendors = 8, gearListings = 16}
 local function supplement(kind, payload, now, targets)
   local missing = kind:match("^(.+)%.unavailable$")
   local key = missing or kind
@@ -338,7 +338,7 @@ local function supplement(kind, payload, now, targets)
     or key == "pet" or key == "pvp" or key == "group" or key == "guildbank" or key == "hello" or key == "deaths"
     or key == "bagSlots" or key == "bankSlots" or key == "owner"
     or key == "bankNames" or key == "equipQuality" or key == "ledgerDays" or key == "guideStep" or key == "statistics"
-    or key == "bossHealth" or key == "ownfights" or key == "bagLayout" or key == "bankLayout" or key == "timeLedger" or key == "lootLedger" or key == "vendors" or key == "gearListings"
+    or key == "bossHealth" or key == "ownfights" or key == "mobfights" or key == "bagLayout" or key == "bankLayout" or key == "timeLedger" or key == "lootLedger" or key == "vendors" or key == "gearListings"
     or key == "skills" or key == "talents" or key == "statsSheet" or key == "rep" or key == "currencies" or key == "spellbook" or key == "barExtras" or key == "hiddenNow" or key == "readFailures"
     or key == "beastTraining" or key == "stable" or key == "gearSets" or key == "titles" or key == "legacyTrack" or key == "weaponEnchants" or key == "petCare"
     or key == "completedQuests" or key == "completedQuestsNew" or key == "questDetail" or key == "mountList" or key == "petList"
@@ -779,22 +779,52 @@ function crafting.check(data)
   return check
 end
 
-function crafting.publishRecipes(data, colors)
-  local previous = db.last and db.last.recipes
-  local refresh = colors ~= crafting.lastColors or (previous and time() - previous.t >= 3600)
-  local at = emit("recipes", data, refresh)
-  if not at then return end
-  crafting.lastColors = colors
-  chardb.recipeSaves = chardb.recipeSaves or {}
-  chardb.recipeSaves[data.profession] = {t = at, colors = colors}
-  crafting.replayed[data.profession] = true
-  crafting.publishColors(data, colors, at)
+-- What the profession window lists under "Requires" for one recipe: a station (0), a tool (1) or a place (2). Each distinct
+-- requirement is kept once in names, and rows says which of them each recipe needs: "1.2,,3". An unreadable one is "?".
+function crafting.requires(needs, id)
+  local ui = C_TradeSkillUI
+  local list = api(ui.GetRecipeRequirements, id)
+  local out = {}
+  if issecretvalue and issecretvalue(list) then list = nil end
+  if type(list) ~= "table" then out = nil end
+  for _, need in ipairs(out and list or {}) do
+    local name, kind = type(need) == "table" and need.name, type(need) == "table" and need.type
+    if issecretvalue and (issecretvalue(name) or issecretvalue(kind)) then name = nil end
+    if type(name) ~= "string" or name == "" or #name > 120 or name:find("[%c|]") or (kind ~= 0 and kind ~= 1 and kind ~= 2) then
+      out = nil
+      break
+    end
+    local key = kind .. name
+    if not needs.index[key] then
+      needs.names[#needs.names + 1] = {kind, name}
+      needs.index[key] = #needs.names
+    end
+    out[#out + 1] = needs.index[key]
+  end
+  needs.rows[#needs.rows + 1] = out and table.concat(out, ".") or "?"
 end
 
-function crafting.publishColors(data, colors, at)
-  if colors and colors:find("[oygt]") and #colors <= 4096 then
-    supplement("recipeColors", {profession = data.profession, rank = data.rank, colors = colors,
-      check = crafting.check(data)}, at, {"clog"})
+function crafting.publishRecipes(data, colors)
+  local previous = db.last and db.last.recipes
+  local needs = crafting.needs
+  crafting.needs = nil
+  local listed = needs and needs.rows or ""
+  local refresh = colors ~= crafting.lastColors or listed ~= crafting.lastNeeds or (previous and time() - previous.t >= 3600)
+  local at = emit("recipes", data, refresh)
+  if not at then return end
+  crafting.lastColors, crafting.lastNeeds = colors, listed
+  chardb.recipeSaves = chardb.recipeSaves or {}
+  chardb.recipeSaves[data.profession] = {t = at, colors = colors, needs = needs}
+  crafting.replayed[data.profession] = true
+  crafting.publishColors(data, colors, at, needs)
+end
+
+function crafting.publishColors(data, colors, at, needs)
+  if colors and (needs or colors:find("[oygt]")) and #colors <= 4096 then
+    local extra = {profession = data.profession, rank = data.rank, colors = colors, check = crafting.check(data), needs = needs}
+    -- The colors always fit. Never lose them to a long list of requirements.
+    if needs and #json(needs) > 3000 then extra.needs = nil end
+    supplement("recipeColors", extra, at, {"clog"})
   end
 end
 
@@ -815,7 +845,7 @@ function crafting.replay(skills)
           or math.min(1796448664, time())
         if ok then
           publish("recipes", body, at, activeSinks())
-          crafting.publishColors(data, save and save.colors, at)
+          crafting.publishColors(data, save and save.colors, at, save and save.needs)
         end
       end
     end
@@ -865,6 +895,7 @@ local function collectRecipes()
   if foreign then return nil, foreign end
   if crafting.craftOpen then return crafting.craftRecipes() end
   local colors, visible = {}, nil
+  local needs = ui and ui.GetRecipeRequirements and {names = {}, rows = {}, index = {}}
   if ui and ui.GetAllRecipeIDs and ui.GetRecipeInfo then
     local base = ui.GetBaseProfessionInfo and read(ui.GetBaseProfessionInfo())
     if type(base) == "table" then
@@ -922,6 +953,7 @@ local function collectRecipes()
         if not r.item and ui.GetRecipeItemLink then r.item = itemIDFromLink(ui.GetRecipeItemLink(rid)) end
         if not r.min and ui.GetRecipeNumItemsProduced then r.min, r.max = ui.GetRecipeNumItemsProduced(rid) end
         recipes[#recipes + 1] = r
+        if needs then crafting.requires(needs, rid) end
       end
     end
     -- "None learned" needs an answer for every recipe.
@@ -955,6 +987,10 @@ local function collectRecipes()
   if skillLine then crafting.roster(data, listed, readable) end
   -- A window can open before its list loads, and a gathering journal has no recipes. Neither is a recipe list.
   if #recipes == 0 then return nil, "no learned recipes" end
+  -- A list without one requirement is an answer too: nothing here needs a station.
+  local listing = needs and #needs.rows == #recipes and table.concat(needs.rows, ",")
+  -- Without one readable requirement, an unreadable row would leave an empty list that looks like "nothing needed".
+  crafting.needs = listing and (needs.names[1] or not listing:find("?", 1, true)) and {names = needs.names, rows = listing} or nil
   return data, table.concat(colors)
 end
 
@@ -3536,7 +3572,7 @@ end
 -- Only spell IDs and the opaque counter identity persist, never timer readings.
 do
   local lines = {[18560] = 197}
-  for _, id in ipairs({11479,11480,17187,17559,17560,17561,17562,17563,17564,17565,17566,25146,1317279}) do lines[id] = 171 end
+  for _, id in ipairs({11479,11480,17187,17559,17560,17561,17562,17563,17564,17565,17566,22430,25146,1317279}) do lines[id] = 171 end
   -- Fishing, Herbalism, Skinning and Lockpicking have no recipe window.
   local noWindow = {[356]=true, [182]=true, [393]=true, [633]=true}
   local jobs, watch, owners = {}, {}, {}
@@ -5324,7 +5360,79 @@ do
     C_Timer.After(1, function() poll(fight) end)
   end
 
+  -- Every other fight, so that two ways to level can be compared. It holds the same numbers of the player alone, the
+  -- creature targeted at the start and the mana before and after. A fight that could not be read leaves no row.
+  -- A function of its own, since this file is at Lua's limit of 200 locals.
+  ;(function()
+  local MOBS, GAP, last = 40, 120, {}
+  function frame.sendMobFights(force)
+    local rows, fights = frame.history("mobfights").rows, {}
+    if not rows[1] or not force and (not frame.mobsDirty or time() - (frame.mobsSent or 0) < GAP) then return end
+    for i = #rows, 1, -1 do fights[#fights + 1] = rows[i] end
+    while #json(fights) > 8000 do table.remove(fights) end
+    frame.mobsDirty, frame.mobsSent = nil, time()
+    frame.sendHistory("mobfights", { v = 1, fights = fights })
+  end
+  local function short(sum)
+    local spells = {}
+    for i = 1, math.min(5, #sum.spells) do spells[i] = { sum.spells[i][1], sum.spells[i][2] } end
+    return { total = sum.total, spells = spells }
+  end
+  local function readMob(mob)
+    local done, secs = meter("DamageDone", overkill), itemNumber(seen(C_DamageMeter.GetSessionDurationSeconds(Enum.DamageMeterSessionType.Current)), 0, 7200)
+    if not done or done.total <= 0 or not secs or secs < 0.5 then return end
+    local casts, taken = {}, meter("DamageTaken")
+    for id, count in pairs(mob.casts or {}) do casts[#casts + 1] = { id, count } end
+    return { start = mob.start, secs = math.floor(secs * 10 + 0.5) / 10, level = mob.level, foe = mob.foe, foeLevel = mob.foeLevel, group = mob.group,
+      done = short(done), taken = taken, heal = meter("HealingDone"), casts = mob.casts and biggest(casts, 8) or nil, mana = mob.mana, manaEnd = mob.manaEnd }
+  end
+  local function pollMob(mob)
+    if frame.mob ~= mob or frame.fight then return end
+    if api(C_DamageMeter and C_DamageMeter.IsDamageMeterAvailable) ~= true then frame.mob = nil return end
+    local ok, row = pcall(readMob, mob)
+    mob.tries = mob.tries + 1
+    if not ok and mob.tries < TRIES then C_Timer.After(1, function() pollMob(mob) end) return end
+    frame.mob = nil
+    if not ok or not row then return end
+    local rows = frame.history("mobfights").rows
+    rows[#rows + 1] = row
+    while #rows > MOBS do table.remove(rows, 1) end
+    frame.mobsDirty = true
+    frame.sendMobFights()
+  end
+  local function mana() return itemNumber(frame.fetch("UnitPower", "player", 0), -1, 2^31) end
+  function frame.mobEvent(event, id)
+    local mob = frame.mob
+    if event == "UNIT_SPELLCAST_SUCCEEDED" then
+      id = itemNumber(id, 0, 2^31)
+      if mob and not mob.over then
+        if not id then mob.casts = nil elseif mob.casts then mob.casts[id] = (mob.casts[id] or 0) + 1 end
+      else last.id, last.at = id, api(GetTime) end
+    elseif event == "ENCOUNTER_START" then frame.mob = nil
+    elseif event == "PLAYER_LOGOUT" then frame.sendMobFights(true)
+    elseif event == "PLAYER_REGEN_DISABLED" then
+      frame.mob = nil
+      local _, place = frame.fetch("IsInInstance")
+      if frame.fight or place == "pvp" or place == "arena" or not C_DamageMeter then return end
+      mob = { start = time(), tries = 0, casts = {}, mana = mana(), level = itemNumber(frame.fetch("UnitLevel", "player"), 1, 1000),
+        group = frame.fetch("IsInGroup") and true or nil }
+      -- The spell that opened the fight was cast just before the combat began.
+      if last.id and last.at and (api(GetTime) or 0) - last.at <= 3 then mob.casts[last.id] = 1 end
+      -- Only a creature is named. Players and their pets, whose names players choose, have other kinds of GUID.
+      local guid = api(UnitGUID, "target")
+      if isPlainString(guid) and (guid:find("^Creature%-") or guid:find("^Vehicle%-")) then
+        mob.foe, mob.foeLevel = boundedText(frame.fetch("UnitName", "target"), 40), itemNumber(frame.fetch("UnitLevel", "target"), 1, 1000)
+      end
+      frame.mob = mob
+    elseif event == "PLAYER_REGEN_ENABLED" and mob then
+      mob.over, mob.manaEnd = true, mana()
+      C_Timer.After(0.5, function() pollMob(mob) end)
+    end
+  end
+  end)()
+
   function frame.fightEvent(event, id, name, difficulty, success)
+    pcall(frame.mobEvent, event, id)
     local fight = frame.fight
     if event == "ENCOUNTER_START" then
       if fight and fight.secs then finish(fight, nil, "next combat") end
@@ -5959,6 +6067,10 @@ function frame.readGear(row, level, own)
   if link then
     -- Compare items, not enchants.
     link = link:gsub("(item:%d+):%d*", "%1:", 1)
+    -- A tooltip costs far more than these two answers, and a large house has thousands of rows that need none.
+    local loaded, _, _, _, required = api(ItemInfo, link)
+    if not isPlainString(loaded) then return "wait" end
+    if not own and (itemNumber(required, -1, 1000) or 0) > level then return false end
     data = api(C_TooltipInfo and C_TooltipInfo.GetHyperlink, link)
   else
     data = api(C_TooltipInfo and C_TooltipInfo.GetItemKey, row.id, row.level, row.suffix)
@@ -6143,18 +6255,34 @@ function frame.gearStep(job, now)
     done = done + 1
     if now then return true end
     local clock = began and api(debugprofilestop)
-    return done <= (most or 10) and not (clock and clock - began > 4)
+    -- With the client's clock the time of a frame is the limit. Ten rows a frame took minutes in a large house.
+    if clock then return done <= 1000 and clock - began <= 4 end
+    return done <= (most or 10)
+  end
+  -- Another pass a second later, as long as the client keeps loading items. Without progress it ends after `most` passes.
+  local function again(most)
+    local left = #job.waiting
+    if left == 0 or now or job.passes >= 120 then return false end
+    if left < (job.least or math.huge) then job.least, job.tries = left, 0 end
+    if job.tries >= most then return false end
+    job.tries, job.passes, job.next = job.tries + 1, job.passes + 1, 1
+    return true
+  end
+  local function ask(id)
+    if job.asked[id] or now then return end
+    job.asked[id] = true
+    api(C_Item and C_Item.RequestLoadItemDataByID, id)
   end
   while job.stage == "links" do
     local gear, late = job.gear, job.gear.late[job.next]
     if not late then
-      if job.waiting[1] and not now and job.tries < 4 then
-        gear.late, job.waiting, job.next, job.tries = job.waiting, {}, 1, job.tries + 1
+      if again(4) then
+        gear.late, job.waiting = job.waiting, {}
         return 1
       end
       job.unread = #job.waiting
       for _, row in ipairs(gear.list) do job.queue[#job.queue + 1] = row end
-      job.stage, job.next, job.tries, job.waiting, job.gear = "read", 1, 0, {}, nil
+      job.stage, job.next, job.tries, job.least, job.waiting, job.gear = "read", 1, 0, nil, {}, nil
     else
       if not busy(100) then return 0 end
       job.next = job.next + 1
@@ -6164,15 +6292,15 @@ function frame.gearStep(job, now)
         frame.gearAdd(gear, (frame.gearKey(link)), { id = late.id, link = link, price = late.price, count = late.count, kind = gear.kinds[late.id] })
       else
         job.waiting[#job.waiting + 1] = late
-        if not job.asked[late.id] and not now then job.asked[late.id] = true; api(C_Item and C_Item.RequestLoadItemDataByID, late.id) end
+        ask(late.id)
       end
     end
   end
   while job.stage == "read" do
     local row = job.queue[job.next]
     if not row then
-      if job.waiting[1] and not now and job.tries < 8 then
-        job.queue, job.waiting, job.next, job.tries = job.waiting, {}, 1, job.tries + 1
+      if again(8) then
+        job.queue, job.waiting = job.waiting, {}
         return 1
       end
       for _, late in ipairs(job.waiting) do if not late.where then job.unread = job.unread + 1 end end
@@ -6185,7 +6313,7 @@ function frame.gearStep(job, now)
       if state == "wait" then
         job.waiting[#job.waiting + 1] = row
         -- Asks the client for the item's own data only. It is not an auction query.
-        if job.tries == 0 and not now then api(C_Item and C_Item.RequestLoadItemDataByID, row.id) end
+        ask(row.id)
       elseif state then
         row.read = true
         if not row.where then
@@ -6221,7 +6349,7 @@ function frame.gearStart(scan, market, quick)
   scan.gear = nil
   local level = itemNumber(api(UnitLevel, "player"), 0, 1000)
   if market ~= "faction" or not level then return end
-  local job = { at = scan.at, quick = quick, part = scan.part, level = level, stage = "links", gear = gear, asked = {}, queue = frame.gearOwn(), next = 1, tries = 0, waiting = {},
+  local job = { at = scan.at, quick = quick, part = scan.part, level = level, stage = "links", gear = gear, asked = {}, queue = frame.gearOwn(), next = 1, tries = 0, passes = 0, waiting = {},
     unread = 0, seen = 0, beaten = 0, listed = {}, groups = {}, kept = {} }
   job.own = {}
   for i, row in ipairs(job.queue) do job.own[i] = row end
@@ -7218,7 +7346,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
       C_Timer.After(8, function() frame.readJournalator() end)
       C_Timer.NewTicker(300, function() frame.readJournalator() end)
       C_Timer.After(8, function() frame.readGuideStep() end)
-      C_Timer.After(8, function() pcall(frame.bossHealth); pcall(frame.sendFights) end)
+      C_Timer.After(8, function() pcall(frame.bossHealth); pcall(frame.sendFights); pcall(frame.sendMobFights, true) end)
       pcall(frame.ledgerTick)
       pcall(frame.lootTick)
       frame.vendorDirty = next(frame.history("vendors").rows) ~= nil
@@ -7235,6 +7363,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
         pcall(frame.lootTick)
         if time() >= (frame.statisticsDue or 0) then pcall(frame.readStatistics) end
         pcall(frame.sendLayouts)
+        pcall(frame.sendMobFights)
         pcall(frame.sendVendors)
         pcall(frame.readPanels)
         pcall(frame.readJournals)

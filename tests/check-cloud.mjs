@@ -267,6 +267,7 @@ const options = {
           const tables = sql.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('live', 'farm_event', 'combat_event')").toArray()
           return {data: Object.fromEntries(kv.list()), tables: tables.map(row => row.name)}
         }
+        hintMark() { return this.ctx.storage.kv.get('hintUse') }
         async expire(name, ms) {
           const kv = this.ctx.storage.kv
           const value = kv.get(name)
@@ -801,10 +802,11 @@ await test('a refusal during a switch leaves ordinary HTTP fallback due until th
   assert.equal(await put('/snapshot', {...fixtures.a, generation: old}), 204)
   assert.equal(await put('/live', capture('fixture-a', old)), 204)
   await stub.expire('usage', {lastLive: old * 1000})
-  assert.equal((await feed()).status, 'capture_stale')
+  assert.equal((await feed()).status, 'companion_offline', 'four days without a word')
   assert.equal(await put('/live', capture('fixture-b', now)), 429)
   assert.equal(await put('/snapshot', {...fixtures.b, generation: now}), 204)
-  const failure = (await feed()).cloudUpload
+  const refused = await feed(), failure = refused.cloudUpload
+  assert.notEqual(refused.status, 'companion_offline', 'a refused upload shows that the helper runs')
   assert.deepEqual([failure.path, failure.reason], ['/live', 'different_character'])
   assert.equal((await stub.inspect()).data.usage.lastLive, old * 1000)
   assert.equal(await put('/live', capture('fixture-b', now)), 204)
@@ -930,6 +932,7 @@ await test('suggestion counts are stored apart from the character, once per chan
   assert.equal(await live([[today, 'PrivatePlayer', 1, 0]]), 204)
   assert.equal(await live([[today, 'wipe', 5000, 0]]), 204)
   await stored([[-1, 'wipe', 1, 0], [0, 'wipe', 2, 1]])
+  assert.match(await stub.hintMark(), /^[\w-]{43}$/, 'the account keeps no counts')
   const hashes = new Set((await usage.hintRows()).map(row => row.account_hash))
   assert.equal(hashes.size, 2, 'the hash changes every day')
   for (const view of ['status', 'detail', 'overview']) {
@@ -6420,6 +6423,32 @@ await test('a helper that vanished mid-game is named with the time of its last c
   await stub.expire('usage', {uploadFailure: {status: 429, error: 'daily_request_quota', retryAt: Date.now() / 1000 + 3600}})
   await silent()
 }))
+
+// The feed of a helper that stopped two days ago said only that uploads are on demand.
+for (const [running, contact, wanted] of [[true, true, true], [undefined, true, true], [true, false, true], [false, true, false]]) {
+  await test(`a helper unheard for two days gets the steps at the first question: running ${running}, socket ${contact}`, () => runtime(async f => {
+    const {stub, capture, put, ask, connect, call} = await reconnectFixture(f)
+    const at = Math.floor(Date.now() / 1000) - 2 * 86_400
+    if (contact) await dropSocket(await connect())
+    const body = capture(at, running)
+    if (running === undefined) delete body.heartbeat.gameRunning
+    assert.equal((await put(body)).status, 204)
+    await stub.expire('usage', {lastLive: 0, lastSocketAt: 0})
+    if (contact) await stub.expire('socketContact', {at: at * 1000, missing: undefined})
+    const {structuredContent: data} = (await call('character', {view: 'status'})).result
+    assert.equal(data.feed.status, wanted ? 'companion_offline' : 'game_closed')
+    assert.equal(data.playerSteps?.procedures.some(row => row.id === 'helper_restart') ?? false, wanted)
+    if (wanted) assert.ok(data.feed.explain.includes('is not connected, so nothing newer than ' + new Date(at * 1000).toISOString()))
+    if (!wanted) return
+    // A refused capture came from a helper that runs, and its reason is in the answer.
+    await stub.expire('usage', {uploadFailure: {status: 409, error: 'outdated_upload', path: '/live', reason: 'older_capture'}})
+    if (contact) await stub.expire('socketContact', {at: at * 1000, missing: undefined})
+    assert.equal((await call('character', {view: 'status', lang: 'zh'})).result.structuredContent.feed.status, 'capture_stale')
+    // A helper that is back is not called gone.
+    const next = await connect()
+    try { assert.notEqual((await ask('zh')).status, 'companion_offline') } finally { next.socket.close() }
+  }))
+}
 
 await test('reconnect wait yields to a new HTTP capture before the next upgrade', () => runtime(async f => {
   const {stub, capture, put, ask, connect} = await reconnectFixture(f)

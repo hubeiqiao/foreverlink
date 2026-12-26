@@ -11,7 +11,7 @@ import time
 import urllib.error
 import urllib.request
 
-from forever_config import cloud_interval, cloud_origin
+from forever_config import DEFAULT_CLOUD_ORIGIN, LEGACY_CLOUD_ORIGIN, cloud_interval, cloud_origin
 import processes
 from state_files import NoRedirect, file_lock, read_json, retry_sharing
 from sync import UPLOAD_ERRORS, http_detail, retry_after, upload_status
@@ -200,6 +200,30 @@ def print_pairing(found, origin):
     print('For a code without the terminal, open the ForeverLink Pairing desktop shortcut.')
 
 
+def origin_answers(origin):
+    """Any HTTP answer will do: without a credential Cloud refuses this request."""
+    try:
+        cloud_request(origin, '/v1/pairing', 'GET')
+    except urllib.error.HTTPError as error:
+        error.close()
+    except (*UPLOAD_ERRORS, OSError):
+        return False
+    except ValueError:
+        pass
+    return True
+
+
+def choose_cloud_origin(path, data):
+    """Some networks cut every connection to the custom domain by its name. Both hosts are the same Cloud, so a
+    computer that has never registered uses the original host when only that one answers. A saved choice or
+    credential stays with its host. The caller holds the settings lock."""
+    if any(data.get(key) for key in ('cloud_origin', 'cloud_token', 'cloud_identities', 'cloud_connect_enrollment')):
+        return
+    if not origin_answers(DEFAULT_CLOUD_ORIGIN) and origin_answers(LEGACY_CLOUD_ORIGIN):
+        data['cloud_origin'] = LEGACY_CLOUD_ORIGIN
+        write_private_config(path, data)
+
+
 def ensure_cloud_account(data, origin):
     token = data.get('cloud_token')
     registered = isinstance(token, str) and len(token) >= 32
@@ -261,6 +285,8 @@ def manage_cloud(path, action):
         data = read_json(path) or {}
         if not isinstance(data, dict):
             raise ValueError('Check the private companion settings.')
+        if action == 'register':
+            choose_cloud_origin(path, data)
         origin = cloud_origin(data)
         token = data.get('cloud_token')
         registered = isinstance(token, str) and len(token) >= 32
