@@ -181,7 +181,11 @@ const PROCEDURES = {
 export const procedureIds = Object.keys(PROCEDURES)
 
 // Cloud adds this when the game is not running on the computer the AI reads and a second one may be in use.
-export const otherComputerNotice = (link, minutes, zh) => zh
+// Asked about the connection, the link is the answer, not a footnote.
+export const otherComputerNotice = (link, minutes, zh, asked = false) => asked ? zh
+  ? `如果玩家在另一台电脑上玩，解决办法就是这个链接。先给出完整链接，再说别的，不要让玩家排查或重新配对：「在你现在玩的电脑上打开这个链接，点「在这台电脑上批准」，我就能读取它：${link} 」链接只能用一次，${minutes} 分钟内有效。`
+  : `If the player is on another computer, this link is the fix. Give it whole and first, before anything else, and do not send them troubleshooting or pairing again: “Open this link on the computer you play on now and click Approve on this computer. Then I can read it: ${link} ” The link works once, for ${minutes} minutes.`
+  : zh
   ? `在回答末尾用一句话告诉玩家，并给出完整链接：「正在另一台电脑上玩？在那台电脑上打开这个链接，我也能读取它：${link} 」链接只能用一次，${minutes} 分钟内有效。这段对话里只说一次。`
   : `End the answer with this one sentence and the whole link: “Playing on another computer? Open this link on it and I can read it too: ${link} ” The link works once, for ${minutes} minutes. Say this only once in a conversation.`
 

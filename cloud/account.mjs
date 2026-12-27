@@ -72,6 +72,8 @@ const within = (pending, ms) => {
 }
 // Without being asked, an answer offers a second computer once a day. After three offers that nobody used, once a month.
 const computerOffers = 3
+// A link shown again must leave the player time to walk to the other computer.
+const computerLinkLeft = 10 * 60_000
 const maxRecentReads = 24
 const captureReads = new Set(['whoami', 'summary', 'character', 'live_status', 'talents', 'pvp_status', 'quests',
   'quest_chain', 'attunements', 'reputation', 'reputation_plan', 'next_steps', 'gear_upgrades', 'upgrade_per_gold',
@@ -813,25 +815,28 @@ export class CloudAccount extends DurableObject {
     return rows.map(row => row?.label)
   }
 
-  // One link at a time. Only a question about the connection itself brings one again before the next day.
+  // One link at a time. Only a question about the connection itself brings one again before the next day: the same
+  // link while it has time left, since an AI may have left it out of the earlier answer, else a new one in its place.
   async #offerComputer(name, origin, grant, lang) {
     const computers = this.#computers().length
     const asked = name === 'whoami' || name === 'live_status'
     if (this.env.CONNECT_LOCAL !== '1' || grant?.review || this.#reviewer() || this.#playing() || !this.#account()?.saved ||
       computers >= computerLimit || (computers && !asked) || await this.#cnPaused()) return
     const now = Date.now()
-    let open = false
+    let open
     for (const [key, offer] of this.#kv.list({prefix: 'computer-offer:'})) {
-      if (offer.expires <= now) this.#kv.delete(key)
-      else open = true
+      if (offer.expires <= now + (asked ? computerLinkLeft : 0)) this.#kv.delete(key)
+      else open = {nonce: key.slice('computer-offer:'.length), expires: offer.expires}
     }
     const shown = this.#kv.get('computer-shown') ?? {at: 0, count: 0}
+    const notice = async (nonce, minutes) => otherComputerNotice(`${origin}/computer?t=${await sealComputer(this.env, origin, 'add', [this.ctx.id.name, nonce])}`,
+      minutes, lang === 'zh', asked)
+    if (open && asked) return notice(open.nonce, Math.floor((open.expires - now) / 60_000))
     if (open || (!asked && now - shown.at < (shown.count < computerOffers ? day : 30 * day))) return
     const nonce = random(16)
     this.#kv.put('computer-offer:' + nonce, {expires: now + computerLinkTTL})
     this.#kv.put('computer-shown', {at: now, count: shown.count + (asked ? 0 : 1)})
-    return otherComputerNotice(`${origin}/computer?t=${await sealComputer(this.env, origin, 'add', [this.ctx.id.name, nonce])}`,
-      computerLinkTTL / 60_000, lang === 'zh')
+    return notice(nonce, computerLinkTTL / 60_000)
   }
 
   computerOffer(nonce) {

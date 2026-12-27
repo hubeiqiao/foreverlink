@@ -7398,7 +7398,7 @@ await test('second computer: one approval lets the connected app read whichever 
   const c = await computers(f), {a} = c, b = await c.b()
   await a.play(false, {ago: 3600})
   const answer = await c.ask()
-  assert.match(answer.otherComputer, /^End the answer with this one sentence.*works once, for 30 minutes/)
+  assert.match(answer.otherComputer, /^If the player is on another computer, this link is the fix.*works once, for 30 minutes/)
   const link = computerUrl(answer)
   assert.ok(!link.includes(a.id), 'the link shows no account ID')
   const {request, html, landing, response} = await c.accept(link, b)
@@ -7460,7 +7460,10 @@ await test('second computer: the offer appears once, not on every answer', () =>
   await a.play(false)
   const zh = await ask({name: 'character', arguments: {view: 'detail', lang: 'zh'}})
   assert.match(zh.otherComputer, /正在另一台电脑上玩？在那台电脑上打开这个链接/)
-  for (const params of [detail, status, {name: 'character', arguments: {view: 'talents'}}]) assert.equal((await ask(params)).otherComputer, undefined)
+  for (const params of [detail, {name: 'character', arguments: {view: 'talents'}}]) assert.equal((await ask(params)).otherComputer, undefined)
+  // An AI may drop the footnote. Asked about the connection, it gets the same link again and gives it first.
+  const again = await ask(status)
+  assert.match(again.otherComputer, /this link is the fix.*first.*(?:29|30) minutes/)
   await a.expireOffers()
   const other = {name: 'character', arguments: {view: 'pvp'}}
   assert.equal((await ask(other)).otherComputer, undefined, 'an ordinary question waits a day')
