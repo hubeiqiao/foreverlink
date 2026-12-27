@@ -224,6 +224,55 @@ test('a fight without an end is listed from its start or a boss death', () => {
   assert.deepEqual(rows([], [death], [pull(6400, 300)]), [], 'a death inside a measured fight')
 })
 
+// What the last pull went wrong on is measured again in the next one.
+const since = (list, code, ability) => read(list).review.sinceLastPull?.checks?.find(c => c.code === code && (!ability || c.ability === ability))
+const withCasts = (arcane, extra = {}) => ({casts: {...pull(1, 600).casts, abilities: shots(arcane, 30), ...extra}})
+
+test('a problem of the last pull is checked in this one', () => {
+  const best = pull(9000, 600, {damage: 120000, ...withCasts(80)}), last = pull(3000, 600, withCasts(50))
+  const fixed = since([pull(100, 300, withCasts(38)), last, best], 'fewer_casts')
+  assert.deepEqual([fixed.ability, fixed.last, fixed.now, fixed.result], ['Arcane Shot', 5, 7.6, 'improved'])
+  assert.equal(since([pull(100, 600, withCasts(52)), last, best], 'fewer_casts').result, 'unchanged')
+  assert.equal(since([pull(100, 600, withCasts(20)), last, best], 'fewer_casts').result, 'worse')
+  const out = read([pull(100, 600, withCasts(52)), pull(500, 12), last, best]).review.sinceLastPull
+  assert.equal(out.lastPullEndedAt, stamp(now - 3000), 'a reset in between is not the last pull')
+})
+
+test('a death counts as fixed only when the fight went past it', () => {
+  const last = early({eventTime: now - 3000, start: now - 3340})
+  const wave = hits => ({taken: {total: 4000, abilities: hits ? [{id: 9001, name: 'Fixture Wave', damage: 3000, hits}] : [], killedBy: []}})
+  const longer = [pull(100, 600, wave(6)), last]
+  assert.deepEqual([since(longer, 'died').last, since(longer, 'died').now, since(longer, 'died').result], [1, 0, 'improved'])
+  assert.deepEqual([since(longer, 'repeated_hits').last, since(longer, 'repeated_hits').now, since(longer, 'repeated_hits').result], [5.45, 0.6, 'improved'])
+  const shorter = [pull(100, 60, wave(0)), last]
+  assert.equal(since(shorter, 'died').result, 'not_tested')
+  assert.equal(since(shorter, 'repeated_hits').result, 'not_tested')
+  assert.equal(since([pull(100, 60, {...wave(0), success: true}), last], 'died').result, 'improved')
+  assert.deepEqual(since([early(), last], 'died').nowDeathAtSeconds, [88])
+  assert.equal(since([early(), last], 'died').result, 'unchanged')
+})
+
+test('mana and idle time compare shares of the time alive', () => {
+  const last = {...kill, eventTime: now - 3000, start: now - 3596}
+  const better = [pull(100, 600), last]
+  assert.deepEqual([since(better, 'low_mana').last, since(better, 'low_mana').now, since(better, 'low_mana').result], [68.12, 0, 'improved'])
+  assert.deepEqual([since(better, 'idle_time').now, since(better, 'idle_time').result], [2.5, 'improved'])
+  assert.deepEqual([since(better, 'pet_died').last, since(better, 'pet_died').now], [2, 0])
+  assert.equal(since([pull(100, 120), last], 'low_mana').result, 'not_tested', 'mana first ran low after 190 s')
+  assert.equal(since([pull(100, 120), last], 'pet_died').result, 'not_tested')
+  assert.equal(since([pull(100, 600, {mana: null}), last], 'low_mana').result, 'not_measured')
+})
+
+test('another build limits the check, and a first pull or a reset has none', () => {
+  const last = early({eventTime: now - 3000, start: now - 3340})
+  const {sinceLastPull} = read([otherBuild(100), last]).review
+  assert.deepEqual(sinceLastPull.checks.map(c => c.code).sort(), ['died', 'repeated_hits'])
+  assert.match(sinceLastPull.buildNote, /only deaths/)
+  assert.equal(read([kill]).review.sinceLastPull, undefined)
+  assert.equal(read([pull(100, 5), kill]).review.sinceLastPull, undefined)
+  assert.equal(read([kill, pull(900, 300, {difficulty: 3})]).review.sinceLastPull, undefined)
+})
+
 const member = (name, over = {}) => ({name, damage: 1000, ...over})
 const group = (ago, duration, players, over = {}) => ({key: 'k' + ago, id: 700, encounter: 'Fixture Boss', difficulty: 9, instance: 'Fixture Raid',
   start: now - ago - duration, eventTime: now - ago, duration, success: false, raid: {players, spells: [[9001, 'Fixture Wave'], [9002, 'Fixture Slam'], [9003, 'Fixture Bolt']],
@@ -380,4 +429,17 @@ test('the review reaches the answer whole, inside the response budget', () => {
   console.log(`my_combat worst case: ${bytes} bytes, ${shown.length} fights, review ${JSON.stringify(review).length} chars`)
   const typicalResult = callTool('my_combat', {}, {...input, combat: {id, encounters: [kill, ...Array.from({length: 9}, (_, i) => otherBuild(1000 + i * 700))]}}, now)
   console.log(`my_combat typical: ${new TextEncoder().encode(JSON.stringify(typicalResult)).length} bytes, page ${JSON.stringify(typicalResult.structuredContent.page)}`)
+})
+
+test('a wipe is compared with the attempt before it, without names', () => {
+  const at = (ago, duration, died, hits, over) => group(ago, duration, [member('Anna', died ? {deaths: [[9002, died]]} : {}), member('Bela')],
+    {raid: {...group(1, 1, []).raid, players: [member('Anna', died ? {deaths: [[9002, died]]} : {}), member('Bela')], abilities: hits ? [[9001, 5000, hits, 2]] : []}, ...over})
+  const review = rows => companionQuery(snapshot, liveWith(), 'raid_combat', {}, now, {raid: {id, encounters: rows}}).review.sinceLastAttempt
+  const out = review([at(100, 240, 180, 8), at(900, 120, 40, 12)])
+  assert.deepEqual([out.lastFirstDeathAtSeconds, out.firstDeathAtSeconds, out.firstDeathResult], [40, 180, 'improved'])
+  assert.deepEqual(out.damage, [[9001, null, 3, 1, 'improved']])
+  assert.doesNotMatch(JSON.stringify(out), /Anna|Bela/)
+  assert.equal(review([at(100, 35, null, 0), at(900, 120, 40, 12)]).firstDeathResult, 'not_tested')
+  assert.deepEqual(review([at(100, 35, null, 0), at(900, 120, 40, 12)]).damage[0].slice(1), ['Fixture Wave', 3, null, 'not_recorded'])
+  assert.equal(review([at(100, 240, 180, 8)]), undefined)
 })

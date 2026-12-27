@@ -262,15 +262,19 @@ function groupBreakdownBudget() {
 
   const others = Array.from({length: 9}, (_, i) => ({...row, key: '1084:9:179640000000' + i, eventTime: now - 100 - i}))
   const input = {snapshot, live, owner: id, raid: {id, encounters: [{...row, key: encounter.key}, ...others]}}
-  const pages = [0, 15, 30].map(offset => callTool('raid_combat', {offset}, input, now))
+  const pages = []
+  for (let offset = 0; offset !== undefined; offset = pages.at(-1).structuredContent.nextOffset) pages.push(callTool('raid_combat', {offset}, input, now))
   for (const page of pages) {
     const size = new TextEncoder().encode(JSON.stringify(page)).length
     assert.ok(size <= 48 * 1024, size)
     assert.equal(page.structuredContent.page, undefined, 'a full page fits without generic truncation')
   }
   const [first, second, third] = pages.map(page => page.structuredContent)
-  assert.deepEqual([first.players.length, first.nextOffset, second.nextOffset], [15, 15, 30])
-  assert.deepEqual([third.players.length, third.nextOffset, third.playersShown], [10, undefined, [30, 40]])
+  // The review shares the first page, so members with the largest rows get fewer places there.
+  assert.ok(first.players.length >= 12 && first.players.length <= 15 && first.review.sinceLastAttempt, first.players.length)
+  assert.deepEqual([first.nextOffset, second.players.length], [first.players.length, 15])
+  assert.deepEqual([pages.length, third.nextOffset, third.playersShown.at(-1)], [3, undefined, 40])
+  assert.equal(pages.reduce((sum, page) => sum + page.structuredContent.players.length, 0), 40)
   assert.equal(first.totals.players, 40)
   assert.deepEqual(first.players[0].name, '名'.repeat(11) + '一')
   assert.equal(first.deaths.length, 10)

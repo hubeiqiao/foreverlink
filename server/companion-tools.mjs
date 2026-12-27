@@ -76,8 +76,9 @@ const RAID_FIELD_GUIDE = 'One encounter, members of the player’s own party or 
   'avoidable rows are [spellId, hits] on those abilities, which may or may not be avoidable: judge per ability. activePct uses ' +
   'the same 2.5 s idle rule as the player’s own casts and counts time after death as idle. pace.dps is group damage per second ' +
   'in each bucketSeconds window. No class or role is recorded. self marks the player. Players are ordered by name, not by performance, ' +
-  '15 per page: pass offset nextOffset for the rest.'
+  'up to 15 per page: pass offset nextOffset for the rest.'
 const RAID_PAGE = 15
+const RAID_PAGE_BYTES = 10_500 // The first page also carries the review. Only 40 members with full rows and long names reach this.
 // The addon reads these from the game's damage meter, so they need no combat log and hold no other player's numbers.
 // Checked live against a combat log (Hunter, 2026-12-24): damage was player plus pet to the point, and the hits on the pet were not in damage taken.
 const METER_GUIDE = 'A fight with source damageMeter comes from the game’s damage meter, own character only. Its damage and dps include the pet’s, ' +
@@ -836,6 +837,7 @@ function raidView({raid, encounters, args, snapshot, base, db, c, now, groupBloc
   const healing = totals.healing ?? 0, overheal = totals.overheal ?? 0
   const offset = Number.isSafeInteger(args.offset) && args.offset >= 0 ? args.offset : 0
   const page = players.slice(offset, offset + RAID_PAGE)
+  while (!offset && page.length > 1 && new TextEncoder().encode(JSON.stringify(page)).byteLength > RAID_PAGE_BYTES) page.pop()
   const review = offset ? null : reviewGroup(chosen, rows, {spellIn, nameOf: p => players[ordered.indexOf(p)].name})
   return {...base, status: 'known', as_of: iso(chosen.eventTime), anonymous,
     encounter: {key: chosen.key, name: bossName(chosen),
@@ -852,7 +854,7 @@ function raidView({raid, encounters, args, snapshot, base, db, c, now, groupBloc
     avoidable: (section.abilities ?? []).map(([id, damage, hits, members]) => ({spellId: id, spell: spell(id), damage, hits, members})),
     fieldGuide: RAID_FIELD_GUIDE,
     players: page, playersShown: [offset, offset + page.length],
-    ...(offset + RAID_PAGE < players.length ? {nextOffset: offset + RAID_PAGE} : {}),
+    ...(offset + page.length < players.length ? {nextOffset: offset + page.length} : {}),
     otherEncounters: others}
 }
 
