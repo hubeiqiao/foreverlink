@@ -136,10 +136,18 @@ const clean = value => JSON.parse(JSON.stringify(value, (key, entry) =>
     (key === 'message' && /^(Waiting for your first save|Your AI is connected)\./.test(entry)) ? undefined : entry))
 // The last release let a proven login of another character wait three minutes for a save. Now it switches at once. Where
 // that happened, the reference gets the same upload after its wait, so everything that follows is still compared.
+// It also asked for a scan again while a switch was under way. Now the scan is held, so the reference gets it with the
+// capture that completes the switch.
 async function released(reference, ops, mine) {
   const results = []
+  let scan
   for (const [i, op] of ops.entries()) {
     let [result] = await reference.run(op)
+    if (op.path === '/live/market' && mine[i]?.held && result?.retry) {
+      held++
+      scan = op
+      result = mine[i]
+    }
     if (op.path === '/live' && result?.rejected === 'different_character' && mine[i]?.rejected !== 'different_character') {
       const [id] = Object.keys(op.doc.characters)
       assert.ok(Object.keys(op.doc.characters[id].recipes).some(key => key.startsWith('!FLK2:owner')), 'only a proven login switches early')
@@ -147,11 +155,15 @@ async function released(reference, ops, mine) {
       await reference.run({age: 3 * 60_000, at: op.at})
       ;[result] = await reference.run(op)
     }
+    if (scan && op.path === '/live' && !refused(result) && op.doc.characters[Object.keys(scan.doc.scans)[0]]) {
+      await reference.run({...scan, at: op.at})
+      scan = undefined
+    }
     results.push(result)
   }
   return results
 }
-let earlier = 0
+let earlier = 0, held = 0
 
 test('random play of one character is stored, answered and accepted exactly as in the last release', async () => {
   let accepted = 0, rejected = 0, conflicts = 0
@@ -181,6 +193,6 @@ test('random play of one character is stored, answered and accepted exactly as i
       assert.doesNotMatch(JSON.stringify(mine[i]) ?? '', /bbbbbbbb-n\d/, why)
     }
   }
-  console.log({seeds, accepted, rejected, conflicts, earlier})
+  console.log({seeds, accepted, rejected, conflicts, earlier, held})
   assert.ok(accepted > seeds * 5 && rejected > 0 && (first > 1 || seeds < 100 || earlier > 0))
 })

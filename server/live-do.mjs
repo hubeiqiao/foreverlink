@@ -19,8 +19,8 @@ import {reserveFeedback, UsageStore} from './usage-store.mjs'
 import {accountHash, background, utcDay} from './usage-metrics.mjs'
 import {canonicalClass, capturedIdentity, classConflict, collisionGuard, describeCharacter, hideMixedStorage, identityWarning, isolateReturn,
   observeChanges, withMarketCapture} from './character-records.mjs'
-import {dateByEquipment, baseId, claimRecord, derivedId, isolateLogin, isolateMarket, isolateSave, lastLogin, newFamily, noteSave, noteUnproven, ownerAt, proven,
-  renameLive, sameGear, saveOwner, separated, splitHistory, uncertainAfter, withdrawBagRows, withoutUncertain} from './namesakes.mjs'
+import {dateByEquipment, baseId, claimRecord, derivedId, heldId, isolateLogin, isolateMarket, isolateSave, lastLogin, newFamily, noteSave, noteUnproven, ownerAt, proven,
+  renameLive, sameGear, saveOwner, separated, splitHistory, uncertainAfter, waits, withdrawBagRows, withoutUncertain} from './namesakes.mjs'
 import {preRaidRequest} from './pre-raid.mjs'
 import {levelingRequest} from './leveling.mjs'
 import {archiveScans, archiveStock, craftReportRequested, dungeonSince, feedStatus, inventoryNames, marketNotesRequested, marketScanTimes, observedCharacterName, withSiblingScans} from './live-tools.mjs'
@@ -28,7 +28,7 @@ import {mergeSavedBank} from './bank.mjs'
 import {mergeHistories} from './history-schema.mjs'
 import {dayOf, dropGrowth, foldGrowth, newKinds} from './growth-record.mjs'
 import {isGrowthSection} from './growth.mjs'
-import {documentOrder, generation, latestAt, liveOrder} from './upload-order.mjs'
+import {boundSection, documentOrder, generation, latestAt, liveOrder} from './upload-order.mjs'
 import {PURGE_CN_GROUP_ROWS, dropGroupData, dropGroupMembers, groupDataBlock, knownRegion, ownEncounter, regionsIn} from './group-data.mjs'
 
 const checkpointInterval = 2 * 60 * 60_000
@@ -36,8 +36,8 @@ const secondsPerDay = 86_400
 const firstSaveSay = 'Nothing is broken. In one sentence, tell the player that this question is answered from their own character once these steps are done. Say it once, then give the steps.'
 // How long live data for another character waits for that character's save before it switches on its own.
 const switchWait = 3 * 60_000
-// Two computers playing at once never switch, so stop asking for auction retries after a while.
-const switchRetry = 10 * 60_000
+// What no login has claimed by then belongs to a character that did not come back.
+const heldFor = 7 * 24 * 60 * 60_000
 const farmKinds = new Set(['location', 'loot', 'moneyLoot', 'encounter', 'death', 'equip', 'repair', 'timeline'])
 const utf8 = new TextEncoder()
 // The projection's own event key shape (server/live-schema.mjs eventKey). Companion skill-up keys end in a
@@ -483,12 +483,12 @@ export class LiveState extends DurableObject {
     if (market || combatOnly) {
       if (!family?.strict) return
       const active = current()
+      if (market) return {record: active, ...isolateMarket(doc, id, active, family, this.market()?.value)}
+      // Helpers keep refused fights and send them again with the /live that switches.
       if (!active) return {rejected: 'different_character'}
-      if (market) return isolateMarket(doc, id, active, family, this.market()?.value, Date.now() / 1000) ?? {record: active}
-      const {elsewhere, excluded} = splitHistory(doc, at => ownerAt(family, at) === active, active, family)
-      if (excluded) return {rejected: 'different_character'}
+      const split = splitHistory(doc, at => ownerAt(family, at) === active, active, family)
       renameLive(doc, id, owner)
-      return {record: active, elsewhere}
+      return {record: active, ...split}
     }
     const row = doc.characters[id]
     const evidence = key => this.#evidence(key, snapshot, live, owner)
@@ -666,6 +666,88 @@ export class LiveState extends DurableObject {
         JSON.stringify({...describeCharacter(doc, JSON.parse(this.read('z' + id + ':s*'))), observedName, identity}), key)
     })
     return true
+  }
+
+  // Scans whose login is not proven yet, for one helper ID. Released helpers never send a scan again, so it waits here.
+  #held() {
+    this.heldMarket ??= {value: JSON.parse(this.read('w*') ?? 'null')}
+    return this.heldMarket.value
+  }
+
+  #saveHeld(value) {
+    this.heldMarket = {value}
+    return this.replace('w', value ? JSON.stringify(value) : '')
+  }
+
+  #holdMarket(doc) {
+    const [base] = Object.keys(doc.scans), before = this.#held()
+    const same = before?.base === base ? before : undefined
+    const scans = {...doc.scans[base]}
+    for (const [key, scan] of Object.entries(same?.doc.scans[base] ?? {})) {
+      if (!(scans[key]?.data?.at > scan?.data?.at)) scans[key] = scan
+    }
+    const next = {...doc, scans: {[base]: scans}}
+    // The same scans again are no news.
+    if (same && JSON.stringify([same.doc.scans, same.doc.priceHistory]) === JSON.stringify([next.scans, next.priceHistory])) return
+    this.#saveHeld({base, received: Date.now(), doc: next})
+    return {held: true}
+  }
+
+  // After a /live, file what it proved. A namesake's part goes to the namesake.
+  #fileHeld(owner) {
+    const base = baseId(owner), family = this.#family(base), held = this.#held(), {sql} = this.ctx.storage
+    if (held?.base === base) {
+      const {received, doc} = held, waiting = {}
+      if (!family?.strict) {
+        if (!this.#identity(owner)?.collision) this.putMarket(doc)
+      } else for (const [key, scan] of Object.entries(doc.scans[base])) {
+        const at = scan.data.at, id = ownerAt(family, at)?.id
+        if (id === owner || this.hasAlt(id)) this.#fileScan(id, id === owner, key, scan, generation(doc), received)
+        else if ((id || waits(family, at)) && Date.now() - received < heldFor) waiting[key] = scan
+      }
+      if (!Object.keys(waiting).length) this.#saveHeld(null)
+      else if (Object.keys(waiting).length < Object.keys(doc.scans[base]).length) this.#saveHeld({...held, doc: {...doc, scans: {[base]: waiting}}})
+    }
+    if (!family?.strict) return
+    for (const {table} of histories.filter(({field}) => field !== 'farm')) {
+      for (const {key, at} of sql.exec(`SELECT key, at FROM ${table} WHERE owner = ?`, heldId(base)).toArray()) {
+        const id = ownerAt(family, at)?.id
+        if (!id && waits(family, at)) continue
+        if (id) sql.exec(`INSERT OR IGNORE INTO ${table} SELECT ?, key, at, json FROM ${table} WHERE owner = ? AND key = ?`, id, heldId(base), key)
+        sql.exec(`DELETE FROM ${table} WHERE owner = ? AND key = ?`, heldId(base), key)
+      }
+    }
+  }
+
+  #fileScan(id, active, key, scan, stamp, received) {
+    // Logins are kept in the player's own clock, so the time is corrected only now.
+    scan = structuredClone(scan)
+    boundSection(scan, stamp / 1000, received / 1000)
+    const market = active ? this.market()?.value : this.#altMarket(id)
+    if (market?.scans?.[id]?.[key]?.data?.at >= scan.data.at) return
+    if (active) this.putMarket({version: 1, scans: {[id]: {[key]: scan}}, priceHistory: market?.priceHistory ?? {}})
+    else this.replace('z' + id + ':m', JSON.stringify({version: 1, priceHistory: {}, ...market, scans: {...market?.scans, [id]: {...market?.scans?.[id], [key]: scan}}}))
+  }
+
+  #heldFights(id) {
+    const base = typeof id === 'string' && baseId(id)
+    return base ? this.ctx.storage.sql.exec('SELECT count(*) AS count, max(at) AS newest FROM combat_event WHERE owner = ?', heldId(base)).one() : {count: 0}
+  }
+
+  // Whether something arrived after the newest capture, which therefore could not prove whose it is.
+  awaitsProof() {
+    const live = this.get(false), scans = Object.values(this.#held()?.doc.scans ?? {}).flatMap(Object.values)
+    return Math.max(this.#heldFights(live?.currentCharacter).newest ?? 0, ...scans.map(scan => scan?.data?.at ?? 0)) > latestAt(live)
+  }
+
+  // What an answer about this character may say of it: that it arrived, not what it holds.
+  #arriving(id) {
+    if (typeof id !== 'string') return
+    const held = this.#held(), houses = {}, fights = this.#heldFights(id).count
+    if (held?.base === baseId(id)) for (const [key, scan] of Object.entries(held.doc.scans[held.base])) {
+      if (scan?.data?.at > 0) houses[key === 'ahScan' ? 'faction' : 'neutral'] = scan.data.at
+    }
+    return fights || Object.keys(houses).length ? {houses, fights} : undefined
   }
 
   #observe(id, snapshot, player, nextSaved, nextPlayer) {
@@ -862,6 +944,7 @@ export class LiveState extends DurableObject {
     const scanTimes = name === 'whoami' && owner
       ? marketScanTimes(alt ? this.#altMarket(args.id) : this.market()?.value, owner) : undefined
     // Another character of this account can play in a region that still syncs.
+    const arriving = alt || !this.env.hosted ? undefined : this.#arriving(owner)
     const paused = syncPaused && (!owner || this.characterRegion(owner) === 'CN')
     const known = identity => this.env.hosted && identity ? {...identity, cloud: true} : identity
     const identity = owner && known(this.#identity(owner))
@@ -982,7 +1065,7 @@ export class LiveState extends DurableObject {
       ...(growth ? {growth: this.#growth(owner)} : {}),
       raid: name === 'raid_combat' ? this.getRaid(owner, args.encounter) : null,
       histories: name === 'whoami' ? this.historyStatus(owner) : null,
-      scanTimes, region: this.characterRegion(owner), syncPaused: paused,
+      scanTimes, region: this.characterRegion(owner), syncPaused: paused, arriving,
     })
     if (this.env.hosted) hideMixedStorage(input)
     // Only this response carries the transient connection state. Never persist it or mark an alt.
@@ -1039,6 +1122,7 @@ export class LiveState extends DurableObject {
     if (this.env.hosted && !routed) {
       routed = this.#route(doc, snapshot, previous ?? this.get(false), owner, {market, combatOnly})
       if (routed?.rejected) return routed
+      if (market && routed?.held && !routed.record) return this.ctx.storage.transactionSync(() => this.#holdMarket(routed.held))
       if (routed?.record) return this.put(doc, market, {checkpoint, combatOnly, receivedAt, routed})
     }
     if ((owner && ids.some(id => id !== owner)) || (combatOnly && (!owner || doc.combat?.id !== owner))) {
@@ -1049,27 +1133,34 @@ export class LiveState extends DurableObject {
         if (switched?.rejected) return switched
         if (switched) return this.put(doc, market, {checkpoint, combatOnly, receivedAt, routed: {...routed, switched: true}})
       }
-      // Released helpers never resend an auction scan after a permanent refusal. Ask for a retry while its character waits.
+      // Released helpers never resend an auction scan after a permanent refusal, and a retry would pause the /live that
+      // completes the switch.
       const waiting = market && this.#getSwitch('waiting')
-      if (waiting && ids.every(id => id === waiting.id) && Date.now() - waiting.since < switchRetry) {
-        return {rejected: 'different_character', retry: 60}
+      if (waiting && ids.every(id => id === waiting.id)) {
+        const scans = {[waiting.id]: doc.scans[waiting.id] ?? {}}
+        return this.ctx.storage.transactionSync(() => this.#holdMarket({...doc, scans}))
       }
       return {rejected: 'different_character'}
     }
     const { sql } = this.ctx.storage
-    const hasGroups = doc.combat?.encounters?.some(row => row?.raid)
+    const hasGroups = [...(doc.combat?.encounters ?? []), ...(combatOnly && routed?.held || [])].some(row => row?.raid)
     const saved = this.ctx.storage.transactionSync(() => {
       if (this.env.hosted && owner && (market || combatOnly) && !routed?.record && this.#identity(owner)?.collision) {
         return {rejected: 'identity_conflict'}
       }
       if (market) {
-        return this.putMarket(doc, receivedAt)
+        const result = this.putMarket(doc, receivedAt)
+        return routed?.held && !result?.rejected ? this.#holdMarket(routed.held) : result
       }
       if (combatOnly) {
         // A history delta has no character sections or heartbeat. Never replace the live capture
         // or advance its freshness just because a fight arrived.
         for (const other of routed?.elsewhere ?? []) this.#storeHistory(other)
-        return {history: this.#storeHistory({characters: doc.characters, combat: doc.combat})}
+        const history = this.#storeHistory({characters: doc.characters, combat: doc.combat}, routed?.excluded)
+        if (!routed?.held?.length) return {history}
+        const id = heldId(baseId(owner))
+        const waiting = this.#storeHistory({characters: {[id]: {}}, combat: {id, encounters: routed.held}}, 0, owner)
+        return {history: {excluded: (history?.excluded ?? 0) + waiting.excluded}, held: true}
       }
       const rejected = this.env.hosted ? liveOrder(doc, previous, owner, receivedAt)
         : latestAt(doc) < latestAt(previous) && 'older_capture'
@@ -1157,6 +1248,7 @@ export class LiveState extends DurableObject {
       this.liveCache.set(false, doc)
       // The active character is still sending, so another one waiting to take over starts again.
       if (this.env.hosted) this.#setSwitch('waiting')
+      if (this.env.hosted && doc.currentCharacter) this.#fileHeld(doc.currentCharacter)
       return result
     })
     if (hasGroups && saved !== false && !saved?.rejected) {
@@ -1165,7 +1257,7 @@ export class LiveState extends DurableObject {
     return saved
   }
 
-  #storeHistory(doc, excluded = 0) {
+  #storeHistory(doc, excluded = 0, character) {
     let historyReceived = excluded > 0
     const received = Object.fromEntries(histories.map(spec => [spec.field, doc[spec.field]]))
     for (const spec of histories) delete doc[spec.field]
@@ -1174,7 +1266,7 @@ export class LiveState extends DurableObject {
       const history = received[spec.source ?? spec.field]
       const rows = history?.[spec.rows]
       const owned = typeof history?.id === 'string' && /^[\w-]{1,64}$/.test(history.id) && Object.hasOwn(doc.characters, history.id)
-      const withheld = owned && spec.field !== 'farm' && groupDataBlock(this.characterRegion(history.id, doc))
+      const withheld = owned && spec.field !== 'farm' && groupDataBlock(this.characterRegion(character ?? history.id, doc))
       if (spec.source) {
         // A derived table (the group breakdown inside each combat encounter). Rows its source already excluded
         // were counted there; a derived row rejected on its own is counted here, so nothing is dropped silently.
@@ -1222,7 +1314,7 @@ export class LiveState extends DurableObject {
   #getHistory({table, rows}, id) {
     const {sql} = this.ctx.storage
     const cutoff = Date.now() / 1000 - FARM_DAYS * 86400
-    id ??= sql.exec(`SELECT owner FROM ${table} WHERE at >= ? ORDER BY at DESC LIMIT 1`, cutoff).toArray()[0]?.owner ?? null
+    id ??= sql.exec(`SELECT owner FROM ${table} WHERE at >= ? AND owner NOT LIKE '%-n0' ORDER BY at DESC LIMIT 1`, cutoff).toArray()[0]?.owner ?? null
     return {id, [rows]: id ? sql.exec(`SELECT json FROM ${table} WHERE at >= ? AND owner = ? ORDER BY at, rowid`, cutoff, id)
       .toArray().map(row => JSON.parse(row.json)).filter(row => row.kind !== 'timeline') : []}
   }
@@ -1256,7 +1348,7 @@ export class LiveState extends DurableObject {
   getRaid(id = null, key = null) {
     const {sql} = this.ctx.storage
     const cutoff = Date.now() / 1000 - FARM_DAYS * secondsPerDay
-    id ??= sql.exec('SELECT owner FROM raid_event WHERE at >= ? ORDER BY at DESC LIMIT 1', cutoff).toArray()[0]?.owner ?? null
+    id ??= sql.exec("SELECT owner FROM raid_event WHERE at >= ? AND owner NOT LIKE '%-n0' ORDER BY at DESC LIMIT 1", cutoff).toArray()[0]?.owner ?? null
     if (!id) return {id: null, encounters: []}
     // Rows stored before the region was known stay hidden.
     if (groupDataBlock(this.characterRegion(id))) return {id, latestCombatAt: this.latestCombatAt(id), encounters: []}

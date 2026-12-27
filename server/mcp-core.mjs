@@ -15,7 +15,7 @@ import {bindPreRaid} from './pre-raid.mjs'
 import {alternativeItems, bindPlanPrices} from './plan-prices.mjs'
 import {bindSellPage} from './sell-recommendations.mjs'
 import {groupDataBlock, knownRegion, ownEncounter, regionsIn, withoutGroupMembers} from './group-data.mjs'
-import {steps, unmarked} from './player-steps.mjs'
+import {steps, unmarked, withArriving} from './player-steps.mjs'
 import {growthPointer} from './growth.mjs'
 import {HINT, visualFor} from './visuals.mjs'
 
@@ -109,6 +109,7 @@ export const instructions = [
 
 export const needsMarket = new Set(['gear_upgrades', 'professions', 'farm_report', 'raid_ready', 'upgrade_per_gold', 'net_worth',
   'my_auctions', 'price', 'price_history', 'craft_plan', 'vendor_flips', 'reputation_plan', 'next_steps', 'inventory_lookup'])
+const combatReads = new Set(['my_combat', 'raid_combat', 'loadout_audit'])
 const pagedTools = new Set(['attunements', 'reputation_plan', 'net_worth', 'income', 'raid_combat'])
 
 // Match the resolved tool and the advice or review data actually returned on this page.
@@ -473,7 +474,11 @@ export function callTool(name, args, input, now = Date.now() / 1000, {renderCard
   const mismatch = armoryMismatch(input, args.armory != null)
   const ownerInput = mismatch ? {...input, armory: undefined} : input
   if (name !== 'armory' && name !== 'whoami') input = ownerInput
-  const result0 = executeTool(name, args, input, now)
+  let result0 = executeTool(name, args, input, now)
+  const connection = name === 'live_status' || name === 'whoami'
+  if (input.arriving && result0 && typeof result0 === 'object' && !Array.isArray(result0)) {
+    result0 = withArriving(result0, input.arriving, {market: connection || needsMarket.has(name), combat: connection || combatReads.has(name)})
+  }
   if (mismatch && !compactView(name, args) && (name === 'talents' || name === 'summary' ||
       (name === 'character' && (!args.section || ['equipment', 'stats'].includes(args.section))))) {
     result0.armoryWithheld = mismatch
@@ -481,7 +486,6 @@ export function callTool(name, args, input, now = Date.now() / 1000, {renderCard
   const notice = notLiveNotice(name, result0, input, now)
   const out = notice && result0 && typeof result0 === 'object' && !Array.isArray(result0) ? {notLive: notice, ...result0} : result0
   const feed = out.feed ?? out.live?.feed
-  const connection = name === 'live_status' || name === 'whoami'
   if (connection || input.armoryOnly) reportSaveWait(feed, input.armoryOnly, !!input.snapshot, !connection)
   if (!input.cloudUpload && (name === 'live_status' || name === 'whoami')) reportSavedDataSync(feed, input)
   if (connection && !input.cloudUpload && !input.armoryOnly) reportStillOffline(feed, input.live, now)

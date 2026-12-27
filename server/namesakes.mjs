@@ -1,7 +1,8 @@
 // Released helpers send one ID for two characters that differ only by surname. The addon adds a random token
 // per character, always beside the player record it describes. Cloud keeps the first record under the helper's
 // ID and gives every other character a derived one. Once an ID is split nothing here guesses: an upload is filed by its
-// own token, or by a time inside a login that a token already proved. Anything else is refused. Until then every
+// own token, or by a time inside a login that a token already proved. A scan or fight can overtake the /live that proves
+// its login, so it is held apart, never shown, until its owner is known. Anything else is refused. Until then every
 // upload is accepted as it was before tokens existed.
 import {canonicalClass, identityLabel} from './character-records.mjs'
 import {certainHistory, historySections} from './history-schema.mjs'
@@ -58,10 +59,15 @@ export const ownerAt = (family, at) => {
   return owners.length === 1 ? owners[0] : undefined
 }
 export const lastLogin = record => record?.logins?.at(-1)
+// Only the newest login can still grow, and only a later one can begin. A time before that start stays unproven.
+export const waits = (family, at) => time(at) > 0 && family.records.every(record =>
+  !proven(record, at) && (record.logins ?? []).every(([start]) => at >= start))
 // Helper IDs are two hashes. Only Cloud adds this suffix.
 const suffix = /-n\d{1,2}$/
 export const baseId = id => id.replace(suffix, '')
 export const derivedId = id => suffix.test(id)
+// Owner of held fights. No record and no upload can have this ID.
+export const heldId = base => base + '-n0'
 
 const worn = section => new Map((section?.data?.items ?? []).filter(row => row?.[1] > 0).map(row => [row[0], row[1]]))
 // Gear at login equals gear at the last logout. Two characters of one class do not share half of it.
@@ -211,6 +217,20 @@ function track(family, base, evidence) {
   return ends
 }
 
+// An addon session ID is the second in which the addon loaded, modulo 2^20, and three random digits. The login starts when
+// its saved variables are read, a moment later. So a record's key names its login, also one that a /reload has ended.
+const sessionRange = 2 ** 20, sessionStart = 10
+function extendBySession(family, doc, base) {
+  const logins = family.records.flatMap(record => record.logins ?? []).sort((a, b) => a[0] - b[0])
+  for (const {key, eventTime: at} of [...(doc.farm?.events ?? []), ...(doc.characters[base]?.events ?? [])]) {
+    const session = /^([0-9a-f]{4,8}):\d+$/.exec(key)?.[1]
+    const login = session && logins.findLast(([start]) => at >= start)
+    if (!login || at <= login[1] || at - login[0] >= sessionRange) continue
+    const loaded = Math.floor(parseInt(session, 16) / 1000)
+    if ((login[0] - loaded + sessionRange) % sessionRange <= sessionStart) login[1] = at
+  }
+}
+
 // Records the claim and login even if the upload itself is refused later: both are facts about the past.
 // Returns {record, ends}. Without a record the login is still undecided.
 export function claimRecord(family, claim, doc, base, evidence) {
@@ -241,6 +261,7 @@ export function claimRecord(family, claim, doc, base, evidence) {
     logins.push([claim.since, end])
     record.logins = logins.slice(-maxLogins)
   }
+  if (family.strict) extendBySession(family, doc, base)
   return {record, ends}
 }
 
@@ -285,14 +306,15 @@ export function isolateLogin(doc, base, claim, record, family, prior) {
 
 // Farm events and fights carry their own times. File each under the character whose login contains it.
 export function splitHistory(doc, own, record, family) {
-  const elsewhere = new Map()
+  const elsewhere = new Map(), held = []
   let excluded = 0
   for (const [field, rows] of [['farm', 'events'], ['combat', 'encounters']]) {
     if (!Array.isArray(doc[field]?.[rows])) continue
     const kept = []
     for (const entry of doc[field][rows]) {
       const other = own(entry.eventTime) ? record : ownerAt(family, entry.eventTime)
-      if (!other) excluded++
+      if (!other && field === 'combat' && waits(family, entry.eventTime)) held.push(entry)
+      else if (!other) excluded++
       else if (other === record) kept.push(entry)
       else {
         const target = elsewhere.get(other.id) ?? elsewhere.set(other.id, {characters: {[other.id]: {}}}).get(other.id)
@@ -301,7 +323,7 @@ export function splitHistory(doc, own, record, family) {
     }
     doc[field][rows] = kept
   }
-  return {elsewhere: [...elsewhere.values()], excluded}
+  return {elsewhere: [...elsewhere.values()], excluded, held}
 }
 
 export function renameLive(doc, base, id) {
@@ -367,21 +389,27 @@ export function isolateSave(doc, record, prior, player) {
 }
 
 // Scans keep the time the auction house was read. The price history mixes both characters' visits.
-export function isolateMarket(doc, base, record, family, previous, now) {
-  const kept = {}, times = []
+// Without a record none of these characters is active. Returns the scans to hold, or {rejected}.
+export function isolateMarket(doc, base, record, family, previous) {
+  const kept = {}, held = {}
+  let foreign = !record, refused = false
   for (const [key, scan] of Object.entries(doc.scans[base] ?? {})) {
-    const at = scan?.data?.at
-    if (ownerAt(family, at) === record) kept[key] = scan
-    else times.push(at)
+    const at = scan?.data?.at, owner = ownerAt(family, at)
+    if (owner && owner === record) kept[key] = scan
+    else if (waits(family, at)) held[key] = scan
+    else {
+      refused = true
+      foreign ||= !!owner
+    }
   }
-  if (!Object.keys(kept).length && times.length) {
-    // /live has not confirmed this login up to the scan yet. Helpers never resend a scan after a refusal.
-    const end = lastLogin(record)?.[1] ?? 0
-    return times.some(at => at > end && now - at < 600) ? {rejected: 'different_character', retry: 60} : {rejected: 'different_character'}
+  const waiting = Object.keys(held).length > 0
+  if (!waiting && !Object.keys(kept).length && (refused || !record)) return {rejected: foreign ? 'different_character' : 'identity_conflict'}
+  if (record) {
+    doc.scans = Object.keys(kept).length ? {[record.id]: kept} : {}
+    const history = previous?.priceHistory?.[record.id]
+    doc.priceHistory = history ? {[record.id]: history} : {}
+    if (previous?.historyCoverage) doc.historyCoverage = previous.historyCoverage
+    else delete doc.historyCoverage
   }
-  doc.scans = Object.keys(kept).length ? {[record.id]: kept} : {}
-  const history = previous?.priceHistory?.[record.id]
-  doc.priceHistory = history ? {[record.id]: history} : {}
-  if (previous?.historyCoverage) doc.historyCoverage = previous.historyCoverage
-  else delete doc.historyCoverage
+  return waiting ? {held: {...doc, scans: {[base]: held}, priceHistory: {}}} : {}
 }

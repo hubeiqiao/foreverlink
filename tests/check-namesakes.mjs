@@ -350,22 +350,159 @@ test('standalone fights and scans are filed by a proven login, or refused', asyn
   let {history} = await f.read(T0 + 702)
   assert.ok(history[X].includes('late-A') && !history[X].includes('now-B'))
   assert.ok(history[B].includes('now-B') && !history[B].includes('late-A'))
-  assert.ok(reason(await f.combat(combat(fight('unknown', T0 + 900)), T0 + 901)))
-  const scan = (at, item, field = 'ahScan') => ({[field]: section(at, {at, market: 'faction', items: [[item, 100, 5, 5, 100]]})})
-  const market = (generation, scans) => ({version: 1, generation: generation * 1000, scans: {[X]: scans},
-    priceHistory: {[X]: {faction: {9009: [[20000, 1, 1, 1]]}}}})
-  assert.ok(reason(await f.market(market(T0 + 702, scan(T0 + 550, 9010)), T0 + 703)), "A's scan is not B's")
-  assert.equal(await f.market(market(T0 + 703, {...scan(T0 + 650, 8010), ...scan(T0 + 550, 9010, 'ahScanNeutral')}), T0 + 704), null)
-  let state = await f.read(T0 + 705)
-  assert.match(text(state.rows[B].market), /8010/)
-  assert.doesNotMatch(text(state.rows), /9010|9009/)
-  // A scan ahead of the last capture is retried for a while, then dropped.
-  const ahead = market(T0 + 800, scan(T0 + 790, 8011))
-  assert.equal((await f.market(ahead, T0 + 800)).retry, 60)
-  assert.equal((await f.market(ahead, T0 + 800 + 11 * 60)).retry, undefined)
-  await f.live(capture({since: T0 + 600, at: T0 + 810, equip: items('B'), owner: {token: B1, siblings: [A1]}}))
-  assert.equal(await f.market(ahead, T0 + 811), null)
-  assert.match(text((await f.read(T0 + 812)).rows[B].market), /8011/)
+  const market = (generation, scans) => ({...scanDoc(generation, scans), priceHistory: {[X]: {faction: {9009: [[20000, 1, 1, 1]]}}}})
+  assert.ok(reason(await f.market(market(T0 + 702, houseScan(T0 + 550, 9010)), T0 + 703)), "A's scan is not B's")
+  assert.equal(await f.market(market(T0 + 703, {...houseScan(T0 + 650, 8010), ...houseScan(T0 + 550, 9010, 'ahScanNeutral')}), T0 + 704), null)
+  const state = await f.read(T0 + 705)
+  assert.match(text(state.rows[B].market), /(?<!\d)8010/)
+  assert.doesNotMatch(text(state.rows), /(?<!\d)(?:9010|9009)/)
+})
+
+// Item IDs are matched as whole numbers: a timestamp can end in the same digits.
+// Helpers send a scan or a fight at once, and the /live that proves its login only when the player asks.
+const houseScan = (at, item, field = 'ahScan') => ({[field]: section(at, {at, market: field === 'ahScan' ? 'faction' : 'neutral', items: [[item, 100, 5, 5, 100]]})})
+const scanDoc = (generation, scans) => ({version: 1, generation: generation * 1000, scans: {[X]: scans}, priceHistory: {}})
+const fightDoc = (...rows) => ({version: 1, currentCharacter: X, characters: {[X]: {sections: {}}}, combat: {id: X, encounters: rows}})
+const playA = (at, more) => capture({since: T0, at, equip: items('A'), owner: {token: A1, siblings: [B1]}, ...more})
+const playB = (since, at, more) => capture({since, at, equip: items('B'), owner: {token: B1, siblings: [A1]}, ...more})
+const scansOf = async (f, at) => Object.fromEntries(Object.entries((await f.ask(at, 'whoami')).sources.auctionFullScans)
+  .map(([house, {at, source}]) => [house, {at, source}]))
+const iso = at => new Date(at * 1000).toISOString()
+
+for (const cold of [false, true]) {
+  test('a scan that overtakes the proof of its login is shown once that proof arrives' + (cold ? ', restarting between uploads' : ''), async () => {
+    const f = account({cold})
+    assert.ok((await f.live(playA(T0 + 60))).checkpoint)
+    const scans = {...houseScan(T0 + 50, 9010), ...houseScan(T0 + 900, 9020, 'ahScanNeutral')}
+    assert.deepEqual(await f.market(scanDoc(T0 + 901, scans), T0 + 902), {held: true})
+    let state = await f.read(T0 + 903)
+    assert.match(text(state.rows[X].market), /(?<!\d)9010/)
+    assert.doesNotMatch(text(state.rows), /(?<!\d)9020/, 'nothing unproven is stored with the character')
+    const waiting = await f.ask(T0 + 904, 'whoami')
+    assert.deepEqual(Object.keys(waiting.sources.auctionFullScans), ['faction'])
+    assert.match(waiting.arriving, /neutral auction house.*Do not ask the player to scan/)
+    // The same document again is not stored a second time.
+    const rows = {sql: 'SELECT k, v FROM live ORDER BY k', at: T0 + 905}
+    const [before] = await f.run(rows)
+    assert.equal(await f.market(scanDoc(T0 + 901, scans), T0 + 905), null)
+    assert.deepEqual((await f.run(rows))[0], before)
+    assert.ok((await f.live(playA(T0 + 930))).checkpoint)
+    assert.deepEqual(await scansOf(f, T0 + 931), {faction: {at: iso(T0 + 50), source: 'live'}, neutral: {at: iso(T0 + 900), source: 'live'}})
+    assert.equal((await f.ask(T0 + 931, 'whoami')).arriving, undefined)
+    assert.deepEqual((await f.run({sql: "SELECT k FROM live WHERE k GLOB 'w*'", at: T0 + 932}))[0], [])
+    // Released helpers can send a document again after a restart, and an older one late.
+    state = await f.read(T0 + 940)
+    await f.market(scanDoc(T0 + 901, scans), T0 + 941)
+    await f.market(scanDoc(T0 + 800, houseScan(T0 + 40, 9030)), T0 + 942)
+    assert.deepEqual((await f.read(T0 + 943)).rows[X].market.scans, state.rows[X].market.scans)
+  })
+}
+
+test('a document with nothing but an unproven scan is accepted, and the scan follows', async () => {
+  const f = account()
+  await f.live(playA(T0 + 60))
+  assert.deepEqual(await f.market(scanDoc(T0 + 901, houseScan(T0 + 900, 9020)), T0 + 902), {held: true})
+  assert.deepEqual(await scansOf(f, T0 + 903), {})
+  // Nothing in the answer may send the player back to the auction house.
+  const flips = await f.ask(T0 + 903, 'price', {item: '2589'})
+  assert.match(flips.arriving, /faction auction house/)
+  assert.doesNotMatch(text(flips), /auction_scan|Run a full scan|No full (auction )?scan/)
+  await f.live(playA(T0 + 930))
+  assert.equal((await scansOf(f, T0 + 931)).faction.at, iso(T0 + 900))
+})
+
+test('a held scan leaves the stored one of its house in place, and only a newer one replaces it', async () => {
+  const f = account()
+  await f.live(playA(T0 + 60))
+  await f.market(scanDoc(T0 + 51, houseScan(T0 + 50, 9010)), T0 + 61)
+  assert.deepEqual(await f.market(scanDoc(T0 + 901, houseScan(T0 + 900, 9020)), T0 + 902), {held: true})
+  assert.equal((await scansOf(f, T0 + 903)).faction.at, iso(T0 + 50))
+  assert.deepEqual(await f.market(scanDoc(T0 + 951, houseScan(T0 + 950, 9030)), T0 + 952), {held: true})
+  await f.live(playA(T0 + 960))
+  const {market} = (await f.read(T0 + 961)).rows[X]
+  assert.equal(market.scans[X].ahScan.data.at, T0 + 950)
+  assert.doesNotMatch(text(market), /(?<!\d)90[12]0/)
+})
+
+test('a fight that overtakes the proof of its login is kept and shown once it is proven', async () => {
+  const f = account()
+  await f.live(playA(T0 + 60))
+  const raid = {...fight('ahead', T0 + 900), raid: {players: [{name: 'Elm', class: 'DRUID', damage: 5}]}}
+  assert.deepEqual(await f.combat(fightDoc(fight('known', T0 + 40), raid), T0 + 901), {history: {excluded: 0}, held: true})
+  let {history} = await f.read(T0 + 902)
+  assert.deepEqual(history[X], ['known'])
+  assert.match((await f.ask(T0 + 903, 'my_combat')).arriving, /1 boss fight /)
+  await f.live(playA(T0 + 930))
+  ;({history} = await f.read(T0 + 931))
+  assert.deepEqual([Object.keys(history), history[X].filter(key => key === 'ahead').length > 0], [[X], true])
+  assert.equal((await f.ask(T0 + 932, 'my_combat')).arriving, undefined)
+})
+
+test('what a namesake did before its first /live is filed under the namesake', async () => {
+  for (const known of [false, true]) {
+    // Whoever came first has the plain ID.
+    const f = account(), [idA, idB] = known ? [B, X] : [X, B]
+    if (known) await f.live(playB(T0 - 300, T0 - 200))
+    await f.live(playA(T0 + 60))
+    await f.market(scanDoc(T0 + 51, houseScan(T0 + 50, 9010)), T0 + 61)
+    // B logs in at T0 + 800. The helper pushes both before anybody asks.
+    await f.market(scanDoc(T0 + 901, houseScan(T0 + 900, 8020)), T0 + 902)
+    await f.combat(fightDoc(fight('fightB', T0 + 900)), T0 + 903)
+    // A late or restamped capture of A proves nothing about that time.
+    for (const at of [T0 + 904, T0 + 905]) await f.live({...playA(T0 + 60), updatedAt: at}, at)
+    let state = await f.read(T0 + 906)
+    assert.doesNotMatch(text(state.rows), /(?<!\d)8020/)
+    assert.ok(!Object.entries(state.history).some(([id, keys]) => [X, B].includes(id) && keys.includes('fightB')))
+    assert.ok((await f.live(playB(T0 + 800, T0 + 930))).checkpoint)
+    state = await f.read(T0 + 931)
+    assert.equal(state.current, idB)
+    assert.match(text(state.rows[idB].market), /(?<!\d)8020/)
+    assert.doesNotMatch(text(state.rows[idA]), /(?<!\d)8020/)
+    assert.deepEqual([state.history[idB], state.history[idA] ?? []], [['fightB'], []])
+  }
+})
+
+test('a time between two logins that nobody owns is never filed, and the last login ends with its own records', async () => {
+  const key = (since, n) => (since % 1048576 * 1000 + 7).toString(16) + ':' + n
+  const loot = (id, at) => ({key: id, kind: 'loot', eventTime: at, data: {id: 9100, count: 1}})
+  for (const [who, proof, filed] of [['the same login', key(T0, 5), true], ['another login', key(T0 + 700, 5), false], ['no login', 'farm', false]]) {
+    const f = account()
+    await f.live(playA(T0 + 60))
+    await f.market(scanDoc(T0 + 901, houseScan(T0 + 900, 9020)), T0 + 902)
+    await f.combat(fightDoc(fight('gap', T0 + 890)), T0 + 903)
+    // A /reload starts a new login before anybody asked. The unsent events still name the login they were recorded in.
+    assert.ok((await f.live(capture({since: T0 + 1000, at: T0 + 1060, equip: items('A'), owner: {token: A1, siblings: [B1]},
+      farm: [loot(proof, T0 + 910)]}))).checkpoint)
+    const {rows, history} = await f.read(T0 + 1061)
+    assert.equal(/(?<!\d)9020/.test(text(rows)), filed, who)
+    assert.deepEqual(history[X] ?? [], filed ? [proof, 'gap'].sort() : [], who)
+    assert.deepEqual(Object.keys(history), filed ? [X] : [], who)
+    assert.deepEqual((await f.run({sql: "SELECT k FROM live WHERE k GLOB 'w*'", at: T0 + 1062}))[0], [], 'nothing waits for a login that is over')
+  }
+})
+
+test('a scan of a character that is not active yet waits for its switch instead of pausing the helper', async () => {
+  const f = account(), other = 'aaaaaaaa-cccccccc'
+  const elm = at => capture({id: other, since: T0 + 100, at, job: 'DRUID', level: 20})
+  const doc = {version: 1, generation: (T0 + 201) * 1000, scans: {[other]: houseScan(T0 + 200, 7010)}, priceHistory: {[other]: {faction: {7011: [[20000, 1, 1, 1]]}}}}
+  await f.live(capture({since: T0, at: T0 + 60}))
+  assert.equal(reason(await f.live(elm(T0 + 150))), 'different_character')
+  assert.deepEqual(await f.market(doc, T0 + 202), {held: true})
+  assert.doesNotMatch(text((await f.read(T0 + 203)).rows), /(?<!\d)701\d/)
+  assert.ok((await f.live(elm(T0 + 400))).checkpoint)
+  const {current, rows} = await f.read(T0 + 401)
+  assert.equal(current, other)
+  assert.match(text(rows[other].market), /(?<!\d)(?:7010.*7011|7011.*7010)/)
+  assert.doesNotMatch(text(rows[X]), /(?<!\d)701\d/)
+  // With a namesake family as well.
+  const g = account()
+  await g.live(playA(T0 + 60))
+  await g.save({...save({at: T0 + 300, player: T0 + 290}), characters: [{id: other, name: 'Elm', job: 'DRUID', level: 20}]}, T0 + 301)
+  assert.deepEqual(await g.market(scanDoc(T0 + 501, houseScan(T0 + 500, 9020)), T0 + 502), {held: true})
+  assert.ok((await g.live(capture({since: T0 + 450, at: T0 + 530, equip: items('A'), owner: {token: A1, siblings: [B1]}}))).checkpoint)
+  const back = await g.read(T0 + 531)
+  assert.equal(back.current, X)
+  assert.match(text(back.rows[X].market), /(?<!\d)9020/)
 })
 
 test('a player without a namesake keeps the same ID, saves and history', async () => {

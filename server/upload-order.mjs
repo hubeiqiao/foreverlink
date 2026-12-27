@@ -68,7 +68,7 @@ function boundTime(time, stamp, received) {
   return time > received ? Math.max(0, Math.min(received, time - Math.max(0, stamp - received))) : time
 }
 
-function boundSection(row, stamp, received) {
+export function boundSection(row, stamp, received) {
   for (const field of ['eventTime', 'lineTime', 'observedAt']) {
     if (row[field] > received) row[field] = boundTime(row[field], stamp, received)
   }

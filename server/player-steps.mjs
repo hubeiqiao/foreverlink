@@ -14,6 +14,31 @@ export const sameSteps = text => (text.match(MARK) ?? []).join('')
 export const unmarked = value => typeof value === 'string' ? plain(value) : !value || typeof value !== 'object' ? value
   : Array.isArray(value) ? value.map(unmarked) : Object.fromEntries(Object.entries(value).map(([key, row]) => [key, unmarked(row)]))
 
+// Cloud holds a scan or fight until a /live proves its login (server/namesakes.mjs). A sentence that asks for a scan of
+// such a house would have the player repeat it.
+export function withArriving(out, {houses, fights}, {market, combat}) {
+  const at = house => new Date(houses[house] * 1000).toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
+  const scanned = Object.keys(houses)
+  const wait = ' It shows up once the game reports again, usually within a minute while the character is logged in.'
+  const said = house => `A full scan of the ${house} auction house from ${at(house)} has reached ForeverLink and is being matched to its character.` + wait
+  let asked = false
+  // Other parts find rows of an answer by identity, so only the sentences are replaced.
+  const walk = node => {
+    for (const [key, value] of Object.entries(node)) {
+      if (value && typeof value === 'object') walk(value)
+      const house = typeof value === 'string' && scanned.find(name => value.includes(OPEN + 'auction_scan:' + name + CLOSE))
+      if (!house) continue
+      asked = true
+      node[key] = said(house)
+    }
+  }
+  if (scanned.length) walk(out)
+  const say = [...(market || asked ? scanned.map(house => said(house) + ' Do not ask the player to scan it again, and do not call the scan missing.') : []),
+    ...(combat && fights ? [`${fights} boss fight${fights > 1 ? 's have' : ' has'} reached ForeverLink and ${fights > 1 ? 'are' : 'is'} being matched to the character.${wait} Do not call ${fights > 1 ? 'them' : 'it'} missing.`] : [])]
+  if (!say.length) return out
+  return {arriving: say.join(' '), ...out}
+}
+
 const PROFESSIONS = {Alchemy: '炼金术', Blacksmithing: '锻造', Cooking: '烹饪', Enchanting: '附魔', Engineering: '工程学', 'First Aid': '急救',
   Leatherworking: '制皮', Smelting: '熔炼', Tailoring: '裁缝'}
 const professionName = (name, zh) => zh ? PROFESSIONS[name] ?? name : Object.keys(PROFESSIONS).find(key => PROFESSIONS[key] === name) ?? name

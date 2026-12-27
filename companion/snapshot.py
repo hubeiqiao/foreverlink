@@ -54,9 +54,12 @@ def read(p, *, strict=False, reader=Path.read_bytes):
 
 
 def unpack(v):
- if isinstance(v,str):v=cbor2.loads(v.encode('latin1')) if cbor2 else {}
+ # Auctionator can save an empty or cut-off part. That must cost only its prices, not bags and quests too.
+ if isinstance(v,str):
+  try:v=cbor2.loads(v.encode('latin1')) if cbor2 else {}
+  except Exception:return {} # The native and the bundled decoder raise different types.
  if isinstance(v,dict) and v.get('serialized'):
-  return {k:w for i,s in v.items() if isinstance(i,int) for k,w in unpack(s).items()}
+  return {k:w for i,s in v.items() if isinstance(i,int) and isinstance(part:=unpack(s),dict) for k,w in part.items()}
  return v
 def items(d):
  out=[]

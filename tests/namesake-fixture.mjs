@@ -31,6 +31,7 @@ before(async () => {
     import {LiveState as OldState} from ${JSON.stringify(join(dir, 'server/live-do.mjs'))}
     import {normalizeUpload as oldUpload} from ${JSON.stringify(join(dir, 'server/worker.mjs'))}
     export class Probe extends DurableObject {
+      alarm() {}
       async run(ops) {
         const real = Date.now, out = []
         try {

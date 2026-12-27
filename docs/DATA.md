@@ -44,6 +44,8 @@ Without the updated addon, Cloud keeps the earlier record and refuses a differen
 
 The token lives in the account's `ForeverLink.lua`, next to the GUID it belongs to. The GUID is never sent. A rename, a new surname or a copied `WTF` folder keeps the right token. After a reinstall Cloud recognizes the character by its equipment, or continues the record when no other character is known. A same-class character first seen by a fresh installation, with no contradiction, is treated as that reinstall. If one installation later sees both, Cloud separates them from then on and labels the shared record.
 
+Released helpers send a finished scan or fight at once, but `/live`, which proves how far a login goes, only when the player asks. Once a namesake is known, Cloud holds a scan or fight from after the last proven moment apart and accepts the upload. No answer shows its contents. The next `/live` files it under the character whose login contains its time. With an open socket Cloud asks for that `/live` itself after a new scan. What falls between two logins and has no owner is dropped. Until a scan is filed, answers carry `arriving` instead of asking for another scan.
+
 ## When Cloud reports HTTP 409 `outdated_upload`
 
 The helper log can show `HTTP 429 live_interval` for the same refusal. Helpers from 0.4.36 onward then wait 15 to 60 seconds before the next live capture, while saves continue.

@@ -110,3 +110,11 @@ class OptionalCborTests(unittest.TestCase):
         data = bytes.fromhex('a11902bda1616d1904d2').decode('latin1')
         with patch.object(snapshot, 'cbor2', self.fallback):
             self.assertEqual(snapshot.unpack(data), {701: {'m': 1234}})
+
+    def test_one_unreadable_part_does_not_stop_the_whole_save(self):
+        good, empty, emptied, broken = '\xa1\x19\x02\xbd\x01', '\xf6', '\x80', '\xa1\x19'
+        for decoder in filter(None, (snapshot.cbor2, self.fallback)):
+            for part in (empty, emptied, broken, None):
+                with self.subTest(part=part, decoder=type(decoder).__name__), patch.object(snapshot, 'cbor2', decoder):
+                    self.assertEqual(snapshot.unpack({'serialized': True, 1: good, 2: part}), {701: 1})
+                    self.assertEqual(snapshot.unpack(broken), {})

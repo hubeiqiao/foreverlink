@@ -864,11 +864,10 @@ await test('a helper that lost its saves can still switch characters from live d
   // The normal save gets three minutes to arrive first.
   assert.equal(await put('/live', capture('fixture-a', now - 50, now - 49)), 429)
   assert.equal(await put('/live', capture('fixture-a', now - 50, now - 48)), 429)
-  // An auction scan of the waiting character is retried, not lost. Any other character's is refused.
+  // An auction scan of the waiting character is held for it, not lost. Any other character's is refused.
   const market = id => ({version: 1, generation: (now - 49) * 1000, priceHistory: {}, scans: {[id]: {ahScan: {
     eventTime: now - 49, source: 'general.log', data: {at: now - 49, market: 'faction', items: [[2589, 100, 5]]}}}}})
-  const retry = await f.put('/live/market', account.upload_token, market('fixture-a'))
-  assert.deepEqual([retry.status, retry.headers.get('Retry-After')], [429, '60'])
+  assert.equal(await put('/live/market', market('fixture-a')), 204)
   assert.equal(await put('/live/market', market('fixture-c')), 409)
   // The current character is still sending, for example from another computer. The wait starts again.
   assert.equal(await stub.ageSwitch(wait), 1)
@@ -882,8 +881,11 @@ await test('a helper that lost its saves can still switch characters from live d
   closed.heartbeat.gameRunning = false
   assert.equal(await put('/live', closed), 429)
 
+  const scans = async () => (await (await f.mcp(token, 'tools/call',
+    {name: 'character', arguments: {view: 'sources'}})).json()).result.structuredContent.sources.auctionFullScans
+  assert.doesNotMatch(JSON.stringify(await scans() ?? {}), /"live"/, 'not shown for the character that is still active')
   assert.equal(await put('/live', capture('fixture-a', now - 50, now - 44)), 204)
-  assert.equal(await put('/live/market', market('fixture-a')), 204)
+  assert.equal((await scans()).faction.at, new Date((now - 49) * 1000).toISOString(), 'filed without another upload')
   let current = await status()
   assert.equal(current.character, 'fixture-a')
   assert.equal(current.feed.status, 'live')
@@ -5911,6 +5913,61 @@ async function reconnectFixture(f) {
   }
   return {stub, capture, put, ask, connect, owner, call}
 }
+
+// The addon's login token, as released helpers pass it on. Another character with this first name is known.
+const tokenCapture = (since, at) => {
+  const key = '!FLK2:owner'.padEnd(121, '_'), row = {eventTime: since, lineTime: since, source: 'general.log'}
+  return {version: 1, updatedAt: at, heartbeat: {at, gameRunning: true, companionVersion: helperRelease.version}, region: 'US',
+    sources: {'general.log': {lastLineAt: at}}, currentCharacter: 'fixture-a', characters: {'fixture-a': {client: {...row, data: {version: '9.9.9'}},
+      sections: {player: {...row, data: {name: 'Oak', class: 'HUNTER', level: 30}}},
+      recipes: {[key]: {...row, data: {profession: key, count: 1, recipes: [{name: JSON.stringify({token: 'a'.repeat(24), since, siblings: ['b'.repeat(24)]})}]}}}}}}
+}
+await test('a scan and a fight sent before the login is proven that far are in the next answer, without a new scan', () => runtime(async f => {
+  for (const answers of ['at once', 'when asked']) {
+    const {put, owner, call, stub} = await reconnectFixture(f)
+    const now = Math.floor(Date.now() / 1000), since = now - 600
+    const scan = (at, market) => ({eventTime: at, lineTime: at, source: 'general.log', data: {at, market, items: [[2589, 100, 5, 5, 100]]}})
+    assert.equal((await put(tokenCapture(since, now - 300))).status, 204)
+    let pulls = 0, socket
+    const {promise: acked, resolve} = Promise.withResolvers()
+    const connect = async () => {
+      socket = (await f.request('/live/socket', {headers: {...auth(owner.upload_token), Upgrade: 'websocket'}})).webSocket
+      socket.addEventListener('message', event => {
+        const message = JSON.parse(event.data)
+        if (message.type === 'ack') resolve(message)
+        if (message.type !== 'pull') return
+        pulls++
+        socket.send(JSON.stringify({type: 'live', id: message.id, doc: tokenCapture(since, Date.now() / 1000)}))
+      })
+      socket.accept()
+    }
+    if (answers === 'at once') await connect()
+    try {
+      const market = {version: 1, generation: now * 1000 - 1000, priceHistory: {},
+        scans: {'fixture-a': {ahScan: scan(now - 400, 'faction'), ahScanNeutral: scan(now - 100, 'neutral')}}}
+      assert.equal((await f.put('/live/market', owner.upload_token, market)).status, 204)
+      const fight = {key: 'enc:1', id: 1084, encounter: 'Fixture Boss', start: now - 190, eventTime: now - 130, duration: 60, success: true, damage: 1000, dps: 16, abilities: []}
+      assert.equal((await f.put('/live/combat', owner.upload_token, {version: 1, currentCharacter: 'fixture-a', characters: {'fixture-a': {sections: {}}},
+        combat: {id: 'fixture-a', encounters: [fight]}})).status, 204)
+      if (socket) assert.equal((await Promise.race([acked, new Promise(resolve => setTimeout(resolve, 5000))]))?.ok, true)
+      else {
+        // The state of an account that an earlier version refused.
+        await stub.expire('usage', {uploadFailure: {status: 409, error: 'outdated_upload', path: '/live/combat', reason: 'different_character'}})
+        await connect()
+      }
+      // A price question normally reads the stored capture.
+      const price = (await call('economy', {view: 'price', item: '2589'})).result.structuredContent
+      assert.equal(price.arriving, undefined)
+      assert.equal(price.houses.neutral.copper, 100)
+      const status = (await call('character', {view: 'sources'})).result.structuredContent
+      assert.deepEqual(Object.entries(status.sources.auctionFullScans).map(([house, row]) => [house, row.at, row.source]),
+        [['faction', new Date((now - 400) * 1000).toISOString(), 'live'], ['neutral', new Date((now - 100) * 1000).toISOString(), 'live']])
+      assert.doesNotMatch(JSON.stringify(status), /cloudUpload|different character/)
+      assert.equal((await call('combat', {view: 'encounters'})).result.structuredContent.encounters.length, 1)
+      assert.ok(pulls <= 2, 'one capture per held scan, or the one of the question')
+    } finally { socket?.close() }
+  }
+}))
 
 await test('refused live captures of released helpers are spaced, and the first accepted one ends the wait', () => runtime(async f => {
   const {stub, capture, owner} = await reconnectFixture(f)

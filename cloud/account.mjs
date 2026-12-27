@@ -730,10 +730,13 @@ export class CloudAccount extends DurableObject {
 
   computerStatus(reader, id) { return this.#readableBy(reader) ? this.#computerStatus(id) : null }
 
+  // A scan or fight that overtook the newest capture is in the answer only after the next one.
+  #pullsFor(name, args) { return (needsLivePull(name, args) || this.#live().awaitsProof()) && !this.#live().hasAlt(args.id) }
+
   async computerTool(reader, name, args, renderCard) {
     if (!this.#readableBy(reader)) return null
     let pull
-    if (needsLivePull(name, args) && !this.#live().hasAlt(args.id)) {
+    if (this.#pullsFor(name, args)) {
       if (!this.#openSocket()) this.#noteQuestion()
       pull = await this.#freshLive(name)
     }
@@ -1131,10 +1134,24 @@ export class CloudAccount extends DurableObject {
     return {outcome, unanswered: true}
   }
 
+  // However recent, a capture from before a held scan cannot answer for it.
+  #captureAge() {
+    const age = this.#live().captureAge()
+    return this.#live().awaitsProof() ? Math.max(age, liveFresh + 1) : age
+  }
+
+  // A /reload or logout before the next question would leave a held scan or fight without an owner for good. Fights
+  // arrive in a row, so for them the idle interval is enough.
+  #proveHeld(market) {
+    const socket = this.#openSocket()
+    if (!socket || this.#pull || !(market || this.#live().captureAge() > idleLiveInterval * 1000)) return
+    this.ctx.waitUntil(this.#requestPull(socket, false, true))
+  }
+
   async #freshLive(name) {
     if (this.env.CLOUD_UPLOADS_PAUSED === '1' || this.env.CLOUD_LIVE_MODE === 'polling' || await this.#cnPaused()) return {outcome: 'no_socket'}
     let socket = this.#openSocket()
-    const age = this.#live().captureAge()
+    const age = this.#captureAge()
     if (!socket && !this.#recentContact()) return {outcome: 'no_socket', helperGone: this.#helperGone()}
     if (age <= liveFresh) return {outcome: socket ? 'fresh' : 'no_socket'}
     // A burst of different recipe queries otherwise waits 2.5 s on the same
@@ -1150,7 +1167,7 @@ export class CloudAccount extends DurableObject {
     // to the replacement socket. All participants share the original deadline.
     for (let attempt = 0; attempt < 2 && Date.now() < deadline; attempt++) {
       if (!socket && this.#recentContact()) socket = await this.#waitForSocket(deadline)
-      if (this.#live().captureAge() <= liveFresh) return {outcome: 'fresh', waitMs: performance.now() - started}
+      if (this.#captureAge() <= liveFresh) return {outcome: 'fresh', waitMs: performance.now() - started}
       if (!socket || Date.now() >= deadline) break
       status = await this.#requestPull(socket, name === 'my_combat' || name === 'raid_combat', false, deadline)
       if (status !== 'no_socket') break
@@ -1424,9 +1441,6 @@ export class CloudAccount extends DurableObject {
     if (pull && !pull.followed) pull.gap = combatGap(doc, pull.combat, state)
     const saved = kind ? await state.putDocument(kind, doc, account.lastUpload)
       : await state.put(doc, market, {checkpoint, combatOnly, receivedAt: account.lastUpload})
-    if (saved?.retry) {
-      return rateLimited('helper_interval', 'Cloud is switching characters. Retry after the indicated delay.', saved.retry)
-    }
     if (saved === false || saved?.rejected) {
       // Released helpers recognize this code and retain their pending history.
       const reason = saved?.rejected ?? 'conflicting_generation'
@@ -1447,9 +1461,13 @@ export class CloudAccount extends DurableObject {
     this.#noteHints(hintUse)
     const usage = this.#usage()
     // A save from the moment of a login cannot tell namesakes apart. Live data that proves the login answers that refusal.
-    const recovered = usage.uploadFailure?.path === path || (saved?.proven && usage.uploadFailure?.path === '/snapshot' &&
+    // An accepted capture also settles who is playing, and carries every fight that was refused for it.
+    const recovered = usage.uploadFailure?.path === path ||
+      (path === '/live' && usage.uploadFailure?.path?.startsWith('/live/') && usage.uploadFailure.reason === 'different_character') ||
+      (saved?.proven && usage.uploadFailure?.path === '/snapshot' &&
       usage.uploadFailure.error === 'outdated_upload' && ['identity_conflict', 'different_character'].includes(usage.uploadFailure.reason))
     if (recovered) delete usage.uploadFailure
+    if (saved?.held) this.#proveHeld(market)
     const resumed = path === '/live' && usage.liveRefusal
     if (resumed) delete usage.liveRefusal
     this.#recentReads = new Map()
@@ -1528,7 +1546,7 @@ export class CloudAccount extends DurableObject {
     const id = message?.id
     const readArgs = read ? normalizeArguments(params?.name, toolArgs) : toolArgs
     const name = read ? resolveTool(params?.name, readArgs) : null
-    const pullNeeded = read && !account.armory && needsLivePull(name, readArgs) && !this.#live().hasAlt(readArgs.id)
+    const pullNeeded = read && !account.armory && this.#pullsFor(name, readArgs)
     // Read from this object, so an account without a second computer makes no further request.
     const computers = call ? this.#computers() : []
     // A linked computer checks its permission on every read, so its answers are never repeated from this memory.
