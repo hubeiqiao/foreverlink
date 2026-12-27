@@ -282,7 +282,9 @@ const options = {
         inspect() {
           const {sql, kv} = this.ctx.storage
           const tables = sql.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('live', 'farm_event', 'combat_event')").toArray()
-          return {data: Object.fromEntries(kv.list()), tables: tables.map(row => row.name)}
+          const meta = sql.exec("SELECT name FROM sqlite_master WHERE name = 'live_meta'").toArray().length
+          const growth = meta ? sql.exec("SELECT k FROM live_meta WHERE k GLOB 'growth:*'").toArray().length : 0
+          return {data: Object.fromEntries(kv.list()), tables: tables.map(row => row.name), growth}
         }
         hintMark() { return this.ctx.storage.kv.get('hintUse') }
         async expire(name, ms) {
@@ -2065,12 +2067,13 @@ await runtime(async f => {
   const stub = await f.account(a.account_id)
   const control = await f.registry()
   assert.equal(await control.countPair(a.account_id), 1)
+  assert.equal((await stub.inspect()).growth, 1, 'the growth record exists before the account is deleted')
   const remove = () => f.request('/v1/accounts/me', {method: 'DELETE', headers: auth(a.upload_token)})
   assert.equal((await remove()).status, 204)
   assert.equal((await remove()).status, 204)
   const afterDelete = await stub.inspect()
   assert.deepEqual(Object.keys(afterDelete.data), [])
-  assert.equal(afterDelete.tables.length, 0)
+  assert.deepEqual([afterDelete.tables.length, afterDelete.growth], [0, 0])
   assert.equal(await stub.runRetention(), null)
   assert.equal(await control.countPair(a.account_id), 0)
   assert.equal((await f.mcp(tokens.access_token, 'ping')).status, 401)

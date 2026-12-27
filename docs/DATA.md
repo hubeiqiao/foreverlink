@@ -126,6 +126,8 @@ The count is every distinct synced field in the [capability reference](CAPABILIT
 
 **You play.** The addon adds up, per hour, place and level, how long you were active or AFK, the experience you gained and how your gold changed. It also keeps level-ups, quests you handed in with their rewards, and daily gold by source (quests, looted coins, vendors, mail, auction house). `character` → `detail` with section `progress` gives experience per hour, a range for the time to the next level and to 60, and the best places so far. `economy` → `income` shows the gold sources. Nothing from before addon 0.4.67 is in it, and the answer names the start date.
 
+**You ask how your character grew.** `character` → `detail` with section `growth` lists dated milestones, compares then with now, and gives short series for charts. The server keeps one row per character for it (`server/growth-record.mjs`): the level, gold and item level of up to 180 days played, and dated changes of gear, professions, reputation, first boss kills, attunements and PvP rank. It writes the row when a later UTC day of play begins, plus once when a kind of value is first read, so the record starts on the day the server first saw the character. Level-ups, daily gold, Legacy challenges and recent boss fights come from their own records, some of them older. A day without play has no row and is never filled in. The record is in the account's own storage and is deleted with it. Local mode keeps none.
+
 **You loot a corpse.** The addon counts, per creature, how many corpses you looted and which items were in them. `character` → `detail` with section `loot` lists the creatures, and `loot.<creature or item>` shows one of them. These are corpses you looted, not kills. Counts from several computers are added up. Whether you were unlucky can be answered only with a drop rate from a cited source.
 
 **You open a vendor.** From addon 0.4.70, ForeverLink keeps what the window shows: each item with its price, stack, limited stock, other costs such as Merchant's Favor, and whether you can use it. `character` → `detail` with section `vendors` lists the vendors, and `vendors.<vendor, item or currency>` shows the items. The balance of Merchant's Favor and recipes you have not learned say whether a vendor was seen selling them. A list read with the class filter on, or not read in full, is marked and never counts as the whole list. A vendor you did not open is unknown. This has only been tested with invented data, not yet in a live client.
@@ -167,6 +169,21 @@ From addon 0.4.71 the same scan, at a faction house, also yields its gear. For e
 `readiness` → `raid` uses the [Forever character sheet's ranged calculation](https://github.com/Gethe/wow-ui-source/blob/forever/Interface/AddOns/Blizzard_UIPanels_Game/Camelot/PaperDollFrameStats.lua#L472-L479) when available. It adds the non-rating `GetRangedHitModifier()` and the percentage from `GetCombatRatingBonus(CR_HIT_RANGED)`. The melee modifier and direct physical percent-hit equip lines are shown for reference. Older captures without the ranged modifier use the melee modifier plus the same rating percentage and are labelled `legacy_estimate`. The equip lines repeat the rating, so they are used only when the rating is missing. Their subtotal excludes spell and set-bonus lines. `economy` → `price` provides a follow-up to `economy` → `history` when daily observations exist.
 
 **You open the mailbox.** About a second after the inbox loads, ForeverLink sends one `mail` record for the letters the game shows (at most 50). For each letter that carries items, money or COD it keeps the item IDs and counts, attached money, COD amount, days left, whether it was returned, and a kind: `auction_expired`, `auction_cancelled`, `auction_sold`, `auction_outbid`, `auction_won`, `own_character`, `player` or `system`. Auction kinds come from the game's auction subjects and invoices, and only for letters nobody can reply to. For `own_character` it keeps the sending character's name, when that character has logged in with ForeverLink on this account. It also records how many letters the inbox shows and how many exist, so answers say when letters beyond the 50 shown were not read. ForeverLink never takes, sends, returns or deletes mail. `character` → `detail` with section `mail` lists mailbox items with days left and an `expiresSoon` flag under 3 days, and crafting adds paid-for mailbox items to reagent totals as a separate `mail` count. COD items are listed but not counted. Like the bank, the capture survives `/reload`, relogs and companion restarts until you open the mailbox again.
+
+## Charts and tables
+
+When an answer has data worth drawing, it carries `visual` (`server/visuals.mjs`): final values with a title and column names, and one hint that asks for a chart or, where the client cannot draw, a table.
+
+| Form | Answers |
+|---|---|
+| Line | Price history by day; growth: level, gold on hand, item level, professions; boss health left at each wipe |
+| Bar | Net gold per day; net worth by part; experience or gold per hour by place; honor per battleground |
+| Progress bars | Reputations closest to the next rank, attunements, professions |
+| Table | Group combat, by member name and never ranked; craft and flip boards, upgrades, raid preparation, listings, dungeon loot, Statistics, vendors, currencies |
+| Ordered list | What to do next, growth milestones |
+| Plain text | One price, stat or count, location, hearthstone, connection status, news |
+
+A chart needs at least three points, or two bars. Charts repeat values of the answer, so they are left out first when an answer is full.
 
 ## What is never collected or uploaded
 

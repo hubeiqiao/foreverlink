@@ -26,6 +26,8 @@ import {levelingRequest} from './leveling.mjs'
 import {archiveScans, archiveStock, craftReportRequested, dungeonSince, feedStatus, inventoryNames, marketNotesRequested, marketScanTimes, observedCharacterName, withSiblingScans} from './live-tools.mjs'
 import {mergeSavedBank} from './bank.mjs'
 import {mergeHistories} from './history-schema.mjs'
+import {dayOf, dropGrowth, foldGrowth, newKinds} from './growth-record.mjs'
+import {isGrowthSection} from './growth.mjs'
 import {documentOrder, generation, latestAt, liveOrder} from './upload-order.mjs'
 import {PURGE_CN_GROUP_ROWS, dropGroupData, dropGroupMembers, groupDataBlock, knownRegion, ownEncounter, regionsIn} from './group-data.mjs'
 
@@ -373,6 +375,45 @@ export class LiveState extends DurableObject {
     return guard
   }
 
+  // How one character grew (server/growth-record.mjs), in the same per-account storage and deleted with it.
+  #growth(id) {
+    const row = this.ctx.storage.sql.exec('SELECT v FROM live_meta WHERE k = ?', 'growth:' + id).toArray()[0]
+    return row ? JSON.parse(row.v) : null
+  }
+
+  // One write when a later day begins, with the last capture of the day before. A kind that was never read before is
+  // added at once, so that its starting point is not lost. That happens once per kind.
+  #recordGrowth(id, before, after) {
+    try {
+      const day = dayOf(after.sections?.player?.eventTime), last = dayOf(before?.sections?.player?.eventTime)
+      if (!(day > 0)) return
+      const saved = this.documents.get('snapshot')?.characters?.find(row => row.id === id)
+      const rolled = last > 0 && last < day
+      let record = this.growthKnown?.id === id ? this.growthKnown.record : this.#growth(id)
+      if (record && !rolled && !newKinds(record, after, saved).length) {
+        this.growthKnown = {id, record: {kinds: record.kinds}}
+        return
+      }
+      record = this.#growth(id)
+      if (rolled) record = foldGrowth(record, before, saved, this.#bossKills(id, before))
+      if (newKinds(record, after, saved).length) record = foldGrowth(record, after, saved)
+      if (!record) return
+      this.ctx.storage.sql.exec('INSERT OR REPLACE INTO live_meta VALUES (?, ?)', 'growth:' + id, JSON.stringify(record))
+      this.growthKnown = {id, record: {kinds: record.kinds}}
+    } catch (error) {
+      // An extra must not refuse the upload that carries it.
+      console.error('Growth not recorded', error?.name)
+    }
+  }
+
+  // The first kill of each boss in the kept fights, from the combat log and the game's own damage meter.
+  #bossKills(id, character) {
+    const logged = this.ctx.storage.sql.exec(`SELECT json_extract(json, '$.id') AS boss, json_extract(json, '$.encounter') AS name, min(at) AS at
+      FROM combat_event WHERE owner = ? AND json_extract(json, '$.success') = 1 GROUP BY boss`, id).toArray().map(({boss, name, at}) => [boss, name, at])
+    const metered = (character?.sections?.ownfights?.data?.fights ?? []).filter(row => row.ok && row.name).map(row => [row.id, row.name, row.start + row.secs])
+    return [...logged, ...metered].filter(([boss, name]) => boss > 0 && name)
+  }
+
   // Characters that share a helper ID (server/namesakes.mjs). Keyed by that ID, in the same per-account storage.
   #family(id) {
     const row = this.ctx.storage.sql.exec('SELECT v FROM live_meta WHERE k = ?', 'names:' + baseId(id)).toArray()[0]
@@ -500,6 +541,13 @@ export class LiveState extends DurableObject {
         for (const {key, at} of sql.exec(`SELECT key, at FROM ${table} WHERE owner = ? AND at >= ?`, id, from).toArray()) {
           if (uncertain(at)) sql.exec(`DELETE FROM ${table} WHERE owner = ? AND key = ?`, id, key)
         }
+      }
+      const growth = this.#growth(id)
+      if (growth) {
+        const kept = dropGrowth(growth, uncertain)
+        if (kept) sql.exec('UPDATE live_meta SET v = ? WHERE k = ?', JSON.stringify(kept), 'growth:' + id)
+        else sql.exec('DELETE FROM live_meta WHERE k = ?', 'growth:' + id)
+        this.growthKnown = undefined
       }
       const prefix = archived ? 'z' + id + ':' : ''
       const market = archived ? this.#altMarket(id) : this.market()?.value
@@ -905,11 +953,13 @@ export class LiveState extends DurableObject {
         }
       }
     }
+    const growth = name === 'character' && isGrowthSection(args.section) && owner
     const input = assembleState(scanRows ? withSiblingScans(snapshot, scanRows) : snapshot, state, db, {
       armory, armoryOnly, referencePrices, cloudUpload, current, knownCharacters, altStock, identity, otherNames,
       news: await news,
-      farm: name === 'farm_report' || name === 'next_steps' ? this.getFarm(owner) : null,
-      combat: ['my_combat', 'loadout_audit'].includes(name) ? this.getCombat(owner) : null,
+      farm: name === 'farm_report' || name === 'next_steps' ? this.getFarm(owner) : growth ? {id: owner, events: this.#wornGear(owner)} : null,
+      combat: ['my_combat', 'loadout_audit'].includes(name) || growth ? this.getCombat(owner) : null,
+      ...(growth ? {growth: this.#growth(owner)} : {}),
       raid: name === 'raid_combat' ? this.getRaid(owner, args.encounter) : null,
       histories: name === 'whoami' ? this.historyStatus(owner) : null,
       scanTimes, region: this.characterRegion(owner), syncPaused: paused,
@@ -1052,6 +1102,7 @@ export class LiveState extends DurableObject {
           this.#observe(id, snapshot, prior?.player, undefined, row.sections?.player?.data)
         }
         if (prior?.mail && row.sections && !row.sections.mail) row.sections.mail = prior.mail
+        if (!mixed) this.#recordGrowth(id, previous?.characters?.[id], row)
       }
       const character = doc.characters[doc.currentCharacter]
       if (this.env.hosted && character && !Object.hasOwn(character, 'events')) {
@@ -1165,6 +1216,11 @@ export class LiveState extends DurableObject {
   }
 
   getFarm(id = null) { return this.#getHistory(histories[0], id) }
+
+  #wornGear(id) {
+    return this.ctx.storage.sql.exec(`SELECT json FROM farm_event WHERE owner = ? AND at >= ? AND json LIKE '{"kind":"equip"%' ORDER BY at`,
+      id, Date.now() / 1000 - FARM_DAYS * secondsPerDay).toArray().map(row => JSON.parse(row.json))
+  }
 
   getCombat(id = null) {
     const history = this.#getHistory(histories[1], id)

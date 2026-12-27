@@ -48,6 +48,11 @@ before(async () => {
               out.push(result)
             } else if (op.ask) {
               out.push((await this.state.callTool(op.ask, op.args ?? {}, {waitForFirstSave: true})).structuredContent)
+            } else if (op.sql) {
+              out.push(this.ctx.storage.sql.exec(op.sql).toArray())
+            } else if (op.meta) {
+              const row = this.ctx.storage.sql.exec('SELECT v FROM live_meta WHERE k = ?', op.meta).toArray()[0]
+              out.push(row ? JSON.parse(row.v) : null)
             } else if (op.age) {
               out.push(this.ctx.storage.sql.exec("UPDATE live_meta SET v = json_set(v, '$.since', json_extract(v, '$.since') - ?) WHERE k = 'switch:waiting' RETURNING k", op.age).toArray().length)
             } else {

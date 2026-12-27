@@ -7,6 +7,7 @@ import {isPanelSection} from './panels.mjs'
 import {collectionSources, isCollectionSection} from './journals.mjs'
 import {isStatisticsSection} from './statistics.mjs'
 import {isHistorySection} from './histories.mjs'
+import {isGrowthSection} from './growth.mjs'
 import {isVendorSection} from './vendors.mjs'
 import {COMPACT_NOTE, LEAN_NOTE, compactApplied, compactOption, compactWorn, enchantGroups, keepOptions} from './enchant-options.mjs'
 import {BOARD_ROWS, SHORT_HINT} from './auction-economics.mjs'
@@ -64,11 +65,13 @@ export function evidenceFor(name, out, inputs, id, args, now = Date.now() / 1000
   const history = name === 'character' && isHistorySection(args?.section) ? out.progress ?? out.loot : vendors ? out.vendors : out.recordedGold
   const panel = name === 'character' && isPanelSection(args?.section)
   const liveOnly = name === 'character' && (isLiveSection(args?.section) || isCollectionSection(args?.section) || args?.section === 'completedQuests')
-  const sectionOnly = name === 'character' && (liveOnly || vendors || isHistorySection(args?.section) || exploration || achievements || statistics || panel || ['bank', 'bags', 'mail', 'guildbank', 'hearthstone', 'travel', 'flights', 'location', 'pos', 'position', 'where', ...Object.keys(sectionKinds), ...loadoutSections].includes(args?.section))
+  const growth = name === 'character' && isGrowthSection(args?.section)
+  const sectionOnly = name === 'character' && (liveOnly || growth || vendors || isHistorySection(args?.section) || exploration || achievements || statistics || panel || ['bank', 'bags', 'mail', 'guildbank', 'hearthstone', 'travel', 'flights', 'location', 'pos', 'position', 'where', ...Object.keys(sectionKinds), ...loadoutSections].includes(args?.section))
   if (exploration && out.exploration?.as_of) put(out.exploration.src, out.exploration.as_of)
   const totals = statistics ? out.statistics : out.lifetimeBossKills
   if (totals?.as_of) put(totals.src, totals.as_of, freshness('statistics'))
   if (history?.as_of) put(history.src, history.as_of, freshness(vendors ? 'vendors' : out.loot ? 'lootLedger' : 'timeLedger'))
+  if (growth) put(out.growth.src, out.growth.as_of)
   const kind = sectionOnly && sectionKinds[args.section]
   if (kind && c?.sections?.[kind]) put((c.sections[kind].source || 'ForeverLink') + '/' + kind, c.sections[kind].eventTime, freshness(kind))
   const panelCapture = panel ? out.stable ?? out.gearSets ?? out.titles : null
@@ -222,7 +225,7 @@ export function buildCompactResult(out, replacer, lang, firstStep) {
 const flipFields = ['item', 'name', 'buyHouse', 'sellHouse', 'buyPrice', 'sellPrice', 'breakEvenCopper', 'stopCopper', 'unitsToBuy',
   'netProfitEach', 'salesPerDay', 'vendorBuy', 'recommendBuy']
 
-export function buildToolResult(out, evidence, offset = 0, card = null, replacer, {craft, grounding, followUp, lang, firstStep} = {}) {
+export function buildToolResult(out, evidence, offset = 0, card = null, replacer, {craft, grounding, followUp, visual, lang, firstStep} = {}) {
   let truncated = false
   let hasMore = false
   const encoder = new TextEncoder()
@@ -392,7 +395,9 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
     const result = withPlayerSteps(compactProvenance(guidance ? {...data, grounding: guidance} : data), lang, firstStep)
     if (followUp) result.followUp = followUp
     const both = data => ({content: [{type: 'text', text: JSON.stringify(data, replacer)}], structuredContent: card ? {...data, card} : data})
-    const page = both(result)
+    // Charts repeat values of the answer, so they give way before any of its rows.
+    const drawn = visual && both({...result, visual})
+    const page = drawn && fits(drawn) ? drawn : both(result)
     if (!result.playerSteps || fits(page)) return page
     // Fewer rows can still make room for the rest, until one recipe is left.
     const {followUp: later, ...rest} = briefSteps(result)

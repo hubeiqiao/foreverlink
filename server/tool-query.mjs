@@ -25,6 +25,7 @@ import {auctionDeposit, depositNote} from './auction-deposits.mjs'
 import {collectionLists, collectionSources, completedQuests, completedSummary, flightMap, isCollectionSection} from './journals.mjs'
 import {achievementDetail, isAchievementSection} from './achievements.mjs'
 import {eveningPlan} from './evening-plan.mjs'
+import {growthDetail, growthPointer, isGrowthSection} from './growth.mjs'
 import {isPanelSection, panelDetail, panelSections, weaponEnchants} from './panels.mjs'
 import {isStatisticsSection, statisticsDetail} from './statistics.mjs'
 import {isVendorSection, vendorsDetail} from './vendors.mjs'
@@ -518,7 +519,15 @@ function queryTool(name, args, input, now, reference = null) {
     if (isStatisticsSection(field)) return {id, statistics: statisticsDetail(liveChar, field, args.lang)}
     if (isLootSection(field)) return {id, loot: lootDetail(liveChar, cached, d, db, args.lang, field)}
     if (isVendorSection(field)) return {id, vendors: vendorsDetail(liveChar, db, args.lang, field, inventoryNames(d, cached, liveChar, db, args.lang).name, args.offset)}
-    if (isHistorySection(field)) return {id, progress: progressDetail(liveChar, db, args.lang, now)}
+    if (isGrowthSection(field)) {
+      const {charts, growth} = growthDetail({c: liveChar, saved: cached, snapshot: d, db, lang: args.lang, now, growth: input.growth, farm, combat,
+        itemName: inventoryNames(d, cached, liveChar, db, args.lang).name})
+      return {id, growth, charts}
+    }
+    if (isHistorySection(field)) {
+      const progress = progressDetail(liveChar, db, args.lang, now)
+      return {id, progress: progress.status === 'known' ? {...progress, more: growthPointer} : progress}
+    }
     if (['skills', 'skill', 'weaponskills'].includes(field)) return {id, skills: skillsDetail(liveChar, args.lang, db)}
     if (['currencies', 'currency'].includes(field)) return {id, currencies: currenciesDetail(liveChar)}
     if (isPanelSection(field)) return {id, ...panelDetail(liveChar, field,
