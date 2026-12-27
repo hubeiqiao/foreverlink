@@ -614,6 +614,11 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
     }
     if (sell) {
       reportFocus = true
+      // The shopping list already carries what each choice came to. The table of every paying craft needs the room more.
+      if (sellRecommendations.makeList?.total > 1) {
+        const {decisions, leftovers, stalePrices, ...plan} = trimmed[start]
+        trimmed[start] = {...plan, trimmed: 'Detail fields were removed to fit the response budget. shoppingList is complete.'}
+      }
       // The report already cites each price, rate and margin. Keep the
       // first plan's source and replace the long all-professions root label.
       normalized.src = 'ForeverLink/captured craft data'
@@ -640,7 +645,7 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
         focused.eventsTruncated = true
       }
     }
-    if (sell) for (const limit of [16_000, 14_000, 10_000, 6000]) {
+    if (sell) for (const limit of [18_000, 16_000, 15_000, 14_000, 13_000, 12_000, 11_000, 10_000, 8000, 6000]) {
       normalized.sellRecommendations = compactSell({...sellRecommendations, items: []}, limit)
       const result = buildPage(1, trimmed)
       if (fits(result)) return result

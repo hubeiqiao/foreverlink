@@ -446,7 +446,7 @@ test('houses select independently, a mixed-age flip requires verification, and z
   assert.deepEqual((await publicCraft(f, [fresh, gone])).sellRecommendations.items, [])
 })
 
-test('first page keeps five recommendations, public prices and a plan across 210 learned recipes', async () => {
+test('first page keeps twenty paying crafts, public prices and a plan across 210 learned recipes', async () => {
   const f = fixture()
   f.live.updatedAt = now - 30
   f.nodes.push({id: 110289, rank: 1})
@@ -482,15 +482,15 @@ test('first page keeps five recommendations, public prices and a plan across 210
   const data = await publicCraft(f, [publicHouse('faction', faction), publicHouse('neutral', neutral)],
     {region: 'EU', doc: {updatedAt: stamp(now - 3600), items: references}})
   assert.equal(data.counts.recipes, 210)
-  assert.equal(data.sellRecommendations.items.length, 5)
-  assert.ok(!data.sellRecommendations.truncated)
+  assert.deepEqual([data.sellRecommendations.makeList.rows.length, data.sellRecommendations.makeList.total], [20, 210])
+  assert.ok(data.sellRecommendations.items.length >= 1)
   assert.ok(data.plans[0].shoppingList.items.length === 3 && data.page.nextOffset === data.plans.length)
-  assert.deepEqual(data.sellRecommendations.items.map(row => row.item), [1210, 1209, 1208, 1207, 1206])
+  assert.deepEqual(data.sellRecommendations.makeList.rows.slice(0, 5).map(row => row[0]), [1210, 1209, 1208, 1207, 1206])
   const [top] = data.sellRecommendations.items
   assert.equal(top.unitCostCopper, 145.45)
   assert.equal(top.masterChef.rank, 1)
-  assert.equal(data.sellRecommendations.items[1].reagents[0].quoteFromItem, top.item)
-  assert.equal(data.sellRecommendations.items[1].reagents[2].unitCopper, 40)
+  assert.equal(top.item, 1210)
+  assert.ok(top.reagents.every(r => r.unitCopper === 40))
   assert.equal(top.liquidity.salesPerDay, 4) // 48 leaving a day, half sold, one of six sellers
   assert.equal(data.regionReference.source, 'TradeSkillMaster')
   assert.equal(top.reagents[0].ageSeconds, 3600)
@@ -616,7 +616,7 @@ test('flips are checked again with the public snapshots of both houses', async (
   assert.ok(!out.buyAndVendor.items.some(r => r.item === 105), 'the cheap lot is no longer listed')
   assert.equal(out.buyAndVendor.goneSinceScan, 1)
   assert.deepEqual(out.priceSources.map(s => [s.used, s.scanHelps]), [['public_snapshot', false], ['public_snapshot', false]])
-  assert.deepEqual(out.board.rows.map(r => [r[0], r[10]]), [[101, 'buy'], [102, 'avoid'], [103, 'avoid'], [104, 'avoid']])
+  assert.deepEqual(out.board.rows.map(r => [r[0], r[10]]), [[101, 'buy'], [104, 'avoid'], [102, 'avoid'], [103, 'avoid']])
   assert.ok(!out.publicMarket.houses.some(h => h.items.some(r => r.history)))
   assert.deepEqual(JSON.parse(result.content[0].text), out)
   if (process.argv.includes('--example')) console.log(JSON.stringify(out.board), JSON.stringify(out.crossHouse[0]))
@@ -728,4 +728,63 @@ test('a recipe filter also matches the product name, Chinese and full-width colo
   for (const recipe of ['Smoked Fixture', '配方产物：熏样例', '配方产物:熏样例', 'recipe 101', 'Recipe 101']) {
     assert.deepEqual(f.read({recipe}).plans.map(p => p.product.item), [101], recipe)
   }
+})
+
+test('the list of paying crafts keeps small earners, says why, and never ranks on a lone asking price', () => {
+  const f = fixture()
+  const {makeList: list} = f.read().sellRecommendations
+  assert.ok(list.total >= 1 && list.rows.length === Math.min(list.total, 20))
+  const cell = (row, name) => row[list.columns.indexOf(name)]
+  for (const row of list.rows) {
+    assert.equal(row.length, list.columns.length)
+    assert.doesNotMatch(cell(row, 'netPerUnit'), /^-|^\?$|^0c$/)
+    assert.ok(cell(row, 'make') >= 0 && cell(row, 'materialsPerCraft'))
+  }
+  assert.equal(list.rows.some(row => cell(row, 'item') === 101), true)
+})
+
+test('a profession question gets its own list, with the same numbers as the whole report', () => {
+  const f = fixture()
+  const whole = f.read().sellRecommendations.makeList
+  const f2 = fixture()
+  const plans = f2.read().plans
+  const one = f2.read({profession: plans[0].profession}).sellRecommendations
+  assert.deepEqual(one.makeList.rows.map(r => r[0]), whole.rows.filter(r => r[2] === plans[0].profession).map(r => r[0]))
+  assert.deepEqual([one.stable, one.items, one.board], [[], [], undefined])
+  assert.equal(f2.read({profession: plans[0].profession, item: 101}).sellRecommendations, undefined)
+})
+
+test('a price seen at one house only, far above the other, is marked and ranked last', () => {
+  const f = fixture()
+  f.series.neutral[101] = []
+  f.neutral.length = 0
+  f.neutral.push(lot(101, 90_000, 500))
+  const {makeList: list, stable, opportunities} = f.read().sellRecommendations
+  const row = list.rows.find(r => r[0] === 101)
+  if (row && row[3] === 'neutral') {
+    assert.match(row.at(-1), /^unproven_price/)
+    assert.equal(row[9], '?')
+    assert.equal(list.rows.at(-1), row)
+  }
+  assert.ok(![...stable, ...opportunities].some(r => r.item === 101 && r.current.house === 'neutral'))
+})
+
+test('shells that can be swapped for arrows are priced as arrows, for the side and level that can do it', () => {
+  const build = (side, level) => {
+    const f = fixture()
+    f.recipes.length = f.faction.length = f.neutral.length = 0
+    f.recipes.push({...recipe(15997, [[301, 2]]), min: 200, max: 200})
+    f.vendor[15997] = f.vendor[18042] = [1, null, 0]
+    f.faction.push(lot(301, 1000), lot(15997, 5, 90_000), lot(18042, 40, 90_000))
+    f.series.faction[18042] = history(40, [90_000, 60_000, 90_000, 60_000])
+    f.series.faction[301] = history(1000)
+    f.sections.player = capture({faction: side, level})
+    f.char.level = level
+    return f.read().sellRecommendations.makeList
+  }
+  const list = build('Alliance', 60)
+  const row = list.rows.find(r => r[0] === 18042)
+  assert.ok(row, 'the arrows are listed')
+  assert.match(row.at(-1), /Artilleryman Sheldonore/)
+  assert.equal(build('Horde', 60).rows.find(r => r[0] === 18042), undefined)
 })

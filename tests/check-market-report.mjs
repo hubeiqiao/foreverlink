@@ -1311,8 +1311,10 @@ test('a full account keeps all five sections and Chinese searches without a rese
   }
   const data=await f.wire([],{market},{lang:'zh'})
   const r=data.sellRecommendations
-  assert.equal(r.researchTruncated,undefined)
-  for (const key of ['stable','opportunities','risks','impactChains','researchHints']) assert.equal(r[key].length,5,key)
+  // The list of every paying craft goes first. The explanations of single items share what it leaves.
+  assert.equal(r.makeList.rows.length,14)
+  assert.ok(r.makeList.total>14)
+  for (const key of ['stable','opportunities','risks','impactChains','researchHints']) assert.ok(r[key].length>=3,key)
   assert.ok(data.plans.length>0 && data.plans[0].shoppingList && data.page.nextOffset===data.plans.length)
   assert.ok(r.researchHints.every(h=>h.includes('NGA') && h.includes('无限')))
   const pending = await f.wire([],{market,marketUnavailable:true},{lang:'zh'})

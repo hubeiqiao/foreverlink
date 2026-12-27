@@ -2196,6 +2196,8 @@ const LOCATION_BOUND = [
 const boundPlace = (x, ...namers) => LOCATION_BOUND.find(b => b.ids.includes(x.id ?? x.spell) ||
   b.names.includes(x.name) || namers.some(name => b.names.includes(name(x))))
 
+// Every hourly price and first sale carries these. They ask for a second look and do not make a craft unprofitable.
+const ordinaryWarnings = new Set(['stale_price', 'sell_through_unknown', 'sell_through_low', 'insufficient_at_lowest', 'unknown_depth'])
 const RANKS = {
   turnover: p => p.profitPerDayCopper,
   profit: p => p.copper?.bestProfitBuyingAll,
@@ -2298,7 +2300,8 @@ function compactCraftCost({x, r, recipe, qty, limit, makes, onlyAt, mats, incomp
 }
 
 // Match the first-page recommendation path before loading optional caches.
-export const craftReportRequested = args => !args.recipe && args.item == null && !String(args.profession || '').trim() &&
+// A question about one profession gets the same ranking, narrowed to its recipes.
+export const craftReportRequested = args => !args.recipe && args.item == null &&
   args.focus !== 'cost' && (!RANKS[args.sort] || args.sort === 'turnover') && !(args.offset > 0)
 
 // Both addon rosters contain learned recipes. A retained window can outlive
@@ -2783,9 +2786,10 @@ function craftPlan(live, snapshot, args, now, db, reference, news, context) {
       zh: zh(args), level: characterLevelObservation(snapChar, c).level,
       requiredLevel: item => db?.gear?.items?.[item]?.[3] ?? db?.items?.[item]?.requiredLevel,
       inbox: c?.sections?.auctionResults, auctionCost, limitOf: plan => limitOf({id: plan.recipeId}, plan.profession), discount, reference, now: now * 1000,
-      region, englishName, recipeNames, spellNames, outdated})} : {}),
+      region, englishName, recipeNames, spellNames, outdated, scoped: !!profTerm,
+      side: c?.sections?.player?.data?.faction ?? snapChar?.faction ?? null})} : {}),
     counts: {recipes: plans.length, priced: priced.length,
-      profitableBuyingAll: priced.filter(p => !p.warnings.length && p.copper.bestProfitBuyingAll > 0).length,
+      profitableBuyingAll: priced.filter(p => p.warnings.every(w => ordinaryWarnings.has(w.code)) && Math.max(p.copper.bestProfitBuyingAll, p.copper.neutralProfitBuyingAll ?? -Infinity) > 0).length,
       vendorFlips: priced.filter(p => !p.warnings.length && p.product.vendorObserved && p.copper.vendorProfitBuyingAll > 0).length},
     bags: bags ? {...bags.meta, ...bags.freshness} : missing(c, 'bags', 'No bag contents received yet.'),
     bank: bank?.meta ?? {...missing(c, 'bank', 'No bank contents received yet.'), as_of: null},

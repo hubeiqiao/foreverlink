@@ -116,7 +116,9 @@ export function crossHouseFlips({items, quotes, assess, facts, cash, regionPerDa
     consumableGold -= row.unitsToBuy * row.buyPrice
     return true
   }).slice(0, 30)
-  rejected.sort((a, b) => b.gapCopper - a.gapCopper || a.item - b.item)
+  // A gap with a real price and real sales behind it teaches more than the widest wish.
+  const unreal = r => Number(['source_disagreement', 'region_rate_only', 'no_sales_evidence', 'no_units', 'no_sell_price'].includes(r.code))
+  rejected.sort((a, b) => unreal(a) - unreal(b) || b.gapCopper - a.gapCopper || a.item - b.item)
   const rejectedCounts = {}
   for (const {code} of rejected) rejectedCounts[code] = (rejectedCounts[code] ?? 0) + 1
   const shown = rejected.slice(0, REJECTED_ROWS).map(row => ({...row, name: name(row.item)}))
