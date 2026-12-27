@@ -38,6 +38,10 @@ export class UsageStore {
       day INTEGER, account_hash TEXT, kind TEXT, shown INTEGER NOT NULL, opened INTEGER NOT NULL,
       PRIMARY KEY (day, account_hash, kind)
     ) WITHOUT ROWID`)
+    // Totals only: of the accounts that connected on a day, how many came back after n days or weeks. No hash is kept.
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS returns (
+      connected INTEGER, unit TEXT, n INTEGER, accounts INTEGER NOT NULL, PRIMARY KEY (connected, unit, n)
+    ) WITHOUT ROWID`)
     this.sql.exec(`CREATE TABLE IF NOT EXISTS feedback (
       id INTEGER PRIMARY KEY AUTOINCREMENT, timestamp TEXT NOT NULL, kind TEXT NOT NULL, tool TEXT, view TEXT,
       message TEXT NOT NULL, server_version TEXT NOT NULL, account_hash TEXT NOT NULL
@@ -98,6 +102,14 @@ export class UsageStore {
     })
   }
 
+  recordReturns(connected, rows) {
+    this.storage.transactionSync(() => {
+      for (const [unit, n] of rows) {
+        this.sql.exec('INSERT INTO returns VALUES (?, ?, ?, 1) ON CONFLICT DO UPDATE SET accounts = accounts + 1', connected, unit, n)
+      }
+    })
+  }
+
   save(row, hash) {
     this.sql.exec(`INSERT INTO feedback (timestamp, kind, tool, view, message, server_version, account_hash)
       VALUES (?, ?, ?, ?, ?, ?, ?)`, row.timestamp, row.kind, row.tool, row.view, row.message, row.serverVersion, hash)
@@ -124,6 +136,7 @@ export class UsageStore {
       this.sql.exec('DELETE FROM daily_accounts WHERE day < ?', oldest)
       this.sql.exec('DELETE FROM daily_uploads WHERE day < ?', oldest)
       this.sql.exec('DELETE FROM daily_hints WHERE day < ?', oldest)
+      this.sql.exec('DELETE FROM returns WHERE connected < ?', oldest)
       this.sql.exec('DELETE FROM feedback WHERE timestamp < ?', new Date(oldest * dayMs).toISOString())
     })
   }

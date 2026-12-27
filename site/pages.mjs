@@ -192,7 +192,22 @@ const en = {
     ['ability_mount_ridinghorse', 'Leveling', 'How much XP do I gain per hour, and how long until my next level?'],
   ],
   usesTitle: 'What to <em>ask first</em>',
-  addonLink: 'Download the addon', pluginLink: 'ChatGPT plugin',
+  addonLink: 'Download the addon', pluginLink: 'ChatGPT plugin', armoryLink: 'No install? Use the Armory',
+  // Excerpts of ChatGPT's own answers in docs/EXAMPLES.md, shortened only. Never write one here that is not there.
+  real: {
+    title: 'Real <em>answers</em>', more: 'More real conversations',
+    chats: [
+      ['Where did I earn the most gold per hour this week?', 'Eastern Plaguelands was your most profitable farming location.',
+        ['Location', 'AH value/h'], [['Eastern Plaguelands', '26.57g'], ['Scholomance', '16.21g'], ['Western Plaguelands', '13.09g'], ['Blackrock Spire', '2.03g']],
+        'Arcane Crystals are carrying your farming profitability.'],
+      ['Am I ready for Onyxia’s Lair?', 'Eligible to enter. Combat preparation still needs work.',
+        ['Requirement', 'Status'], [['Drakefire Amulet', 'Ready'], ['Fire resistance: 0', 'Fix'], ['Fire Protection Potions: 0', 'Buy'], ['2,022 Jagged Arrow', 'Upgrade']],
+        'Missing enchants: cloak, boots, chest, necklace, head.'],
+      ['Which quests can I turn in right now?', 'You have 36 active quests, four ready to turn in.',
+        ['Quest', 'Where'], [['Good Luck Charm', 'Western Plaguelands 38.4, 54.0'], ['A Plague Upon Thee', 'Western Plaguelands 48.3, 32.0'], ['Find Ranshalla', 'Winterspring 63.1, 59.5'], ['The Morrow Stone', 'Feralas 31.8, 45.5']],
+        'Priority 1: Scholomance. You’re already there.'],
+    ],
+  },
   voice: {
     title: '<span>Play with</span> <em>ChatGPT Voice</em>',
     line: 'Ask out loud while you play. ChatGPT Voice checks your real gold and works out how many hours of Maraudon still stand between you and the epic mount.',
@@ -231,10 +246,10 @@ const en = {
   },
   connectTitle: 'Choose <em>your app</em>',
   armory: ['No install? Use the Armory', [
-    'Add ForeverLink to your AI as above.',
+    'Add ForeverLink to your AI <a href="#connect">as above</a>.',
     'On the consent page, choose <strong>No addon? Use your Armory character</strong>.',
     'Find your character by name and surname, then <strong>Allow read access</strong>. Ask “Which of my gear has no enchant?”',
-    'You get gear, talents, stats and professions, updated after you log out.',
+    'You get gear, talents, stats and professions, updated after you log out. Bags, gold and quests need the client. US and EU characters only.',
   ]],
   urlLabel: 'Server URL',
   open: name => `Open ${name}`,
@@ -261,6 +276,7 @@ const en = {
     ['Is it safe? Does it read game memory?', 'ForeverLink has nine read-only tools and one feedback tool. It never changes your character, reads game memory, presses keys, trades or posts auctions. The open-source ForeverLink client works from the log and SavedVariables files the game writes to disk. The only other players it keeps are your own group in boss fights outside China, for 14 days, never public. Every release publishes SHA-256 checksums and GitHub build provenance, and Windows can show a warning because the file has no code signature yet. <a href="https://github.com/hubeiqiao/foreverlink/blob/main/docs/CODE-SIGNING.md">Code signing policy</a> · <a href="https://github.com/hubeiqiao/foreverlink/blob/main/docs/WINDOWS.md">Windows details</a> · <a href="https://github.com/hubeiqiao/foreverlink/blob/main/docs/MACOS.md">Mac details</a>, including how to verify and uninstall.'],
     ['Does it know what I did before installing it?', 'Yes, for what the game’s own Statistics tab counts: boss kills, deaths, gold, quests, travel, professions, reputation and PvP. The game keeps these totals for your character, so installing late or changing computers makes no difference. Ask “How many times have I killed General Drakkisath?”, “How often have I died, and from what?” or “How much gold have I earned in total?” The tab usually counts only one or two bosses per dungeon. Completed quests count too.'],
     ['Can it tell me how fast I level and where my gold comes from?', 'Yes. The addon adds up your time, XP and gold by hour and place, and notes what each creature drops. Ask “How long until my next level?”, “Where did my gold come from this week?” or “What has this creature dropped for me?” These records start when you install addon 0.4.67 or newer, so play a little first. Already have ForeverLink? Update only the addon. The client needs no update.'],
+    ['Does it read my chats?', `No. ForeverLink never receives your conversation, only the requests your AI sends it: for example “read the gear”, or an item name to look up. If something doesn’t work, your AI can send us a short problem report, which should leave out names and chat text. The app you chat in handles the conversation itself under its own privacy policy. <a href="${CLOUD}/privacy">Privacy policy</a>.`],
     ['Where is my data stored?', `On ForeverLink Cloud, which runs on Cloudflare. It keeps your latest snapshot and your activity history: play time, XP, gold, loot and wipes. Both stay while your account is active and are deleted 90 days after your last upload. You can also self-host or run everything on your computer. <a href="${CLOUD}/privacy">Privacy policy</a>.`],
     ['Can it get my account banned?', `The addon uses only the standard WoW addon API, like any addon on CurseForge. The ForeverLink client reads files on your computer: what the game saves, and data from your installed addons. It doesn’t read game memory, inject code, press keys or play for you. You install it yourself and approve each AI you connect. In China it keeps your own character’s data, not your group’s. All the code is <a href="${REPO}">public on GitHub</a> under the MIT license, so anyone can check what it reads and sends, and you can host it yourself. ForeverLink is unofficial, and Blizzard decides how its rules apply. The operator in China does penalize accounts for using some third-party apps that send game data, as ForeverLink does.`],
     ['Does it work with Claude?', 'Yes. Upload the ForeverLink plugin in Claude, or add the server URL as a custom connector. It also works with ChatGPT, Gemini, Grok, Perplexity and Le Chat.'],
@@ -311,7 +327,21 @@ const zh = {
     ['ability_mount_ridinghorse', '升级', '我每小时能拿多少经验，到下一级还要多久？'],
   ],
   usesTitle: '装好先<em>问这些</em>',
-  addonLink: '下载游戏插件', pluginLink: 'ChatGPT 插件',
+  addonLink: '下载游戏插件', pluginLink: 'ChatGPT 插件', armoryLink: '不想装？用英雄榜',
+  real: {
+    title: 'ChatGPT <em>真实回答</em>', more: '更多真实对话',
+    chats: [
+      ['这周我在哪里刷金每小时最多？', '东瘟疫之地是你目前刷金效率最高的地图。',
+        ['地图', '拍卖行估值'], [['东瘟疫之地', '25.29 G/h'], ['通灵学院', '15.79 G/h'], ['西瘟疫之地', '13.56 G/h'], ['黑石塔', '2.04 G/h']],
+        '别把最近一次 100 G/h 当成常态。'],
+      ['我准备好打奥妮克希亚的巢穴了吗？', '你已经满足黑龙团本的硬性入场条件，但战斗准备还没有完全做好。',
+        ['检查项目', '你的状态'], [['黑龙门任务', '已完成'], ['龙火护符', '拥有 ×1'], ['火焰抗性', '0'], ['宠物状态', '未召唤']],
+        '弹药：数量够，品质不够。'],
+      ['现在有哪些任务可以交？', '现在可以交的 6 个任务，建议先交前四个。',
+        ['任务', '坐标'], [['玛莱恩姑妈', '西瘟疫之地 49.2, 78.6'], ['好运护符', '西瘟疫之地 38.4, 54.0'], ['瘟疫与你', '西瘟疫之地 48.3, 32.0'], ['卡林叔叔', '东瘟疫之地 71.7, 50.0']],
+        '今晚首选斯坦索姆。'],
+    ],
+  },
   voice: {
     title: '<span>用语音问</span> <em>ChatGPT</em>',
     line: '边玩边开口问，ChatGPT 看你的真实金币，算出今天还差多少、刷几个小时能拿到千金马。',
@@ -350,10 +380,10 @@ const zh = {
   },
   connectTitle: '选择你用的 <em>AI 应用</em>',
   armory: ['暂时不想装？用英雄榜', [
-    '按上面的步骤把 ForeverLink 加到 AI。',
+    '按<a href="#connect">上面的步骤</a>把 ForeverLink 加到 AI。',
     '在授权页选<strong>「没装插件？使用英雄榜角色」</strong>。',
     '输入名字和姓氏找到角色，再点<strong>「允许读取」</strong>。试着问「我哪几件装备没附魔？」',
-    '能读到装备、天赋、属性和专业技能，下线后更新。',
+    '能读到装备、天赋、属性和专业技能，下线后更新。背包、金币和任务要装客户端才能读。目前只支持美服和欧服角色。',
   ]],
   urlLabel: '服务器地址',
   open: name => /^\p{Script=Han}/u.test(name) ? `打开${name}` : `打开 ${name}`,
@@ -399,6 +429,7 @@ const zh = {
     ['安全吗？会读取游戏内存吗？', 'ForeverLink 有 9 个只读工具和 1 个反馈工具。它不会改变你的角色，不读游戏内存，不模拟按键，不交易，也不上架拍卖。开源的 ForeverLink 客户端用的是游戏自己写到硬盘的日志和 SavedVariables 文件。其他玩家的数据只有首领战里的队友（中国大陆除外），存 14 天，从不公开。每个版本都公布 SHA-256 校验值和 GitHub 构建来源证明；安装程序还没有数字签名，所以 Windows 可能会弹出提示。<a href="https://github.com/hubeiqiao/foreverlink/blob/main/docs/CODE-SIGNING.md">代码签名政策</a> · <a href="https://github.com/hubeiqiao/foreverlink/blob/main/docs/WINDOWS.md">Windows 说明</a> · <a href="https://github.com/hubeiqiao/foreverlink/blob/main/docs/MACOS.md">Mac 说明</a>，包括怎么校验和卸载。'],
     ['装插件之前的记录也能读到吗？', '游戏自带统计面板里有的都能读到：首领击杀、死亡、金币、任务、旅行、专业、声望和 PvP。这些累计数字是游戏给你的角色记的，所以晚装插件、换电脑都不影响。可以问「我一共打过几次达基萨斯将军？」「我死过多少次，哪种最多？」「我一共赚过多少金币？」。每个副本一般只统计一两个首领。已完成的任务也能读到。'],
     ['能算升级速度、看金币从哪来吗？', '能。插件会按小时和地点累计你的游玩时间、经验和金币，也会记下每种怪物掉过什么。可以问「我到下一级还要多久？」「这周的金币是从哪来的？」「这种怪给我掉过什么？」。这些记录从装上 0.4.67 或更高版本的插件开始，先玩一会儿再问。已经在用 ForeverLink 的话，只更新插件就行，客户端不用动。'],
+    ['会看我和 AI 的聊天吗？', '不会。ForeverLink 收不到你们的对话，只收到 AI 发来的查询，比如「读取装备」，或要查的物品名。遇到问题时，AI 可以给我们发一条简短的问题反馈，其中不应包含名字和聊天内容。聊天本身由你用的 AI 应用按它自己的隐私政策处理。<a href="/zh/privacy">隐私政策</a>。'],
     ['数据存在哪里？', '存在 Cloudflare 上的 ForeverLink Cloud，包括最新一份角色快照和你的游玩记录：游玩时间、经验、金币、掉落和灭团。账号有效期间一直保留，最后一次上传 90 天后删除。你也可以部署到自己的 Cloudflare 账号，或者完全在本机运行。<a href="/zh/privacy">隐私政策</a>。'],
     ['会不会被封号？', `插件只用标准的魔兽世界插件接口，和 CurseForge 上的其他插件一样。ForeverLink 客户端读取你电脑上的文件：游戏保存的内容，和你已装插件的数据。它不读游戏内存，不注入代码，不模拟按键，也不替你玩。客户端由你自己安装，每个 AI 都要你批准才能连接。在中国大陆只保留你自己角色的数据，不保留队友的。全部代码以 MIT 许可证<a href="${REPO}">在 GitHub 公开</a>，谁都可以查看它读什么、发什么，也可以自己部署。ForeverLink 是非官方项目，规则怎么适用由暴雪决定。中国大陆的运营方会处罚使用某些第三方数据 App 的账号，ForeverLink 也会发送游戏数据。`],
     ['能用 Claude 吗？', '能。在 Claude 上传 ForeverLink 插件，或把服务器地址添加为自定义连接器。ChatGPT、豆包、Kimi 工作、千问办公、WorkBuddy、Gemini、Grok、Perplexity 和 Le Chat 也都能用。'],
@@ -533,7 +564,22 @@ const guideGlyph = lineGlyph('M12 6v14m0-14C9 4 6 3.5 3 5v14c3-1.5 6-1 9 1m0-14c
 
 const addonGlyph = lineGlyph('M12 3v12m0 0-4.5-4.5M12 15l4.5-4.5M4 17v2.5A1.5 1.5 0 0 0 5.5 21h13a1.5 1.5 0 0 0 1.5-1.5V17')
 
-function heroActions({download, addonLink, pluginLink}, guide, lang) {
+const armoryGlyph = lineGlyph('M12 3l7 3v5.5c0 4.5-3 7.6-7 9.5-4-1.9-7-5-7-9.5V6z')
+
+function realAnswers({real}, lang) {
+  return `<section id="real-answers"><div class="wrap">
+  <h2 class="head"><span>${real.title}</span></h2>
+  <div class="chats">${real.chats.map(([question, lead, head, rows, close]) => `<article class="card chat">
+    <h3 class="question">${question}</h3>
+    <p><strong>${lead}</strong></p>
+    <table><thead><tr>${head.map(cell => `<th scope="col">${cell}</th>`).join('')}</tr></thead><tbody>${rows.map(row => `<tr>${row.map(cell => `<td>${cell}</td>`).join('')}</tr>`).join('')}</tbody></table>
+    <p>${close}</p>
+  </article>`).join('')}</div>
+  <p class="chats-more"><a class="addon-link" href="${REPO}/blob/main/docs/EXAMPLES${lang === 'zh' ? '.zh-CN' : ''}.md">${real.more} →</a></p>
+</div></section>`
+}
+
+function heroActions({download, addonLink, pluginLink, armoryLink, path}, guide, lang) {
   const prefix = lang === 'zh' ? '/zh' : ''
   return `<div class="hero-actions">
     <a class="btn gold download-primary" href="${guide}">${guideGlyph}<span>${download.guide}</span></a>
@@ -548,6 +594,7 @@ function heroActions({download, addonLink, pluginLink}, guide, lang) {
     <div class="hero-links">
       <a class="addon-link" href="${appHref('chatgpt')}" rel="noopener">${LOGOS.chatgpt}${pluginLink} ↗</a>
       <a class="addon-link" href="${guide}#addon">${addonGlyph}${addonLink}</a>
+      <a class="addon-link" href="${path}?source=armory#start">${armoryGlyph}${armoryLink}</a>
     </div>
   </div>`
 }
@@ -635,6 +682,8 @@ export function home(t, source = 'addon') {
   ${usesList(lang, tile)}
   ${answerLinks(lang)}
 </div></section>
+
+${realAnswers(t, lang)}
 
 <section id="voice"><div class="wrap">
   <div class="block voice">

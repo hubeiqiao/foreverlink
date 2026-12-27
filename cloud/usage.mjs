@@ -30,6 +30,9 @@ export async function recordHints(env, identity, rows, today = utcDay()) {
     hash: await accountHash(env.CLOUD_USAGE_SALT ?? env.CLOUD_SIGNING_KEY, identity, 'hints:' + day)}))))
 }
 
+// No account ID and no hash: only the day of the first connection and what to add one to.
+export const recordReturns = (env, connected, rows) => usageStub(env).recordReturns(connected, rows)
+
 // Best-effort carry-in for accounts already playing when the pacer ships.
 export async function earlierHelperBytes(env, identity, day) {
   return usageStub(env).helperBytes(day, await uploadHash(env, identity, day))
@@ -60,6 +63,11 @@ export class CloudUsage extends DurableObject {
   async recordHints(rows) {
     await this.#retain()
     this.#store.recordHints(rows)
+  }
+
+  async recordReturns(connected, rows) {
+    await this.#retain()
+    this.#store.recordReturns(connected, rows)
   }
 
   helperBytes(day, hash) {

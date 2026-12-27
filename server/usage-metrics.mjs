@@ -8,6 +8,14 @@ export const utcDay = (now = Date.now()) => Math.floor(now / dayMs)
 const utf8 = new TextEncoder()
 export const byteLength = value => utf8.encode(value).byteLength
 
+// What to add to the totals when an account asks something, given the last day it was counted. null: counted today
+// already, or connected too long ago. Week 1 is days 7 to 13.
+export function returnsToCount(connected, today, counted) {
+  const n = today - connected, week = Math.floor(n / 7)
+  if (!(n >= 0 && n < usageDays) || counted >= today) return null
+  return [['day', n], ...(counted >= connected && Math.floor((counted - connected) / 7) === week ? [] : [['week', week]])]
+}
+
 export function clientFamily(name) {
   if (typeof name !== 'string') return 'other'
   if (/\b(?:chatgpt|openai)\b/i.test(name)) return 'chatgpt'

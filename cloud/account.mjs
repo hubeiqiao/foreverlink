@@ -5,9 +5,9 @@ import {knownRegion, regionsIn} from '../server/group-data.mjs'
 import {dispatchMcp, measureResult, normalizeUpload} from '../server/worker.mjs'
 import {feedbackName} from '../server/feedback.mjs'
 import {normalizeArguments, resolveTool} from '../server/tool-query.mjs'
-import {allowQuotaSample, background, clientFamily, startMetric, utcDay} from '../server/usage-metrics.mjs'
+import {allowQuotaSample, background, clientFamily, returnsToCount, startMetric, utcDay} from '../server/usage-metrics.mjs'
 import {reserveFeedback} from '../server/usage-store.mjs'
-import {earlierHelperBytes, recordHints, recordUpload, usageStub, usageWriter} from './usage.mjs'
+import {earlierHelperBytes, recordHints, recordReturns, recordUpload, usageStub, usageWriter} from './usage.mjs'
 import {needsLivePull} from './live-pull.mjs'
 import {helperDelay, helperKind, recordHelperUpload, refusalDelay} from './helper-budget.mjs'
 import {auctionCoordinator, cnAuctionCoordinator, cnAuctionsEnabled, publicAuctionsEnabled} from './public-auctions.mjs'
@@ -709,7 +709,13 @@ export class CloudAccount extends DurableObject {
       }
       if (grant.code !== proof.hash || grant.codeUntil <= now) return null
       if (grant.connect) this.#kv.delete('connect-pending:' + id)
-      if (account.pairedAt == null) this.#kv.put('account', {...account, pairedAt: now})
+      if (account.pairedAt == null) {
+        this.#kv.put('account', {...account, pairedAt: now})
+        if (!grant.review) {
+          this.#kv.put('counted', -1) // never counted yet
+          this.#countReturns(utcDay(now), [['connected', 0]])
+        }
+      }
     } else {
       if (!(grant.refreshUntil > now)) return null
       if (grant.refresh !== proof.hash) {
@@ -1024,6 +1030,22 @@ export class CloudAccount extends DurableObject {
     background(job => this.ctx.waitUntil(job), () => recordUpload(this.env, this.ctx.id.toString(), kind, bytes, day))
   }
 
+  #countReturns(connected, rows) {
+    if (this.env.USAGE) background(job => this.ctx.waitUntil(job), () => recordReturns(this.env, connected, rows))
+  }
+
+  // One count per account and day. The account keeps the last day it was counted; the totals keep no account.
+  #noteReturn(account, grant) {
+    if (!this.env.USAGE || account.pairedAt == null || grant?.review) return
+    const counted = this.#kv.get('counted')
+    if (counted == null) return // connected before counting began, so it is not in the total to divide by
+    const connected = utcDay(account.pairedAt), today = utcDay()
+    const rows = returnsToCount(connected, today, counted)
+    if (!rows) return
+    this.#kv.put('counted', today)
+    this.#countReturns(connected, rows)
+  }
+
   // The helper repeats the counts with every capture. Only a change is worth a write.
   #noteHints(rows) {
     if (!rows || !this.env.USAGE) return
@@ -1308,6 +1330,7 @@ export class CloudAccount extends DurableObject {
       const grant = family !== 'other' && this.#mcpAccount(req, url) && this.#kv.get(grantKey)
       if (grant && grant.clientFamily !== family) this.#kv.put(grantKey, {...grant, clientFamily: family})
     }
+    if (read) this.#noteReturn(account, this.#kv.get(grantKey))
     const {entry} = admission
     let cache = admission.cache
     let reply

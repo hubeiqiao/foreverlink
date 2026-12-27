@@ -142,6 +142,7 @@ const options = {
             [table, this.ctx.storage.sql.exec('SELECT * FROM ' + table).toArray()]))
         }
         uploadRows() { return this.ctx.storage.sql.exec('SELECT * FROM daily_uploads').toArray() }
+        returnRows() { return this.ctx.storage.sql.exec('SELECT * FROM returns ORDER BY unit, n').toArray() }
         hintRows() { return this.ctx.storage.sql.exec('SELECT * FROM daily_hints ORDER BY day, kind').toArray() }
         pullRows() { return this.ctx.storage.sql.exec('SELECT * FROM daily_pulls').toArray() }
         seedExpired() {
@@ -1855,6 +1856,10 @@ await runtime(async f => {
   assert.equal(overview.reduce((n, row) => n + row.calls, 0), 2)
   assert.ok(overview.every(row => row.result_bytes > 0))
   assert.doesNotMatch(JSON.stringify(rows), /fixture-a|fixture-b|private fixture string|fixture@example/)
+  // Two accounts connected and asked today, however often they asked.
+  const today = Math.floor(Date.now() / day)
+  assert.deepEqual((await stub.returnRows()).map(row => [row.connected, row.unit, row.n, row.accounts]),
+    [[today, 'connected', 0, 2], [today, 'day', 0, 2], [today, 'week', 0, 2]])
   await stub.seedExpired()
   await stub.pruneForTest()
   assert.equal((await stub.usageRows()).daily_accounts.length, 2)
@@ -4831,7 +4836,7 @@ await test('Armory-only account exchanges a PKCE code and answers tools from the
   assert.equal(tokens.upload_token, undefined)
   const stub = await f.account(accountOf(code))
   const stored = await stub.inspect()
-  assert.deepEqual(Object.keys(stored.data).filter(key => !key.startsWith('grant:')).sort(), ['account'])
+  assert.deepEqual(Object.keys(stored.data).filter(key => !key.startsWith('grant:')).sort(), ['account', 'counted'])
   assert.ok(stored.data.account.receipt && stored.data.account.armory)
   assert.ok(stored.tables.includes('live'))
   const list = await (await f.mcp(tokens.access_token, 'tools/list')).json()

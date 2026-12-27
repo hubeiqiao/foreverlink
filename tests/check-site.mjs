@@ -303,8 +303,17 @@ for (const {lang, home, guide, homePath, armory, features, restart} of [
   assert.match(home, /<details class="more-line" id="start">/)
   const armoryRoute = armoryHome.match(/<details class="more-line" id="start" open>([\s\S]*?)<\/details>/)[1]
   assert.ok(armoryRoute.includes(armory), lang)
-  assert.doesNotMatch(armoryRoute, /\b(?:bags?|bank|quests?|gold)\b|背包|银行|任务|金币/i)
   assert.ok(armoryRoute.includes(features), lang)
+  // Bags, gold and quests appear only where the text says the Armory lacks them.
+  assert.match(armoryRoute, lang === 'en' ? /Bags, gold and quests need the client\. US and EU characters only\./ : /背包、金币和任务要装客户端才能读。目前只支持美服和欧服角色。/)
+  assert.equal(armoryRoute.match(/\b(?:bags?|bank|quests?|gold)\b|背包|银行|任务|金币/gi).length, 3, lang)
+  assert.ok(home.match(/<div class="hero-links">([\s\S]*?)<\/div>/)[1].includes(`href="${link}"`), 'the start without an install is in the hero')
+  // Every sample answer on the page is quoted from the published conversation.
+  const source = readFileSync(new URL(`../docs/EXAMPLES${lang === 'en' ? '' : '.zh-CN'}.md`, import.meta.url), 'utf8').replaceAll(/[*’']/g, '')
+  const chats = home.match(/<section id="real-answers">([\s\S]*?)<\/section>/)[1]
+  const quoted = [...chats.matchAll(/<(?:td|strong|p)>([^<]+)</g)].map(match => match[1].replaceAll(/[*’']/g, ''))
+  assert.ok(quoted.length >= 27, quoted.length)
+  for (const words of quoted) for (const part of words.split(/: |, (?=four|[a-z])|，|。|\. ?/).filter(part => part.length > 1)) assert.ok(source.includes(part), `${lang}: ${words} (${part})`)
   const connect = home.match(/<section id="connect">([\s\S]*?)<\/section>/)[1]
   assert.ok(connect.indexOf('id="start"') > connect.indexOf('class="block approval"'), 'the Armory comes after the main flow')
   const ask = guide.match(/<section class="guide-step" id="guide-ask">([\s\S]*?)<\/section>/)[1]
@@ -1073,7 +1082,7 @@ for (const html of [en, zh]) {
   for (const type of ['Organization', 'WebSite', 'SoftwareApplication', 'FAQPage']) assert.ok(types.includes(type), type)
   const faq = ldJson['@graph'].find(node => node['@type'] === 'FAQPage').mainEntity
   assert.equal(faq.length, (html.match(/<details><summary>/g) || []).length)
-  assert.equal(faq.length, 11)
+  assert.equal(faq.length, 12)
   // The Statistics tab counts one or two bosses per dungeon, so the page never promises every boss.
   const totals = faq.find(item => /Statistics tab|统计面板/.test(item.acceptedAnswer.text)).acceptedAnswer.text
   assert.match(totals, /one or two bosses per dungeon|每个副本一般只统计一两个首领/)

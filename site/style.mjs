@@ -329,6 +329,17 @@ ${tabRules('os', ['windows', 'mac'])}
 .use:hover .copy-button span { background: var(--edge); }
 .ask .uses { margin-top: 24px; }
 
+/* Real answers: question bubble, then ChatGPT's own words */
+.chats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.chat { grid-template-rows: auto auto 1fr auto; font-size: .9375rem; line-height: 1.55; }
+.chat .question { justify-self: end; max-width: 92%; margin: 0 0 4px; padding: 10px 15px; background: var(--paper); color: #2b1a0c; border-radius: 16px 16px 3px 16px; font: 500 1rem/1.4 var(--sans); }
+.chat strong { color: #fbf6ec; }
+.chat table { width: 100%; align-self: start; border-collapse: collapse; }
+.chat th { font-weight: 600; color: var(--mute); }
+.chat :is(th, td) { padding: 8px 0; text-align: left; border-bottom: 1px solid var(--hair); }
+.chat :is(th, td):last-child { padding-left: 12px; text-align: right; font-variant-numeric: tabular-nums; }
+.chats-more { margin-top: 12px; text-align: center; }
+
 /* What it reads, how fast, and which addon it needs */
 .data-line { margin: -12px auto 28px; text-align: center; font-size: 1.0625rem; }
 .data-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
@@ -470,6 +481,7 @@ footer p { color: var(--mute); font-size: .8125rem; }
   .voice { max-width: 30rem; padding: 0; }
   .uses { max-width: 34rem; margin-inline: auto; }
   .use, .use:nth-child(-n + 2) { grid-column: 1 / -1; }
+  .chats { max-width: 34rem; margin-inline: auto; grid-template-columns: minmax(0, 1fr); }
   .data-cards { max-width: 34rem; margin-inline: auto; grid-template-columns: minmax(0, 1fr); }
   .voice .player { grid-area: auto; max-width: 23rem; justify-self: center; }
   .picker { grid-template-columns: repeat(3, minmax(0, 1fr)); }

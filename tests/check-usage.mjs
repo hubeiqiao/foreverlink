@@ -9,8 +9,8 @@ import demo from '../demo/worker.mjs'
 import {feedbackInput} from '../server/feedback.mjs'
 import {localUsage} from '../server/local-usage.mjs'
 import {metricRoute, toolNames, tools} from '../server/tool-query.mjs'
-import {accountHash, clientFamily, latencyBucket, startMetric, utcDay} from '../server/usage-metrics.mjs'
-import {aggregateReport, formatReport, readCloudUsage, uploadReportSql, pullAccountSql, hintSql} from '../server/usage-report.mjs'
+import {accountHash, clientFamily, latencyBucket, returnsToCount, startMetric, utcDay} from '../server/usage-metrics.mjs'
+import {aggregateReport, formatReport, readCloudUsage, uploadReportSql, pullAccountSql, hintSql, returnSql} from '../server/usage-report.mjs'
 import {reserveFeedback, UsageStore} from '../server/usage-store.mjs'
 import {dispatchMcp} from '../server/worker.mjs'
 
@@ -288,6 +288,46 @@ test('suggestions keep the highest total per account and day, and are reported w
     assert.deepEqual(report.hints, [{kind: 'wipe', players: 3, shown: 6, opened: 2, openers: 2}, {kind: 'off', players: 1, shown: 1, opened: 0, openers: 0}])
     assert.match(formatReport(report), /wipe: shown 6 to 3 players, opened 2 by 2\n  switched off: 1 times by 1 players/)
     assert.doesNotMatch(formatReport(aggregateReport([], [], [], day, day)), /Chat suggestions/)
+  } finally { db.close() }
+})
+
+test('an account is counted once per day and once per week after it connected', () => {
+  const uses = [0, 0, 1, 6, 7, 9, 9, 21]
+  let counted
+  const rows = uses.map(n => {
+    const row = returnsToCount(day, day + n, counted)
+    if (row) counted = day + n
+    return row
+  })
+  assert.deepEqual(rows, [[['day', 0], ['week', 0]], null, [['day', 1]], [['day', 6]], [['day', 7], ['week', 1]], [['day', 9]], null, [['day', 21], ['week', 3]]])
+  assert.equal(returnsToCount(day, day + 30, undefined), null)
+  assert.equal(returnsToCount(day, day - 1, undefined), null)
+})
+
+test('returns are totals without an account, and only finished windows are divided', () => {
+  const db = new DatabaseSync(':memory:')
+  const sql = {exec(statement, ...params) {
+    const query = db.prepare(statement)
+    if (statement.startsWith('PRAGMA')) return {toArray: () => query.all(...params)}
+    query.run(...params)
+  }}
+  try {
+    const store = new UsageStore({sql, transactionSync: work => work()})
+    const add = (connected, times, ...rows) => { for (let i = 0; i < times; i++) store.recordReturns(connected, rows) }
+    add(day - 14, 4, ['connected', 0])
+    add(day - 14, 3, ['day', 1])
+    add(day - 14, 2, ['day', 8], ['week', 1])
+    add(day - 5, 6, ['connected', 0])
+    add(day - 5, 1, ['day', 1])
+    add(day - 20, 9, ['week', 1]) // connected before counting began
+    add(day - 31, 1, ['connected', 0])
+    store.prune(day * 86400_000)
+    const rows = db.prepare(returnSql).all(day - 60, day)
+    assert.deepEqual(Object.keys(rows[0]), ['connected', 'unit', 'n', 'accounts'])
+    assert.ok(rows.every(row => row.connected >= day - 29))
+    const report = aggregateReport([], [], [], day, day, [], [], [], [], [], [], rows)
+    assert.deepEqual(report.returns, [{window: 'day 1', connected: 10, returned: 4}, {window: 'days 7–13', connected: 4, returned: 2}])
+    assert.match(formatReport(report), /day 1: 4 of 10 \(40%\)\n  days 7–13: 2 of 4 \(50%\)/)
   } finally { db.close() }
 })
 
