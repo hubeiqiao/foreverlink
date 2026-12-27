@@ -4,7 +4,7 @@ import {restoreRecipeColors} from './recipe-colors.mjs'
 import {cooldownSkillLine} from './feasibility.mjs'
 import {mergeBank} from './bank.mjs'
 import {readLayout} from './bag-layout.mjs'
-import {gearListingsData} from './gear-listings.mjs'
+import {gearListingsData, gearReadingData} from './gear-listings.mjs'
 import {guildBankData, mergeGuildBank} from './guild-bank.mjs'
 import {readClaim} from './namesakes.mjs'
 import {historySections, unpackHistory} from './history-schema.mjs'
@@ -572,10 +572,13 @@ const ownFight = strict({id: positive, start: positive, secs: fightSeconds},
   {name: value => creature(value) ?? undefined, diff: whole, ok: boolean, meterSecs: fightSeconds, done: meterTotal(amount), heal: meterTotal(),
     taken: meterTotal(bit, creature), interrupts: whole, dispels: whole, casts: meterRows(positive, positive), deaths: whole,
     status: oneOf('unavailable'), reason: value => creature(value) ?? undefined})
+// What the game said of the meter itself: whether it can be used, and its Enable Damage Meter box when that was readable.
+const meterState = strict({available: bit}, {reason: value => plainName(value) ?? undefined, setting: bit})
 function ownfights(value) {
   if (value?.v !== 1) return
   if (value.status === 'unavailable') return {v: 1, status: value.status, ...(creature(value.reason) ? {reason: value.reason} : {})}
-  return Array.isArray(value.fights) ? {v: 1, fights: list(ownFight)(value.fights.slice(0, 10))} : undefined
+  const meter = meterState(value.meter)
+  return Array.isArray(value.fights) ? {v: 1, fights: list(ownFight)(value.fights.slice(0, 10)), ...(meter ? {meter} : {})} : undefined
 }
 // The player's other fights, one short row each. The creature is the one targeted at the start.
 const mobFight = strict({start: positive, secs: fightSeconds, done: meterTotal()},
@@ -585,7 +588,7 @@ const mobfights = value => value?.v === 1 && Array.isArray(value.fights) ? {v: 1
 const layout = value => readLayout(value?.slots) ? {slots: value.slots} : undefined
 const rewardItems = rowList(12, 1, positive, positive, plainName)
 const journals = {
-  ownfights, mobfights, bagLayout: layout, bankLayout: layout, gearListings: gearListingsData,
+  ownfights, mobfights, bagLayout: layout, bankLayout: layout, gearListings: gearListingsData, gearReading: gearReadingData,
   // One unreadable ID makes every later one wrong, so the list is kept whole or not at all.
   completedQuests: value => positive(value?.base) && Array.isArray(value.ids) && value.ids.length ? {base: value.base, ids: value.ids.slice(0, 20000).filter(positive)} : undefined,
   completedQuestsNew: value => positive(value?.base) && Array.isArray(value.ids) ? {base: value.base, ids: value.ids.slice(0, 500).filter(positive)} : undefined,
@@ -657,8 +660,9 @@ const supplements = {
   legacyTrack: ['level', 'levels'], weaponEnchants: ['readAt', 'rows'], petCare: ['name', 'level', 'xp', 'xpNeeded', 'foods', 'changed'],
   completedQuests: ['base', 'gaps'], completedQuestsNew: ['base', 'gaps'], questDetail: ['logged', 'read', 'collapsed', 'rows'],
   mountList: ['total', 'unread', 'rows'], petList: ['total', 'rows'], toyList: ['total', 'of', 'listed', 'rows'], appearances: ['rows'],
-  ownfights: ['v', 'fights', 'status', 'reason'], mobfights: ['v', 'fights'], bagLayout: ['slots'], bankLayout: ['slots'],
+  ownfights: ['v', 'fights', 'status', 'reason', 'meter'], mobfights: ['v', 'fights'], bagLayout: ['slots'], bankLayout: ['slots'],
   gearListings: ['v', 'at', 'quick', 'part', 'level', 'seen', 'beaten', 'more', 'unread', 'stats', 'texts', 'rows', 'names', 'own', 'ownNames'],
+  gearReading: ['at', 'state', 'reason', 'part', 'kept'],
   flightMap: ['total', 'rows'], lockoutDetail: ['rows', 'world'], auctionBids: ['own', 'bids'],
 }
 const standalone = new Set(['travel', 'exploration', 'legacyChallenges', 'auctionPending', 'gearAdvice', 'guildbank', 'deaths', 'ledgerDays', 'guideStep', 'statistics', 'hiddenNow', 'readFailures',

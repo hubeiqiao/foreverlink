@@ -29,11 +29,9 @@ PAYLOAD = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PAYLOAD / 'companion'))
 if __name__ == '__main__':
     sys.dont_write_bytecode = True
-    if FROZEN and sys.platform == 'win32':
-        import processes
-        processes.hide_task_console(sys.argv[1:])
     multiprocessing.freeze_support()
 
+import cloud_route
 import companion
 import launch_agent
 import pair_page
@@ -613,8 +611,6 @@ def copy_program(home, recovery):
 
 def copy_payload(home):
     paths = [EXAMPLE, Path('data/forever_content.json'), Path('data/helper-release.json')]
-    paths.extend(path.relative_to(PAYLOAD) for pattern in ('*.py', '*.lua')
-                 for path in (PAYLOAD / 'companion').glob(pattern))
     paths.extend(path.relative_to(PAYLOAD) for path in (PAYLOAD / 'addon' / ADDON).rglob('*') if path.is_file())
     with tempfile.TemporaryDirectory(dir=home) as staging:
         for relative in paths:
@@ -639,6 +635,8 @@ def install_task(config):
 
 
 def open_guide(config, destination):
+    # A network that cuts the website still reaches the page the helper serves on this computer.
+    destination = destination if cloud_route.reachable(destination) else None
     return pair_page.open_page(config, wait=25, serve=False, report_errors=False, destination=destination)
 
 

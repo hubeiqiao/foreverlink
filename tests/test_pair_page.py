@@ -656,7 +656,7 @@ class PairingPageTests(Settings):
         with patch('companion.register_stack_dump'), patch('pair_page.serve_in_background'), \
                 patch('companion.refresh_snapshot', return_value=False), patch('companion.live.run', side_effect=capture):
             with self.assertRaises(KeyboardInterrupt):
-                run(SimpleNamespace(config=self.settings, local=False, once=False))
+                run(SimpleNamespace(config=self.settings, local=False, once=False, autostart_log=None))
         self.assertEqual(captures, [('DemoMage', TOKEN), ('Demohunter', TOKEN + '1')])
         upload, = [row for row in cloud.calls if row[1] == '/snapshot']
         self.assertEqual(upload[2], 'Bearer ' + TOKEN + '1')
@@ -954,7 +954,7 @@ class PairingPageTests(Settings):
             self.assertEqual(empty.status, 200)
             self.assertIn('Get pairing code', page)
             self.assertIn('Approve on this computer', page)
-            self.assertIn("form-action 'self' https://mcp.wowforeverlink.com;", empty.getheader('Content-Security-Policy'))
+            self.assertIn("form-action 'self' https://mcp.wowforeverlink.com https://foreverlink-cloud.hubeiqiao.workers.dev;", empty.getheader('Content-Security-Policy'))
             self.assertIn("frame-ancestors 'none'", empty.getheader('Content-Security-Policy'))
             self.assertEqual(empty.getheader('X-Frame-Options'), 'DENY')
             moved, _ = self.press()

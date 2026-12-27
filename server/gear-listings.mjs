@@ -60,6 +60,34 @@ export function gearListingsData(value) {
   return readGearListings(data) ? data : undefined
 }
 
+// How far the addon got with the gear of one scan (record gearReading).
+export function gearReadingData(value) {
+  const {at, state, reason, part, kept} = value ?? {}
+  if (!(Number.isSafeInteger(at) && at > 1e9 && at < 1e11) || !['reading', 'paused', 'left', 'lost', 'failed', 'done'].includes(state)) return
+  return {at, state, ...(['reload', 'logout', 'combat', 'closed', 'changed', 'unreadable'].includes(reason) ? {reason} : {}),
+    ...(Number.isInteger(part) && part >= 0 && part < 100 ? {part} : {}), ...(kept === 1 ? {kept} : {})}
+}
+const QUIET = 1800
+// Why the item stats of this scan are missing, and whether the addon still goes on by itself. Full scans are at least
+// 15 minutes apart, so a report from up to then before the prices belongs to the same scan.
+function gearProgress(character, scanAt, now) {
+  const section = character?.sections?.gearReading, data = section?.data
+  if (!data || !(data.at > scanAt - 900) || data.state === 'done') return
+  const {state, reason, part, kept} = data, when = new Date(section.eventTime * 1000).toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
+  if (state === 'reading') {
+    const before = {reload: ' A /reload interrupted it before, and it went on.', logout: ' A logout interrupted it before, and it went on at the next login.'}[reason] ?? ''
+    return now - section.eventTime < QUIET ? {goesOn: true, text: `The addon was still reading its item stats at ${when}.${before}`}
+      : {text: `The addon was reading its item stats at ${when}, and no end was reported since.${before} The game may have closed without a normal logout.`}
+  }
+  if (state === 'paused') return {goesOn: true, text: `Reading its item stats was paused because this character was in combat at ${when}. It goes on by itself after the fight.`}
+  if (state === 'left') return {goesOn: kept === 1, text: `Reading its item stats stopped at ${when}, when you logged out or typed /reload. ` +
+    (kept ? 'The addon kept the list and goes on by itself when this character is in the game again.' : 'The addon could not keep the list.')}
+  if (state === 'failed') return {text: `Reading its item stats stopped at ${when} because of an error in the addon.`}
+  const after = part === undefined ? 'before the list was read' : `after ${part}% of the list was read`
+  return {text: (reason === 'closed' ? `The auction house window was closed ${after}` : reason === 'changed' ? `The list of auctions changed ${after}`
+    : `Too many listings could not be read (stopped ${after})`) + `, at ${when}, so there are no item stats.`}
+}
+
 // The addon sends this once per scan. A restarted helper no longer has it, so the newest one stays.
 export function keepGearListings(sections, previous) {
   if (previous && !(sections.gearListings?.data?.at >= previous.data?.at)) sections.gearListings = previous
@@ -162,6 +190,10 @@ export function auctionGear({character, job, version, db, args = {}, now, needsU
   }
   // The prices of a scan arrive at once. Its item stats follow over minutes, and only for the character that scanned.
   if (!(data && now - data.at <= DAY) && !needsUpdate && scan?.code === 'arrived') {
+    const progress = scan.sibling ? undefined : gearProgress(character, scan.at, now)
+    if (progress) return {status: 'unknown', step: `Your scan from ${scan.when} arrived with prices. ${progress.text} The prices work now: use economy view history or inventory for one item. ` +
+      (progress.goesOn ? 'For the stats: do not scan again. Stay logged in and out of combat for about 5 minutes, then ask again.' + steps('gear_reading')
+        : 'For the stats: Run a full scan at a faction auction house and stay logged in for 5 minutes after it ends, out of combat.' + steps(...gearScan))}
     return {status: 'unknown', step: (scan.sibling ? `The scan from ${scan.when} came from another of your characters, with prices only. Item stats need a scan by this character.`
       : `Your scan from ${scan.when} arrived with prices, but its item stats did not. Reading them continues after the scan and stops on /reload, logout or combat.`) +
       ' The prices work now: use economy view history or inventory for one item. For the stats: Run a full scan at a faction auction house and stay logged in for 5 minutes after it ends, out of combat and without /reload.' + steps(...gearScan)}
@@ -247,6 +279,8 @@ export function auctionGear({character, job, version, db, args = {}, now, needsU
     }).sort(order)
   const showHands = !wanted || ['weapon', 'main', 'off', 'main hand', 'off hand', 'offhand', 'two-hand', '武器', '主手', '副手'].includes(wanted)
 
+  // The same scan can be read in two parts, before and after a logout.
+  const reading = character.sections.gearReading?.data, sameScan = reading?.at === data.at, rest = sameScan ? gearProgress(character, data.at, now) : undefined
   const missed = Math.round(data.unread * 100 / Math.max(1, data.seen + data.unread))
   const build = most => {
     const best = sets.slice(0, most)
@@ -264,7 +298,10 @@ export function auctionGear({character, job, version, db, args = {}, now, needsU
       slots: slots.map(({rows, ...group}) => ({...group, listings: rows.slice(0, most).map(({row, change, gain, cost}) => ({...facts(row), stats: row.stats, change, ...perPoint(cost, gain)})),
         ...(rows.length > most ? {more: rows.length - most} : {})})),
       ...(data.part ? {incomplete: `The auction house window closed or the list changed after ${data.part}% of the list was read, so better or cheaper gear can be missing. For all of it, run a full scan again and wait 10 seconds after it ends before closing the window.` + steps(...gearScan)}
-        : missed >= 10 ? {incomplete: `The stats of about ${missed}% of the gear listings were not read, so better or cheaper gear can be missing. Say this with the answer. A /reload, logout or fight soon after the scan can cut the reading short. For all of it, run a full scan again and do not /reload or log out for 5 minutes after it ends.` + steps(...gearScan)} : {}),
+        : missed >= 10 ? {incomplete: `The stats of about ${missed}% of the gear listings were not read, so better or cheaper gear can be missing. Say this with the answer. ` +
+          (rest?.goesOn ? `${rest.text} For all of it, do not scan again: stay logged in and out of combat for about 5 minutes, then ask again.` + steps('gear_reading')
+            : (rest ? rest.text : sameScan ? 'The addon read to the end, but the game did not load those items.' : 'A /reload, logout or fight soon after the scan can cut the reading short.') +
+              ' For all of it, run a full scan again and do not /reload or log out for 5 minutes after it ends.' + steps(...gearScan))} : {}),
       note: 'price is copper for one item. change is against what is worn now, without enchants. effects are the game\'s own words and are not in the numbers. With effectsUnread, the item can do more than its stats say. Listings can be gone.' +
         (dual ? ' Dual wielding misses more and the off hand deals half damage; that is not calculated.' : '') +
         (data.unread ? ' unread listings had no item data yet, so their stats are unknown.' : ''),

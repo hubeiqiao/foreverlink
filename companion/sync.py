@@ -17,6 +17,7 @@ import time
 import urllib.error
 import urllib.request
 
+import cloud_route
 from forever_config import DEFAULT_CONFIG, discover, load_config
 from snapshot import snapshot
 from wow_paths import addons_path, UnsafeLink
@@ -234,7 +235,7 @@ def paused_for(path):
 def send_upload(open_request, request, timeout, *, attempts=1, on_success=None, pause=None):
     for attempt in range(attempts):
         try:
-            with open_request(request, timeout=timeout) as response:
+            with cloud_route.send(open_request, request, timeout) as response:
                 if response.status != 204:
                     raise ValueError(f'Unexpected upload status HTTP {response.status}')
                 if on_success:

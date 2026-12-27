@@ -213,6 +213,21 @@ test('every procedure has short steps, a wait and a sign that it worked, in both
   }
 })
 
+test('a player who already restarted learns whether the helper was removed and how to install it again', () => {
+  const {playerSteps} = withPlayerSteps({why: 'x' + steps('helper_restart', 'helper_reinstall', 'login', 'save')}, 'en')
+  assert.deepEqual(playerSteps.procedures.map(row => row.id), ['helper_restart', 'helper_reinstall'])
+  for (const id of ['helper_install', 'helper_update'])
+    assert.deepEqual(withPlayerSteps({why: 'x' + steps(id, 'helper_restart', 'helper_reinstall')}, 'en').playerSteps.procedures.map(row => row.id), [id])
+  for (const [zh, words] of [[false, [/already restarted/i, /Windows Security.*Virus & threat protection.*Protection history/, /not digitally signed/, /checksum.*github\.com\/hubeiqiao\/foreverlink\/releases\/latest/,
+    /you decide/i, /wowforeverlink\.com\/download\/windows/, /Mac.*https:\/\/wowforeverlink\.com/, /support@wowforeverlink\.com/]],
+  [true, [/已经重启/, /Windows 安全中心.*病毒和威胁防护.*保护历史记录/, /没有数字签名/, /校验值.*github\.com\/hubeiqiao\/foreverlink\/releases\/latest/,
+    /由你决定/, /wowforeverlink\.com\/download\/windows/, /Mac.*https:\/\/wowforeverlink\.com\/zh/, /support@wowforeverlink\.com/]]]) {
+    const row = procedure('helper_reinstall', [], zh), text = [row.goal, ...row.steps].join('\n')
+    for (const word of words) assert.match(text, word)
+    assert.doesNotMatch(text, /\bsafe\b|harmless|false positive|exclusion|allow on device|turn (?:it |protection )?off|disable|安全的|误报|排除|关闭(?:防护|保护|杀毒)|允许在设备/i)
+  }
+})
+
 test('an AI app that is already connected is told to disconnect before it connects again', () => {
   for (const id of ['helper_install', 'choose_account']) {
     assert.match(procedure(id).steps.join('\n'), /ChatGPT[^]*Disconnect\. Then click Connect[^]*Approve on this computer[^]*Allow and connect/)

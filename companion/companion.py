@@ -16,6 +16,7 @@ import time
 
 from forever_config import DEFAULT_CONFIG, REPO_ROOT, GameNotFound, NoCharacterSave, first_player, load_config
 from feedback import pull_feedback
+import cloud_route
 import live
 import processes
 from setup_step import waiting_step
@@ -128,8 +129,12 @@ def main():
     from launch_agent import autostart_path
 
     os.environ['PATH'] = autostart_path(sys.executable, sys.platform)
-    args.autostart_log.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with args.autostart_log.open('a', encoding='utf-8', buffering=1) as log, redirect_stderr(Stamped(log)):
+    try:
+        args.autostart_log.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        log = args.autostart_log.open('a', encoding='utf-8', buffering=1)
+    except OSError:
+        log = open(os.devnull, 'w', encoding='utf-8')  # Working without a log beats not working.
+    with log, redirect_stderr(Stamped(log)):
         return run(args)
 
 
@@ -190,6 +195,9 @@ def snapshot_worker(config, player, attempts, result, quiet_until):
     with result, redirect_stderr(io.StringIO()) as log:
         failure = None
         transport = False
+        cloud_route.remember(config.config_path)
+        if config.cloud and config.origin:
+            cloud_route.recheck(config.origin)  # Here a slow look back cannot hold up the live capture.
         try:
             refresh(config, player, attempts=attempts, quiet_until=quiet_until)
         except (*UPLOAD_ERRORS, OSError, ValueError, subprocess.SubprocessError) as error:
@@ -243,15 +251,31 @@ def refresh_snapshot(config, player, *, attempts=1, retry=None):
 def run(args):
     startup = NetworkStartup() if not args.once else None
     bundle, bundle_lost = bundle_paths() if not args.once else [], threading.Event()
-    try:
-        config = load_config(args.config, local=args.local)
-    except (OSError, ValueError, TypeError) as error:
-        message = str(error) if type(error) is ValueError else upload_status(error)
-        print(f'Companion setup failed ({message})', file=sys.stderr)
-        return 1
-    with file_lock(config.state_dir / 'companion.lock', wait=False) as acquired, ExitStack() as stack:
+    if sys.platform == 'win32' and getattr(sys, 'frozen', False) and not args.once:
+        processes.obey_stop_requests(Path(sys.executable).parent)
+    # Nobody sees a start at sign-in fail. The game drive may appear later, and settings can be busy for a moment.
+    background = bool(args.autostart_log) and not args.once
+    logged = None
+    while True:
+        try:
+            config = load_config(args.config, local=args.local)
+            break
+        except (OSError, ValueError, TypeError) as error:
+            message = str(error) if type(error) is ValueError else upload_status(error)
+            if message != logged:
+                print(f'Companion setup failed ({message})', file=sys.stderr)
+                logged = message
+            if not background:
+                return 1
+            time.sleep(10)
+    cloud_route.remember(args.config.expanduser().resolve())
+
+    def busy():
+        print('Companion is already running for this state directory.', file=sys.stderr)
+
+    with file_lock(config.state_dir / 'companion.lock', wait=background, on_wait=busy, interval=10) as acquired, ExitStack() as stack:
         if not acquired:
-            print('Companion is already running for this state directory.', file=sys.stderr)
+            busy()
             return 0
         if sys.platform == 'win32' and getattr(sys, 'frozen', False) and not args.once:
             from launch_agent import log_file, repair_windows_task

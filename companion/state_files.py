@@ -77,7 +77,7 @@ def read_json(path, *, compressed=False):
 
 
 @contextmanager
-def file_lock(path, *, wait=True, timeout=None, on_wait=None):
+def file_lock(path, *, wait=True, timeout=None, on_wait=None, interval=0.1):
     """Yield whether this process owns the lock. The OS releases it on exit."""
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with path.open('a+b') as stream:
@@ -107,9 +107,9 @@ def file_lock(path, *, wait=True, timeout=None, on_wait=None):
                 if on_wait is not None:
                     on_wait()
                     on_wait = None
-                remaining = 0.1 if deadline is None else deadline - time.monotonic()
+                remaining = interval if deadline is None else deadline - time.monotonic()
                 if remaining <= 0:
                     yield False
                     return
-                time.sleep(min(0.1, remaining))
+                time.sleep(min(interval, remaining))
         yield True

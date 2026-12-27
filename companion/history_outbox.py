@@ -1,10 +1,12 @@
 """Durable per-account queue for history awaiting a Cloud acknowledgement."""
 import json
+import os
 import sqlite3
 import sys
 import time
 
 from live_schema import FARM_DAYS
+from state_files import retry_sharing
 
 BATCH_ROWS = 160
 BATCH_BYTES = 192 * 1024
@@ -13,7 +15,22 @@ BATCH_BYTES = 192 * 1024
 class HistoryOutbox:
     def __init__(self, path, owner):
         self.owner = owner
+        try:
+            self._open(path)
+        except sqlite3.OperationalError:
+            raise  # Busy or unreadable for now. The caller tries again.
+        except sqlite3.DatabaseError:
+            # A power cut can damage the file, and then every later start would fail on it.
+            self.close()
+            retry_sharing(os.replace, path, path.with_name(path.name + '.damaged'))
+            print('The local history queue was damaged and is started again. History that was not uploaded yet is in a '
+                  '.damaged file beside it.', file=sys.stderr, flush=True)
+            self._open(path)
+
+    def _open(self, path):
         self.db = sqlite3.connect(path)
+        if (result := self.db.execute('PRAGMA quick_check(1)').fetchone()[0]) != 'ok':
+            raise sqlite3.DatabaseError(result)
         self.db.execute('''CREATE TABLE IF NOT EXISTS events (
             seq INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, key TEXT NOT NULL,
             body TEXT NOT NULL, UNIQUE(kind, key)

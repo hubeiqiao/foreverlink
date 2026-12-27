@@ -1,12 +1,11 @@
-"""A stand-in for the Windows process API and Task Scheduler, so the stop logic runs on every system."""
-import ctypes
+"""A stand-in for the Windows Restart Manager and Task Scheduler, so the stop logic runs on every system."""
 import ntpath
 import os
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-ME, OTHER_USER = 'S-1-5-21-1-1001', 'S-1-5-21-1-1002'
-DENIED, GONE = 5, 87
+FORCED, MORE_DATA, FAILED_SHUTDOWN = 1, 234, 351
 
 
 def number(handle):
@@ -17,38 +16,35 @@ class FakeWindows:
     def __init__(self, *, task=None):
         """task is None when it does not exist, else 'running' or 'stopped'."""
         self.task, self.log = task, []
-        self.processes, self.handles, self.texts = {}, {}, {}
-        self.error, self.next = 0, 1000
+        self.processes, self.handles, self.sessions = {}, {}, {}
+        self.next, self.manager_status = 1000, 0
         self.on_run = self.on_end = None
         self.end_status = 0
         self.add('setup.exe', pid=os.getpid())
-        names = ('CreateToolhelp32Snapshot Process32FirstW Process32NextW OpenProcess QueryFullProcessImageNameW '
-                 'TerminateProcess WaitForSingleObject GetCurrentProcess CloseHandle LocalFree').split()
-        self.kernel = self.library(names)
-        self.security = self.library(['OpenProcessToken', 'GetTokenInformation', 'ConvertSidToStringSidW'])
+        self.kernel = self.library('OpenProcess QueryFullProcessImageNameW CloseHandle')
+        self.manager = self.library('RmStartSession RmRegisterResources RmGetList RmShutdown RmEndSession')
 
     def library(self, names):
         # ctypes functions accept argtypes and restype. Bound methods do not, plain functions do.
-        return SimpleNamespace(**{name: (lambda *args, _call=getattr(self, name): _call(*args)) for name in names})
+        return SimpleNamespace(**{name: (lambda *args, _call=getattr(self, name): _call(*args)) for name in names.split()})
 
     def install(self, test, *, libraries=True):
-        # Setup also checks folders and file owners through these libraries, for real on a Windows runner.
-        api = (patch('ctypes.WinDLL', create=True, side_effect=lambda name, **_: self.kernel if name == 'kernel32' else self.security)
-               if libraries else patch('processes.windows_process_api', return_value=(self.kernel, self.security)))
-        for fake in (api,
-                     patch('ctypes.get_last_error', create=True, side_effect=lambda: self.error),
-                     patch('launch_agent.time.sleep')):
+        # Setup also checks folders and file owners through kernel32, for real on a Windows runner.
+        api = (patch('ctypes.WinDLL', create=True, side_effect=lambda name, **_: self.kernel if name == 'kernel32' else self.manager)
+               if libraries else patch('processes.windows_process_api', return_value=(self.kernel, self.manager)))
+        for fake in (api, patch('launch_agent.time.sleep')):
             fake.start()
             test.addCleanup(fake.stop)
         return self
 
-    def add(self, path, *, parent=1, pid=None, user=ME, access='all', follows=False, on_end=None):
-        """follows: exits by itself after its children, like the outer process of a one-file build."""
+    def add(self, path, *, parent=1, pid=None, access='all', follows=False, obeys=False, holds=None, on_end=None):
+        """follows: exits by itself after its children, like the outer process of a one-file build.
+        obeys: ends by itself when setup asks. holds: has this file open without running it."""
         if pid is None:
             self.next += 4
             pid = self.next
-        self.processes[pid] = SimpleNamespace(pid=pid, parent=parent, path=str(path), user=user, access=access,
-                                              follows=follows, on_end=on_end, alive=True, terminated=False)
+        self.processes[pid] = SimpleNamespace(pid=pid, parent=parent, path=str(path), access=access, obeys=obeys,
+                                              holds=str(holds or path), follows=follows, on_end=on_end, alive=True, forced=False)
         return pid
 
     def add_helper(self, path, **options):
@@ -58,10 +54,17 @@ class FakeWindows:
     def alive(self, *pids):
         return [pid for pid in pids or self.processes if self.processes[pid].alive]
 
-    def handle(self, target):
-        self.next += 4
-        self.handles[self.next] = target
-        return self.next
+    def settle(self):
+        for process in list(self.processes.values()):
+            if process.alive and (
+                    process.obeys and Path(process.path).with_name('stop-request').exists() or
+                    process.follows and not any(p.alive for p in self.processes.values() if p.parent == process.pid)):
+                self.end(process)
+
+    def end(self, process):
+        process.alive = False
+        if process.on_end:
+            process.on_end()
 
     # Task Scheduler
     def schtasks(self, action, *args, allowed=(0,)):
@@ -88,81 +91,64 @@ class FakeWindows:
             raise launch_agent.InstallError(f'schtasks {action} failed with exit status {status}')
         return SimpleNamespace(returncode=status, stdout=b'<Task/>', stderr=b'')
 
+    # Restart Manager
+    def RmStartSession(self, session, _flags, _key):
+        if self.manager_status:
+            return self.manager_status
+        self.next += 4
+        self.sessions[self.next] = None
+        session._obj.value = self.next
+        return 0
+
+    def RmRegisterResources(self, session, count, files, applications, _processes, services, _names):
+        assert (count, applications, services) == (1, 0, 0), 'only the helper file may be registered'
+        self.sessions[number(session)] = files[0]
+        return 0
+
+    def users(self, session):
+        self.settle()
+        file = ntpath.normcase(self.sessions[number(session)])
+        return [p for p in self.processes.values() if p.alive and ntpath.normcase(p.holds) == file]
+
+    def RmGetList(self, session, needed, count, rows, _reasons):
+        users = self.users(session)
+        needed._obj.value = len(users)
+        if len(users) > count._obj.value:
+            return MORE_DATA
+        for row, process in zip(rows or (), users):
+            row.Process.dwProcessId = process.pid
+        count._obj.value = len(users)
+        return 0
+
+    def RmShutdown(self, session, flags, _callback):
+        users = self.users(session)
+        assert flags == FORCED
+        assert not {os.getpid(), os.getppid()} & {p.pid for p in users}, 'setup would end itself'
+        assert all(p.path == p.holds for p in users), 'another program would be ended'
+        for process in users:
+            if process.access != 'protected' and process.alive:
+                process.forced = True
+                self.end(process)
+        return 0 if not self.users(session) else FAILED_SHUTDOWN
+
+    def RmEndSession(self, session):
+        del self.sessions[number(session)]
+        return 0
+
     # kernel32
-    def CreateToolhelp32Snapshot(self, _flags, _pid):
-        return self.handle([p for p in self.processes.values() if p.alive])
-
-    def Process32FirstW(self, snapshot, entry):
-        rows = self.handles[snapshot]
-        if not rows:
-            return 0
-        row = rows.pop(0)
-        entry = entry._obj
-        entry.th32ProcessID, entry.th32ParentProcessID = row.pid, row.parent
-        entry.szExeFile = ntpath.basename(row.path)
-        return 1
-
-    Process32NextW = Process32FirstW
-
     def OpenProcess(self, access, _inherit, pid):
+        assert access == 0x1000, 'only the file name of a process may be read'
         process = self.processes[pid]
-        if not process.alive:
-            self.error = GONE
-        elif process.access == 'none' or (process.access == 'query' and access & 1):
-            self.error = DENIED
-        else:
-            return self.handle(process)
-        return None
+        if not process.alive or process.access == 'none':
+            return None
+        self.next += 4
+        self.handles[self.next] = process
+        return self.next
 
     def QueryFullProcessImageNameW(self, handle, _flags, buffer, _size):
         buffer.value = self.handles[handle].path
         return 1
 
-    def TerminateProcess(self, handle, _code):
-        process = self.handles[handle]
-        process.terminated = True
-        if process.access == 'protected':
-            self.error = DENIED
-            return 0
-        process.alive = False
-        if process.on_end:
-            process.on_end()
-        return 1
-
-    def WaitForSingleObject(self, handle, _wait):
-        process = self.handles[handle]
-        if process.follows and not any(p.alive for p in self.processes.values() if p.parent == process.pid):
-            process.alive = False
-        return 0x102 if process.alive else 0
-
-    def GetCurrentProcess(self):
-        return -1
-
     def CloseHandle(self, handle):
         del self.handles[number(handle)]
-        return 1
-
-    def LocalFree(self, text):
-        self.texts.pop(number(text))
-
-    # advapi32
-    def OpenProcessToken(self, handle, _access, token):
-        process = self.processes[os.getpid()] if handle == -1 else self.handles[handle]
-        if process.user is None:
-            self.error = DENIED
-            return 0
-        token._obj.value = self.handle(process.user)
-        return 1
-
-    def GetTokenInformation(self, token, _kind, buffer, _size, needed):
-        needed._obj.value = 64
-        if buffer is None:
-            return 0
-        ctypes.c_void_p.from_buffer(buffer).value = number(token)
-        return 1
-
-    def ConvertSidToStringSidW(self, sid, text):
-        value = ctypes.create_unicode_buffer(self.handles[sid.value])
-        text._obj.value = ctypes.addressof(value)
-        self.texts[text._obj.value] = value
         return 1

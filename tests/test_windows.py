@@ -1,5 +1,5 @@
 """Windows-only paths exercised with synthetic data (issue #1): SID lookup, hidden consoles and Cloud gear sync."""
-from contextlib import ExitStack, nullcontext, redirect_stderr
+from contextlib import nullcontext, redirect_stderr
 import ctypes
 from functools import partial
 from io import StringIO
@@ -25,7 +25,7 @@ import launch_agent
 import live
 import processes
 import wow_paths
-from tests.fake_windows import OTHER_USER, FakeWindows
+from tests.fake_windows import FakeWindows
 
 TOKEN = 'synthetic-upload-secret-'.ljust(64, 'x')
 SID = 'S-1-5-21-1111111111-2222222222-3333333333-1001'
@@ -247,6 +247,7 @@ class StopHelperTest(unittest.TestCase):
         self.home = Path(scratch.name).resolve() / 'ForeverLink'
         self.home.mkdir()
         self.exe = self.home / 'ForeverLink.exe'
+        self.exe.touch()
 
     def windows(self, **options):
         return FakeWindows(**options).install(self)
@@ -255,29 +256,65 @@ class StopHelperTest(unittest.TestCase):
         try:
             launch_agent.stop_windows_helper(windows.schtasks, program or self.exe)
         finally:
-            self.assertEqual((windows.handles, windows.texts), ({}, {}), 'leaked handles')
+            self.assertEqual((windows.handles, windows.sessions), ({}, {}), 'leaked handles')
+            self.assertEqual([file.name for file in self.home.iterdir()], ['ForeverLink.exe'])
 
-    def test_ends_both_processes_after_the_launcher_and_lets_the_outer_one_clean_up(self):
+    def test_ends_both_processes_of_an_old_helper_after_the_launcher(self):
         windows = self.windows(task='running')
-        outer, inner = windows.add_helper(str(self.exe).upper().replace(str(self.home).upper(), str(self.home)))
+        outer, inner = windows.add_helper(self.exe)
         windows.on_end = lambda: self.assertEqual(windows.alive(outer, inner), [outer, inner])
         self.stop(windows)
         self.assertEqual(windows.alive(outer, inner), [])
-        self.assertTrue(windows.processes[inner].terminated)
-        self.assertFalse(windows.processes[outer].terminated)
         self.assertEqual(windows.task, 'stopped')
 
-    def test_never_touches_another_program_copy_or_user_or_the_setup_itself(self):
+    def test_a_helper_that_obeys_the_request_is_never_forced(self):
+        windows = self.windows(task='running')
+        helper = windows.add_helper(self.exe, obeys=True)
+        self.stop(windows)
+        self.assertEqual(windows.alive(*helper), [])
+        self.assertFalse(any(windows.processes[pid].forced for pid in helper))
+
+    def test_never_touches_another_program_or_copy(self):
         windows = self.windows(task='running')
         others = [windows.add(self.home.parent / 'Copy/ForeverLink.exe'), windows.add(self.home / 'Other.exe'),
-                  windows.add(self.home.parent / 'ForeverLinkSetup.exe'), windows.add(self.exe, user=OTHER_USER),
-                  windows.add(self.exe, access='none')]
-        own = [windows.add(self.exe, pid=os.getppid()), windows.add(self.exe, pid=os.getpid(), parent=os.getppid())]
+                  windows.add(self.home.parent / 'ForeverLinkSetup.exe')]
         helper = windows.add(self.exe)
-        with patch.object(sys, 'frozen', True, create=True):  # Uninstall started from the installed program.
-            self.stop(windows)
+        self.stop(windows)
         self.assertEqual(windows.alive(helper), [])
-        self.assertEqual(windows.alive(*others, *own), others + own)
+        self.assertEqual(windows.alive(*others), others)
+
+    def test_nothing_is_forced_while_another_program_uses_the_file(self):
+        for options in ({'path': 'scanner.exe'}, {'path': 'unknown.exe', 'access': 'none'}):
+            with self.subTest(**options):
+                windows = self.windows(task='running')
+                scanner = windows.add(options.pop('path'), holds=self.exe, **options)
+                self.stop(windows)  # Not a helper, so there is nothing to stop.
+                helper = windows.add_helper(self.exe)
+                with self.assertRaises(launch_agent.HelperRunning):
+                    self.stop(windows)
+                self.assertEqual(windows.alive(scanner, *helper), [scanner, *helper])
+                # A scan that ends in time does not get in the way.
+                windows.kernel.OpenProcess = lambda *args, left=[6]: self.finish(windows, scanner, left) or windows.OpenProcess(*args)
+                self.stop(windows)
+                self.assertEqual(windows.alive(*helper), [])
+
+    @staticmethod
+    def finish(windows, scanner, left):
+        left[0] -= 1
+        if not left[0]:
+            windows.processes[scanner].alive = False
+
+    def test_uninstall_from_the_installed_program_asks_and_never_ends_itself(self):
+        windows = self.windows(task='running')
+        own = [windows.add(self.exe, pid=os.getppid()), windows.add(self.exe, pid=os.getpid(), parent=os.getppid())]
+        helper = windows.add_helper(self.exe, obeys=True)
+        with patch.object(sys, 'frozen', True, create=True):
+            self.stop(windows)
+            self.assertEqual(windows.alive(*helper, *own), own)
+            stuck = windows.add(self.exe)
+            with self.assertRaises(launch_agent.HelperRunning):
+                self.stop(windows)
+        self.assertEqual(windows.alive(stuck, *own), [stuck, *own])
 
     def test_follows_a_linked_home_folder(self):
         link = self.home.with_name('Linked')
@@ -307,30 +344,24 @@ class StopHelperTest(unittest.TestCase):
         with self.assertRaises(launch_agent.HelperRunning):
             self.stop(windows)
 
-    def test_access_denied_is_reported_without_ending_half_of_it(self):
-        for options in ({'access': 'query'}, {'user': None}, {'access': 'protected'}):
-            with self.subTest(**options):
-                windows = self.windows(task='running')
-                own, denied = windows.add(self.exe), windows.add(self.exe, **options)
-                if options.get('access') == 'protected':
-                    windows.processes[own].alive = False
-                with self.assertRaises(launch_agent.HelperRunning):
-                    self.stop(windows)
-                self.assertEqual(windows.alive(denied), [denied])
-                self.assertEqual(windows.log.count('/End'), 1)
-
-    def test_a_process_that_ends_by_itself_is_not_an_error(self):
-        windows = self.windows(task='stopped')
+    def test_a_helper_that_windows_does_not_end_is_reported(self):
+        windows = self.windows(task='running')
         helper = windows.add(self.exe, access='protected')
-        terminate = windows.TerminateProcess
+        with self.assertRaises(launch_agent.HelperRunning):
+            self.stop(windows)
+        self.assertEqual(windows.alive(helper), [helper])
+        self.assertEqual(windows.log.count('/End'), 1)
 
-        def ended(handle, code):
-            terminate(handle, code)
-            windows.processes[helper].alive = False
-            return 0
-        windows.kernel.TerminateProcess = lambda *args: ended(*args)
-        self.stop(windows)
-        self.assertEqual(windows.alive(helper), [])
+    def test_a_removed_program_file_needs_no_stop(self):
+        self.exe.unlink()
+        self.assertFalse(processes.end_program(self.exe))
+
+    def test_a_restart_manager_failure_is_not_taken_for_a_stopped_helper(self):
+        windows = self.windows(task='stopped')
+        windows.add(self.exe)
+        windows.manager_status = 121
+        with self.assertRaises(OSError):
+            self.stop(windows)
 
     def test_a_task_that_cannot_be_ended_blames_the_helper_only_when_it_runs(self):
         windows = self.windows(task='running')
@@ -342,6 +373,41 @@ class StopHelperTest(unittest.TestCase):
         with self.assertRaises(launch_agent.HelperRunning):
             self.stop(windows)
         self.assertEqual(windows.alive(helper), [helper])
+
+
+class StopRequestTest(unittest.TestCase):
+    """The running helper's side: a real process that ends when setup asks."""
+
+    def test_the_helper_and_its_worker_end_after_a_new_request_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            request = home / processes.STOP_REQUEST
+            request.write_text('left over from an earlier setup')
+            os.utime(request, (1, 1))
+            script = home / 'helper.py'
+            script.write_text(f"""import multiprocessing, sys, time
+from pathlib import Path
+sys.path.insert(0, {str(Path(processes.__file__).parent)!r})
+import processes
+
+if __name__ == '__main__':
+    processes.obey_stop_requests(Path({tmp!r}), interval=0.05)
+    worker = multiprocessing.get_context('spawn').Process(target=time.sleep, args=(60,), daemon=True)
+    worker.start()
+    print(worker.pid, flush=True)
+    time.sleep(60)
+""", encoding='utf-8')
+            helper = subprocess.Popen([sys.executable, str(script)], stdout=subprocess.PIPE, text=True)
+            self.addCleanup(helper.stdout.close)
+            self.addCleanup(helper.wait)
+            self.addCleanup(helper.kill)
+            self.assertTrue(int(helper.stdout.readline()))
+            time.sleep(0.5)
+            self.assertIsNone(helper.poll(), 'an old request stopped a new helper')
+            request.write_text('stop')
+            self.assertEqual(helper.wait(20), 0)
+            # The worker inherited the pipe, so its end closes only when both are gone.
+            self.assertEqual(helper.stdout.read(), '')
 
 
 @unittest.skipUnless(os.name == 'nt', 'needs Windows')
@@ -367,9 +433,10 @@ sys.exit(7)
             args = [sys.executable, str(probe), '--config', str(config)]
             program, arguments = launch_agent.windows_action(args, log, install=True)
             self.assertEqual(program, processes.windows_utility('wscript'))
-            # One quick restart instead of five spread over half an hour.
+            # One quick restart, then an end that the real launcher never has.
             script = home / 'ForeverLink-start.js'
-            script.write_text(script.read_text().replace('60000', '10').replace('failures === 5', 'failures === 1'))
+            script.write_text(script.read_text().replace('shell.Run(', 'var status = shell.Run(').replace(
+                'WScript.Sleep(60000', 'if (failures) WScript.Quit(status);\n    WScript.Sleep(10'))
             # Starting python.exe took about 19 seconds on a real home PC.
             result = processes.run(f'"{program}" {arguments}', timeout=120)
             self.assertEqual(result.returncode, 7)
@@ -404,8 +471,7 @@ time.sleep(600)
     def wait_for_probe(self, exe):
         deadline = time.monotonic() + 90
         while time.monotonic() < deadline:
-            with ExitStack() as stack:
-                pids = [pid for pid, *_ in processes.program_processes(stack, exe)[1]]
+            pids = [pid for pid, helper in processes.program_users(exe) if helper]
             if len(pids) == 2 and exe.with_name('started').exists():
                 return pids
             time.sleep(0.25)
@@ -540,35 +606,14 @@ class WindowsStartupTest(unittest.TestCase):
                 patch.object(sys, 'executable', str(self.exe)), patch.object(companion, 'register_stack_dump'), \
                 patch.object(companion, 'load_config', return_value=config), \
                 patch.object(companion, 'first_player', return_value=(None, None)) as player, \
+                patch.object(processes, 'obey_stop_requests') as obey, \
                 patch.object(launch_agent, 'windows_task_call', return_value=SimpleNamespace(returncode=2)) as call:
             companion.run(args)
+        # The real one starts a thread that would go on in later tests.
+        obey.assert_called_once_with(self.home)
         call.assert_called_once_with('Forever MCP Companion', '/Query', '/XML', '/HRESULT', allowed=None)
         player.assert_called_once_with(config)
         self.assertFalse((self.home / 'ForeverLink-start.js').exists())
-
-    def test_hide_only_the_scheduled_helpers_own_console(self):
-        dll = MagicMock()
-        dll.kernel32.GetConsoleWindow.return_value = 42
-
-        def listed(buffer, size):
-            for i, pid in enumerate(attached[:size]):
-                buffer[i] = pid
-            return len(attached)
-        dll.kernel32.GetConsoleProcessList.side_effect = listed
-        scheduled = ['--companion', '--config', str(self.config), '--autostart-log', str(self.log)]
-        with patch.object(ctypes, 'windll', dll, create=True):
-            for argv, attached, hide in [
-                    (scheduled, [os.getpid()], True),
-                    (scheduled, [os.getpid(), os.getppid()], True),  # PyInstaller one-file parent
-                    (scheduled, [os.getpid(), os.getppid(), 123], False),
-                    (scheduled, [os.getpid(), 123456789], False),
-                    (scheduled, [], False), (['--companion'], [os.getpid()], False),
-                    (['--uninstall'], [os.getpid()], False)]:
-                dll.user32.ShowWindow.reset_mock()
-                processes.hide_task_console(argv)
-                self.assertEqual(dll.user32.ShowWindow.called, hide, (argv, attached))
-                if hide:
-                    self.assertEqual(dll.user32.ShowWindow.call_args.args[1], 0)
 
 
 class HiddenConsoleTest(unittest.TestCase):

@@ -48,15 +48,17 @@ WoW addons run in a sandbox without network access. ForeverLink's desktop helper
 
 ### Sign-in and network startup
 
-The task uses Windows Script Host to run `ForeverLink-start.js` from the settings folder. It starts the helper hidden under your existing Windows account and waits for it to exit. If the helper stops with an error, the script starts it again after 1, 2, 4, 8 and 16 minutes, then waits for your next sign-in. Ending the **Forever MCP Companion** task in Task Scheduler ends only that script, not a helper that is already running. To stop the helper yourself, end the task first, then end every entry that starts with **ForeverLink** in Task Manager. Disable the task as well if the helper should not start at your next sign-in. Interactive setup and terminal commands keep their console.
+The task uses Windows Script Host to run `ForeverLink-start.js` from the settings folder. It starts the helper hidden under your existing Windows account and waits for it to exit. If the helper ends for any reason, the script starts it again after 1, 2, 4, 8 and 16 minutes, then every 30 minutes. After a run of more than 10 minutes the wait starts at 1 minute again. At sign-in the helper waits for a game drive or settings that are not ready yet. Ending the **Forever MCP Companion** task in Task Scheduler ends only that script, not a helper that is already running. To stop the helper yourself, end the task first, then end every entry that starts with **ForeverLink** in Task Manager. Disable the task as well if the helper should not start at your next sign-in. Interactive setup and terminal commands keep their console.
 
-On its first start, an updated helper checks for the old task that launched it directly. It hides its own task console and updates that task in place without administrator access or another setup run. You may briefly see the old window on that first start. Older helper binaries cannot repair themselves. The updated helper must be present and run before the change takes effect.
+On its first start, an updated helper checks for the old task that launched it directly. It updates that task in place without administrator access or another setup run. The old window stays open during that first start. Older helper binaries cannot repair themselves. The updated helper must be present and run before the change takes effect.
+
+Some networks cut every connection to `mcp.wowforeverlink.com`. The helper then uses `foreverlink-cloud.hubeiqiao.workers.dev`, which is the same ForeverLink Cloud, and tries the main address again after 30 minutes, then less often, up to every 6 hours. It never uses any other address, and an error answer from Cloud does not change the address.
 
 If the network or proxy is still starting, the helper logs one waiting message. It retries live and snapshot uploads after 5, 10, 20, 40 and 80 seconds, then every two minutes. Health reports a connection failure only if a retry still fails after three minutes. Cloud rate limits and rejected uploads keep their usual handling.
 
 ### Updating
 
-To update, run the new `ForeverLinkSetup.exe`. You don't need to uninstall first. Setup ends the task and every process of yours that runs exactly `%LOCALAPPDATA%\ForeverLink\ForeverLink.exe`, checks that none came back, replaces the program and starts the new helper. It doesn't end other programs or a copy in another folder. Your settings and AI connection in `forever.config.json` stay. If setup fails after it stopped the old helper, it starts the task again.
+To update, run the new `ForeverLinkSetup.exe`. You don't need to uninstall first. Setup ends the task and asks the running helper to end by itself. If it doesn't, setup closes it through the Windows Restart Manager, which finds the programs that use `%LOCALAPPDATA%\ForeverLink\ForeverLink.exe`. Then setup checks that none came back, replaces the program and starts the new helper. It doesn't end other programs or a copy in another folder, and closes nothing while another program has the file open. Your settings and AI connection in `forever.config.json` stay. If setup fails after it stopped the old helper, it starts the task again.
 
 If setup says the old helper is still running, close the game and the setup window. Press **Ctrl+Shift+Esc** to open Task Manager, end every entry that starts with **ForeverLink**, then run `ForeverLinkSetup.exe` again. Restarting the computer may not help, because the helper starts at sign-in.
 
@@ -77,9 +79,13 @@ gh attestation verify .\ForeverLinkSetup.exe -R hubeiqiao/foreverlink
 
 After both checks pass, double-click the verified release copy of **ForeverLinkSetup.exe**.
 
+## If Windows removed the helper
+
+Open **Windows Security** from the Start menu, click **Virus & threat protection**, then **Protection history**, and look for `ForeverLink.exe` or `ForeverLinkSetup.exe`. The file is not digitally signed. You can [check it against the published checksum](#verify-the-download-optional) and decide whether to install it again. If Windows removes it again, send the name shown in Protection history to support@wowforeverlink.com.
+
 ## Windows build and false positives
 
-GitHub Actions builds the Windows release bootloader with MSVC from the hash-pinned PyInstaller 6.17.0 source distribution. The build uses the release console bootloader without compiler debug symbols or UPX compression. It embeds the ForeverLink icon and version metadata from `data/helper-release.json` and uses PyInstaller's `asInvoker` manifest to run with your current permissions.
+GitHub Actions builds the Windows release bootloader with MSVC from the hash-pinned PyInstaller 6.17.0 source distribution. The build uses the release console bootloader without compiler debug symbols or UPX compression. Every build is scanned with Microsoft Defender and current definitions, and a release with a detection is not published. A clean scan there does not rule out a detection on your computer. An addon-only release carries the program of an earlier release unchanged, so its file version can be lower than the release tag. The build embeds the ForeverLink icon and version metadata from `data/helper-release.json` and uses PyInstaller's `asInvoker` manifest to run with your current permissions.
 
 The installer stays a single executable because setup copies that same file to your local ForeverLink folder to run as the helper. Setup installs its bundled files without downloading executables. The build is unsigned, so Defender detections or SmartScreen warnings can still occur. See the [code signing policy](CODE-SIGNING.md).
 

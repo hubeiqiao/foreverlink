@@ -51,7 +51,7 @@ const stored = record => live(record).characters[id].sections.gearListings?.data
 const names = set => set.items.map(item => item.name).join(' + ')
 
 test('the addon reads the gear in the list the player downloaded, with each suffix', () => {
-  for (const scenario of ['gear-listings', 'gear-quick']) execFileSync('luajit', ['tests/addon_harness.lua', 'addon/ForeverLink/ForeverLink.lua', scenario], {encoding: 'utf8', timeout: 30_000})
+  for (const scenario of ['gear-listings', 'gear-quick', 'gear-resume']) execFileSync('luajit', ['tests/addon_harness.lua', 'addon/ForeverLink/ForeverLink.lua', scenario], {encoding: 'utf8', timeout: 30_000})
 })
 
 test('a scan that was read in part says so and asks for a full one', () => {
@@ -165,6 +165,43 @@ test('missing stats name one next step in game', () => {
   const stale = ask(live(body(listed, owned, {at: now - 90000})))
   assert.equal(stale.status, 'unknown')
   assert.match(stale.reason, /scan/i)
+})
+
+test('unfinished item stats name their one actual cause', () => {
+  const head = {eventTime: at, lineTime: at, observedAt: at, source: 'general.log'}
+  const ahScan = {...head, data: {market: 'faction', at, items: [[50002, 70000, 1, 2, 70000, []]]}}
+  const doc = (state, {record, reported = now - 300} = {}) => {
+    const profession = '!FLK2:gearReading'.padEnd(121, '_'), raw = live(record, {sections: {ahScan}})
+    raw.characters[id].recipes = {...raw.characters[id].recipes, [profession]: {...head, eventTime: reported, data: {profession, count: 1, recipes: [{name: JSON.stringify({at, ...state})}]}}}
+    return projectLive(raw)
+  }
+  const say = (...args) => { const out = ask(doc(...args)); return {text: out.reason ?? out.auctionGear.incomplete, ids: out.playerSteps?.procedures.map(row => row.id)} }
+  const guess = /stops on \/reload, logout or combat|can cut the reading short/
+  for (const [state, cause, id, options] of [
+    [{state: 'reading'}, /still reading its item stats/, 'gear_reading'],
+    [{state: 'reading', reason: 'reload'}, /\/reload interrupted it/, 'gear_reading'],
+    [{state: 'reading', reason: 'logout'}, /A logout interrupted it/, 'gear_reading'],
+    [{state: 'reading'}, /no end was reported.*without a normal logout/, 'auction_scan', {reported: now - 7200}],
+    [{state: 'paused', reason: 'combat'}, /paused because this character was in combat/, 'gear_reading'],
+    [{state: 'left', kept: 1}, /logged out or typed \/reload.*kept the list/, 'gear_reading'],
+    [{state: 'left'}, /logged out or typed \/reload.*could not keep/, 'auction_scan'],
+    [{state: 'lost', reason: 'closed', part: 25}, /window was closed after 25% of the list/, 'auction_scan'],
+    [{state: 'lost', reason: 'changed', part: 0}, /list of auctions changed after 0%/, 'auction_scan'],
+    [{state: 'failed'}, /error in the addon/, 'auction_scan'],
+  ]) {
+    const {text, ids} = say(state, options)
+    assert.match(text, cause); assert.doesNotMatch(text, guess); assert.match(text, /arrived with prices/)
+    assert.deepEqual(ids, [id], JSON.stringify(state))
+  }
+  // A part of the stats arrived at the logout: the rest is still coming, or the game never gave it.
+  const record = body(listed, owned, {seen: 6, unread: 4})
+  assert.match(say({state: 'left', kept: 1}, {record}).text, /about 40% .* not read.*kept the list/)
+  assert.deepEqual(say({state: 'left', kept: 1}, {record}).ids, ['gear_reading'])
+  assert.match(say({state: 'done'}, {record}).text, /about 40% .*the game did not load/)
+  for (const state of [{state: 'done'}, {state: 'left', kept: 1}]) assert.doesNotMatch(say(state, {record}).text, guess)
+  // A state of an older scan, or none, or one that cannot be read, leaves today's wording.
+  for (const state of [{at: at - 5000, state: 'failed'}, {state: 'other'}, {state: 'lost', reason: 'x'.repeat(300)}, {at: 'x', state: 'left'}]) assert.match(say(state).text, state.state === 'lost' ? /arrived/ : guess)
+  assert.deepEqual(doc({state: 'left', kept: 1, who: 'PrivatePlayer'}).characters[id].sections.gearReading.data, {at, state: 'left', kept: 1})
 })
 
 test('the upgrades view points to the comparison, or shows one asked slot', () => {

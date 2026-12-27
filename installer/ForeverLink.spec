@@ -53,7 +53,9 @@ analysis = Analysis(
     datas=payload,
     excludes=['cbor2', 'tkinter'] if mac else ['cbor2'],
 )
-pyz = PYZ(analysis.pure)
+# The helper's own modules run from the readable files in payload, where their __file__ leads to the data folder.
+# PyInstaller only reads them to find what they import, so they are not packed a second time.
+pyz = PYZ([entry for entry in analysis.pure if Path(entry[1]).parent != companion])
 exe = EXE(
     pyz,
     analysis.scripts,

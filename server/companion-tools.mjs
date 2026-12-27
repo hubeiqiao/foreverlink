@@ -2,7 +2,7 @@ import {withPetRoster} from './pet-roster.mjs'
 import {panelNeeds, unread} from './character-panels.mjs'
 import {byKey, english, placeName, spellName} from './name-catalog.mjs'
 import {blockedInstance, classicOrigin, foreverRaids, gateBeforeOpen, instanceInfo, raidSummary, unavailableInstance} from './forever-content.mjs'
-import {loadedBefore, meterOff, meterUnreported} from './causes.mjs'
+import {loadedBefore, meterCause, meterUnreported} from './causes.mjs'
 import { characterCashObservation, characterLevelObservation, characterExperience, characterState, defaultCharacter, feedStatus, fullScanSources, itemNames, loadedAddonVersion, observedCharacterName, placedFight, profName, sectionFreshness } from './live-tools.mjs'
 import {enchantGaps, equipmentLoadout, IN_GAME_GEAR, shootsAmmo} from './gear-tools.mjs'
 import {ENCHANT_RULE} from './enchant-effects.mjs'
@@ -100,8 +100,10 @@ function meterFights(c, encounters, now) {
 }
 function meterNote(c, groupBlock) {
   const data = c?.sections?.ownfights?.data
-  if (data?.status === 'unavailable') return meterOff(data) + ' The addon reads the player’s own boss fights from it.'
-  if (data) return 'The game’s damage meter holds no boss fight of this character yet.'
+  const cause = meterCause(c)
+  if (cause?.state === 'unavailable') return cause.text + ' The addon reads the player’s own boss fights from it.'
+  if (cause && cause.state !== 'on') return cause.text + steps('damage_meter')
+  if (data) return (cause ? cause.text + ' ' : '') + 'The game’s damage meter holds no boss fight of this character yet.'
   if (!loadedBefore(c, '0.4.68')) return meterUnreported + steps('boss_fight')
   if (!groupBlock) return null
   return 'Boss reviews need ForeverLink addon 0.4.68 or later. It reads the player’s own boss fights from the game’s damage meter.' +
@@ -768,7 +770,8 @@ function combat({encounters, args, snapshot, base, db, c, now, char, groupBlock}
         return {key: keyOf(r), source: 'damageMeter', id: r.id, encounter: bossName(r) ?? null, difficulty: r.difficulty ?? null, ...(r.instance ? {instance: instance(r)} : {}),
           success: r.success ?? null, start: r.start, endedAt: iso(r.eventTime), duration: r.duration, ...(meterSecs ? {meterSeconds: meterSecs} : {}),
           ...bossesLeft(health, r.id, r.eventTime, r.success),
-          ...(status ? {status, reason: 'The game’s damage meter did not give this fight' + (reason ? ': ' + reason : '') + '.'} : {}),
+          ...(status ? {status, reason: 'The game’s damage meter did not give this fight' + (reason ? ': ' + reason : '') + '.' +
+            (reason === 'no data' && meterCause(c)?.state === 'off' ? ' ' + meterCause(c).text + steps('damage_meter') : '')} : {}),
           damage: done?.total ?? null, dps: done ? perSecond(done.total) : null,
           ...(done ? {abilities: done.spells.map(([id, damage, overkill]) => ({...named({id}), damage, ...(overkill ? {overkill} : {})}))} : {}),
           ...(heal ? {healing: {total: heal.total, hps: perSecond(heal.total), abilities: heal.spells.map(ability)}} : {}),

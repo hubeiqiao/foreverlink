@@ -4619,7 +4619,7 @@ await test('Cloud preserves addon equipment and bag names through upload and cap
     capture.characters[id].client.data.version = '0.4.25'
     // Sections only newer addons write would raise the inferred addon version.
     for (const kind of ['legacy', 'exploration', 'legacyChallenges']) delete capture.characters[id].sections[kind]
-    for (const key of Object.keys(capture.characters[id].recipes)) if (/^!FLK2:(currencies|barExtras)_/.test(key)) delete capture.characters[id].recipes[key]
+    for (const key of Object.keys(capture.characters[id].recipes)) if (/^!FLK2:(currencies|barExtras|ownfights)_/.test(key)) delete capture.characters[id].recipes[key]
     assert.equal((await f.put('/live', account.upload_token, capture)).status, 204)
     const status = await call('character', {view: 'status'})
     assert.equal(status.characterName, 'Hunterx')

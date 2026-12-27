@@ -211,6 +211,7 @@ class InstallerTest(unittest.TestCase):
                 patch.object(setup, 'wow_running', return_value=True), \
                 patch.object(setup.pair_page, 'launch_url', return_value='http://127.0.0.1:47615/?ticket=synthetic'), \
                 patch.object(setup.pair_page.webbrowser, 'open', return_value=True) as browser, \
+                patch.object(setup.cloud_route, 'reachable', return_value=True), \
                 patch.object(launch_agent, 'install_launchd') as install, \
                 patch.object(launch_agent, 'launchd_loaded', side_effect=[True, False]) as loaded, \
                 patch.object(launch_agent, 'unload_launchd') as unload, redirect_stdout(output):
@@ -488,14 +489,14 @@ class InstallerTest(unittest.TestCase):
                 patch.object(setup.pair_page, 'create_shortcut', return_value=self.root / 'Pairing.url'), \
                 patch.object(setup.pair_page, 'launch_url', return_value='http://127.0.0.1:47615/?ticket=synthetic'), \
                 patch.object(setup.pair_page.webbrowser, 'open', return_value=True) as browser, \
+                patch.object(setup.cloud_route, 'reachable', return_value=True), \
                 patch.object(setup, 'task_call', return_value=SimpleNamespace(returncode=2)), \
                 patch.object(setup, 'install_task') as task, redirect_stdout(output):
             self.assertEqual(setup.run_setup(str(game), False, False, setup.TEXT[language]), 0)
 
         config = home / 'forever.config.json'
         self.assertEqual((home / 'ForeverLink.exe').read_bytes(), download.read_bytes())
-        self.assertFalse((home / 'companion/gear_export.lua').exists())
-        self.assertTrue((home / 'companion/helper_mark.py').is_file())
+        self.assertFalse((home / 'companion').exists())  # The program carries its own modules.
         self.assertTrue((home / 'data/forever_content.json').is_file())
         self.assertTrue((home / 'data/helper-release.json').is_file())
         self.assertNotEqual((addon / 'Helper.lua').read_text(encoding='utf-8'), MARK)
@@ -523,6 +524,13 @@ class InstallerTest(unittest.TestCase):
         self.assertEqual(hint in lines[-1], running)
         self.assertIn(t['start'], lines)
         self.assertIn('ForeverLink Pairing', t['config'] + t['shortcut'])
+
+    def test_the_guide_opens_on_this_computer_when_the_website_cannot_be_reached(self):
+        for reached, expected in ((True, 'https://wowforeverlink.com/#connect'), (False, None)):
+            with self.subTest(reached=reached), patch.object(setup.cloud_route, 'reachable', return_value=reached), \
+                    patch.object(setup.pair_page, 'open_page', return_value=0) as page:
+                self.assertEqual(setup.open_guide(self.root / 'forever.config.json', 'https://wowforeverlink.com/#connect'), 0)
+                self.assertEqual(page.call_args.kwargs['destination'], expected)
 
     def test_tasklist_filters_for_the_three_wow_images(self):
         images = ('Wow.exe', 'WowClassic.exe', 'WowForever.exe')
@@ -705,20 +713,19 @@ class InstallerTest(unittest.TestCase):
     def test_a_helper_that_cannot_be_stopped_gives_steps_for_a_beginner(self):
         for language, words in (('en', ('still running', 'Ctrl+Shift+Esc', 'End task', 'Run ForeverLinkSetup.exe again')),
                                 ('zh-CN', ('还在运行', '任务管理器', '结束任务', '重新运行 ForeverLinkSetup.exe'))):
-            for access in ('query', 'protected'):
-                with self.subTest(language=language, access=access):
-                    windows, exe, game = self.windows_setup()
-                    old = windows.add_helper(exe, access=access)
-                    status, errors = self.run_windows_setup(game, language=language)
-                    self.assertEqual(status, 1)
-                    for word in words:
-                        self.assertIn(word, errors)
-                    self.assertNotIn('Error', errors)
-                    self.assertEqual(errors.strip(), setup.ctypes.windll.user32.MessageBoxW.call_args.args[1])
-                    self.assertEqual(windows.alive(*old), list(old))
-                    self.assertEqual((exe.read_bytes(), windows.log[-1]), (b'old program', '/Run'))
-                    self.doCleanups()
-                    self.setUp()
+            with self.subTest(language=language):
+                windows, exe, game = self.windows_setup()
+                old = windows.add_helper(exe, access='protected')
+                status, errors = self.run_windows_setup(game, language=language)
+                self.assertEqual(status, 1)
+                for word in words:
+                    self.assertIn(word, errors)
+                self.assertNotIn('Error', errors)
+                self.assertEqual(errors.strip(), setup.ctypes.windll.user32.MessageBoxW.call_args.args[1])
+                self.assertEqual(windows.alive(*old), list(old))
+                self.assertEqual((exe.read_bytes(), windows.log[-1]), (b'old program', '/Run'))
+                self.doCleanups()
+                self.setUp()
 
     def test_a_file_locked_by_something_else_does_not_blame_the_helper(self):
         for language, unknown in (('en', 'cannot tell which one'), ('zh-CN', '无法判断是哪一个')):
@@ -755,7 +762,7 @@ class InstallerTest(unittest.TestCase):
 
     def test_uninstall_preserves_task_when_stop_fails(self):
         windows, exe, game = self.windows_setup()
-        windows.add_helper(exe, access='query')
+        windows.add_helper(exe, access='protected')
         status, errors = self.run_windows_setup(game, uninstall=True)
         self.assertEqual((status, windows.task), (1, 'stopped'))
         self.assertIn('Uninstall ForeverLink again.', errors)

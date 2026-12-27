@@ -34,6 +34,18 @@ export function noProfessions(c, zh) {
 // The addon sends nothing while it has no fight, whether or not the meter is on.
 export const meterUnreported = 'The addon has not reported whether the game’s damage meter is on. Either it is off, or no fight has finished since it was turned on.'
 export const meterOff = data => 'The game’s damage meter is not available' + (data.reason ? ': ' + data.reason : '') + '.'
+// What a newer addon read of the meter itself, at login and at every change. The game can hold numbers while the box is
+// not ticked, so an empty box is told as an empty box and never as proof. Nothing when the addon did not report it.
+export function meterCause(c) {
+  const section = c?.sections?.ownfights, data = section?.data, meter = data?.meter
+  if (data?.status === 'unavailable') return {state: 'unavailable', text: meterOff(data)}
+  if (!meter) return
+  const read = ` (read ${minute(section.eventTime)})`
+  if (!meter.available) return {state: 'unavailable', text: `The game says that its damage meter cannot be used${read}` + (meter.reason ? `: ${meter.reason.replace(/[.。\s]+$/, '')}.` : ', without a reason.')}
+  if (meter.setting === 1) return {state: 'on', text: `The game’s damage meter is on${read}.`}
+  return meter.setting === 0 ? {state: 'off', text: `Enable Damage Meter is not ticked in the game’s options${read}. Without it the game may record no numbers.`}
+    : {state: 'unknown', text: `The game says that its damage meter can be used, but not whether it is switched on${read}.`}
+}
 export const loadedBefore = (c, version) => {
   const loaded = loadedAddonVersion(c)
   return !loaded || loaded.localeCompare(version, 'en', {numeric: true}) < 0

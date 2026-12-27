@@ -11,7 +11,7 @@ import worker from '../server/worker.mjs'
 
 const scenarios = ['bag-layout', 'guildbank', 'guildbank-full', 'recipe-colors', 'craft-cooldowns', 'travel-flights', 'basic', 'legacy-state-apis', 'no-state-apis', 'hearthstone', 'travel-mage',
   'ah', 'pet-modern', 'travel-engineer', 'bags-forever', 'pvp-location', 'feedback', 'sales', 'owned-prices', 'mail', 'replicate', 'replicate-logout', 'summary', 'deaths',
-  'threat', 'heavy', 'gear-advice', 'warlock-pet', 'party', 'bank-readability', 'namesake', 'recipes-replay', 'traits', 'journalator', 'guide-step', 'statistics', 'character-panels', 'hidden-reads', 'panels', 'beast-training', 'journals', 'boss-health', 'time-ledger', 'loot-ledger', 'vendors', 'gear-listings', 'gear-quick']
+  'threat', 'heavy', 'gear-advice', 'warlock-pet', 'party', 'bank-readability', 'namesake', 'recipes-replay', 'traits', 'journalator', 'guide-step', 'statistics', 'character-panels', 'hidden-reads', 'panels', 'beast-training', 'journals', 'boss-health', 'time-ledger', 'loot-ledger', 'vendors', 'gear-listings', 'gear-quick', 'gear-resume', 'own-fights']
 const logs = Object.fromEntries(scenarios.map(name => [name,
   execFileSync('luajit', ['tests/addon_harness.lua', 'addon/ForeverLink/ForeverLink.lua', name, 'capture'],
     {encoding: 'utf8'}).split('\n').filter(line => /^FLK1 \S+ \d+ /.test(line))]))
@@ -43,7 +43,7 @@ const heavyRecipes = Object.fromEntries([...records.values()].map(text => {
   return [row.profession, row]
 }))
 assert.ok(heavyRecipes.Alchemy)
-assert.equal(Object.keys(heavyRecipes).length, 19)
+assert.equal(Object.keys(heavyRecipes).length, 20)
 const gearKey = '!FLK2:gearAdvice'.padEnd(121, '_')
 const advice = row => JSON.parse(row.recipes.map(r => r.name).join(''))
 const heavyGear = advice(heavyRecipes[gearKey])
@@ -208,8 +208,21 @@ for (const tag of ['v0.4.25', 'v0.4.2', 'v0.4.4', 'v0.4.9', 'v0.4.10', 'v0.4.31'
         expected.statistics = {rows: [[1096, 12], [1095, 0], [328, '1,234g 5s'], [60, 4300000000], [1336, 'Humanoid (45)'], [95, 12.5], [94, 7], [334, '7g 8c']]}
         assert.deepEqual(character.sections.statistics.data, expected.statistics)
       }
-      // The fixture's clock stands still, and a pull of 0 seconds is dropped. test_fights.py covers a measured one.
-      if (scenario === 'threat') expected.ownfights = {v: 1, fights: []}
+      // The state of the meter goes out at every login. These fixtures have no meter, except for the fights.
+      const meterCarrier = requests['/live'].characters.fixture.recipes['!FLK2:ownfights'.padEnd(121, '_')]
+      if (meterCarrier) {
+        expected.ownfights = advice(meterCarrier.data)
+        assert.deepEqual(expected.ownfights.meter, scenario === 'own-fights' ? {available: 1, setting: 1} : {available: 0, reason: 'no damage meter'})
+        assert.equal(expected.ownfights.fights.length, {'own-fights': 2, threat: 1}[scenario] ?? 0)
+        // The fixture's clock stands still, and a pull of 0 seconds is dropped. test_fights.py covers a measured one.
+        if (scenario === 'threat') expected.ownfights.fights = []
+      } else assert.notEqual(scenario, 'own-fights')
+      // How far reading the gear of a scan got. No released helper has this kind.
+      const progress = requests['/live'].characters.fixture.recipes['!FLK2:gearReading'.padEnd(121, '_')]
+      if (progress) {
+        expected.gearReading = advice(progress.data)
+        if (scenario === 'gear-resume') assert.deepEqual([expected.gearReading.state, expected.gearReading.at], ['done', character.sections.gearListings.data.at])
+      } else assert.notEqual(scenario, 'gear-resume')
       if (scenario === 'boss-health') {
         // Three wipes before the first upload. !FLK1:encounterEnd holds one and helpers from 0.4.35 drop it.
         const {data, eventTime} = character.sections.bossHealth

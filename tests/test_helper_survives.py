@@ -18,6 +18,7 @@ from unittest.mock import Mock, patch
 from character_context import owner_instance_observations
 import companion
 from forever_config import Config
+from history_outbox import HistoryOutbox
 import launch_agent
 import live
 import state_files
@@ -240,7 +241,7 @@ class RestartTest(Fixture):
                 patch.object(companion, 'refresh_snapshot', return_value=True), \
                 patch.object(companion.time, 'sleep', side_effect=sleeps.append), \
                 patch.object(companion.live, 'run', side_effect=outcomes) as capture:
-            result = companion.run(SimpleNamespace(config=self.root / 'forever.config.json', local=True, once=False))
+            result = companion.run(SimpleNamespace(config=self.root / 'forever.config.json', local=True, once=False, autostart_log=None))
         return result, sleeps, capture.call_count, self.errors.getvalue().splitlines()
 
     def test_transient_local_errors_restart_capture_with_backoff_and_one_log_line(self):
@@ -274,43 +275,127 @@ class RestartTest(Fixture):
 class LauncherTest(unittest.TestCase):
     """Run the real script with a stand-in for Windows Script Host."""
 
-    def launch(self, runs):
+    def launch(self, runs, passes):
         host = '''
-const runs = JSON.parse(process.argv[1]), calls = [], sleeps = []
+const [runs, passes] = JSON.parse(process.argv[1]), calls = [], sleeps = []
 let now = 0, active = 0
 class Quit extends Error {}
 Date.prototype.getTime = () => now
 const WScript = {
   Arguments: {length: 2, Item: i => ['C:\\\\Fixture Dir\\\\ForeverLink.exe', '--companion'][i]},
-  Sleep: ms => { sleeps.push(ms / 60000); now += ms },
-  Quit: code => { console.log(JSON.stringify({code, calls, sleeps})); throw new Quit() },
+  Sleep: ms => {
+    sleeps.push(ms / 60000); now += ms
+    if (sleeps.length === passes) { console.log(JSON.stringify({calls, sleeps})); throw new Quit() }
+  },
+  Quit: () => { throw new Error('gave up') },
 }
 function ActiveXObject() {
   this.Run = (command, style, wait) => {
     const [minutes, code] = runs[Math.min(calls.length, runs.length - 1)]
     calls.push([command, style, wait]); now += minutes * 60000
+    if (code === null) throw new Error('The system cannot find the file specified.')
     return code
   }
 }
 try { new Function('WScript', 'ActiveXObject', process.argv[2])(WScript, ActiveXObject) }
 catch (error) { if (!(error instanceof Quit)) throw error }
 '''
-        out = subprocess.run([shutil.which('node'), '-e', host, json.dumps(runs), launch_agent.WINDOWS_LAUNCHER.decode()],
+        out = subprocess.run([shutil.which('node'), '-e', host, json.dumps([runs, passes]), launch_agent.WINDOWS_LAUNCHER.decode()],
                              check=True, capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
         return json.loads(out.stdout)
 
-    def test_restarts_hidden_after_a_failure_and_stops_after_a_clean_exit(self):
-        result = self.launch([[90, 1], [90, 0]])
-        self.assertEqual(result['calls'], [['"C:\\Fixture Dir\\ForeverLink.exe" "--companion"', 0, True]] * 2)
-        self.assertEqual((result['code'], result['sleeps']), (0, [1]))
+    def test_starts_the_helper_hidden_again_after_any_exit(self):
+        # Exit status 0 also means "another helper holds the lock", which can end later.
+        for status in (1, 0, -1073741510):
+            result = self.launch([[90, status]], passes=3)
+            self.assertEqual(result['calls'], [['"C:\\Fixture Dir\\ForeverLink.exe" "--companion"', 0, True]] * 3)
+            self.assertEqual(result['sleeps'], [1, 1, 1])
 
-    def test_gives_up_when_every_start_fails(self):
-        result = self.launch([[0, 1]])
-        self.assertEqual((result['code'], len(result['calls']), result['sleeps']), (1, 6, [1, 2, 4, 8, 16]))
+    def test_waits_longer_after_each_quick_exit_and_never_gives_up(self):
+        for outcome in (1, 0, None):  # None: the program file is missing, for example after an antivirus removed it.
+            with self.subTest(outcome=outcome):
+                self.assertEqual(self.launch([[0, outcome]], passes=9)['sleeps'], [1, 2, 4, 8, 16, 30, 30, 30, 30])
 
     def test_a_long_healthy_run_earns_new_attempts(self):
-        result = self.launch([[0, 1], [0, 1], [60, 1], [0, 1], [0, 0]])
-        self.assertEqual(result['sleeps'], [1, 2, 1, 2])
+        result = self.launch([[0, 1], [0, 1], [60, 1], [0, 1], [0, 0]], passes=5)
+        self.assertEqual(result['sleeps'], [1, 2, 1, 2, 4])
+
+
+class StartTest(Fixture):
+    """At sign-in the helper waits for what is not ready yet instead of ending."""
+
+    def start(self, **options):
+        args = SimpleNamespace(config=self.root / 'forever.config.json', local=True, once=False, autostart_log=self.root / 'log', **options)
+        with patch.object(companion, 'register_stack_dump'), patch.object(companion, 'pull_feedback'), \
+                patch.object(companion, 'first_player', side_effect=lambda config: (config, SimpleNamespace(id='fixture', region='US'))), \
+                patch.object(companion.shutil, 'which', return_value=None), \
+                patch.object(companion, 'refresh_snapshot', return_value=True), \
+                patch.object(companion.live, 'run', return_value=None) as capture:
+            return companion.run(args), capture.call_count
+
+    def test_waits_for_settings_and_a_game_folder_that_are_not_there_yet(self):
+        config = Config(self.root, self.root, cloud=False)
+        missing = [companion.GameNotFound('no game'), locked(self.root / 'forever.config.json'), ValueError('half written')]
+        with patch.object(companion, 'load_config', side_effect=[*missing, missing[2], config, config]), \
+                patch.object(companion.time, 'sleep') as sleep:
+            self.assertEqual(self.start(), (0, 1))
+        self.assertEqual(sleep.call_count, 4)
+        self.assertEqual(len(self.errors.getvalue().splitlines()), 3)  # One line for each new reason.
+
+    def test_a_start_by_hand_still_reports_and_ends(self):
+        with patch.object(companion, 'load_config', side_effect=ValueError('synthetic')):
+            result = companion.run(SimpleNamespace(config=self.root / 'x', local=True, once=False, autostart_log=None))
+        self.assertEqual(result, 1)
+
+    def test_takes_over_when_another_helper_ends(self):
+        config, held = Config(self.root, self.root, cloud=False), []
+        holder = state_files.file_lock(self.root / 'companion.lock', wait=False)
+        self.assertTrue(holder.__enter__())
+
+        def release(seconds):
+            held.append(seconds)
+            if len(held) == 2:
+                holder.__exit__(None, None, None)
+        with patch.object(companion, 'load_config', return_value=config), patch.object(state_files.time, 'sleep', side_effect=release):
+            self.assertEqual(self.start(), (0, 1))
+        self.assertEqual(held, [10, 10])
+        self.assertEqual(self.errors.getvalue().count('already running'), 1)
+
+    def test_a_log_that_cannot_be_opened_does_not_stop_the_helper(self):
+        folder = self.root / 'companion.log'
+        folder.mkdir()
+        argv = ['companion', '--config', str(self.root / 'x'), '--autostart-log', str(folder)]
+        with patch.object(companion.sys, 'argv', argv), patch.dict(os.environ), \
+                patch.object(companion.os, 'umask'), patch.object(companion, 'run', return_value=0) as run:
+            self.assertEqual(companion.main(), 0)
+        run.assert_called_once()
+
+
+class DamagedHistoryTest(Fixture):
+    def test_a_queue_damaged_by_a_power_cut_is_set_aside(self):
+        path = self.root / 'cloud-history.fixture.sqlite3'
+        queue = HistoryOutbox(path, 'fixture')
+        queue.capture({str(i): {'key': str(i), 'eventTime': i, 'text': 'x' * 200} for i in range(200)}, {})
+        queue.close()
+        whole = path.read_bytes()
+        for damaged in (b'\0' * len(whole), whole[:4096] + b'\xff' * (len(whole) - 4096)):
+            path.write_bytes(damaged)
+            queue = HistoryOutbox(path, 'fixture')
+            self.addCleanup(queue.close)
+            queue.capture({'new': {'key': 'new', 'eventTime': 1}}, {})
+            batch, _ = queue.attach({'currentCharacter': 'fixture'})
+            self.assertEqual([row['key'] for row in batch['farm']['events']], ['new'])
+            queue.close()
+            self.assertEqual(path.with_name(path.name + '.damaged').read_bytes(), damaged)
+        self.assertIn('damaged', self.errors.getvalue())
+
+    def test_a_locked_queue_is_not_taken_for_a_damaged_one(self):
+        path = self.root / 'cloud-history.fixture.sqlite3'
+        HistoryOutbox(path, 'fixture').close()
+        with patch('history_outbox.sqlite3.connect', side_effect=sqlite3.OperationalError('database is locked')), \
+                self.assertRaises(sqlite3.OperationalError):
+            HistoryOutbox(path, 'fixture')
+        self.assertFalse(path.with_name(path.name + '.damaged').exists())
 
 
 if __name__ == '__main__':

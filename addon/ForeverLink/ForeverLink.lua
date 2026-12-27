@@ -3,7 +3,7 @@
 -- Read-only: it never acts on the character, the auction house or other players.
 
 local ADDON_NAME, addon = ...
-local VERSION = "0.4.78"
+local VERSION = "0.4.79"
 local PREFIX = "FLK1"
 local CHUNK = 800        -- characters of payload per line
 local session = string.format("%x", (time() % 1048576) * 1000 + math.random(0, 999))
@@ -245,10 +245,11 @@ local supplementFields = {
   auctionPending = {"notices", "owned", "lots"}, auctionResults = {"items", "pendingDeposits"},
   owner = {"token", "since", "siblings", "open"}, ledgerDays = {"from", "recorded", "kinds", "first", "days", "unread"},
   guideStep = {"state", "guide", "group", "step", "total", "steps"}, statistics = {"rows"},
-  bossHealth = {"file", "since", "rows"}, ownfights = {"v", "fights"}, mobfights = {"v", "fights"}, bagLayout = {"slots"}, bankLayout = {"slots"},
+  bossHealth = {"file", "since", "rows"}, ownfights = {"v", "fights", "meter"}, mobfights = {"v", "fights"}, bagLayout = {"slots"}, bankLayout = {"slots"},
   timeLedger = {"file", "since", "first", "rows", "places", "quests", "levels", "gold"},
   lootLedger = {"file", "since", "rows", "names", "skipped"}, vendors = {"file", "since", "rows", "more", "skipped"},
   gearListings = {"v", "at", "quick", "part", "level", "seen", "beaten", "more", "unread", "stats", "texts", "rows", "names", "own", "ownNames"},
+  gearReading = {"at", "state", "reason", "part", "kept"},
   skills = {"other", "collapsed"}, talents = {"specGroups", "unspentGroups", "unreadGroups"},
   statsSheet = {"dodge", "parry", "block", "blockValue", "defense", "spellPower", "spellHealing", "spellCrit", "hit", "haste", "expertise",
     "armorPenetration", "spellPenetration", "mainDamage", "offDamage", "itemLevel", "attributeBuffs"},
@@ -362,7 +363,7 @@ local function supplement(kind, payload, now, targets)
     or key == "pet" or key == "pvp" or key == "group" or key == "guildbank" or key == "hello" or key == "deaths"
     or key == "bagSlots" or key == "bankSlots" or key == "owner"
     or key == "bankNames" or key == "equipQuality" or key == "ledgerDays" or key == "guideStep" or key == "statistics"
-    or key == "bossHealth" or key == "ownfights" or key == "mobfights" or key == "bagLayout" or key == "bankLayout" or key == "timeLedger" or key == "lootLedger" or key == "vendors" or key == "gearListings"
+    or key == "bossHealth" or key == "ownfights" or key == "mobfights" or key == "bagLayout" or key == "bankLayout" or key == "timeLedger" or key == "lootLedger" or key == "vendors" or key == "gearListings" or key == "gearReading"
     or key == "skills" or key == "talents" or key == "statsSheet" or key == "rep" or key == "currencies" or key == "spellbook" or key == "barExtras" or key == "hiddenNow" or key == "readFailures"
     or key == "beastTraining" or key == "stable" or key == "gearSets" or key == "titles" or key == "legacyTrack" or key == "weaponEnchants" or key == "petCare"
     or key == "completedQuests" or key == "completedQuestsNew" or key == "questDetail" or key == "mountList" or key == "petList"
@@ -3035,6 +3036,8 @@ do
       frame.gearRun(frame.gearStart, {at = time(), gear = gear, part = math.min(part, 99)}, v.market)
     else
       emit("error", {kind = "gearListings", err = "list_lost", stage = "scan", detail = reason .. " at " .. part .. "%"}, true)
+      -- The gear of an earlier scan can still be in work.
+      if v.market == "faction" and not frame.gearJob then pcall(frame.gearTell, {at = time(), part = part}, "lost", reason) end
     end
     scan.gear = nil
   end
@@ -5417,10 +5420,26 @@ do
 
   function frame.sendFights()
     local rows, fights = frame.history("ownfights").rows, {}
-    if not rows[1] then return end
+    if not rows[1] and not frame.meter then return end
     for i = #rows, 1, -1 do fights[#fights + 1] = rows[i] end
     while #json(fights) > 11000 do table.remove(fights) end
-    frame.sendHistory("ownfights", { v = 1, fights = fights })
+    frame.sendHistory("ownfights", { v = 1, fights = fights, meter = frame.meter })
+  end
+
+  -- Whether the game says that its meter can be used, and its Enable Damage Meter box: what was read, not a verdict.
+  -- An unreadable value stays out. The numbers can be there while the box reads 0. Sent at login and when it changes.
+  function frame.readMeterState()
+    if api(InCombatLockdown) then return end
+    local usable, why = frame.fetch("C_DamageMeter.IsDamageMeterAvailable")
+    local box = frame.fetch("C_CVar.GetCVar|GetCVar", "damageMeterEnabled")
+    if not C_DamageMeter then usable, why = false, "no damage meter" end
+    if type(usable) ~= "boolean" then return end
+    why = not usable and isPlainString(why) and why:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|[nr]", " "):gsub("[%c|]", " ") or nil
+    local state = { available = usable and 1 or 0, reason = boundedText(why, 160), setting = box == "1" and 1 or box == "0" and 0 or nil }
+    local text = json(state)
+    if text == frame.meterText then return end
+    frame.meter, frame.meterText = state, text
+    frame.sendFights()
   end
 
   local function finish(fight, data, reason)
@@ -6338,9 +6357,37 @@ function frame.gearRecord(job)
     own = table.concat(own, ";"), ownNames = table.concat(ownNames, ";") }
 end
 
+-- How far reading the gear of a scan got, as codes: reading, paused (a fight of 30 seconds or more), left (logout or
+-- /reload), lost (the list went away first), failed, done. The saved file keeps it with the listings that are not read
+-- yet, so the next login goes on with the same scan. Only "left" keeps listings.
+function frame.gearTell(job, state, reason, rows)
+  local saved = frame.history("gearReading")
+  saved.at, saved.state, saved.reason, saved.part, saved.rows = job.at, state ~= "done" and state or nil, reason, job.part, rows or {}
+  frame.sendHistory("gearReading", { at = job.at, state = state, reason = reason, part = job.part, kept = saved.rows[1] and 1 or nil })
+end
+
+-- The next login takes the scan up again. The game has the reason: a /reload is not a login. No auction query is made.
+function frame.gearResume(reloading)
+  local saved = frame.history("gearReading")
+  if not saved.state or frame.gearJob then return end
+  if time() - (saved.at or 0) >= 86400 then saved.rows, saved.state = {}, nil; return end
+  if saved.state == "left" and saved.rows[1] then
+    frame.gearRun(frame.gearStart, { at = saved.at, part = saved.part, lost = saved.lost, saved = saved.rows,
+      resumed = reloading == true and "reload" or "logout" }, "faction", saved.quick)
+  else -- a helper that starts later gets it too
+    frame.gearTell(saved, saved.state, saved.reason)
+  end
+end
+
 -- One slice of work. Returns the delay before the next, or nothing when the record is sent.
 function frame.gearStep(job, now)
-  if not now and api(InCombatLockdown) then return 3 end
+  if not now and api(InCombatLockdown) then
+    job.held = (job.held or 0) + 1
+    if job.held == 10 then frame.gearTell(job, "paused", "combat") end
+    return 3
+  end
+  if not now and (job.held or 0) >= 10 then frame.gearTell(job, "reading", job.resumed) end
+  job.held = nil
   local began, done = api(debugprofilestop), 0
   local function busy(most)
     done = done + 1
@@ -6364,6 +6411,20 @@ function frame.gearStep(job, now)
     job.asked[id] = true
     api(C_Item and C_Item.RequestLoadItemDataByID, id)
   end
+  while job.stage == "saved" do
+    local text = job.saved[job.next]
+    if not text then job.stage, job.next, job.saved = "links", 1, nil
+    else
+      if not busy(100) then return 0 end
+      job.next = job.next + 1
+      local id, price, count, level, suffix, link = tostring(text):match("^(%d+) (%S+) (%S+) (%d*) (%-?%d*) (.*)$")
+      id, price, count = tonumber(id), tonumber(price), tonumber(count)
+      local kind = id and price and count and frame.gearKind(id)
+      if kind then
+        job.gear.list[#job.gear.list + 1] = { id = id, price = price, count = count, kind = kind, level = tonumber(level), suffix = tonumber(suffix), link = link ~= "" and link or nil }
+      end
+    end
+  end
   while job.stage == "links" do
     local gear, late = job.gear, job.gear.late[job.next]
     if not late then
@@ -6371,7 +6432,8 @@ function frame.gearStep(job, now)
         gear.late, job.waiting = job.waiting, {}
         return 1
       end
-      job.unread = #job.waiting
+      job.lost = job.lost + #job.waiting
+      job.unread, job.all = job.lost, gear.list
       for _, row in ipairs(gear.list) do job.queue[#job.queue + 1] = row end
       job.stage, job.next, job.tries, job.least, job.waiting, job.gear = "read", 1, 0, nil, {}, nil
     else
@@ -6424,6 +6486,8 @@ function frame.gearStep(job, now)
   end
   frame.gearJob, job.stage = nil, "send"
   frame.sendHistory("gearListings", frame.gearRecord(job))
+  -- What a logout left unread, the next login reads.
+  if not now or job.unread == 0 then frame.gearTell(job, "done") end
 end
 
 -- A failed pass sends no record. The local log then names the step and the error, once per scan. It holds no item or player.
@@ -6431,20 +6495,22 @@ function frame.gearRun(fn, job, ...)
   local ok, result = pcall(fn, job, ...)
   if ok then return result end
   frame.gearJob = nil
+  if not job.leaving and job.at then pcall(frame.gearTell, job, "failed") end
   emit("error", { kind = "gearListings", err = "failed", stage = job.stage or "start", detail = boundedText((tostring(result):gsub("^.*[\\/]", "")), 200) }, true)
 end
 
 -- The rows were copied while the list was read, so this may go on after the window closed.
 function frame.gearStart(scan, market, quick)
-  local gear = scan.gear or { list = {}, late = {} }
+  local gear = scan.gear or { kinds = {}, byKey = {}, list = {}, late = {} }
   scan.gear = nil
   local level = itemNumber(api(UnitLevel, "player"), 0, 1000)
   if market ~= "faction" or not level then return end
-  local job = { at = scan.at, quick = quick, part = scan.part, level = level, stage = "links", gear = gear, asked = {}, queue = frame.gearOwn(), next = 1, tries = 0, passes = 0, waiting = {},
+  local job = { at = scan.at, quick = quick, part = scan.part, level = level, saved = scan.saved, resumed = scan.resumed, lost = scan.lost or 0, stage = scan.saved and "saved" or "links", gear = gear, asked = {}, queue = frame.gearOwn(), next = 1, tries = 0, passes = 0, waiting = {},
     unread = 0, seen = 0, beaten = 0, listed = {}, groups = {}, kept = {} }
   job.own = {}
   for i, row in ipairs(job.queue) do job.own[i] = row end
   frame.gearJob = job -- a newer scan replaces an unfinished one
+  frame.gearTell(job, "reading", job.resumed)
   local function step()
     if frame.gearJob ~= job then return end
     local delay = frame.gearRun(frame.gearStep, job)
@@ -6453,9 +6519,22 @@ function frame.gearStart(scan, market, quick)
   C_Timer.After(0, step)
 end
 
--- No timer runs after logout. Items the client has not loaded stay out and are counted as unread.
+-- No timer runs after logout. Items the client has not loaded stay out and are counted as unread. The listings are saved
+-- before the rest is read at once, because the game can stop a long read here. A very large house is not saved.
 function frame.gearLeave()
-  if frame.gearJob then frame.gearRun(frame.gearStep, frame.gearJob, true) end
+  local job = frame.gearJob
+  if not job then return end
+  local rows, list, saved = job.saved or {}, job.all or job.gear.list, frame.history("gearReading")
+  if not job.saved and #list <= 8000 then
+    for i, row in ipairs(list) do
+      rows[i] = table.concat({ row.id, ("%.14g"):format(row.price), row.count, row.link and "" or row.level or "", row.link and "" or row.suffix or "", row.link or "" }, " ")
+    end
+  end
+  job.leaving = true
+  frame.gearTell(job, "left", nil, rows)
+  saved.quick, saved.lost = job.quick, job.lost + (job.all and 0 or #job.gear.late + #job.waiting - (job.stage == "links" and job.next - 1 or 0))
+  frame.gearRun(frame.gearStep, job, true)
+  flushPad(true) -- the padding timer would never run
 end
 
 -- Panels the client can read at any time, and the stable while it is open. Each has its own small record. One value
@@ -7437,7 +7516,9 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
       C_Timer.After(8, function() frame.readJournalator() end)
       C_Timer.NewTicker(300, function() frame.timed("journalator", frame.readJournalator) end)
       C_Timer.After(8, function() frame.readGuideStep() end)
-      C_Timer.After(8, function() pcall(frame.bossHealth); pcall(frame.sendFights); pcall(frame.sendMobFights, true) end)
+      local reloading = ...
+      C_Timer.After(20, function() pcall(frame.gearResume, reloading) end)
+      C_Timer.After(8, function() pcall(frame.bossHealth); pcall(frame.readMeterState); pcall(frame.sendFights); pcall(frame.sendMobFights, true) end)
       pcall(frame.ledgerTick)
       pcall(frame.lootTick)
       frame.vendorDirty = next(frame.history("vendors").rows) ~= nil
@@ -7449,7 +7530,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
       end
       C_Timer.NewTicker(15, function()
         -- One per frame: together they would be a hitch every 15 seconds.
-        local jobs = { "readGuideStep", "readStatistics", "sendLayouts", "sendMobFights", "sendVendors", "readPanels", "readJournals" }
+        local jobs = { "readGuideStep", "readStatistics", "sendLayouts", "readMeterState", "sendMobFights", "sendVendors", "readPanels", "readJournals" }
         frame.rereadHidden(0)
         pcall(frame.ledgerTick) -- counts the time since the last tick, so it is never late
         pcall(frame.lootTick)

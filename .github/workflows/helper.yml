@@ -5,41 +5,56 @@ on:
   push:
     branches: ['**']
     tags: ['v*']
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  # A release that did not change the helper carries the published files again instead of new ones.
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      reuse: ${{ steps.plan.outputs.reuse }}
+      tag: ${{ steps.plan.outputs.tag }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node tools/helper-release.mjs plan
+
   build:
+    needs: plan
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      attestations: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
-          python-version: '3.12'
+          python-version-file: installer/python-version
       - name: Check installer and Windows companion
         run: python -m unittest tests.test_installer tests.test_windows tests.test_helper_survives -v
       - name: Build the Windows helper
+        if: needs.plan.outputs.reuse != 'true'
         shell: pwsh
+        run: ./installer/build-windows.ps1
+      - name: Take the published Windows helper
+        if: needs.plan.outputs.reuse == 'true'
+        shell: bash
         env:
-          PYINSTALLER_COMPILE_BOOTLOADER: '1'
-          PYINSTALLER_BOOTLOADER_WAF_ARGS: --check-c-compiler=msvc
-        run: |
-          $PSNativeCommandUseErrorActionPreference = $true
-          $venv = Join-Path $env:RUNNER_TEMP 'foreverlink-build'
-          python -m venv $venv
-          $python = Join-Path $venv 'Scripts\python.exe'
-          & $python -m pip install --require-hashes -r installer/requirements-build-backend.txt
-          $log = Join-Path $env:RUNNER_TEMP 'foreverlink-bootloader-build.log'
-          & $python -m pip install --require-hashes -r installer/requirements-build.txt `
-            --no-build-isolation --no-cache-dir --no-binary=pyinstaller --verbose 2>&1 | Tee-Object -FilePath $log
-          if (!(Select-String -Path $log -Pattern 'Linking .*\brelease[\\/]run\.exe\b' -Quiet)) {
-            throw 'The PyInstaller build did not link the Windows release console bootloader.'
-          }
-          & $python -m PyInstaller --noconfirm installer/ForeverLink.spec
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: node tools/helper-release.mjs fetch ForeverLinkSetup.exe "$TAG"
       - name: Verify Windows executable version metadata
         shell: pwsh
         run: |
@@ -213,31 +228,56 @@ jobs:
           path: dist/ForeverLinkSetup.exe
           if-no-files-found: error
 
+  scan:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ForeverLinkSetup
+          path: scan
+      - name: Scan this helper with Microsoft Defender
+        shell: pwsh
+        run: ./tools/scan-with-defender.ps1 -Path scan/ForeverLinkSetup.exe -Name 'This build'
+      # This finds a plain detection. It is no proof: v0.4.78 passed the same scan while players' computers and
+      # VirusTotal reported it.
+
   build-macos:
+    needs: plan
     runs-on: macos-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
+      attestations: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
       - name: Install universal2 Python for the build runner
-        run: |
-          pkg="$RUNNER_TEMP/python-3.13.14-macos11.pkg"
-          curl -fsSL https://www.python.org/ftp/python/3.13.14/python-3.13.14-macos11.pkg -o "$pkg"
-          printf '%s  %s\n' 8e58affb218c155a1dfdc27b291f817129669f8760e7a297adb2e4439ba5d2e8 "$pkg" | shasum -a 256 -c
-          sudo /usr/sbin/installer -pkg "$pkg" -target /
-          printf '%s\n' /Library/Frameworks/Python.framework/Versions/3.13/bin >> "$GITHUB_PATH"
-      - name: Check installer and build the macOS helper
+        run: bash installer/install-python-macos.sh
+      - name: Check installer
         env:
           SSL_CERT_FILE: /etc/ssl/cert.pem
         run: |
           export PATH=/opt/homebrew/opt/node@22/bin:$PATH
           python3 -m unittest tests.test_installer tests.test_config -v
-          python3 -m venv "$RUNNER_TEMP/build-python"
-          python="$RUNNER_TEMP/build-python/bin/python"
-          "$python" -m pip install --require-hashes -r installer/requirements-build.txt
-          "$python" -m PyInstaller --noconfirm installer/ForeverLink.spec
-          lipo dist/ForeverLinkSetup-macos -verify_arch arm64 x86_64
+      - name: Build the macOS helper
+        if: needs.plan.outputs.reuse != 'true'
+        env:
+          SSL_CERT_FILE: /etc/ssl/cert.pem
+        run: bash installer/build-macos.sh
+      - name: Take the published macOS helper
+        if: needs.plan.outputs.reuse == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          node tools/helper-release.mjs fetch ForeverLinkSetup-macos "$TAG"
+          chmod +x dist/ForeverLinkSetup-macos
       - name: Smoke test the frozen helper
         run: |
           export PATH=/opt/homebrew/opt/node@22/bin:$PATH
@@ -323,7 +363,7 @@ jobs:
 
   attach-release:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [build, build-macos, build-plugin, package-addon]
+    needs: [plan, build, build-macos, build-plugin, package-addon, scan]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -344,7 +384,9 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: ForeverLink-plugin
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
+      - name: Attest new helper files
+        if: needs.plan.outputs.reuse != 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
           subject-path: |
             ForeverLinkSetup.exe
@@ -353,10 +395,12 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
+          # A reused file keeps the attestation of the release that built it.
+          HELPER_TAG: ${{ needs.plan.outputs.tag }}
         run: |
           set -euo pipefail
           for file in ForeverLinkSetup.exe ForeverLinkSetup-macos; do
-            gh attestation verify "$file" --repo "$GITHUB_REPOSITORY"               --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/helper.yml" --source-ref "refs/tags/$TAG"
+            gh attestation verify "$file" --repo "$GITHUB_REPOSITORY"               --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/helper.yml" --source-ref "refs/tags/$HELPER_TAG"
           done
           sha256sum ForeverLinkSetup.exe ForeverLinkSetup-macos > SHA256SUMS.txt
           python3 - <<'PYTHON'

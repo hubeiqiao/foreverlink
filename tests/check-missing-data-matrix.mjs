@@ -58,6 +58,8 @@ const states = {
   scanLost: change(s => { s.c.sections.readFailures = sec({rows: [{kind: 'scan', reason: 'closed', at: now - 300}]}) }),
   meterOff: change(s => { s.c.sections.ownfights = sec({v: 1, status: 'unavailable', reason: 'disabled'}) }),
   meterEmpty: change(s => { s.c.sections.ownfights = sec({v: 1, fights: []}) }),
+  meterUnticked: change(s => { s.c.sections.ownfights = sec({v: 1, fights: [], meter: {available: 1, setting: 0}}) }),
+  gearReading: change(s => { s.c.sections.ahScan = scan(); s.c.sections.gearReading = sec({at, state: 'reading'}) }),
   ledgerEmpty: change(s => {
     s.snapshot.savedUTC['f00dcafe-Journalator'] = iso(now - 1500)
     s.char.context = {saved_at: {ledger: iso(now - 1500)}, ledger: {entries: [], observed_from: null, other_entries: 0}}
@@ -134,6 +136,8 @@ test('each state names its own cause where the assistant looks first', () => {
     ['justInstalled', 'economy', {view: 'craft'}, /Open the Alchemy/],
     ['meterOff', 'combat', {view: 'encounters'}, /damage meter is not available: disabled/],
     ['meterEmpty', 'combat', {view: 'encounters'}, /damage meter holds no boss fight/],
+    ['meterUnticked', 'combat', {view: 'encounters'}, /Enable Damage Meter is not ticked/],
+    ['gearReading', 'equipment', {view: 'value'}, /arrived with prices[^.]*\. The addon was still reading its item stats/],
     ['ledgerEmpty', 'economy', {view: 'income'}, /save[^.]*was read at 20/],
     ['never', 'journal', {view: 'quests'}, /No character data has arrived/],
     ['never', 'economy', {view: 'price', item: 'Silverleaf'}, /No character data has arrived/],

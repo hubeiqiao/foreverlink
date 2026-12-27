@@ -12,6 +12,7 @@ import urllib.error
 import urllib.request
 
 from forever_config import DEFAULT_CLOUD_ORIGIN, LEGACY_CLOUD_ORIGIN, cloud_interval, cloud_origin
+import cloud_route
 import processes
 from state_files import NoRedirect, file_lock, read_json, retry_sharing
 from sync import UPLOAD_ERRORS, http_detail, retry_after, upload_status
@@ -20,7 +21,8 @@ PAIR_PATTERN = re.compile(r'[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{8}')
 PAIR_ID_PATTERN = re.compile(r'[A-Za-z0-9_-]{16}')
 
 
-def cloud_request(origin, path, method, token=None, *, idempotency_key=None, body=None, expected_status=None):
+def cloud_request(origin, path, method, token=None, *, idempotency_key=None, body=None, expected_status=None, only=False):
+    """only: do not try the other host of the same Cloud."""
     headers = {'User-Agent': 'ForeverLink/1.0', 'Accept': 'application/json'}
     if token:
         headers['Authorization'] = 'Bearer ' + token
@@ -31,7 +33,7 @@ def cloud_request(origin, path, method, token=None, *, idempotency_key=None, bod
         body = json.dumps(body, separators=(',', ':')).encode()
     request = urllib.request.Request(origin + path, data=body, headers=headers, method=method)
     opener = urllib.request.build_opener(NoRedirect)
-    with opener.open(request, timeout=20) as response:
+    with (opener.open(request, timeout=20) if only else cloud_route.send(opener.open, request, timeout=20)) as response:
         if response.status == 204 and (method == 'DELETE' or path == '/v1/accounts/me/revoke-connections'):
             return None
         expected = expected_status or (201 if method == 'POST' and path not in (
@@ -153,6 +155,7 @@ def current_pairing(data, origin, token):
 def pairing(path, *, fresh=False, mint=True):
     """Return the current pairing code, minting one when needed. With mint=False, only report a live code."""
     path = path.expanduser().resolve()
+    cloud_route.remember(path)
     with file_lock(path.with_name(path.name + '.lock'), timeout=20) as acquired:
         if not acquired:
             raise ValueError('The companion settings are busy. Try again shortly.')
@@ -167,13 +170,14 @@ def pairing(path, *, fresh=False, mint=True):
         if found is None and mint:
             found = mint_pairing(path, data, origin, token)
         if found is not None:
-            found['origin'] = origin
+            found['origin'] = cloud_route.answered(origin)
         return found
 
 
 def link_browser(path):
     """A one-time URL that links the browser opening it, so AI apps connect there with one Allow and no code."""
     path = path.expanduser().resolve()
+    cloud_route.remember(path)
     data = read_json(path) or {}
     token = data.get('cloud_token') if isinstance(data, dict) else None
     if not isinstance(data, dict) or data.get('account_pending') or data.get('mode') != 'cloud' or not isinstance(token, str) or len(token) < 32:
@@ -183,8 +187,9 @@ def link_browser(path):
 
 def request_browser_link(origin, token):
     url = cloud_request(origin, '/v1/links', 'POST', token).get('link_url')
-    prefix = origin + '/link?t='
-    if not isinstance(url, str) or not url.startswith(prefix) or not re.fullmatch(r'[A-Za-z0-9_.-]{1,400}', url[len(prefix):]):
+    # Cloud names the host that answered, so the browser opens one that this network lets through.
+    if not isinstance(url, str) or not any(re.fullmatch(re.escape(host) + r'/link\?t=[A-Za-z0-9_.-]{1,400}', url)
+                                           for host in cloud_route.hosts(origin)):
         raise ValueError('Cloud did not return a browser link.')
     return url
 
@@ -203,7 +208,7 @@ def print_pairing(found, origin):
 def origin_answers(origin):
     """Any HTTP answer will do: without a credential Cloud refuses this request."""
     try:
-        cloud_request(origin, '/v1/pairing', 'GET')
+        cloud_request(origin, '/v1/pairing', 'GET', only=True)
     except urllib.error.HTTPError as error:
         error.close()
     except (*UPLOAD_ERRORS, OSError):
@@ -266,6 +271,7 @@ def revoke_cloud_connections(origin, token):
 
 def manage_cloud(path, action):
     path = path.expanduser().resolve()
+    cloud_route.remember(path)
     if action == 'account-id':
         data = read_json(path)
         token = data.get('cloud_token') if isinstance(data, dict) else None
@@ -330,7 +336,7 @@ def manage_cloud(path, action):
         write_private_config(path, data)
         if not found:
             found = mint_pairing(path, data, origin, token)
-        print_pairing(found, origin)
+        print_pairing(found, cloud_route.answered(origin))
         return
 
 

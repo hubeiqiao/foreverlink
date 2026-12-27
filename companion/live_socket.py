@@ -15,13 +15,16 @@ except ImportError:
 SOCKET_LIMIT = (1 << 20) - 1
 PING_INTERVAL = 15
 PONG_TIMEOUT = 8
+# What websocket-client raises for a timeout, a failed name lookup and a connection closed before the handshake.
+CUTS = ('WebSocketTimeoutException', 'WebSocketAddressException', 'WebSocketConnectionClosedException')
 
+import cloud_route
 from sync import jitter_deadline, note_pause, paused_for, store_pause
 
 
 class LiveSocket:
     def __init__(self, origin, get_token, pause, renew=None):
-        self.url = 'wss://' + origin.removeprefix('https://') + '/live/socket'
+        self.origin, self.url = origin, 'wss://' + origin.removeprefix('https://') + '/live/socket'
         self.get_token, self.pause, self.renew = get_token, pause, renew
         self.connected = False
         self.terminated = False
@@ -71,8 +74,7 @@ class LiveSocket:
                 headers = {'Authorization': 'Bearer ' + token}
                 if self.renew:
                     headers['X-ForeverLink-Key-Renewal'] = '1'
-                sock = websocket.create_connection(self.url, timeout=3, redirect_limit=0,
-                                                   suppress_origin=True, header=headers)
+                sock = self.connect(headers)
                 if sock.getstatus() != 101:
                     raise OSError('Unexpected WebSocket handshake status')
                 if self.renew:
@@ -96,6 +98,24 @@ class LiveSocket:
             if self.running.is_set():
                 self.wake.wait((PING_INTERVAL if oversized else 0) +
                                random.uniform(0.5, 1) * min(600, 2 ** failures))
+
+    def connect(self, headers):
+        first = None
+        for host in cloud_route.ways(self.origin):
+            try:
+                sock = websocket.create_connection('wss://' + host.removeprefix('https://') + '/live/socket', timeout=3,
+                                                   redirect_limit=0, suppress_origin=True, header=headers)
+            except websocket.WebSocketBadStatusException:
+                cloud_route.worked(self.origin, host)
+                raise
+            except (OSError, websocket.WebSocketException) as error:
+                if not (cloud_route.cut(error) or type(error).__name__ in CUTS):
+                    raise
+                first = first or error
+            else:
+                cloud_route.worked(self.origin, host)
+                return sock
+        raise first
 
     def session(self, sock):
         # Keep reads independent of writes. A reply can be ready while recv_data is blocked.

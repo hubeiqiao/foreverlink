@@ -3,7 +3,7 @@ import {compactView, executeTool, ignoredCompactArguments, unknownCharacterError
 import {canonicalClass, capturedIdentity, classConflict, normalizedLabel, reconcileRace, separateSteps} from './character-records.mjs'
 import {linkedLookup, parseArmoryName} from './armory.mjs'
 import {characterCard} from './character-card.mjs'
-import {feedStatus, lastClosedReport, observedCharacterName, helperGoneMessage, reconnectMessage, sectionFreshness} from './live-tools.mjs'
+import {feedStatus, HEARTBEAT_OK, lastClosedReport, observedCharacterName, helperGoneMessage, reconnectMessage, sectionFreshness} from './live-tools.mjs'
 import {restoreLocalGearAdvice} from './live-schema.mjs'
 import {mergeBank, readableBank} from './bank.mjs'
 import {keepBankLayout} from './bag-layout.mjs'
@@ -320,6 +320,15 @@ export function reportSavedDataSync(feed, {snapshot, live, owner}) {
       'Restart the computer, or sign out and back in. Saved data catches up a few minutes later.' + steps('helper_restart')}
 }
 
+// Who already restarted needs the next step, and Windows may have removed the helper. Only the connection views have
+// room for it: in an answer with data it would push rows out.
+export function reportStillOffline(feed, live, now) {
+  if (!['companion_offline', 'capture_stale'].includes(feed?.status) || now - live?.updatedAt <= HEARTBEAT_OK) return
+  feed.how = 'If the player already restarted the computer, do not repeat that: the helper may have been removed. On Windows, ' +
+    'Windows Security > Virus & threat protection > Protection history shows it. Installing ForeverLink again brings a missing helper back.' +
+    steps('helper_restart', 'helper_reinstall')
+}
+
 export function reportUploadFailure(feed, cloudUpload) {
   if (feed && cloudUpload) {
     feed.cloudUpload = cloudUpload
@@ -475,6 +484,7 @@ export function callTool(name, args, input, now = Date.now() / 1000, {renderCard
   const connection = name === 'live_status' || name === 'whoami'
   if (connection || input.armoryOnly) reportSaveWait(feed, input.armoryOnly, !!input.snapshot, !connection)
   if (!input.cloudUpload && (name === 'live_status' || name === 'whoami')) reportSavedDataSync(feed, input)
+  if (connection && !input.cloudUpload && !input.armoryOnly) reportStillOffline(feed, input.live, now)
   reportUploadFailure(feed, input.cloudUpload)
   if (feed && input.syncPaused) {
     feed.explain = cnSyncPaused

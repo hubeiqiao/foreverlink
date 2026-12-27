@@ -65,7 +65,7 @@ class CompanionLogTests(unittest.TestCase):
             with patch('pair_page.serve_in_background'), patch.object(companion, 'register_stack_dump'), \
                     patch.object(companion.time, 'sleep', side_effect=lambda _: next(steps)()), redirect_stderr(errors), \
                     self.assertRaises(KeyboardInterrupt):
-                companion.run(SimpleNamespace(config=settings, local=False, once=False))
+                companion.run(SimpleNamespace(config=settings, local=False, once=False, autostart_log=None))
         self.assertEqual(errors.getvalue().splitlines(), [
             'The ForeverLink addon isn’t installed / 还没装 ForeverLink 插件',
             'Log in and save your character / 登录游戏，保存角色',
@@ -196,10 +196,11 @@ class CompanionLogTests(unittest.TestCase):
                 patch.object(companion, 'load_config', return_value=config), \
                 patch.object(companion, 'first_player', side_effect=choose_player) as chosen, \
                 patch.object(companion, 'register_stack_dump'), patch('pair_page.serve_in_background'), \
+                patch.object(companion.processes, 'obey_stop_requests'), \
                 patch.object(companion, 'pull_feedback'), patch('helper_mark.mark_helper'), \
                 patch.object(companion, 'refresh_snapshot', side_effect=lambda *a, **k: refreshed.append(1) or True), \
                 patch.object(companion.live, 'run', side_effect=capture), redirect_stderr(errors):
-            result = companion.run(SimpleNamespace(config=folder / 'forever.config.json', local=False, once=False))
+            result = companion.run(SimpleNamespace(config=folder / 'forever.config.json', local=False, once=False, autostart_log=None))
         self.assertEqual(chosen.call_count, 1)
         # A leftover loop would spin in later tests that replace time.sleep.
         self.assertEqual(set(threading.enumerate()) - threads, set())

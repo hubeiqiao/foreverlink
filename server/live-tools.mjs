@@ -38,7 +38,7 @@ import {noProfessions, questNames} from './causes.mjs'
 export const AH_CUT = saleCutPercent.faction / 100
 const NEUTRAL_AH_CUT = saleCutPercent.neutral / 100
 const STALE_PRICE_DAYS = 3
-const HEARTBEAT_OK = 150 // live.py heartbeats every 60 s
+export const HEARTBEAT_OK = 150 // live.py heartbeats every 60 s
 const ADDON_OK = 330 // ForeverLink beats every 120 s while the game runs
 
 // ForeverLink.lua fullSync reads these on PLAYER_ENTERING_WORLD. These are the ongoing rereads.

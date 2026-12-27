@@ -145,7 +145,7 @@ Settings are saved for your account.
 
 **Combat log shows `false` in `/flk`.** That is normal outside dungeons and raids.
 
-**Boss damage is missing.** From 0.4.68 the addon reads your own numbers from the game's built-in damage meter after each boss, when the game makes it available. More detail comes from the combat log, which the addon turns on only inside dungeons and raids outside China. Check that its box is ticked under Options → AddOns → ForeverLink. If you turn the log off by hand during a fight, that fight has no damage.
+**Boss damage is missing.** From 0.4.68 the addon reads your own numbers from the game's built-in damage meter after each boss, when the game makes it available. Turn it on under Esc → Options → Advanced Options → Damage Meter → Enable Damage Meter. More detail comes from the combat log, which the addon turns on only inside dungeons and raids outside China. Check that its box is ticked under Options → AddOns → ForeverLink. If you turn the log off by hand during a fight, that fight has no damage.
 
 For anything else, [open an issue](https://github.com/hubeiqiao/foreverlink/issues) with your operating system, `/flk` output and the companion log. Keep pairing codes and your config file private.
 

@@ -2659,6 +2659,9 @@ if scenario == "own-fights" then
         combatSpellDetails = { unitName = "Fixture Lord", isMob = true } }) } } }
   end
   meter = full()
+  -- The game's own switch. Its value is a text, and a client can lack it.
+  local setting, broken = "0", false
+  C_CVar = { GetCVar = function(name) assert(not broken, "restricted"); return name == "damageMeterEnabled" and setting or nil end, SetCVar = SetCVar }
   local s = ledgerSession("ownfights")
   -- Combat ends after the boss, unless the player died before it.
   local function pull(id, success, during)
@@ -2677,7 +2680,27 @@ if scenario == "own-fights" then
     return s.sent()
   end
   ForeverLinkDB, ForeverLinkCharDB = {}, {}
-  s.login(); assert(#s.sent() == 0)
+  s.login()
+  -- The state of the meter goes out at login, before any fight, and then only when it changes.
+  local function meterSent(text, message)
+    local out = s.sent()
+    assert(#out == 1 and out[1]:find('"meter":' .. text, 1, true), (message or "") .. #out .. " " .. tostring(out[1]))
+    s.clear()
+  end
+  local function tick() s.ticks[1](); drain() end
+  meterSent('{"available":1,"setting":0}')
+  if arg[3] ~= "capture" then
+    tick(); tick(); assert(#s.sent() == 0, "sent without a change")
+    available = false; combat = true; tick(); assert(#s.sent() == 0, "read in combat")
+    combat = false; tick(); meterSent('{"available":0,"reason":"Fixture reason","setting":0}')
+    -- An absent switch is unknown, never off. A failed or hidden read changes nothing.
+    available, setting = true, nil; tick(); meterSent('{"available":1}')
+    broken = true; available = secret; tick(); assert(#s.sent() == 0, "a failed read was sent")
+    broken, available = false, true
+    local meters = C_DamageMeter
+    C_DamageMeter = nil; tick(); meterSent('{"available":0,"reason":"no damage meter"}'); C_DamageMeter = meters
+  end
+  setting = "1"; tick(); meterSent('{"available":1,"setting":1}')
   local start = now
   local body = pull(700, 1)
   assert(#body == 1, #body)
@@ -3190,8 +3213,8 @@ if scenario == "vendors" or scenario == "vendors-old-api" then
   return
 end
 -- Gear in the scanned auction list, with the stats of each random suffix. All items are invented.
-if scenario == "gear-listings" or scenario == "gear-quick" then
-  local quick = scenario == "gear-quick"
+if scenario == "gear-listings" or scenario == "gear-quick" or scenario == "gear-resume" then
+  local quick, resume = scenario == "gear-quick", scenario == "gear-resume"
   local secret, combat, forbidden, rows, level = {}, false, 0, {}, 40
   function issecretvalue(v) return v == secret end
   InCombatLockdown = function() return combat end
@@ -3320,6 +3343,86 @@ if scenario == "gear-listings" or scenario == "gear-quick" then
     { id = 50007, price = 500 }, { id = 50008, price = 500 }, { id = 50009, price = 10 }, { id = 50010, price = 5, count = 20 },
     { id = 50011, price = 10 }, -- the same hood is worn
   }
+  if resume then
+    local function state() local out = s.sent("gearReading"); return out[#out], #out end
+    local function has(text) local body = state(); assert(body and body:find(text, 1, true), text .. " missing in " .. tostring(body)) end
+    local function run(count) for _ = 1, count do if timers[1] then table.remove(timers, 1)() end end end
+    local function reload(kind, then_)
+      fire("PLAYER_LOGOUT")
+      local left, partial = state(), sent()
+      if then_ then then_() end
+      combat = false; s.enter(kind == "reload")
+      return left, partial
+    end
+    s.enter = function(reloading)
+      for _, list in ipairs({ handlers, bus }) do for i = #list, 1, -1 do list[i] = nil end end
+      s.clear(); timers, s.ticks = {}, {}
+      assert(loadfile(path))("ForeverLink", {})
+      fire("ADDON_LOADED", "ForeverLink"); fire("PLAYER_ENTERING_WORLD", not reloading, reloading == true); drain()
+    end
+    -- Not loaded by the client before the /reload. The rest of the scan is read after it.
+    items[50007].wait = 1e9
+    rows = { { id = 50002, suffix = 101, price = 210000, count = 3 }, { id = 50003, price = 30000 }, { id = 50007, price = 500 }, { id = 50010, price = 5 } }
+    scan(); run(4); has('"state":"reading"'); eq(select(2, state()), 1)
+    local scanned = field(state(), "at")
+    -- The client has the item after the /reload. The same scan is complete, and nothing was asked of the auction house.
+    local left, partial = reload("reload", function() items[50007].wait = 0 end)
+    assert(left:find('"kept":1', 1, true) and left:find('"state":"left"', 1, true), left)
+    eq(field(partial, "unread"), "1"); eq(row(partial, 50007), nil)
+    local whole, count = sent()
+    eq(count, 1); eq(field(whole, "unread"), "0"); eq(field(whole, "at"), scanned)
+    assert(row(whole, 50007) and row(whole, 50002, 101):find("^50002,101,70000,3,") and row(whole, 50003), field(whole, "rows"))
+    assert(s.sent("gearReading")[1]:find('"reason":"reload"', 1, true), s.sent("gearReading")[1]); has('"state":"done"')
+    eq(#ForeverLinkCharDB.gearReading.rows, 0)
+    if arg[3] == "capture" then s.capture(); return end
+    -- Nothing is left to do or to say at the next login.
+    fire("PLAYER_LOGOUT"); s.enter(false); eq(#s.sent(), 0); eq(#s.sent("gearReading"), 0)
+    -- Combat pauses the work. A long fight is reported once, and so is going on.
+    scan(); combat = true; run(30); eq(#s.sent(), 0); has('"state":"paused"'); has('"reason":"combat"'); eq(select(2, state()), 2)
+    combat = false; drain(); eq(select(2, sent()), 1); has('"state":"done"'); eq(select(2, state()), 4)
+    -- A short fight is not worth a message.
+    scan(); combat = true; run(4); combat = false; drain(); eq(select(2, state()), 2)
+    -- Logging out in combat keeps the list too, and the next login says that it was a logout.
+    items[50007].wait = 1e9; scan(); combat = true; run(3); reload("login")
+    assert(s.sent("gearReading")[1]:find('"reason":"logout"', 1, true), s.sent("gearReading")[1])
+    -- An item that never loads ends the reading, with the scan's time and the count.
+    has('"state":"done"'); eq(field(sent(), "unread"), "1"); items[50007].wait = 0
+    -- A scan older than a day is not taken up again, and another character's list never is.
+    scan(); run(2); fire("PLAYER_LOGOUT"); now = now + 90000; s.enter(false); eq(#s.sent(), 0); eq(#ForeverLinkCharDB.gearReading.rows, 0)
+    scan(); run(2); fire("PLAYER_LOGOUT"); ForeverLinkCharDB.gearReading.owner = "Other-Fixture"; s.enter(false); eq(#s.sent(), 0)
+    -- The window closed before half the list was read.
+    rows = {}; for i = 1, 1000 do rows[i] = { id = 50010, price = 5 } end; rows[2] = { id = 50003, price = 30000 }
+    scan(); run(1); local size = C_AuctionHouse.GetNumReplicateItems
+    C_AuctionHouse.GetNumReplicateItems = function() return 0 end
+    fire("AUCTION_HOUSE_CLOSED"); drain(); C_AuctionHouse.GetNumReplicateItems = size
+    eq(#s.sent(), 0); has('"state":"lost"'); has('"reason":"closed"'); has('"part":25')
+    -- A busy house is taken up in slices too.
+    rows = {}
+    for i = 1, 3000 do items[70000 + i] = { "Fixture Part " .. i, "INVTYPE_HEAD", 4, 1, 30, 30, { STAMINA = i % 13 + 1 }, {} }; rows[i] = { id = 70000 + i, price = 1000 + i } end
+    scan(); run(14); fire("PLAYER_LOGOUT")
+    for i = #handlers, 1, -1 do handlers[i] = nil end
+    local kinds, most = 0, 0
+    local instant = C_Item.GetItemInfoInstant
+    C_Item.GetItemInfoInstant = function(...) kinds = kinds + 1; return instant(...) end
+    if #ForeverLinkCharDB.gearReading.rows == 0 then -- everything was loaded, so the logout itself finished it
+      ForeverLinkCharDB.gearReading.state, ForeverLinkCharDB.gearReading.at = "left", now
+      for i = 1, 3000 do ForeverLinkCharDB.gearReading.rows[i] = ("%d %d 1   %s"):format(70000 + i, 1000 + i, link(70000 + i)) end
+    end
+    s.clear(); timers = {}; assert(loadfile(path))("ForeverLink", {})
+    fire("ADDON_LOADED", "ForeverLink"); fire("PLAYER_ENTERING_WORLD", false, true)
+    while timers[1] do kinds = 0; table.remove(timers, 1)(); most = math.max(most, kinds) end
+    eq(field(sent(), "seen"), "3000"); assert(most <= 150, most .. " rows in one frame")
+    -- An error is reported as one, and is not tried again at each login.
+    rows = { { id = 50003, price = 30000 } }
+    local make, own = CreateFrame, nil
+    CreateFrame = function(...) local f = make(...); own = own or f; return f end
+    s.login(); CreateFrame = make
+    local real = own.gearRecord; own.gearRecord = function() error("fixture") end
+    scan(); drain(); has('"state":"failed"'); own.gearRecord = real
+    fire("PLAYER_LOGOUT"); s.enter(false); eq(#s.sent(), 0)
+    eq(forbidden, 0)
+    return
+  end
   if quick then rows[7].usable, rows[8].usable = nil, nil; table.remove(rows, 1) end
   scan(); eq(#s.sent(), 0); fire("AUCTION_HOUSE_CLOSED"); drain()
   local body, count = sent()

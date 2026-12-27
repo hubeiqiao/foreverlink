@@ -31,6 +31,7 @@ import urllib.request
 import webbrowser
 from urllib.parse import parse_qs
 
+import cloud_route
 import processes
 from wow_paths import UnsafeLink
 from cloud_client import (
@@ -38,7 +39,7 @@ from cloud_client import (
     valid_renewed_token, write_private_bytes, write_private_config,
 )
 from forever_config import (
-    DEFAULT_CLOUD_ORIGIN, LEGACY_CLOUD_ORIGIN, GameNotFound, NoCharacterSave, account_scope, approval_candidates, client_is_chinese,
+    GameNotFound, NoCharacterSave, account_scope, approval_candidates, client_is_chinese,
     cloud_interval, cloud_origin, load_config, save_account_settings,
 )
 from setup_step import STEPS, missing_step
@@ -63,7 +64,6 @@ CONNECT_SECRET = re.compile(r'[A-Za-z0-9_-]{43}')
 CONNECT_REVIEW = re.compile(r'/connect/review\?view=([A-Za-z0-9_-]{32})')
 CONNECT_LANGUAGE = re.compile(r'(/connect/review\?view=[A-Za-z0-9_-]{32})&lang=(en|zh)')
 PAGE_LANGUAGE = re.compile(r'/\?lang=(en|zh)')
-CONNECT_ISSUERS = {DEFAULT_CLOUD_ORIGIN, LEGACY_CLOUD_ORIGIN}
 DESKTOP_PROVIDER = 'a desktop app'
 CONNECT_FINISH_SCRIPT = "document.getElementById('connect-finish').requestSubmit();"
 CONNECT_FINISH_HASH = b64encode(hashlib.sha256(CONNECT_FINISH_SCRIPT.encode()).digest()).decode('ascii')
@@ -627,13 +627,18 @@ def complete_connect(path, data, config, account, player, scope, request):
     receipt = result.get('receipt')
     if not isinstance(receipt, str) or not CONNECT_SECRET.fullmatch(receipt):
         raise ValueError('Invalid connection receipt.')
-    finish_origin = result.get('finish_origin', config.origin)
-    if not isinstance(finish_origin, str) or (finish_origin != config.origin and
-            not {finish_origin, config.origin} <= CONNECT_ISSUERS):
-        raise ValueError('Invalid connection finish origin.')
+    finish = finish_origin(result, config)
     data.pop('cloud_switch_from', None)
     save_account_settings(path, data, config.game, account)
-    return receipt, provider, finish_origin
+    return receipt, provider, finish
+
+
+def finish_origin(result, config):
+    """Where the browser started, which is the host it can reach. Cloud omits it when that host answered this request."""
+    finish = result.get('finish_origin', cloud_route.answered(config.origin))
+    if finish not in cloud_route.hosts(config.origin):
+        raise ValueError('Invalid connection finish origin.')
+    return finish
 
 
 def retire_previous_account(path, data, scope):
@@ -928,7 +933,7 @@ class Handler(BaseHTTPRequestHandler):
                     settings = (read_json(self.server.config) or {}) if acquired else {}
             else:
                 settings = read_json(self.server.config) or {}
-            cloud = cloud_origin(settings)
+            cloud = ' '.join(cloud_route.hosts(cloud_origin(settings)))  # The link button leads to the one that answers.
             if session and self.command == 'GET':
                 session.pop('preview', None)
                 pending = bool(needs_approval(settings))
@@ -1180,7 +1185,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise NoCharacterSave
                 if player.id != character:
                     return self.connect_message(409, copy['changed'], retry=True)
-                receipt, provider, finish_origin = complete_connect(
+                receipt, provider, finish = complete_connect(
                     self.server.config, data, config, account, player, scope, request)
                 self.server.connected[request.request_id] = request.expires
                 request.handoff = ''
@@ -1188,12 +1193,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.connect_error(error, t, copy)
         label = copy['desktop_app'] if provider == DESKTOP_PROVIDER else provider
         return self.connect_page(200, t, copy['returning'].format(provider=label), f"""<form id="connect-finish" method="post" target="_top"
-action="{escape(finish_origin)}/connect/finish">
+action="{escape(finish)}/connect/finish">
 <input type="hidden" name="request" value="{request.request_id}">
 <input type="hidden" name="receipt" value="{receipt}">
 <noscript><button class="primary" type="submit">{escape(copy['continue'])}</button></noscript>
 </form>
-<script>{CONNECT_FINISH_SCRIPT}</script>""", cloud=finish_origin, script_hash=CONNECT_FINISH_HASH)
+<script>{CONNECT_FINISH_SCRIPT}</script>""", cloud=finish, script_hash=CONNECT_FINISH_HASH)
 
     def approve(self, session, t):
         try:

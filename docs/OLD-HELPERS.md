@@ -521,6 +521,23 @@ need two better listings before they are left out, and weapons and off-hand item
 Rows are added one per kind of item in turn until the record has about 12 KB. A synthetic scan of 7,400 rows with 1,200 kinds of
 gear gives 12,220 bytes (13,384 in the log). The limit is 16 KiB.
 
+## How far reading that gear got
+
+`!FLK2:gearReading` is a standalone record beside `gearListings`: `at` (scan time), `state`, `reason`, `part` (percentage of the list) and
+`kept` (1 when the listings were saved). The states are `reading` (with `reload` or `logout` when that interrupted it), `paused` (`combat`,
+after 30 seconds of a fight), `left` (logout or `/reload`), `lost` (`closed`, `changed` or `unreadable` before half the list was read),
+`failed` and `done`. A scan sends two records and at most two more for each long fight or logout. Without the record the server names every possible cause.
+
+At logout the addon saves the unfinished listings in `ForeverLinkCharDB.gearReading` (at most 8,000, none older than a day) and reads what
+the client has loaded. 20 seconds after the next login it reads the saved listings again, without any auction query, and sends the whole
+record with the same `at`. The game itself tells a `/reload` from a login. A client that crashes saves nothing, so the last state stays `reading`.
+
+## State of the damage meter
+
+`!FLK2:ownfights` also has `meter`: `available` (1 or 0, from `C_DamageMeter.IsDamageMeterAvailable`), `reason` (the game's own text) and
+`setting` (1 or 0, the `damageMeterEnabled` box; absent when it could not be read). The addon sends it 8 seconds after login and, checked
+every 15 seconds outside combat, when it changes. The game can hold numbers while the box reads 0, so the server reports the box, not a verdict.
+
 ## Current step in RestedXP Guides
 
 No released helper has a field for the guide step, so the standalone `!FLK2:guideStep` record carries it in every version.

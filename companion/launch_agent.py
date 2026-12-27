@@ -71,7 +71,8 @@ def systemd_unit(args, log):
 # Task Scheduler's Hidden setting only hides the task from its UI. Use a GUI host
 # and wait for the child so the scheduler still observes its lifetime and exit code.
 # Task Scheduler was seen leaving the helper stopped after a failure exit, so the launcher starts it
-# again after 1, 2, 4, 8 and 16 minutes, then gives up until the next sign-in.
+# again after any exit: 1, 2, 4, 8 and 16 minutes later, then every 30 minutes. It never gives up, also
+# when the program file is missing, because a player who signs in cannot see that nothing runs.
 # Ending the task ends only this script. The helper keeps running: see stop_windows_helper.
 WINDOWS_LAUNCHER = b'''var shell = new ActiveXObject("WScript.Shell");
 var args = WScript.Arguments;
@@ -82,10 +83,11 @@ for (var i = 0; i < args.length; i++) {
 var failures = 0;
 while (true) {
     var started = new Date().getTime();
-    var status = shell.Run(command.join(" "), 0, true);
+    try {
+        shell.Run(command.join(" "), 0, true);
+    } catch (missing) {}
     if (new Date().getTime() - started > 600000) failures = 0;
-    if (status === 0 || failures === 5) WScript.Quit(status);
-    WScript.Sleep(60000 * Math.pow(2, failures++));
+    WScript.Sleep(60000 * Math.min(30, Math.pow(2, failures++)));
 }
 '''
 

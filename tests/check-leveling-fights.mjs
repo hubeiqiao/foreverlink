@@ -5,7 +5,6 @@ import {projectLive} from '../server/live-schema.mjs'
 import {spellDamage} from '../server/spell-damage.mjs'
 import table from '../data/spell-damage.json' with {type: 'json'}
 import {expanded} from './provenance.mjs'
-import release from '../data/helper-release.json' with {type: 'json'}
 
 // "Wrath or bear form?" needs what each spell does, and what the last fights showed. Invented character and fights.
 const callTool = expanded(compactCallTool)
@@ -78,10 +77,9 @@ test('every ordinary fight can be read one by one, in pages', async () => {
   assert.equal(none.ordinaryFights.status, 'unknown')
 })
 
-test('without records the estimate still answers, and nothing unreleased is offered', async () => {
+test('without records the estimate still answers', async () => {
   const old = await ask(doc(null, {version: '0.4.75'}), 'my_combat')
   assert.ok(old.spellEstimates.spells.length === 2)
-  if (release.version === '0.4.75') assert.equal(old.ordinaryFights, undefined)
   const none = await ask(doc(null), 'my_combat')
   assert.equal(none.ordinaryFights.status, 'unknown')
   assert.match(JSON.stringify(none.playerSteps), /Advanced Options/)

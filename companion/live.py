@@ -29,6 +29,7 @@ from combat_history import COMBAT_EVENTS, DAMAGE, ENCOUNTERS, RECENT_SECONDS, Co
 from character_context import character_matches, number, split_character_key
 from forever_config import (DEFAULT_CONFIG, REGIONS, bag_keys, discover, discover_live, identity, load_config,
                             player_body, saved_body, saved_records)
+import cloud_route
 import processes
 from live_schema import DROP, FARM_DAYS, NATIVE_SUPPLEMENTS, SECTIONS, THREAT, project, project_market, project_upload
 from state_files import NoRedirect, log_fault, read_json, retry_sharing, write_json
@@ -1000,7 +1001,7 @@ class CloudUploader(Uploader):
         request = urllib.request.Request(self.origin + '/live/status', headers={
             'Authorization': 'Bearer ' + token, 'User-Agent': 'ForeverLink-live/1.0', 'Accept': 'application/json'})
         try:
-            with self.open(request, timeout=4) as response:
+            with cloud_route.send(self.open, request, timeout=4) as response:
                 status = json.loads(response.read(512))
             self.status_forbidden = 0
             if not isinstance(status, dict):

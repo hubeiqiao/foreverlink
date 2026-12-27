@@ -4,7 +4,7 @@ Windows releases are not digitally signed. Check a download with the [checksum a
 
 ## What will be signed
 
-Only `ForeverLinkSetup.exe`, built by [GitHub Actions](../.github/workflows/helper.yml) from a version tag in this repository. Builds made on a personal computer are never signed or published. The product name is always `ForeverLink`, and the file and product versions match the release tag.
+Only `ForeverLinkSetup.exe`, built by [GitHub Actions](../.github/workflows/helper.yml) from a version tag in this repository. Builds made on a personal computer are never signed or published. The product name is always `ForeverLink`, and the file and product versions name the release that built the file. Later addon-only releases carry the same file.
 
 ## Team roles
 

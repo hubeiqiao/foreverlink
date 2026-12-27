@@ -48,9 +48,19 @@ const PROCEDURES = {
     ['Start World of Warcraft, or quit it fully and start it again if it was open. Log in to your character.', '启动魔兽世界；如果已经开着，先完全退出再启动。登录你的角色。'], reload, ...approve],
   wait: saved, worked: ['Ask again. The answer then names your character’s bags or gold.', '再问一次，答案里会出现你角色的背包或金币。']}),
   helper_restart: () => ({goal: ['Start the ForeverLink helper again', '让 ForeverLink 客户端重新运行'], steps: [
-    ['Finish what you are doing, then close the game.', '先把游戏里手头的事做完，然后关掉游戏。'],
-    ['Sign out of Windows or macOS and sign in again, or restart the computer. Do this before starting the game.', '注销 Windows 或 macOS，再重新登录，或者重启电脑。这一步要在启动游戏之前做。'],
-    ['The ForeverLink helper starts by itself, with no window or icon. There is nothing to click or download.', 'ForeverLink 客户端会自己启动，没有窗口也没有图标，不用点击或下载。'],
+    ['Finish what you are doing and close the game.', '先把游戏里手头的事做完，然后关掉游戏。'],
+    ['Sign out of Windows or macOS and sign in again, or restart the computer. Do this before you start the game.', '注销 Windows 或 macOS，再重新登录，或者重启电脑。这一步要在启动游戏之前做。'],
+    ['The helper starts by itself, without a window or icon. Nothing to click or download.', 'ForeverLink 客户端会自己启动，没有窗口也没有图标，不用点击或下载。'],
+    ['Start the game and log in to your character.', '启动游戏，登录你的角色。']],
+  wait: minute, worked: ['Ask again. It worked if the data is only minutes old. If not, ask “Is ForeverLink connected?”', '再问一次。答案里的数据时间是最近几分钟，就说明好了。如果没好，问「ForeverLink 连上了吗？」，会得到下一步。']}),
+  helper_reinstall: () => ({goal: ['Only if you already restarted and it is still offline: see whether the helper was removed, then install it again', '只有已经重启过、还是连不上时才做：看看客户端是不是被删除了，再重新安装'], steps: [
+    ['On a Mac, open https://wowforeverlink.com, follow the install steps there and go to the last step. The next steps are for Windows.', '如果是 Mac，打开 https://wowforeverlink.com/zh ，按那里的步骤重新安装，然后直接看最后一步。下面几步是给 Windows 的。'],
+    ['Open the Start menu, type Windows Security and open it. Click Virus & threat protection, then Protection history.', '打开「开始」菜单，输入「Windows 安全中心」并打开。点击「病毒和威胁防护」，再点击「保护历史记录」。'],
+    ['Look for an entry with ForeverLink.exe or ForeverLinkSetup.exe and click it. It shows whether Windows removed the file. Another antivirus program has its own history. If there is no entry, go on.', '找有没有 ForeverLink.exe 或 ForeverLinkSetup.exe 的记录，点开就能看到 Windows 是不是删除了它。如果用的是别的杀毒软件，看它自己的历史记录。没有记录也继续往下做。'],
+    ['ForeverLinkSetup.exe is not digitally signed, so Windows cannot show who published it. You decide whether to install it again.', 'ForeverLinkSetup.exe 没有数字签名，所以 Windows 无法显示发布者。要不要重新安装，由你决定。'],
+    ['To install it, open https://wowforeverlink.com/download/windows in your browser. It downloads ForeverLinkSetup.exe.', '要安装的话，用浏览器打开 https://wowforeverlink.com/download/windows ，会下载 ForeverLinkSetup.exe。'],
+    ['Optional: compare the file’s SHA-256 checksum with SHA256SUMS.txt at https://github.com/hubeiqiao/foreverlink/releases/latest. With the 7-Zip app, right-click the file and choose CRC SHA, then SHA-256.', '可选：把文件的 SHA-256 校验值和 https://github.com/hubeiqiao/foreverlink/releases/latest 里的 SHA256SUMS.txt 对比。装了 7-Zip 的话，右键点文件，选「CRC SHA」→「SHA-256」就能看到。'],
+    ['Close the game, open the file and wait until setup says it is complete. If Windows removes it again, stop here and send the name shown in Protection history to support@wowforeverlink.com.', '关掉游戏，打开这个文件，等到提示安装完成。如果 Windows 又把它删除了，就先停下，把「保护历史记录」里显示的名称发到 support@wowforeverlink.com。'],
     ['Start the game and log in to your character.', '启动游戏，登录你的角色。']],
   wait: minute, worked: ['Ask again. It worked if the answer gives a time from the last few minutes.', '再问一次。答案里的数据时间是最近几分钟，就说明好了。']}),
   helper_update: () => ({goal: ['Update the ForeverLink helper', '更新 ForeverLink 客户端'], steps: [
@@ -120,6 +130,10 @@ const PROCEDURES = {
       : ['When the chat says “Finished processing … items.”, wait 10 seconds, then close the window. Stay logged in for 1 minute.', '聊天框出现「已完成处理 … 件物品。」后等 10 秒，再关窗口。保持在线 1 分钟。']],
   wait: names.includes('gear') ? ['Until the chat message, then about 5 minutes.', '等到聊天框出现那句话，再过约 5 分钟。']
     : ['Until the chat message, then about 1 minute.', '等到聊天框出现那句话，再过约 1 分钟。'], worked: ['You saw the chat message. Ask again. The answer then has prices with today’s date.', '看到了那句话就成功了。再问一次，答案里会有今天的价格。']}),
+  gear_reading: () => ({goal: ['Let the addon finish reading the scanned gear', '让插件读完扫描到的装备'], steps: [
+    ['Log in with the character that did the scan, if you are not in the game.', '如果不在游戏里，用做扫描的那个角色登录。'],
+    ['Leave combat and stay logged in. You do not have to scan again or open anything.', '脱离战斗，保持在线。不用重新扫描，也不用打开任何窗口。']],
+  wait: ['About 5 minutes out of combat.', '脱离战斗后约 5 分钟。'], worked: ['Ask again. The answer then lists gear with its stats.', '再问一次，答案里会列出装备和属性。']}),
   own_auctions: names => ({goal: names.includes('bids') ? ['Read your auctions and bids', '读取你的拍卖和竞标'] : ['Read your own auctions', '读取你自己的拍卖'], steps: [
     ['Go to the auction house where you sell and right-click the auctioneer.', '去你上架的那个拍卖行，右键点击拍卖师。'],
     ['Click the Transactions tab at the bottom of the window. The Auctions list opens.', '点击窗口底部的「交易」标签页，会显示「拍卖」列表。'],
@@ -162,9 +176,13 @@ const PROCEDURES = {
   advanced_log: () => ({goal: ['Record mana in the combat log', '在战斗记录里保存法力值'], steps: [['Press Esc and click Options.', '按 Esc，点击「设置选项」。'],
     ['Open Network, under System in the list on the left.', '打开左侧列表里「系统」下面的「网络」。'], ['Tick Advanced Combat Logging and close the window.', '勾选「高级战斗日志」，关闭窗口。']],
   wait: ['None. It counts from the next fight.', '不用等，从下一场战斗开始记录。'], worked: ['The box stays ticked. Ask again after the next boss.', '勾选保留着就成功了。打完下一个首领再问一次。']}),
+  damage_meter: () => ({goal: ['Turn on the game’s damage meter', '打开游戏自带的伤害统计'], steps: [['Leave combat. Press Esc and click Options.', '先脱离战斗。按 Esc，点击「设置选项」。'],
+    ['Click Advanced Options in the list on the left.', '点击左侧列表里的「高级选项」。'],
+    ['Under Damage Meter, tick Enable Damage Meter, then close the window.', '在「伤害统计」下面勾选「启用伤害统计」，关闭窗口。']],
+  wait: ['None. It counts from the next fight.', '不用等，从下一场战斗开始统计。'], worked: ['The box stays ticked.', '勾选保留着就成功了。']}),
   boss_fight: () => ({goal: ['Record a boss fight', '记录一场首领战'], steps: [['Fight a boss in a dungeon or raid with the ForeverLink helper running.', '保持 ForeverLink 客户端运行，在地下城或团队副本里打一个首领。'],
     ['Stay inside until the fight is over.', '战斗结束前不要离开副本。']], wait: ['A few minutes after the fight.', '战斗结束后几分钟。'], worked: ['Ask about that fight.', '问一问那场战斗。']}),
-  mob_fight: () => ({goal: ['Record ordinary fights', '记录打小怪的战斗'], steps: [['Press Esc, click Options, then Advanced Options. Under Damage Meter, tick Enable Damage Meter.', '按 Esc，点「设置选项」，再点「高级选项」。在「伤害统计」下面勾选「启用伤害统计」。'],
+  mob_fight: () => ({goal: ['Record ordinary fights', '记录打小怪的战斗'], steps: [
     ['Kill about 5 creatures of your level one way, then about 5 the other way. Leave combat between them for 2 seconds.', '用一种打法杀大约 5 只同等级的怪，再用另一种打法杀大约 5 只。每只之间脱离战斗 2 秒。']],
     wait: ['Up to 5 minutes after the last fight.', '最后一场打完后最多 5 分钟。'], worked: ['Ask which way was faster.', '问一问哪种打法更快。']}),
   dungeon: () => ({goal: ['Record a dungeon visit', '记录一次地下城'], steps: [['Enter a dungeon with this character, play it, then leave it.', '用这个角色进入一个地下城，打完后离开。'], reload], wait: saved, worked: askAgain}),
@@ -271,9 +289,9 @@ export function withPlayerSteps(data, lang, first) {
   if (clean.demo) return clean
   if (first && found.size) found.set(first, new Set())
   // What must be repeated anyway: a login after new files, or a read after a restart, already does these.
-  if (found.has('helper_install')) for (const id of ['helper_update', 'helper_restart', 'login', 'first_save', 'choose_account', 'update_addon', 'reload', 'save']) found.delete(id)
+  if (found.has('helper_install')) for (const id of ['helper_update', 'helper_restart', 'helper_reinstall', 'login', 'first_save', 'choose_account', 'update_addon', 'reload', 'save']) found.delete(id)
   if (found.has('first_save')) for (const id of ['login', 'reload', 'save']) found.delete(id)
-  if (found.has('helper_update')) for (const id of ['helper_restart', 'login', 'update_addon', 'restart_game', 'reload', 'save']) found.delete(id)
+  if (found.has('helper_update')) for (const id of ['helper_restart', 'helper_reinstall', 'login', 'update_addon', 'restart_game', 'reload', 'save']) found.delete(id)
   if (['login', 'helper_restart', 'update_addon', 'restart_game'].some(id => found.has(id))) found.delete('reload')
   if (found.has('update_addon')) found.delete('restart_game')
   if (found.has('helper_restart')) found.delete('login'), found.delete('save')

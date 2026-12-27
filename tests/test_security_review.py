@@ -102,7 +102,9 @@ class ReleaseBoundaries(unittest.TestCase):
                 else:
                     self.assertRegex(action, r'@[0-9a-f]{40} # v\d')
         helper = (ROOT / '.github/workflows/helper.yml').read_text()
-        self.assertEqual(helper.count('install --require-hashes -r installer/requirements-build.txt'), 2)
+        for script in ('build-windows.ps1', 'build-macos.sh'):
+            self.assertIn('installer/' + script, helper)
+            self.assertIn('install --require-hashes -r installer/requirements-build.txt', (ROOT / 'installer' / script).read_text())
 
     def test_documentation_orders_verification_and_hosted_deletion(self):
         windows = (ROOT / 'docs/WINDOWS.md').read_text()

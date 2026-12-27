@@ -98,6 +98,37 @@ test('a fight the meter could not give keeps what is known and never shows a zer
   assert.equal(known.encounters[0].encounter, 'Fixture Boss')
 })
 
+test('the answer says whether the meter is on, off or unavailable, and only what was read', async () => {
+  const say = async (meter, encounter) => {
+    const out = await ask(upload({v: 1, fights: [], meter}, {version: '0.4.78'}), encounter ? {encounter} : {})
+    return {text: JSON.stringify([out.reason, out.damageMeterNote]), ids: out.playerSteps?.procedures.map(row => row.id)}
+  }
+  for (const encounter of [undefined, 'ordinary']) {
+    const fight = encounter ? 'mob_fight' : 'boss_fight'
+    const off = await say({available: 1, setting: 0}, encounter)
+    assert.match(off.text, /Enable Damage Meter is not ticked in the game’s options \(read 20/)
+    assert.match(off.text, /may record no numbers/)
+    assert.deepEqual([off.ids.includes('damage_meter'), off.ids.includes(fight)], [true, true])
+    const on = await say({available: 1, setting: 1}, encounter)
+    assert.match(on.text, /damage meter is on \(read 20/)
+    assert.deepEqual([on.ids.includes('damage_meter'), on.ids.includes(fight)], [false, true])
+    const unknown = await say({available: 1}, encounter)
+    assert.match(unknown.text, /can be used, but not whether it is switched on/)
+    assert.deepEqual([unknown.ids.includes('damage_meter'), unknown.ids.includes(fight)], [true, true])
+    const none = await say({available: 0, reason: 'Fixture reason.', setting: 0}, encounter)
+    assert.match(none.text, /cannot be used \(read 20[^)]*\): Fixture reason\./)
+    assert.ok(!none.ids?.includes('damage_meter'), 'a box that cannot help')
+    for (const {text} of [off, on, unknown, none]) assert.doesNotMatch(text, /Either it is off/)
+  }
+  assert.deepEqual(stored({v: 1, fights: [], meter: {available: 1, setting: 0, who: 'Zedsynth'}}).meter, {available: 1, setting: 0})
+  assert.deepEqual(stored({v: 1, fights: [own()], meter: {available: 'x', setting: 7}}), {v: 1, fights: [own()]})
+  // A boss that was fought while the box was not ticked.
+  const {done, heal, taken, interrupts, dispels, ...rest} = own()
+  const out = await ask(upload({v: 1, fights: [{...rest, status: 'unavailable', reason: 'no data'}], meter: {available: 1, setting: 0}}))
+  assert.match(out.encounters[0].reason, /no data\. .*Enable Damage Meter is not ticked/)
+  assert.ok(out.playerSteps.procedures.some(row => row.id === 'damage_meter'))
+})
+
 test('per-second numbers use the length of the meter session', async () => {
   const [row] = (await ask(upload({v: 1, fights: [own(now - 200, {meterSecs: 80})]}))).encounters
   assert.deepEqual([row.dps, row.healing.hps, row.duration, row.meterSeconds], [625, 12.5, 100, 80])

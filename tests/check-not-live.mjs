@@ -29,6 +29,7 @@ test('stale and missing heartbeats explain how to restart the hidden helper from
       assert.match(explain, /pairing page is not the helper/i)
       assert.match(explain, /restart the computer where you play, or sign out and back in/i)
       assert.match(explain, /\/reload or \/flk sync.*recheck.*heartbeat.*(?:capture|record)/i)
+      if (['companion_offline', 'capture_stale'].includes(feed.status)) assert.match(feed.how, /already restarted.*Protection history/i)
       assert.doesNotMatch(explain, /download|upgrade.*helper/i)
       // Only a player who never connected needs the installer link.
       if (feed.status === 'no_live_data') assert.match(explain, /never installed.*wowforeverlink\.com/i)
@@ -41,6 +42,20 @@ test('stale and missing heartbeats explain how to restart the hidden helper from
       }
     }
   }
+})
+
+test('a helper that stays offline comes with the restart and the step after it', () => {
+  const old = now - 20 * 3600
+  const ids = data => (data.playerSteps?.procedures ?? []).map(row => row.id).filter(id => id.startsWith('helper'))
+  // "Heartbeat and capture stay stale" after a full restart was the player's report.
+  assert.deepEqual(ids(read({at: old, gameRunning: true, companionVersion: '0.4.78'}, old, 'character', 'status').data), ['helper_restart', 'helper_reinstall'])
+  assert.deepEqual(ids(read(null, old, 'character', 'sources').data), ['helper_restart', 'helper_reinstall'])
+  // An answer with data stays short and points to the question that has the next step.
+  const data = read(null, old).data
+  assert.deepEqual(ids(data), ['helper_restart'])
+  assert.match(data.playerSteps.procedures[0].worked, /Is ForeverLink connected\?/)
+  assert.deepEqual(ids(read({at: now - 200, gameRunning: true}, now - 5, 'character', 'status').data), [])
+  assert.deepEqual(ids(read({at: old, gameRunning: false}, old, 'character', 'status').data), [])
 })
 
 test('fresh reports, a recent capture and a reconnect do not prompt a helper restart', () => {
