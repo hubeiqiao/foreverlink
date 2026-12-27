@@ -482,10 +482,14 @@ test('first page keeps twenty paying crafts, public prices and a plan across 210
   const data = await publicCraft(f, [publicHouse('faction', faction), publicHouse('neutral', neutral)],
     {region: 'EU', doc: {updatedAt: stamp(now - 3600), items: references}})
   assert.equal(data.counts.recipes, 210)
-  assert.deepEqual([data.sellRecommendations.makeList.rows.length, data.sellRecommendations.makeList.total], [20, 210])
-  // ChatGPT follows a request it reads before the values, and skips one at the end.
+  assert.ok(data.sellRecommendations.makeList.rows.length >= 14 && data.sellRecommendations.makeList.total === 210)
+  // The bars are the first rows of the table.
+  const [bars] = data.visual.charts
+  assert.deepEqual([bars.as, bars.rows.length, bars.rows.map(row => row[0])], ['bar', 12, data.sellRecommendations.makeList.rows.slice(0, 12).map(row => row[1])])
+  assert.ok(bars.rows.every(row => row[1] > 0 && row[2] > 0 && row[3] > 0) && bars.rows.every((row, i) => !i || bars.rows[i - 1][1] >= row[1]))
+  // ChatGPT draws a chart it reads before the values. Asked to print the whole table, it named three.
   const keys = Object.keys(data), at = key => keys.indexOf(key)
-  assert.ok(at('printFirst') >= 0 && at('printFirst') < at('sellRecommendations') && at('sellRecommendations') < at('plans'), keys.join())
+  assert.ok(at('visual') >= 0 && at('visual') < at('sellRecommendations') && at('sellRecommendations') < at('plans'), keys.join())
   assert.ok(data.sellRecommendations.items.length >= 1)
   assert.ok(data.plans[0].shoppingList.items.length === 3 && data.page.nextOffset === data.plans.length)
   assert.deepEqual(data.sellRecommendations.makeList.rows.slice(0, 5).map(row => row[0]), [1210, 1209, 1208, 1207, 1206])

@@ -77,6 +77,21 @@ export function goldByDay(c, now, days = 30) {
   return [...totals].sort((a, b) => a[0] - b[0]).map(([at, copper]) => [new Date(at * 86400000).toISOString().slice(0, 10), gold(copper)])
 }
 
+// Every craft that pays, as bars in the order of the table. Coins come as text there ("1g2s3c").
+const silver = text => {
+  const [, minus, g = 0, s = 0, c = 0] = /^(-?)(?:(\d+)g)?(?:(\d+)s)?(?:(\d+)c)?$/.exec(text) ?? []
+  return Math.round((g * 100 + +s + c / 100) * 10) / (minus ? -10 : 10)
+}
+export function makeChart(list, lang) {
+  if (!list) return
+  const t = (zh, en) => lang === 'zh' ? zh : en, at = name => list.columns.indexOf(name)
+  const houses = {faction: t('阵营', 'faction'), neutral: t('中立', 'neutral')}
+  const [name, house, net, daily, make] = ['name', 'house', 'netPerUnit', 'profitPerDay', 'make'].map(at)
+  const charts = chart('bar', t('现在做了能赚的', 'Crafts that pay now'), [t('物品', 'item'), t('每天约赚（银）', 'silver a day'), t('每个净赚（银）', 'net each (silver)'), t('今天做几个', 'make today'), t('挂哪边', 'house')],
+    list.rows.slice(0, 12).map(row => [row[name], silver(row[daily]), silver(row[net]), row[make], houses[row[house]] ?? row[house]]))
+  return charts.length ? {hint: HINT, charts} : undefined
+}
+
 // Charts for the first page only. Later pages carry more rows of the same answer.
 export function visualFor(name, out, c, args, now) {
   if (!Object.hasOwn(views, name) || args.offset > 0) return

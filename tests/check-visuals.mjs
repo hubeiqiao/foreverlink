@@ -5,7 +5,7 @@ import {test} from 'node:test'
 import {fixture} from './eval/fixture.mjs'
 import {assembleState, callTool, mergeMarket} from '../server/mcp-core.mjs'
 import {normalizeArguments, resolveTool, tools} from '../server/tool-query.mjs'
-import {HINT, visualFor} from '../server/visuals.mjs'
+import {HINT, makeChart, visualFor} from '../server/visuals.mjs'
 import {projectLive} from '../server/live-schema.mjs'
 
 const now = 1796400000, DAY = 86400
@@ -147,4 +147,12 @@ test('the farm columns are gold, not copper: 60,000 copper is 6 gold', () => {
   const zone = result.zones.find(row => row.zone === 'Fixture Hills')
   assert.deepEqual(hills, ['Fixture Hills', zone.goldPerHour.ah, zone.goldPerHour.vendor])
   assert.equal(hills[1], 60000 / 10000 / (zone.minutes / 60))
+})
+
+test('the chart of paying crafts reads coins as silver and needs three crafts', () => {
+  const columns = ['name', 'house', 'netPerUnit', 'profitPerDay', 'make'], row = (net, day) => ['Pie', 'neutral', net, day, 2]
+  const list = {columns, rows: [row('1g2s50c', '2g'), row('5s', '10s5c'), row('-1s50c', '40c')]}
+  assert.deepEqual(makeChart(list, 'en').charts[0].rows.map(r => r.slice(1)), [[200, 102.5, 2, 'neutral'], [10.1, 5, 2, 'neutral'], [0.4, -1.5, 2, 'neutral']])
+  assert.equal(makeChart({columns, rows: list.rows.slice(1)}, 'en'), undefined)
+  assert.equal(makeChart(undefined, 'en'), undefined)
 })

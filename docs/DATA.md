@@ -177,7 +177,7 @@ When an answer has data worth drawing, it carries `visual` (`server/visuals.mjs`
 | Form | Answers |
 |---|---|
 | Line | Price history by day; growth: level, gold on hand, item level, professions; boss health left at each wipe |
-| Bar | Net gold per day; net worth by part; experience or gold per hour by place; honor per battleground |
+| Bar | Crafts that pay now; net gold per day; net worth by part; experience or gold per hour by place; honor per battleground |
 | Progress bars | Reputations closest to the next rank, attunements, professions |
 | Table | Group combat, by member name and never ranked; craft and flip boards, upgrades, raid preparation, listings, dungeon loot, Statistics, vendors, currencies |
 | Ordered list | What to do next, growth milestones |

@@ -11,7 +11,8 @@ import {isGrowthSection} from './growth.mjs'
 import {isVendorSection} from './vendors.mjs'
 import {COMPACT_NOTE, LEAN_NOTE, compactApplied, compactOption, compactWorn, enchantGroups, keepOptions} from './enchant-options.mjs'
 import {BOARD_ROWS, SHORT_HINT} from './auction-economics.mjs'
-import {compactSell, MIN_BOARD_ROWS} from './sell-recommendations.mjs'
+import {compactSell, MAKE_RESERVED, MIN_BOARD_ROWS} from './sell-recommendations.mjs'
+import {makeChart} from './visuals.mjs'
 import {briefSteps, plain, withPlayerSteps} from './player-steps.mjs'
 
 // Fields with no capture time keep a null timestamp. Mixed calculations list their input feeds.
@@ -225,8 +226,6 @@ export function buildCompactResult(out, replacer, lang, firstStep) {
 const flipFields = ['item', 'name', 'buyHouse', 'sellHouse', 'buyPrice', 'sellPrice', 'breakEvenCopper', 'stopCopper', 'unitsToBuy',
   'netProfitEach', 'salesPerDay', 'vendorBuy', 'recommendBuy']
 
-const PRINT_MAKE_LIST = 'Open the answer with sellRecommendations.makeList as one table: 10 or more rows if it has them, in its order, with house, price, cost, netPerUnit and make. Do not shorten it to your favourites. Say after it which to do first.'
-
 export function buildToolResult(out, evidence, offset = 0, card = null, replacer, {craft, grounding, followUp, visual, lang, firstStep} = {}) {
   let truncated = false
   let hasMore = false
@@ -392,20 +391,24 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
   const withEvidence = (normalized, rows = evidence.observations) => ({...normalized,
     evidence: rows.slice(0, 24).map(r => r.as_of == null ? {...r, why: 'No recorded source timestamp'} : r)})
   // The RPC response carries structured and text representations, including text escaping.
+  let chartsOptional = false
   const finish = data => {
     const guidance = grounding?.(data)
     const ready = withPlayerSteps(compactProvenance(guidance ? {...data, grounding: guidance} : data), lang, firstStep)
-    // The table of paying crafts comes first, with the request to print it. Told only at the end, ChatGPT named three of 46.
+    // The table of paying crafts comes first and as a chart. ChatGPT named three of 46 when only asked to print the table.
     const result = ready.sellRecommendations?.makeList?.rows.length > 1
       ? (({notLive, playerSteps, sellRecommendations, ...rest}) => ({...(notLive ? {notLive} : {}), ...(playerSteps ? {playerSteps} : {}),
-        printFirst: PRINT_MAKE_LIST, sellRecommendations, ...rest}))(ready) : ready
+        sellRecommendations, ...rest}))(ready) : ready
+    const makes = !offset && makeChart(result.sellRecommendations?.makeList, lang), picture = makes || visual
     if (followUp) result.followUp = followUp
     const both = data => ({content: [{type: 'text', text: JSON.stringify(data, replacer)}], structuredContent: card ? {...data, card} : data})
     // Charts repeat values of the answer, so they give way before any of its rows.
     // They come before the values: with the charts last, ChatGPT printed a table and drew only when asked.
     // Only a warning about old data and the player's own steps come before them.
     const {notLive, playerSteps, ...values} = result
-    const drawn = visual && both({...(notLive ? {notLive} : {}), ...(playerSteps ? {playerSteps} : {}), visual, ...values})
+    const drawn = picture && both({...(notLive ? {notLive} : {}), ...(playerSteps ? {playerSteps} : {}), visual: picture, ...values})
+    // The chart of crafts is the answer itself, so single recipes and long explanations give way before it.
+    if (makes && !chartsOptional) return drawn
     const page = drawn && fits(drawn) ? drawn : both(result)
     if (!result.playerSteps || fits(page)) return page
     // Fewer rows can still make room for the rest, until one recipe is left.
@@ -578,6 +581,8 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
       // The tail of the board repeats items below it. Shorten that before losing a compared item.
       if (sell.board && sell.board.hint !== SHORT_HINT) return void (sell.board.hint = SHORT_HINT)
       if (sell.board?.rows.length > MIN_BOARD_ROWS) return void sell.board.rows.pop()
+      // The end of the table gives way before the costs of the best craft.
+      if (sell.items.length === 1 && sell.makeList?.rows.length > MAKE_RESERVED) return void sell.makeList.rows.pop()
       sell.items.pop()
       sell.truncated = true
     }
@@ -656,6 +661,7 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
       const result = buildPage(1, trimmed)
       if (fits(result)) return result
     }
+    chartsOptional = true
     // The decisions still quote each alternative. Keep line totals and all warnings.
     trimmed[start] = {...trimmed[start], reagents: reduced.reagents.map(({unitCost, ...line}) => line)}
     const totals = buildPage(1, trimmed)
