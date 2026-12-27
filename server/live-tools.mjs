@@ -201,11 +201,13 @@ export function recipeSets(c, snapChar) {
 // When the addon wrote it (log line time, else the addon's own clock). Not observedAt:
 // a restarted companion re-reads old lines and would make a silent addon look live.
 const written = r => r?.lineTime || r?.eventTime || 0
-function lastAddonRecord(c) {
+// Times after until, in seconds, are a wrong or invented clock and do not count.
+export function lastAddonRecord(c, until = Infinity) {
+  const at = r => written(r) <= until ? written(r) : 0
   let t = 0
-  for (const s of Object.values(c?.sections || {})) if (s.source !== 'combatlog') t = Math.max(t, written(s))
-  for (const r of Object.values(c?.recipes || {})) t = Math.max(t, written(r))
-  for (const e of c?.events || []) if (String(e.source).startsWith('general.log')) t = Math.max(t, written(e))
+  for (const s of Object.values(c?.sections || {})) if (s.source !== 'combatlog') t = Math.max(t, at(s))
+  for (const r of Object.values(c?.recipes || {})) t = Math.max(t, at(r))
+  for (const e of c?.events || []) if (String(e.source).startsWith('general.log')) t = Math.max(t, at(e))
   return t || null
 }
 

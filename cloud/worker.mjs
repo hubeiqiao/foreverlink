@@ -8,9 +8,9 @@ import {continuePage, escapeHtml, language} from '../server/oauth-pages.mjs'
 import {themed} from './theme.mjs'
 import {mcpDenied, uploadPaused} from './account.mjs'
 import {armoryName, fetchArmory, NOT_FOUND, parseArmoryName} from '../server/armory.mjs'
-import {accountStub, bearer, bodyFields, boundedBody, clientNetwork, codeTTL, connectTTL, credential, digest, empty, fail,
-  browserTTL, clientTTL, day, form, identify, InputError, json, linkTTL, liveInterval, mac, noStore, ownerProof, pairingCode, pairPage, pairTTL, pairUses, parsePair, random,
-  rateLimited, redirectProvider, registrationProvider, validateRegistrationRedirects, registry, reviewAccess, reviewOnly, sameSecret, scope, acceptableScope, acceptableResource, uploads, verifySignature, sign, signingKeys, allowedOrigins} from './protocol.mjs'
+import {accountStub, bearer, bodyFields, boundedBody, clientNetwork, codeTTL, computerLimit, computerLinkTTL, connectTTL, credential, digest, empty, fail,
+  browserTTL, clientTTL, day, form, identify, InputError, json, linkTTL, liveInterval, mac, noStore, openComputer, ownerProof, pairingCode, pairPage, pairTTL, pairUses, parsePair, random,
+  rateLimited, redirectProvider, registrationProvider, validateRegistrationRedirects, registry, reviewAccess, reviewOnly, sameSecret, scope, acceptableScope, acceptableResource, uploads, verifySignature, sealComputer, sign, signingKeys, allowedOrigins} from './protocol.mjs'
 export {CloudAccount} from './account.mjs'
 export {LiveState} from '../server/live-do.mjs'
 export {CloudRegistry} from './registry.mjs'
@@ -308,6 +308,29 @@ const strings = {
     signInConnections: ['This account already has 16 connected apps', 'Remove ForeverLink from an app you no longer use, then try again.'],
     signInUnavailable: ['ForeverLink is temporarily unavailable', 'Try again later from your AI app.'],
     messages: {},
+    computer: {
+      provider: 'The AI on your other computer',
+      title: ['Let your AI read', 'this computer too'],
+      access: 'AI apps connected on your other computer, now or later, will be able to read the characters you play on this computer: gear, bags, quests, professions, auctions and game activity.',
+      undo: 'To undo it, ask your AI “Is ForeverLink connected?” and open the remove link.',
+      sender: 'Did someone else send you this link? Close this page. Their AI would be able to read your character.',
+      phone: 'Open this link on the computer where you play.',
+      help: 'Nothing opened?',
+      steps: [
+        'If ForeverLink is not on this computer yet, open <a href="https://wowforeverlink.com">wowforeverlink.com</a> and install it. If it is, double-click <strong>ForeverLink Pairing</strong> on the desktop.',
+        'Start the game and log in to your character. Press Enter, type /reload and press Enter again.',
+        'Come back to this page, reload it and click <strong>Approve on this computer</strong>.',
+      ],
+      linked: ['This computer is linked', 'You can close this page. Your AI reads the computer where the game is running.'],
+      remove: ['Remove this link?', name => `AI apps on the other computer will no longer be able to read ${name ? `the computer playing <strong>${name}</strong>` : 'the computer you added'}.`, 'Remove link'],
+      gone: ['This link does not work', 'Ask your AI “Is ForeverLink connected?” to get a new one.'],
+      removed: ['The link is removed', 'The two computers are no longer linked. You can close this page.'],
+      cancelled: ['Nothing was linked', 'You can close this page.'],
+      self: ['Your AI already reads this computer', 'Open the link on your other computer instead.'],
+      limit: [`Your AI already reads ${computerLimit} other computers`, 'Ask your AI “Is ForeverLink connected?” and remove one with the link it gives you. Then reload this page.'],
+      expired: ['This link has expired', `A link works once, for ${computerLinkTTL / 60_000} minutes. Close the game on the computer your AI already reads, then ask your AI “Is ForeverLink connected?” to get a new one.`],
+      busy: ['Too many tries', 'Wait a minute, then reload this page.'],
+    },
   },
   zh: {
     lang: 'zh-CN', provider: name => name === 'a desktop app' ? '桌面应用' : name,
@@ -364,6 +387,29 @@ const strings = {
       'That confirmation has expired. Enter the character again.': '确认已过期，请重新输入角色。',
       'Too many new accounts. Try again later.': '新账号过多，请稍后再试。',
     },
+    computer: {
+      provider: '你另一台电脑上的 AI',
+      title: ['让你的 AI', '也能读取这台电脑'],
+      access: '在你另一台电脑上连接的 AI 应用，不论现在还是以后连接，都能读取你在这台电脑上玩的角色：装备、背包、任务、专业、拍卖和游戏动态。',
+      undo: '想解除时，问你的 AI「ForeverLink 连上了吗？」，再打开它给的解除链接。',
+      sender: '这个链接是别人发给你的？请关掉这个页面，否则对方的 AI 就能读取你的角色。',
+      phone: '请在你玩游戏的电脑上打开这个链接。',
+      help: '点了没反应？',
+      steps: [
+        '这台电脑还没装 ForeverLink：打开 <a href="https://wowforeverlink.com/zh">wowforeverlink.com</a> 安装。已经装了：双击桌面上的 <strong>ForeverLink Pairing</strong>。',
+        '启动游戏，登录你的角色。按回车，输入 /reload，再按回车。',
+        '回到这个页面，刷新一下，再点<strong>在这台电脑上批准</strong>。',
+      ],
+      linked: ['这台电脑已关联', '可以关掉这个页面了。游戏在哪台电脑上运行，你的 AI 就读取哪台。'],
+      remove: ['要解除关联吗？', name => `另一台电脑上的 AI 应用将不能再读取${name ? `正在玩<strong>「${name}」</strong>的电脑` : '你添加的那台电脑'}。`, '解除关联'],
+      gone: ['链接无效', '问你的 AI「ForeverLink 连上了吗？」，就会得到新链接。'],
+      removed: ['已解除关联', '两台电脑不再关联。可以关掉这个页面了。'],
+      cancelled: ['没有关联', '可以关掉这个页面了。'],
+      self: ['你的 AI 已经能读取这台电脑', '请在另一台电脑上打开这个链接。'],
+      limit: [`你的 AI 已经能读取另外 ${computerLimit} 台电脑`, '问你的 AI「ForeverLink 连上了吗？」，用它给的链接解除其中一台，再刷新这个页面。'],
+      expired: ['链接已失效', `每个链接只能用一次，${computerLinkTTL / 60_000} 分钟内有效。请先关掉 AI 已能读取的那台电脑上的游戏，再问你的 AI「ForeverLink 连上了吗？」，就会得到新链接。`],
+      busy: ['尝试次数过多', '请等一分钟，再刷新这个页面。'],
+    },
   },
 }
 const invalidPairMessage = 'That code is invalid or expired. Open ForeverLink Pairing for a new code.'
@@ -394,6 +440,10 @@ function codeFields(t, entry, autofocus, fallback = false) {
   return `${label}
     <input class="code" id="pair" name="pair" type="text" required${entry || !autofocus ? '' : ' autofocus'} autocomplete="one-time-code" inputmode="text" enterkeyhint="go" autocapitalize="characters" autocorrect="off" maxlength="8" minlength="8" spellcheck="false"${fallback ? ` aria-label="${t.code}"` : ''} aria-describedby="pair-hint">${description}`
 }
+
+const approveLink = (t, {id, handoff}) => `<a class="primary" style="display:grid;place-items:center;min-height:48px;padding:0 20px;border-radius:12px;font-weight:600;text-decoration:none"
+      rel="noreferrer" href="${pairPage}?connect#request=${id}&amp;handoff=${handoff}">${t.approveHere}</a>`
+const phoneBrowser = req => /Android|iPhone|iPad|Mobile/.test(req.headers.get('User-Agent') ?? '')
 
 const connectHeading = phrases => phrases.map(phrase => `<span class="heading-phrase">${escapeHtml(phrase)}</span>`).join(' ')
 
@@ -430,8 +480,7 @@ function consent(lang, redirect, providerName, message = '', status = 200, heade
   ${entry ? '' : alert(message)}
   <form id="cancel" method="post"></form>
   ${local ? `<div class="actions">
-    <a class="primary" style="display:grid;place-items:center;min-height:48px;padding:0 20px;border-radius:12px;font-weight:600;text-decoration:none"
-      rel="noreferrer" href="${pairPage}?connect#request=${local.id}&amp;handoff=${local.handoff}">${t.approveHere}</a>
+    ${approveLink(t, local)}
   </div>
   <p class="hint approve-hint">${t.approveHint}</p>
   <div class="actions"><button class="quiet" form="cancel" name="decision" value="cancel">${t.cancel}</button></div>
@@ -496,6 +545,95 @@ function signInPage(req, status = 403, reason = 'signInExpired', headers) {
   undefined, status, {...headers, 'Content-Language': t.lang, Vary: 'Accept-Language'})
 }
 
+// The result of adding a second computer, or why it cannot go on.
+function computerResult(req, outcome, status = 200, link = '') {
+  const t = strings[language(req)]
+  const [title, message] = t.computer[outcome]
+  return page(`<!doctype html><html lang="${t.lang}"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title>
+<link rel="icon" href="/favicon.png" type="image/png">
+<main class="consent"><h1>${title}</h1><p>${message}</p>${link && `<p><a href="${link}">${t.computer.remove[2]}</a></p>`}</main></html>`,
+  undefined, status, {'Content-Language': t.lang, Vary: 'Accept-Language'})
+}
+
+// Who gets access to what, for how long and how to undo it. The same on both pages of an approval.
+const computerConsent = t => `<p class="scope">${t.computer.access}</p>
+<p>${t.safe}${t.lang === 'en' ? ' ' : ''}${t.computer.undo}</p>
+<p>${t.group}</p>`
+
+// Works with connecting switched off too: a link can always be removed. The ticket can do nothing else.
+async function computerRemove(req, env, url) {
+  const post = req.method === 'POST'
+  if (post && req.headers.get('Origin') !== url.origin) return empty(403)
+  const ticket = post ? (await form(req)).t : url.searchParams.get('t')
+  const [reader, computer, nonce] = await openComputer(env, url.origin, 'remove', ticket) ?? []
+  if (!nonce) return computerResult(req, 'gone', 403)
+  const reading = accountStub(env, reader), read = accountStub(env, computer)
+  const [entry, details] = await Promise.all([reading.hasComputer(computer, nonce), read.readerDetails(reader, nonce)])
+  if (!entry && !details) return computerResult(req, 'removed')
+  if (post) {
+    // A read needs both entries, so one is enough to end it. The other goes at its next use.
+    const done = await Promise.allSettled([read.forgetReader(reader), reading.forgetComputer(computer)])
+    if (done.every(({status}) => status === 'rejected')) throw done[0].reason
+    return computerResult(req, 'removed')
+  }
+  const t = strings[language(req)]
+  const [title, body, button] = t.computer.remove
+  return page(`<!doctype html><html lang="${t.lang}"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title>
+<link rel="icon" href="/favicon.png" type="image/png">
+<main class="consent"><h1>${title}</h1><p>${body(details?.name && escapeHtml(details.name))}</p>
+<form class="actions" method="post" action="/computer/remove"><input type="hidden" name="t" value="${ticket}">
+<button class="primary" type="submit">${button}</button></form></main></html>`,
+  'self', 200, {'Referrer-Policy': 'strict-origin', 'Content-Language': t.lang, Vary: 'Accept-Language'})
+}
+
+// The link from an AI answer. Opening it changes nothing: it only starts the usual local approval, whose request is
+// tied to this browser. The page names no account or character of the computer that offered it.
+async function computerPage(req, env, url) {
+  const t = strings[language(req)], c = t.computer
+  const [account, ticket] = await openComputer(env, url.origin, 'add', url.searchParams.get('t')) ?? []
+  if (!ticket || !await accountStub(env, account).computerOffer(ticket)) return computerResult(req, 'expired', 403)
+  const nonce = readConnectCookie(req, connectCookie) ?? random()
+  const browser = await digest(nonce)
+  const landing = await digest('connect-landing:' + nonce)
+  const phone = phoneBrowser(req)
+  const request = phone ? null : await registry(env).createConnect(await digest(JSON.stringify([browser, 'computer', ticket])),
+    {client: ticket, computer: account, nonce: ticket, origin: url.origin}, c.provider, browser,
+    await digest(landing), await rateKey(req, env))
+  if (!phone && !request) return computerResult(req, 'busy', 429)
+  const response = page(`<!doctype html><html lang="${t.lang}"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>${c.title.join(' ')}</title>
+<link rel="icon" href="/favicon.png" type="image/png">
+<main class="consent local-consent"><h1>${connectHeading(c.title)}</h1>
+${computerConsent(t)}
+<p class="scope">${c.sender}</p>
+${phone ? alert(c.phone) : `<div class="actions">
+  ${approveLink(t, request)}
+</div>
+<details class="other"><summary>${c.help}</summary><ol>${c.steps.map(step => `<li>${step}</li>`).join('')}</ol></details>`}
+</main></html>`, undefined, 200, {'Content-Language': t.lang, Vary: 'Accept-Language'})
+  if (request) {
+    response.headers.append('Set-Cookie', writeConnectCookie(connectCookie, nonce, 'Lax'))
+    response.headers.append('Set-Cookie', writeConnectCookie(landingCookie, landing, 'None'))
+  }
+  return response
+}
+
+// The offering account checks and spends the link first. The approving account then writes the permission itself.
+async function computerFinish(req, env, url, id, {flow, account, generation, version, keyId}, decision) {
+  if (decision === 'cancel') return computerResult(req, 'cancelled')
+  const approving = accountStub(env, account), offering = accountStub(env, flow.computer)
+  if (reviewAccess(env)?.account === account || !await approving.connectDetails(id, generation, version)) return signInPage(req)
+  const outcome = await offering.redeemComputer(flow.nonce, account)
+  if (outcome !== 'linked') return computerResult(req, outcome, 409)
+  if (await approving.allowComputer(id, generation, version, keyId)) {
+    return computerResult(req, 'linked', 200, '/computer/remove?t=' + await sealComputer(env, url.origin, 'remove', [flow.computer, account, flow.nonce]))
+  }
+  await offering.undoComputer(account, flow.nonce)
+  return signInPage(req)
+}
+
 function readConnectCookie(req, name) {
   const raw = (req.headers.get('Cookie') ?? '').split(/;\s*/).find(part => part.startsWith(name + '='))
   const value = raw?.slice(name.length + 1)
@@ -556,11 +694,11 @@ const connectFinishScriptHash = async () => connectFinishHash ??= 'sha256-' + bt
 async function connectConfirmation(req, {flow, provider}, identity, id, receipt, csrf) {
   const t = strings[language(req)]
   const zh = t.lang === 'zh-CN'
-  const title = t.title(t.provider(provider))
+  const title = flow.computer ? t.computer.title : t.title(t.provider(provider))
   const label = identity.level ? (zh ? t.armoryLevel(identity.level, identity.job, ' · ')
     : [`Level ${identity.level}`, identity.job].filter(Boolean).join(' '))
     : identity.job ?? (zh ? '魔兽世界：无限' : 'World of Warcraft: Forever')
-  const callback = new URL(flow.redirect)
+  const callback = flow.computer ? 'self' : new URL(flow.redirect)
   return page(`<!doctype html><html lang="${t.lang}"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(title.join(' '))}</title>
 <link rel="icon" href="/favicon.png" type="image/png">
@@ -571,7 +709,7 @@ async function connectConfirmation(req, {flow, provider}, identity, id, receipt,
 .account-details { display: block; overflow-wrap: anywhere; color: #c5b9a3; font-size: .91rem; }
 </style>
 <main class="consent"><h1>${connectHeading(title)}</h1>
-<p class="dest">${t.dest(escapeHtml(callback.host))}</p>
+${flow.computer ? computerConsent(t) : `<p class="dest">${t.dest(escapeHtml(callback.host))}</p>`}
 <div class="account-summary">
 <strong class="account-name">${escapeHtml(identity.name)} · ${escapeHtml(label)}</strong>
 <span class="account-details">${escapeHtml(identity.wowAccount)}</span>
@@ -600,6 +738,7 @@ async function connectFinish(req, env, url) {
     if (csrf || decision) return signInPage(req)
     const pending = await control.finishConnect(id, url.origin, await digest(cookie), receipt)
     if (!pending) return signInPage(req)
+    if (pending.flow.computer === pending.account) return computerResult(req, 'self', 409)
     const identity = await accountStub(env, pending.account).connectDetails(id, pending.generation, pending.version)
     if (!identity) return signInPage(req)
     const proof = await sign(env, JSON.stringify(['connect-finish', url.origin, id, receipt, cookie]))
@@ -610,6 +749,7 @@ async function connectFinish(req, env, url) {
   if (!await verifySignature(env, JSON.stringify(['connect-finish', url.origin, id, receipt, landing]), csrf)) return signInPage(req)
   const pending = await control.finishConnect(id, url.origin, await digest(cookie), receipt, decision)
   if (!pending) return signInPage(req)
+  if (pending.flow.computer) return computerFinish(req, env, url, id, pending, decision)
   const {flow, account, generation, version, keyId} = pending
   if (decision === 'cancel') return authorizationResponse(language(req), pending.provider, flow, 'error', 'access_denied')
   if (!signingKeys(env).some(key => key.id === keyId)) return signInPage(req)
@@ -678,7 +818,7 @@ async function authorize(req, env, url) {
     const response = renderConsent('', 200, {'Set-Cookie': writeConnectCookie(connectCookie, nonce, 'Lax')},
       undefined, undefined, linked, challengeKey(env),
       // A phone can’t approve “on this computer”, so it sees the code field at once.
-      request && {...request, phone: /Android|iPhone|iPad|Mobile/.test(req.headers.get('User-Agent') ?? '')})
+      request && {...request, phone: phoneBrowser(req)})
     if (request) response.headers.append('Set-Cookie', writeConnectCookie(landingCookie, landing, 'None'))
     return response
   }
@@ -1050,7 +1190,7 @@ const secure = {
   'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
 }
 const metricRoutes = new Set(['/healthz', '/readyz', '/mcp', '/v1/accounts', '/register', '/authorize',
-  '/token', '/revoke', '/link', '/manage', '/v1/accounts/me', '/v1/accounts/me/recover', '/live/socket', '/live/status', ...uploads.keys()])
+  '/token', '/revoke', '/link', '/computer', '/computer/remove', '/manage', '/v1/accounts/me', '/v1/accounts/me/recover', '/live/socket', '/live/status', ...uploads.keys()])
 const connectRoutes = new Set(['/connect/finish', '/v1/connect/request', '/v1/connect/approve'])
 for (const route of connectRoutes) metricRoutes.add(route)
 const quotaReasons = new Set(['daily_request_quota', 'daily_upload_bytes', 'global_daily_requests', 'global_daily_bytes',
@@ -1071,7 +1211,7 @@ async function ready(env) {
   finally { clearTimeout(timer) }
 }
 
-const enrollmentRoutes = new Set(['/v1/accounts', '/register', '/authorize', '/link', '/v1/accounts/me/recover'])
+const enrollmentRoutes = new Set(['/v1/accounts', '/register', '/authorize', '/link', '/computer', '/computer/remove', '/v1/accounts/me/recover'])
 async function edgeAllow(req, env, path) {
   if (!enrollmentRoutes.has(path) && !connectRoutes.has(path)) return true
   const binding = connectRoutes.has(path) ? env.CONNECT_RATE : path === '/register' ? env.REGISTRATION_RATE : env.ENROLLMENT_RATE
@@ -1167,7 +1307,7 @@ async function route(req, env, ctx) {
     if (connectRoutes.has(path) && (!connectEnabled(env) || req.method !== 'POST')) {
       return browserSignIn ? signInPage(req, 404, 'signInUnavailable') : empty(404)
     }
-    if (!await edgeAllow(req, env, path)) return browserSignIn
+    if (!await edgeAllow(req, env, path)) return path.startsWith('/computer') ? computerResult(req, 'busy', 429) : browserSignIn
       ? signInPage(req, 429, 'signInLimited', {'Retry-After': '60'})
       : rateLimited('edge_rate_limit', 'Too many requests. Try again in a minute.', 60)
     if (req.method === 'GET') {
@@ -1178,6 +1318,8 @@ async function route(req, env, ctx) {
     if (connectRoutes.has(path)) return path === '/connect/finish' ? await connectFinish(req, env, url) : await companionConnect(req, env, url)
     if (path === '/authorize' && ['GET', 'POST'].includes(req.method)) return await authorize(req, env, url)
     if (path === '/v1/pairing' && req.method === 'GET') return await pairStatus(req, env)
+    if (path === '/computer' && req.method === 'GET') return connectEnabled(env) ? await computerPage(req, env, url) : empty(404)
+    if (path === '/computer/remove' && ['GET', 'POST'].includes(req.method)) return await computerRemove(req, env, url)
     if (path === '/link' && ['GET', 'POST'].includes(req.method)) return await browserLinkPage(req, env, url)
     if (req.method === 'POST') {
       if (path === '/register') return await register(req, env, url)

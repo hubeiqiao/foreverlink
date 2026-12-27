@@ -334,6 +334,8 @@ ForeverLink 读的是你自己电脑上的游戏数据，国服和美服、欧�
 
 **为什么我刚做的事没出现？** 需要重看图文教程时，输入 `/flk guide`。在游戏里运行 `/flk` 查看插件状态，再用 `/flk sync` 重新发送当前状态。`/flk probe` 用来测试日志通道。对于保存的数据源，运行 `/reload` 并等下一次快照刷新。时间戳可以在 `character` → `sources` 里查看。
 
+**我在 Windows 和 Mac 上都玩，AI 两台都能读吗？** 能。先在一台上连接 AI 应用，再用 AI 给的链接把另一台加进来，只需一次。以后游戏在哪台电脑上运行，AI 就读取哪台。[怎么添加](docs/WINDOWS.md#在两台电脑上玩)
+
 **能继续用我现有的私有 Worker 吗？** 能。按[迁移说明](docs/MIGRATION.md)操作，可以沿用原来的存储、凭据和角色选择。
 
 **能加上开团日期或金币目标吗？** 把 `examples/goals.example.json` 复制成私有配置旁边的 `goals.json`，在本地编辑。在 `raid_dates` 里添加 `"2027-01-10"` 这样的日期，或者用 `{"date":"2027-01-10","instance":"Barrow Deeps"}` 这样的条目指明团本。`gold_target_copper` 以铜币为单位。下一次快照会带上你的目标和任何备注。

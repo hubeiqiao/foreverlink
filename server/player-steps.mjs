@@ -167,6 +167,47 @@ const PROCEDURES = {
 }
 export const procedureIds = Object.keys(PROCEDURES)
 
+// Cloud adds this when the game is not running on the computer the AI reads and a second one may be in use.
+export const otherComputerNotice = (link, minutes, zh) => zh
+  ? `在回答末尾用一句话告诉玩家，并给出完整链接：「正在另一台电脑上玩？在那台电脑上打开这个链接，我也能读取它：${link} 」链接只能用一次，${minutes} 分钟内有效。这段对话里只说一次。`
+  : `End the answer with this one sentence and the whole link: “Playing on another computer? Open this link on it and I can read it too: ${link} ” The link works once, for ${minutes} minutes. Say this only once in a conversation.`
+
+// The name comes from another computer, whose owner could be anyone. Only what a character name can look like is shown.
+export function computerName(value) {
+  const name = typeof value === 'string' ? value.normalize('NFC').trim() : ''
+  return name.length <= 32 && /^[\p{L}\p{M}'’-]+(?: [\p{L}\p{M}'’-]+){0,2}$/u.test(name) ? name : null
+}
+const playing = (name, zh) => name ? zh ? `正在玩「${name}」的电脑` : `computer playing “${name}”` : zh ? '一台电脑' : 'computer'
+
+export const answeredFromNotice = (name, zh) => zh
+  ? `数据来自玩家关联的另一台电脑${name ? `，角色「${name}」` : ''}。回答时说明是哪个角色。`
+  : `This data is from another computer the player linked${name ? `, playing “${name}”` : ''}. Name the character in the answer.`
+
+export const computerAddedNotice = (name, link, zh) => zh
+  ? `告诉玩家一次，并给出完整链接：「我现在也能读取${name ? playing(name, true) : '新关联的一台电脑'}。不是你的？在这里解除关联：${link} 」`
+  : `Tell the player once, with the whole link: “I can now also read a ${playing(name)}. Not yours? Remove it here: ${link} ”`
+
+export const linkedComputerNotice = (name, link, zh) => zh
+  ? `也能读取${playing(name, true)}。解除关联：${link}`
+  : `Also reads a ${playing(name)}. Remove it: ${link}`
+
+export const readerNotice = (since, link, zh) => zh
+  ? `另一台电脑上的 AI 应用能读取这台电脑（${since} 关联）。解除关联：${link}`
+  : `AI apps on another computer can read this one (linked ${since}). Remove that: ${link}`
+
+// Adds what a linked computer changes to a finished answer: after the steps the player needs, before the data.
+export function withNotices(result, notices) {
+  if (!result || result.isError || !Object.keys(notices).length) return result
+  const place = ({notLive, playerSteps, ...rest}) => ({...(notLive ? {notLive} : {}), ...(playerSteps ? {playerSteps} : {}), ...notices, ...rest})
+  const [first, ...others] = result.content ?? []
+  let text
+  try { text = JSON.parse(first.text) } catch { /* Not every answer is JSON. */ }
+  const content = text && typeof text === 'object' && !Array.isArray(text)
+    ? [{...first, text: JSON.stringify(place(text))}, ...others]
+    : [...(result.content ?? []), {type: 'text', text: JSON.stringify(notices)}]
+  return {...result, content, ...(result.structuredContent ? {structuredContent: place(result.structuredContent)} : {})}
+}
+
 const TELL = 'The player may be a complete beginner. Without being asked, give these steps in your answer: every step, in order, once, in the player’s language, with the wait and how to tell it worked. ' +
   'Then invite the player to ask again. Skip only what the question does not need.'
 const BUTTONS = ' Button names are English. lang zh gives the Chinese ones.'

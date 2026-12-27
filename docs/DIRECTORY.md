@@ -33,6 +33,32 @@ Set `CONNECT_LOCAL=1` in the Cloud Worker to enable this flow after installing a
 5. The local approval result automatically submits a top-level form with `method="post"` and `action="<issuer>/connect/finish"`, and only hidden fields `request` (the request ID) and `receipt`. The Content Security Policy permits its inline script by hash. The **Continue** button is available when JavaScript is disabled. Serve the result from `http://127.0.0.1:47615` with a referrer policy that preserves its origin on POST, such as `origin`. Cloud checks that origin and a short-lived landing cookie set in the initiating browser. The cloud confirmation shows the saved character, realm-free label, WoW account and assistant callback host, then a hash-allowed inline script presses its **Connect** button, which posts the receipt again to the same issuer with the cloud CSRF token and the initiating browser's cookie. When the script cannot run, the player's **Connect** or **Cancel** sends the same form. Keep receipt-bearing pages uncached and redact request IDs, proofs and receipts from diagnostics.
 6. **Connect** reserves a grant slot and sends the OAuth code to the registered callback. A retry after a lost response delivers the same code while it remains unexchanged and unexpired. The account can revoke it at any time. At the connection limit, final confirmation returns `409 connection_limit`. Freeing a slot allows the original confirmation to be retried. Pairing, linked-browser and Armory share the same transaction outcome with the companion flow.
 
+### Add a second computer
+
+Uses the same-PC API above, so it needs `CONNECT_LOCAL=1` and works with every helper that supports that API. Account A is the one the AI app is connected to. Account B belongs to the other computer.
+
+1. When a tool call needs live data and no game runs on A, the answer can carry `otherComputer`: one sentence with `<issuer>/computer?t=<ticket>`. A link appears unasked at most once a day, and once a month after three unused offers. A question about the connection (`character` → `status` or `sources`) brings one whenever no earlier link is still open. Accounts that already added a computer only get it that way. Reviewer accounts never do.
+2. The ticket is A's account ID and a random number, encrypted and authenticated with AES-GCM under a key derived from the signing key. A keeps the number for 30 minutes and spends it once.
+3. `GET /computer` changes nothing. It starts an ordinary connect request bound to that browser and links to the local approval page. `provider_name` is “The AI on your other computer”.
+4. After approval, `/connect/finish` spends the number at A, which stores `computer:<B>`. B then stores `reader:<A>`. No app grant is created on B. A computer cannot be added to itself, and A keeps at most four.
+5. For each tool call, A authenticates the app and counts the quota, then asks its linked accounts whether their game runs. B checks `reader:<A>` before and after each read. An account without a linked computer makes no extra request.
+6. While A's game runs, B answers only when its addon wrote at least 5 minutes later than A's, after a fresh read of A. Addon times more than a minute in the future do not count. B has 1.5 seconds to say whether it plays and 10 seconds to answer. After that A answers.
+
+An answer can carry these fields, in English or with `lang: "zh"` in Chinese:
+
+| Field | When |
+| --- | --- |
+| `answeredFrom` | Every answer that comes from B. Names B's character. |
+| `computerAdded` | The first three answers of each app connected to A after a computer was added. Names its character and has a remove link. |
+| `linkedComputers` | A connection question on A. One remove link for each computer. |
+| `readByOtherComputer` | A connection question on B. One remove link for each account that reads it. |
+
+A character name from B is shown only if it looks like one: up to three words of letters, 32 characters at most.
+
+`GET /computer/remove?t=<ticket>` shows what the link does and changes nothing. A same-origin `POST` removes both entries. The ticket names A, B and the random number of that link, encrypted like the one above but for removal only. It stops working when that link ends. The page works with `CONNECT_LOCAL` off too.
+
+The permission also ends when either side calls `POST /v1/accounts/me/revoke-connections`, rotates its upload token with `revoke_connections=true`, recovers its owner credential or deletes the account, and when B expires, after 90 days without an answer from B, or when the signing key it was last used with is retired.
+
 ## ChatGPT
 
 **Status (2026-12-21): approved and live** at [the ChatGPT plugin directory](https://chatgpt.com/plugins/plugin_asdk_app_6b19c25d84688191a7457cb7cdf257aa) (developer Just Joe Technologies Inc., category Entertainment, version 1.0.0). Changing listing text, images or skills needs a new ZIP and another review. For the next listing version: the description still says the connection is approved "with a pairing code"; the main flow is now **Approve on this computer**, with the pairing code as the fallback.

@@ -1,6 +1,7 @@
 import {DurableObject} from 'cloudflare:workers'
 import {LiveState} from '../server/live-do.mjs'
-import {recentGameClose} from '../server/live-tools.mjs'
+import {lastAddonRecord, observedCharacterName, recentGameClose} from '../server/live-tools.mjs'
+import {answeredFromNotice, computerAddedNotice, computerName, linkedComputerNotice, otherComputerNotice, readerNotice, withNotices} from '../server/player-steps.mjs'
 import {knownRegion, regionsIn} from '../server/group-data.mjs'
 import {dispatchMcp, measureResult, normalizeUpload} from '../server/worker.mjs'
 import {feedbackName} from '../server/feedback.mjs'
@@ -14,8 +15,8 @@ import {auctionCoordinator, cnAuctionCoordinator, cnAuctionsEnabled, publicAucti
 import {auctionSlot, detectAuctionHouse} from '../server/public-auctions.mjs'
 import {marketDeadline, marketWithin} from '../server/public-market-results.mjs'
 import {CN_MATCH_ITEMS} from '../server/wuxian-auctions.mjs'
-import {accessLifetime, armoryTTL, boundedBody, browserTTL, byteLimit, codeTTL, day, decodeUpload, digest, exemptAccounts, InputError, json, empty, fail, idleTTL, idleLiveInterval, liveInterval, noStore, onboardingTTL, pairLimit, pairTTL,
-  pairUses, pairWindow, protocolLimit, random, rateLimited, refreshRetryTTL, refreshTTL, registry, signingKeys, questionLimit, uploadLimit, reviewOnly, scope, socketLiveLimit, uploads} from './protocol.mjs'
+import {accessLifetime, accountStub, armoryTTL, boundedBody, browserTTL, byteLimit, codeTTL, computerLimit, computerLinkTTL, day, decodeUpload, digest, exemptAccounts, InputError, json, empty, fail, idleTTL, idleLiveInterval, liveInterval, noStore, onboardingTTL, pairLimit, pairTTL,
+  pairUses, pairWindow, protocolLimit, random, rateLimited, refreshRetryTTL, refreshTTL, registry, reviewAccess, sealComputer, signingKeys, questionLimit, uploadLimit, reviewOnly, scope, socketLiveLimit, uploads} from './protocol.mjs'
 
 // Tells companions they may send gzip uploads (see data() in worker.mjs).
 const acceptGzip = {'X-ForeverLink-Accept-Encoding': 'gzip'}
@@ -52,6 +53,25 @@ const SELECTION_RETRY = 15 * 60_000
 // Retries stop once the scan is this old: the next scan gets its own check.
 const SELECTION_FRESH = 3 * 3600_000
 const readRetryWindow = 10_000
+// A linked computer that does not say in time whether its game runs is left out of this answer.
+const computerWait = 1500
+// Its whole answer: the pull (pullBudget) and the slowest market read (3.5 s) fit well within this. Then this account answers.
+const computerAnswer = 10_000
+// Clocks differ a little. A game time further ahead than this does not count. Uploads already correct a whole fast clock.
+const clockTolerance = 60_000
+// While the game runs here, a linked computer answers only when its game was active this much later.
+const computerLead = 5 * 60_000
+// The approval writes this account's entry first. A question in between must not take it for a dead one.
+const computerSettle = 60_000
+// How many answers of each connected app carry the notice about a new computer.
+const computerNotices = 3
+const within = (pending, ms) => {
+  let timer
+  const late = new Promise(resolve => { timer = setTimeout(resolve, ms) })
+  return Promise.race([pending.catch(() => undefined), late]).finally(() => clearTimeout(timer))
+}
+// Without being asked, an answer offers a second computer once a day. After three offers that nobody used, once a month.
+const computerOffers = 3
 const maxRecentReads = 24
 const captureReads = new Set(['whoami', 'summary', 'character', 'live_status', 'talents', 'pvp_status', 'quests',
   'quest_chain', 'attunements', 'reputation', 'reputation_plan', 'next_steps', 'gear_upgrades', 'upgrade_per_gold',
@@ -418,14 +438,26 @@ export class CloudAccount extends DurableObject {
   #clearConnections() {
     this.#recentReads = new Map()
     this.#kv.put('connect-generation', random(16))
-    for (const prefix of ['offer:', 'link:', 'grant:', 'connect-pending:']) {
+    this.#leaveComputers()
+    for (const prefix of ['offer:', 'link:', 'grant:', 'connect-pending:', 'computer-offer:', 'computer:', 'reader:']) {
       for (const [key] of this.#kv.list({prefix})) this.#kv.delete(key)
     }
   }
 
+  // The other side drops its entry too. It only tidies up: a read needs both entries, and this side's are gone.
+  #leaveComputers() {
+    const self = this.ctx.id.name
+    if (!self) return
+    for (const id of this.#computers()) this.#tidy(accountStub(this.env, id).forgetReader(self))
+    for (const [key] of this.#kv.list({prefix: 'reader:'})) this.#tidy(accountStub(this.env, key.slice(7)).forgetComputer(self))
+  }
+
+  #tidy(pending) { this.ctx.waitUntil(pending.catch(() => {})) }
+
   async #erase() {
     this.#disconnect()
     this.#recentReads = new Map()
+    this.#leaveComputers()
     await this.ctx.storage.deleteAll()
     await registry(this.env).clearPair(this.ctx.id.name).catch(() => {})
     this.#state = undefined
@@ -491,6 +523,8 @@ export class CloudAccount extends DurableObject {
     for (const [, grant] of this.#kv.list({prefix: 'grant:'})) {
       if (grant.refreshUntil > now) connections++
     }
+    // AI apps on another computer that read this one count as one connection.
+    for (const [, reader] of this.#kv.list({prefix: 'reader:'})) if (reader.usedAt + refreshTTL > now) connections++
     return connections
   }
 
@@ -601,12 +635,12 @@ export class CloudAccount extends DurableObject {
       if (!snapshot) return 'snapshot_required'
       const character = snapshot.characters.find(entry => typeof entry?.name === 'string' && entry.name.normalize('NFC') === selected.name)
       if (!character) return 'character_mismatch'
-      const {client, redirect, challenge, origin} = claim.flow
+      const {client, redirect, challenge, origin, computer, nonce} = claim.flow
       const {level, job} = character
       const identity = {...selected, level: Number.isInteger(level) && level > 0 && level <= 255 ? level : null,
         job: typeof job === 'string' && /^[a-z ]{1,24}$/i.test(job)
           ? job.toLowerCase().replace(/\b[a-z]/g, letter => letter.toUpperCase()) : null}
-      this.#kv.put(key, {client, redirect, challenge, origin, generation, version: claim.version, expires: claim.expires, identity})
+      this.#kv.put(key, {client, redirect, challenge, origin, ...(computer ? {computer, nonce} : {}), generation, version: claim.version, expires: claim.expires, identity})
       const alarm = await this.ctx.storage.getAlarm()
       if (alarm === null || claim.expires < alarm) await this.ctx.storage.setAlarm(claim.expires)
       return 'ok'
@@ -626,7 +660,8 @@ export class CloudAccount extends DurableObject {
 
   finishConnect(id, generation, version, code, keyId) {
     const pending = this.#pendingConnect(id, generation, version)
-    if (!pending || !signingKeys(this.env).some(key => key.id === keyId)) return 'invalid'
+    // An approval that adds this computer to another account never gives an app a grant here.
+    if (!pending || pending.computer || !signingKeys(this.env).some(key => key.id === keyId)) return 'invalid'
     const key = 'grant:' + id
     const now = Date.now()
     const existing = this.#kv.get(key)
@@ -641,6 +676,221 @@ export class CloudAccount extends DurableObject {
       this.#kv.put('connect-pending:' + id, {...pending, issued: true, expires: codeUntil})
     })
     return 'ok'
+  }
+
+  // A second computer. The account the AI app is connected to keeps 'computer:<id>' for each account it may also read.
+  // That other account keeps 'reader:<id>', written after its own player approved, and checks it on every read.
+  #computers() { return [...this.#kv.list({prefix: 'computer:'})].map(([key]) => key.slice('computer:'.length)) }
+
+  #reviewer() {
+    const review = reviewAccess(this.env)
+    return Boolean(review && this.ctx.id.equals(this.env.ACCOUNTS.idFromName(review.account)))
+  }
+
+  // A helper holds its socket only while the game runs. Without one, its last report has to be recent.
+  #playing() {
+    const socket = this.#openSocket()
+    if (socket && !this.#silent(socket)) return true
+    const live = this.#live().get(false)
+    if (live?.heartbeat?.gameRunning !== true) return false
+    return this.#recentContact() || Date.now() - Math.max(this.#usage().lastLive ?? 0, live.updatedAt * 1000) <= helperGoneAfter
+  }
+
+  // What decides which computer answers. activity is the last thing the game itself wrote: a game left open on a
+  // character screen writes nothing, and a computer that is not asked sends nothing newer, so the choice stays put.
+  #computerStatus(id) {
+    const live = this.#live().get(false)
+    const account = this.#kv.get('account'), usage = this.#usage(), now = Date.now()
+    const owner = live?.currentCharacter
+    return {live: this.#playing(), activity: Math.min(now, 1000 * (lastAddonRecord(live?.characters?.[owner], (now + clockTolerance) / 1000) ?? 0)),
+      uploaded: Math.min(now, Math.max(account?.lastUpload ?? 0, usage.lastLive ?? 0, usage.lastSocketAt ?? 0, 1000 * (live?.updatedAt ?? 0))),
+      label: observedCharacterName(live?.characters?.[owner]) ?? account?.label ?? null, knows: !id || id === owner || Boolean(this.#live().hasAlt(id))}
+  }
+
+  // The same rules as an AI app's grant: it ends with the account, a revocation, 90 unused days or a retired signing key.
+  #readableBy(reader) {
+    const key = 'reader:' + reader
+    const entry = this.#kv.get(key)
+    const now = Date.now(), keys = signingKeys(this.env)
+    if (!entry || !this.#account() || this.#reviewer()) return false
+    if (!(entry.usedAt + refreshTTL > now) || !keys.some(({id}) => id === entry.keyId)) {
+      this.#kv.delete(key)
+      return false
+    }
+    return true
+  }
+
+  // Only an answer counts as use. Being asked whether the game runs does not.
+  #used(reader) {
+    const key = 'reader:' + reader, entry = this.#kv.get(key), keyId = signingKeys(this.env)[0].id
+    if (Date.now() - entry.usedAt > day || entry.keyId !== keyId) this.#kv.put(key, {...entry, usedAt: Date.now(), keyId})
+  }
+
+  computerStatus(reader, id) { return this.#readableBy(reader) ? this.#computerStatus(id) : null }
+
+  async computerTool(reader, name, args, renderCard) {
+    if (!this.#readableBy(reader)) return null
+    let pull
+    if (needsLivePull(name, args) && !this.#live().hasAlt(args.id)) {
+      if (!this.#openSocket()) this.#noteQuestion()
+      pull = await this.#freshLive(name)
+    }
+    let result, error
+    try {
+      if (!this.#readableBy(reader)) return null
+      result = await this.#callTool(name, args, true, {renderCard, reconnecting: pull?.reconnecting,
+        unanswered: pull?.timedOut || pull?.unanswered, helperGone: pull?.helperGone})
+    } catch (failure) { error = {name: failure?.name, message: String(failure?.message ?? '')} }
+    if (!this.#readableBy(reader)) return null
+    this.#used(reader)
+    return {pull, result, error}
+  }
+
+  // A helper without a socket uploads more often after a question.
+  #noteQuestion() { this.#kv.put('usage', {...this.#usage(), lastQuestion: Date.now(), reconnectPending: true}) }
+
+  // The computer where the game runs answers, else the one with the newest upload. A character ID that only some of them
+  // know limits the choice to those.
+  // Whoever finds an offered link could add their own computer and keep it busy. So a game that runs here is read first,
+  // and gives way only to a computer that was active clearly later.
+  async #chooseComputer(computers, name, id) {
+    const self = this.ctx.id.name
+    const others = await Promise.all(computers.map(async computer => {
+      const status = await within(accountStub(this.env, computer).computerStatus(self, id), computerWait)
+      if (status === null) this.#dropComputer(computer)
+      return status && {computer, ...status}
+    }))
+    const linked = others.filter(Boolean), names = new Map(linked.map(row => [row.computer, computerName(row.label)]))
+    let own = this.#computerStatus(id)
+    const ahead = () => linked.some(row => row.live && row.knows && row.activity > own.activity + computerLead)
+    if (own.live && own.knows && ahead() && this.#openSocket()) {
+      await this.#freshLive(name)
+      own = this.#computerStatus(id)
+    }
+    if (own.live && own.knows && !ahead()) return {playing: true, names}
+    const all = [own, ...linked]
+    const playing = all.some(row => row.live)
+    const known = all.filter(row => row.knows)
+    const choices = known.length ? known : all
+    const live = choices.filter(row => row.live)
+    const newest = (rows, key) => rows.reduce((best, row) => row[key] > best[key] ? row : best)
+    return {playing, names, computer: (live.length ? newest(live, 'activity') : newest(choices, 'uploaded')).computer}
+  }
+
+  #dropComputer(computer) {
+    const key = 'computer:' + computer
+    if (!(Date.now() - this.#kv.get(key)?.createdAt < computerSettle)) this.#kv.delete(key)
+  }
+
+  // What an answer says about linked computers. names holds those that could be asked just now.
+  async #computerNotices(name, origin, grantKey, lang, names, computer) {
+    const zh = lang === 'zh', self = this.ctx.id.name
+    const asked = name === 'whoami' || name === 'live_status'
+    const link = ids => sealComputer(this.env, origin, 'remove', ids).then(ticket => `${origin}/computer/remove?t=${ticket}`)
+    const added = [], listed = []
+    for (const id of this.#computers()) {
+      const key = 'computer:' + id, entry = this.#kv.get(key), told = entry.told?.[grantKey] ?? 0
+      const fresh = told < computerNotices && names?.has(id)
+      if (fresh) {
+        const grants = Object.entries(entry.told ?? {}).filter(([grant]) => this.#kv.get(grant))
+        this.#kv.put(key, {...entry, told: {...Object.fromEntries(grants), [grantKey]: told + 1}})
+      }
+      if (fresh || asked) (fresh ? added : listed).push([id, entry.nonce])
+    }
+    const readers = asked ? [...this.#kv.list({prefix: 'reader:'})].map(([key, {nonce, createdAt}]) => [key.slice('reader:'.length), nonce, createdAt]) : []
+    const texts = (rows, text) => Promise.all(rows.map(async row => text(row, await link(row[2] ? [row[0], self, row[1]] : [self, ...row]))))
+    const fields = {
+      computerAdded: await texts(added, ([id], url) => computerAddedNotice(names.get(id), url, zh)),
+      linkedComputers: await texts(listed, ([id], url) => linkedComputerNotice(names?.get(id), url, zh)),
+      readByOtherComputer: await texts(readers, ([, , at], url) => readerNotice(new Date(at).toISOString().slice(0, 10), url, zh)),
+    }
+    return {...(computer ? {answeredFrom: answeredFromNotice(names.get(computer), zh)} : {}),
+      ...Object.fromEntries(Object.entries(fields).filter(([, rows]) => rows.length))}
+  }
+
+  async #computerLabels(computers) {
+    const rows = await Promise.all(computers.map(id => within(accountStub(this.env, id).computerStatus(this.ctx.id.name), computerWait)))
+    return rows.map(row => row?.label)
+  }
+
+  // One link at a time. Only a question about the connection itself brings one again before the next day.
+  async #offerComputer(name, origin, grant, lang) {
+    const computers = this.#computers().length
+    const asked = name === 'whoami' || name === 'live_status'
+    if (this.env.CONNECT_LOCAL !== '1' || grant?.review || this.#reviewer() || this.#playing() || !this.#account()?.saved ||
+      computers >= computerLimit || (computers && !asked) || await this.#cnPaused()) return
+    const now = Date.now()
+    let open = false
+    for (const [key, offer] of this.#kv.list({prefix: 'computer-offer:'})) {
+      if (offer.expires <= now) this.#kv.delete(key)
+      else open = true
+    }
+    const shown = this.#kv.get('computer-shown') ?? {at: 0, count: 0}
+    if (open || (!asked && now - shown.at < (shown.count < computerOffers ? day : 30 * day))) return
+    const nonce = random(16)
+    this.#kv.put('computer-offer:' + nonce, {expires: now + computerLinkTTL})
+    this.#kv.put('computer-shown', {at: now, count: shown.count + (asked ? 0 : 1)})
+    return otherComputerNotice(`${origin}/computer?t=${await sealComputer(this.env, origin, 'add', [this.ctx.id.name, nonce])}`,
+      computerLinkTTL / 60_000, lang === 'zh')
+  }
+
+  computerOffer(nonce) {
+    return Boolean(this.#account() && !this.#reviewer() && this.#kv.get('computer-offer:' + nonce)?.expires > Date.now())
+  }
+
+  redeemComputer(nonce, computer) {
+    if (computer === this.ctx.id.name) return 'self'
+    if (!this.#account() || this.#reviewer()) return 'expired'
+    const existing = this.#kv.get('computer:' + computer)
+    // The same confirmation, sent again after a lost response.
+    if (existing?.nonce === nonce) return 'linked'
+    if (!this.computerOffer(nonce)) return 'expired'
+    if (!existing && this.#computers().length >= computerLimit) return 'limit'
+    this.ctx.storage.transactionSync(() => {
+      this.#kv.delete('computer-offer:' + nonce)
+      this.#kv.delete('computer-shown')
+      this.#kv.put('computer:' + computer, {nonce, createdAt: Date.now(), ...(existing ? {previous: {...existing, previous: undefined}} : {})})
+    })
+    return 'linked'
+  }
+
+  // The other side did not write its part. A link that worked before this one stays.
+  undoComputer(computer, nonce) {
+    const key = 'computer:' + computer, entry = this.#kv.get(key)
+    if (entry?.nonce !== nonce) return
+    if (entry.previous) this.#kv.put(key, entry.previous)
+    else this.#kv.delete(key)
+  }
+
+  hasComputer(computer, nonce) { return this.#kv.get('computer:' + computer)?.nonce === nonce }
+
+  // The name the remove page shows, or null when this account has no such link.
+  readerDetails(reader, nonce) {
+    return this.#kv.get('reader:' + reader)?.nonce === nonce ? {name: computerName(this.#computerStatus().label)} : null
+  }
+
+  forgetComputer(computer) { this.#kv.delete('computer:' + computer) }
+
+  forgetReader(reader) { this.#kv.delete('reader:' + reader) }
+
+  // The reader is the account named in the request this player approved, never one the caller supplies.
+  allowComputer(id, generation, version, keyId) {
+    const pending = this.#pendingConnect(id, generation, version)
+    const reader = pending?.computer
+    if (!reader || reader === this.ctx.id.name || this.#reviewer() || !signingKeys(this.env).some(key => key.id === keyId)) return false
+    const now = Date.now()
+    if (pending.issued) return this.#kv.get('reader:' + reader) !== undefined
+    const account = this.#account()
+    const older = [...this.#kv.list({prefix: 'reader:'})].filter(([key]) => key !== 'reader:' + reader)
+      .sort(([, a], [, b]) => b.usedAt - a.usedAt).slice(computerLimit - 1)
+    this.ctx.storage.transactionSync(() => {
+      for (const [key] of older) this.#kv.delete(key)
+      this.#kv.put('reader:' + reader, {nonce: pending.nonce, createdAt: now, usedAt: now, keyId: signingKeys(this.env)[0].id})
+      this.#kv.put('connect-pending:' + id, {...pending, issued: true})
+      // Like an app's first token, this shows the account is in use and ends the seven-day cleanup.
+      if (account.pairedAt == null) this.#kv.put('account', {...account, pairedAt: now})
+    })
+    return true
   }
 
   // Each connection uses up one of the code's uses. The last one clears the code.
@@ -1134,14 +1384,18 @@ export class CloudAccount extends DurableObject {
   #adapter(beforeTool, companionAccount) {
     return {LIVE: {idFromName: () => '', get: () => ({
       callTool: async (name, args, {renderCard}) => {
-        const {reconnecting, unanswered, helperGone} = await beforeTool(name) ?? {}
-        const syncPaused = this.env.CN_SYNC_PAUSED === '1' &&
-          (await this.#live().activeRegion() ?? (this.#kv.get('cn-refused') ? 'CN' : null)) === 'CN'
-        const cloudUpload = name === 'live_status' || name === 'whoami' ? this.#usage().uploadFailure : undefined
-        return this.#live().callTool(name, args, {waitForFirstSave: companionAccount, armoryOnly: !companionAccount,
-          renderCard, cloudUpload, reconnecting, unanswered, helperGone, syncPaused})
+        const {answer, notices, ...state} = await beforeTool(name, args, renderCard)
+        return answer ?? withNotices(await this.#callTool(name, args, companionAccount, {renderCard, ...state}), notices)
       },
     })}}
+  }
+
+  async #callTool(name, args, companionAccount, state) {
+    const syncPaused = this.env.CN_SYNC_PAUSED === '1' &&
+      (await this.#live().activeRegion() ?? (this.#kv.get('cn-refused') ? 'CN' : null)) === 'CN'
+    const cloudUpload = name === 'live_status' || name === 'whoami' ? this.#usage().uploadFailure : undefined
+    return this.#live().callTool(name, args, {waitForFirstSave: companionAccount, armoryOnly: !companionAccount,
+      cloudUpload, syncPaused, ...state})
   }
 
   async #upload(path, input, account, {final = false, pull, checkpoint = false, http} = {}) {
@@ -1270,7 +1524,10 @@ export class CloudAccount extends DurableObject {
     const readArgs = read ? normalizeArguments(params?.name, toolArgs) : toolArgs
     const name = read ? resolveTool(params?.name, readArgs) : null
     const pullNeeded = read && !account.armory && needsLivePull(name, readArgs) && !this.#live().hasAlt(readArgs.id)
-    const retryable = read && message.jsonrpc === '2.0' && !account.armory && !toolArgs.armory &&
+    // Read from this object, so an account without a second computer makes no further request.
+    const computers = call ? this.#computers() : []
+    // A linked computer checks its permission on every read, so its answers are never repeated from this memory.
+    const retryable = read && !computers.length && message.jsonrpc === '2.0' && !account.armory && !toolArgs.armory &&
       (id === null || Number.isFinite(id) || (typeof id === 'string' && id.length <= 128)) &&
       captureReads.has(name)
     const key = retryable ? await digest(JSON.stringify([url.origin, req.headers.get('X-Cloud-Hash'), params], orderedKeys)) : null
@@ -1286,7 +1543,7 @@ export class CloudAccount extends DurableObject {
       // and original expiry, then let concurrent identical retries join the replacement promise.
       if (retry && !(connected && hit.disconnected) && !(hit.reconnecting && !this.#recentContact())) return {hit}
       if (!retry) {
-        const limited = await this.#admit(read ? 'read' : 'protocol', 0, usage, pullNeeded && !connected)
+        const limited = await this.#admit(read ? 'read' : 'protocol', 0, usage, pullNeeded && !connected && !computers.length)
         if (limited) return limited
       }
       if (!key) return {}
@@ -1334,8 +1591,30 @@ export class CloudAccount extends DurableObject {
     const {entry} = admission
     let cache = admission.cache
     let reply
-    const adapter = this.#adapter(async () => {
-      let pull
+    const adapter = this.#adapter(async (name, args, renderCard) => {
+      let pull, choice
+      const notices = async computer => {
+        const linked = await this.#computerNotices(name, url.origin, grantKey, args.lang, choice?.names, computer)
+        // An answer that announces a new computer does not ask for another one.
+        const otherComputer = pullNeeded && !choice?.playing && !pull?.reconnecting && !linked.computerAdded
+          ? await this.#offerComputer(name, url.origin, this.#kv.get(grantKey), args.lang) : undefined
+        return {...linked, ...(otherComputer ? {otherComputer} : {})}
+      }
+      if (computers.length) {
+        choice = await this.#chooseComputer(computers, name, args.id)
+        if (choice.computer) {
+          const reply = await within(accountStub(this.env, choice.computer).computerTool(this.ctx.id.name, name, args, renderCard), computerAnswer)
+          if (reply) {
+            if (reply.pull) metric?.pull(reply.pull)
+            if (reply.pull?.timedOut) metric?.timedOut(reply.pull.saved)
+            if (!this.#mcpAccount(req, url)) throw Error('Connection ended')
+            if (reply.error) throw Object.assign(Error(reply.error.message), {name: reply.error.name})
+            return {answer: withNotices(reply.result, await notices(choice.computer))}
+          }
+          if (reply === null) this.#dropComputer(choice.computer)
+        }
+        if (pullNeeded && !this.#openSocket()) this.#noteQuestion()
+      }
       if (pullNeeded) {
         pull = await this.#freshLive(name)
         if (entry) {
@@ -1355,7 +1634,8 @@ export class CloudAccount extends DurableObject {
         cache = this.#recentReads
         cache.set(key, entry)
       }
-      return pull && {reconnecting: pull.reconnecting, unanswered: pull.timedOut || pull.unanswered, helperGone: pull.helperGone}
+      return {notices: read && !account.armory ? await notices() : {},
+        ...(pull && {reconnecting: pull.reconnecting, unanswered: pull.timedOut || pull.unanswered, helperGone: pull.helperGone})}
     }, !account.armory)
     try {
       const response = await dispatchMcp(message, url.origin, adapter, undefined, (result, observer) => {
@@ -1366,7 +1646,7 @@ export class CloudAccount extends DurableObject {
             if (current) this.#kv.put('account', {...current, lastCall: Date.now()})
           }
         }, observer)
-      }, {metric, privateLabel: account.label, saveFeedback: row => {
+      }, {metric, privateLabel: read || !computers.length ? account.label : [account.label, ...await this.#computerLabels(computers)], saveFeedback: row => {
         if (!this.env.USAGE || !this.#mcpAccount(req, url)) throw Error('Feedback unavailable')
         if (!reserveFeedback(this.#kv)) return false
         background(waitUntil, () => usageWriter(this.env, identity, true)(row))

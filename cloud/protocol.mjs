@@ -22,6 +22,9 @@ export const browserTTL = 180 * day
 export const pairPage = 'http://127.0.0.1:47615/'
 export const connectTTL = 10 * 60_000
 export const codeTTL = 2 * 60_000
+// The link that adds a second computer works once within this time. An account can read this many other computers.
+export const computerLinkTTL = 30 * 60_000
+export const computerLimit = 4
 export const accessTTL = 15 * 60_000
 // Meta AI (Muse) refuses access tokens that last under an hour, so only its callbacks get one.
 export const accessLifetime = redirect => redirectProvider(redirect) === 'Meta AI' ? 60 * 60_000 : accessTTL
@@ -171,6 +174,8 @@ function base64url(bytes) {
   return btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '')
 }
 
+const fromBase64url = text => Uint8Array.from(atob(text.replaceAll('-', '+').replaceAll('_', '/')), c => c.charCodeAt(0))
+
 export const random = (bytes = 32) => base64url(crypto.getRandomValues(new Uint8Array(bytes)))
 export const digest = async value => base64url(new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(value))))
 const key = secret => crypto.subtle.importKey('raw', encoder.encode(secret), {name: 'HMAC', hash: 'SHA-256'}, false, ['sign', 'verify'])
@@ -207,6 +212,33 @@ export async function verifySignature(env, message, value) {
   const [first, second] = value.split('.')
   const entry = signingKeys(env).find(key => key.id === (second ? first : 'v1'))
   return !!entry && verifyMac(entry.secret, second ? first + '.' + message : message, second ?? first)
+}
+
+// Links about a second computer name accounts. They are encrypted and authenticated with a key of their own, so whoever
+// sees one learns no account ID and cannot change one. The kind is part of the seal: a link does one thing only.
+//   'add': the account that offers it and a random number. The account holds the expiry and single use.
+//   'remove': the reading account, the account it reads and the number of that link. It ends with the link.
+const computerKey = async secret => crypto.subtle.importKey('raw', fromBase64url(await mac(secret, 'computer-link')),
+  'AES-GCM', false, ['encrypt', 'decrypt'])
+const computerContext = (kind, origin, id) => encoder.encode(JSON.stringify(['computer', kind, origin, id]))
+export async function sealComputer(env, origin, kind, ids) {
+  const {id, secret} = signingKeys(env)[0]
+  const iv = crypto.getRandomValues(new Uint8Array(12))
+  const sealed = await crypto.subtle.encrypt({name: 'AES-GCM', iv, additionalData: computerContext(kind, origin, id)},
+    await computerKey(secret), new Uint8Array(ids.flatMap(id => [...fromBase64url(id)])))
+  return id + '.' + base64url(new Uint8Array([...iv, ...new Uint8Array(sealed)]))
+}
+
+export async function openComputer(env, origin, kind, value) {
+  const [, id, body] = /^([\w-]{1,24})\.([\w-]{80}|[\w-]{102})$/.exec(value ?? '') ?? []
+  const key = id && signingKeys(env).find(entry => entry.id === id)
+  if (!key) return null
+  const bytes = fromBase64url(body)
+  try {
+    const plain = new Uint8Array(await crypto.subtle.decrypt({name: 'AES-GCM', iv: bytes.subarray(0, 12),
+      additionalData: computerContext(kind, origin, id)}, await computerKey(key.secret), bytes.subarray(12)))
+    return Array.from({length: plain.length / 16}, (_, i) => base64url(plain.subarray(i * 16, (i + 1) * 16)))
+  } catch { return null }
 }
 
 export async function credential(env, kind, account, grant = '-', parentHash, version) {

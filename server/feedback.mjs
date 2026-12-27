@@ -26,9 +26,10 @@ export function feedbackInput(args, toolNames, privateLabel) {
       (Object.hasOwn(args, 'view') && !size(args.view, 40))) return null
   const message = args.message.trim()
   const view = args.view?.trim() || null
-  const label = typeof privateLabel === 'string' ? privateLabel.normalize('NFKC').toLowerCase() : null
+  // One label for each computer the account can read.
+  const labels = [privateLabel].flat().filter(label => typeof label === 'string' && label).map(label => label.normalize('NFKC').toLowerCase())
   if ([message, view].some(value => value && (sensitive.test(value) ||
-      (label && value.normalize('NFKC').toLowerCase().includes(label))))) return null
+      labels.some(label => value.normalize('NFKC').toLowerCase().includes(label))))) return null
   return {kind: args.kind, tool: args.tool ?? null, view, message}
 }
 

@@ -320,6 +320,8 @@ The operator in China published a [notice on December 23, 2026](https://ds.163.c
 
 **Why is my latest action missing?** Type `/flk guide` to reopen the setup guide. Run `/flk` in game to check addon status, then `/flk sync` to resend the current state. `/flk probe` tests the log channel. For saved sources, run `/reload` and wait for the next snapshot refresh. Check the timestamps in `character` → `sources`.
 
+**I play on a PC and a Mac. Can my AI read both?** Yes. Connect your AI app on one, then add the other once with a link from your AI. It then reads whichever computer the game is running on. [How to add a computer](docs/WINDOWS.md#play-on-two-computers)
+
 **Can I keep my existing private Worker?** Yes. Follow the [migration notes](docs/MIGRATION.md) to carry over the same storage, credentials and character selection.
 
 **Can I add raid dates or a gold target?** Copy `examples/goals.example.json` to `goals.json` beside your private config and edit it locally. Add dates such as `"2027-01-10"` to `raid_dates`, or use an entry like `{"date":"2027-01-10","instance":"Barrow Deeps"}` to name the raid. Set `gold_target_copper` in copper. The next snapshot includes the supported raid dates and gold target.
