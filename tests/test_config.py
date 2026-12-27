@@ -160,7 +160,7 @@ class SetupTests(unittest.TestCase):
                     self.assertEqual((character['copper'], character['cashSource'], character['cashAt']),
                                      (169700, 'SavedVariables:BagBrother', '1970-01-01T00:01:40+00:00'))
 
-    def test_bagbrother_personal_bank_snapshot(self):
+    def test_bagbrother_keyring_does_not_turn_reagents_into_bank_items(self):
         from snapshot import snapshot
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -171,9 +171,9 @@ class SetupTests(unittest.TestCase):
                 Realm = {
                     Oak = {level=60, class="HUNTER",
                         [0] = {items={"2589;3"}},
-                        [-1] = {items={"2589;20", "100:1503:0"}},
+                        [-1] = {items={"7146"}},
                         [5] = {items={"2589;4"}},
-                        [6] = {items={}},
+                        [6] = {items={"2589;20", "100:1503:0"}},
                         [12] = {items={"999;99"}},
                     },
                     Ash = {level=20, [-1]={items={"999;50"}}},
@@ -182,11 +182,11 @@ class SetupTests(unittest.TestCase):
             }''')
             config = Config(game, game / 'state', name='Oak', realm='Realm')
             character, = snapshot(config)['characters']
-            self.assertEqual(character['bags'], {0: [{'slot': 1, 'id': 2589, 'count': 3}]})
+            self.assertEqual(character['bags'], {0: [{'slot': 1, 'id': 2589, 'count': 3}],
+                                                 5: [{'slot': 1, 'id': 2589, 'count': 4}]})
             self.assertEqual(character['bank'], {
-                -1: [{'slot': 1, 'id': 2589, 'count': 20}, {'slot': 2, 'id': 100, 'count': 1, 'enchant': 1503}],
-                5: [{'slot': 1, 'id': 2589, 'count': 4}],
-                6: [],
+                6: [{'slot': 1, 'id': 2589, 'count': 20}, {'slot': 2, 'id': 100, 'count': 1, 'enchant': 1503}],
+                12: [{'slot': 1, 'id': 999, 'count': 99}],
             })
 
     def test_bagbrother_omits_unreadable_bank_from_snapshots_for_old_servers(self):

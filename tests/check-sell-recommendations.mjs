@@ -482,7 +482,7 @@ test('first page keeps twenty paying crafts, public prices and a plan across 210
   const data = await publicCraft(f, [publicHouse('faction', faction), publicHouse('neutral', neutral)],
     {region: 'EU', doc: {updatedAt: stamp(now - 3600), items: references}})
   assert.equal(data.counts.recipes, 210)
-  assert.ok(data.sellRecommendations.makeList.rows.length >= 14 && data.sellRecommendations.makeList.total === 210)
+  assert.ok(data.sellRecommendations.makeList.rows.length >= 12 && data.sellRecommendations.makeList.total === 210)
   // The bars are the first rows of the table.
   const [bars] = data.visual.charts
   assert.deepEqual([bars.as, bars.rows.length, bars.rows.map(row => row[0])], ['bar', 12, data.sellRecommendations.makeList.rows.slice(0, 12).map(row => row[1])])
@@ -817,4 +817,24 @@ test('a price spike at one house does not hide a craft that pays at the other', 
   const row = list.rows.find(r => r[0] === 101)
   assert.ok(row, 'the craft stays on the list')
   assert.equal(row[3], 'faction')
+})
+
+test('what hardly sells never comes before a steady seller, whatever it earns apiece', () => {
+  const f = fixture()
+  f.recipes.push(recipe(130))
+  f.vendor[130] = [1, null, 0]
+  // One or two leave the house on a day: a fortune apiece, but nobody to sell to.
+  f.faction.push(lot(130, 900_000, 8))
+  f.series.faction[130] = history(900_000, [10, 9, 8, 8])
+  const {makeList: list, stable, opportunities} = f.read().sellRecommendations
+  const at = name => list.columns.indexOf(name), row = list.rows.find(r => r[0] === 130), steady = list.rows.find(r => r[0] === 101)
+  assert.match(row.at(-1), /slow_market/)
+  assert.doesNotMatch(row.at(-1), /steady/)
+  assert.doesNotMatch(steady.at(-1), /slow_market/)
+  assert.equal(row[at('make')], 1)
+  assert.ok(list.rows.indexOf(steady) < list.rows.indexOf(row))
+  for (const ranked of [stable, opportunities]) {
+    const ids = ranked.map(r => r.item)
+    if (ids.includes(130) && ids.includes(101)) assert.ok(ids.indexOf(101) < ids.indexOf(130))
+  }
 })

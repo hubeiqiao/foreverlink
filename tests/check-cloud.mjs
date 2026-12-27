@@ -1469,6 +1469,9 @@ await runtime(async f => {
   assert.equal(age.publicMarket.houses[0].ownScanAgrees, false)
   assert.match(age.publicMarket.selectionNote, /different house/)
   assert.equal(marketOf(age).daysOfSupply, 0.15)
+  // The region's sales are not those of the small neutral house.
+  const neutralRows = age.publicMarket.houses.find(house => house.house === 'neutral').items
+  assert.ok(neutralRows.length && neutralRows.every(row => row.totalQuantity > 0 && !('daysOfSupply' in row)))
   assert.equal(marketOf(age).history.hourly.length, 1)
   for (const [view, args] of [['price', {item: '2'}], ['inventory', {item: '2'}], ['craft', {item: '3'}],
     ['craft', {item: '3', focus: 'cost'}], ['flips', {}]]) {

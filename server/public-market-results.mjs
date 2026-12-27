@@ -281,7 +281,8 @@ export async function withPublicMarket(result, name, args, input, armory, load, 
       const history = days > 0 && market.history?.[item]
       if (!summary && !history) continue
       const values = summary ? unpackAuctionSummary(summary) : null
-      const soldPerDay = market.region.toUpperCase() === input.referencePrices?.region ? tsm.soldPerDay(item, true) : null
+      // The region rate says nothing about the small neutral house. Divided by it, a slow item looked sold out within a day.
+      const soldPerDay = market.house !== 'neutral' && market.region.toUpperCase() === input.referencePrices?.region ? tsm.soldPerDay(item, true) : null
       const daysOfSupply = values && soldPerDay > 0 ? Math.round(values.totalQuantity / soldPerDay * 100) / 100 : null
       tsmUsed ||= daysOfSupply !== null
       historyUsed ||= Boolean(history)

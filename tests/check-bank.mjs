@@ -106,7 +106,7 @@ test('an empty BagBrother save cannot displace a live bank, and vice versa', () 
   assert.deepEqual([saved.count, saved.as_of], [2, at(now - 100)])
 })
 
-test('pre-tab helpers can put the reagent bag in saved bank slot 5, while Era has a base container', () => {
+test('helpers can put the reagent bag in saved bank slot 5, also beside a keyring', () => {
   const {snapshot, live} = fixture()
   const reagent = [{slot: 1, id: 2589, count: 80}]
   const bank = snapshot.characters[0].bank = {5: reagent, 6: []}
@@ -117,8 +117,27 @@ test('pre-tab helpers can put the reagent bag in saved bank slot 5, while Era ha
   assert.equal(read('economy', lookup, snapshot, null).bank.count, 9)
   assert.equal(read('economy', {...lookup, item: '4306'}, snapshot, null).bank.count, null)
   assert.equal(read('character', detail, snapshot, null).bank.status, 'partial')
-  bank[-1] = []
-  assert.equal(read('economy', lookup, snapshot, null).bank.count, 89)
+  // Container -1 is the keyring. It does not turn the reagent bag into a bank tab, and its keys are not in the bank.
+  for (const keys of [[], [{slot: 1, id: 7146, count: 1}]]) {
+    bank[-1] = keys
+    assert.equal(read('economy', lookup, snapshot, null).bank.count, 9)
+    assert.equal(read('character', detail, snapshot, null).bank.items.length, 1)
+  }
+})
+
+test('reagents of a player with keys are counted once and go back to the bags', () => {
+  const {snapshot} = fixture(), owner = snapshot.characters[0]
+  const reagent = [{slot: 1, id: 2589, count: 172}]
+  owner.bags = {0: []}
+  owner.bank = {5: reagent, 6: [{slot: 1, id: 4306, count: 2}], '-1': [{slot: 1, id: 7146, count: 1}]}
+  mergeSavedBank(snapshot, null)
+  assert.deepEqual([owner.bags[5], owner.bank], [reagent, {5: [], 6: [{slot: 1, id: 4306, count: 2}]}])
+  const {bags, bank, observedTotal} = read('economy', lookup, snapshot, null)
+  assert.deepEqual([bags.count, bank.count ?? 0, observedTotal], [172, 0, 172])
+  // Read a second time, from storage, nothing changes.
+  const again = structuredClone(snapshot)
+  mergeSavedBank(again, snapshot)
+  assert.deepEqual([again.characters[0].bags, again.characters[0].bank], [owner.bags, owner.bank])
 })
 
 test('a confirmed empty bank survives projection and its timestamp survives a later file save', () => {

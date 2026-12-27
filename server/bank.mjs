@@ -23,13 +23,20 @@ export function mergeBank(sections, previous) {
 
 // Early helpers stopped at 11. Keep an empty container 5 as the layout marker after
 // removing its reagent counts, including when this document is read back from storage.
-export const partialBank = bank => bank && Object.hasOwn(bank, '5') && !Object.hasOwn(bank, '-1')
+// Container -1 is the keyring. Helpers took it for an old bank layout, stopped at 11 too and counted the reagent bag (5)
+// as a bank tab, so every reagent in it was there twice.
+export const partialBank = bank => bank && Object.hasOwn(bank, '5')
+const keyring = bank => Object.hasOwn(bank, '-1') && Object.keys(bank).some(slot => Number(slot) >= 5)
 
 // BagBrother dates the whole file. Empty tab tables carry no evidence that any slot
 // was read, and unsupported item representations cannot establish absence either.
 export function savedBank(character) {
   let bank = character?.bank
   if (!bank || typeof bank !== 'object' || Array.isArray(bank)) return
+  if (keyring(bank)) {
+    const {'-1': keys, ...tabs} = bank
+    bank = tabs
+  }
   if (partialBank(bank)) bank = {...bank, 5: []}
   let found = false
   for (const rows of Object.values(bank)) {
@@ -54,6 +61,8 @@ const contents = bank => Object.entries(bank).flatMap(([tab, rows]) =>
 export function mergeSavedBank(snapshot, previous) {
   const owner = snapshot.characters[0], prior = previous?.characters?.[0]
   delete snapshot.bankSavedAt
+  // The reagent bag goes back to the bags.
+  if (owner.bank && keyring(owner.bank) && owner.bank[5]?.length && owner.bags && !Object.hasOwn(owner.bags, '5')) owner.bags = {...owner.bags, 5: owner.bank[5]}
   const bank = savedBank(owner)
   if (bank) owner.bank = bank
   else delete owner.bank

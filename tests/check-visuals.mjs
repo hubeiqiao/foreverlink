@@ -150,9 +150,9 @@ test('the farm columns are gold, not copper: 60,000 copper is 6 gold', () => {
 })
 
 test('the chart of paying crafts reads coins as silver and needs three crafts', () => {
-  const columns = ['name', 'house', 'netPerUnit', 'profitPerDay', 'make'], row = (net, day) => ['Pie', 'neutral', net, day, 2]
+  const columns = ['name', 'house', 'netPerUnit', 'profitPerDay', 'unitsPerDay', 'make'], row = (net, day) => ['Pie', 'neutral', net, day, 1.5, 2]
   const list = {columns, rows: [row('1g2s50c', '2g'), row('5s', '10s5c'), row('-1s50c', '40c')]}
-  assert.deepEqual(makeChart(list, 'en').charts[0].rows.map(r => r.slice(1)), [[200, 102.5, 2, 'neutral'], [10.1, 5, 2, 'neutral'], [0.4, -1.5, 2, 'neutral']])
+  assert.deepEqual(makeChart(list, 'en').charts[0].rows.map(r => r.slice(1)), [[200, 102.5, 1.5, 2, 'neutral'], [10.1, 5, 1.5, 2, 'neutral'], [0.4, -1.5, 1.5, 2, 'neutral']])
   assert.equal(makeChart({columns, rows: list.rows.slice(1)}, 'en'), undefined)
   assert.equal(makeChart(undefined, 'en'), undefined)
 })

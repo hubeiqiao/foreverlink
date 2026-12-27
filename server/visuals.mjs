@@ -86,9 +86,9 @@ export function makeChart(list, lang) {
   if (!list) return
   const t = (zh, en) => lang === 'zh' ? zh : en, at = name => list.columns.indexOf(name)
   const houses = {faction: t('阵营', 'faction'), neutral: t('中立', 'neutral')}
-  const [name, house, net, daily, make] = ['name', 'house', 'netPerUnit', 'profitPerDay', 'make'].map(at)
-  const charts = chart('bar', t('现在做了能赚的', 'Crafts that pay now'), [t('物品', 'item'), t('每天约赚（银）', 'silver a day'), t('每个净赚（银）', 'net each (silver)'), t('今天做几个', 'make today'), t('挂哪边', 'house')],
-    list.rows.slice(0, 12).map(row => [row[name], silver(row[daily]), silver(row[net]), row[make], houses[row[house]] ?? row[house]]))
+  const [name, house, net, daily, sales, make] = ['name', 'house', 'netPerUnit', 'profitPerDay', 'unitsPerDay', 'make'].map(at)
+  const charts = chart('bar', t('现在做了能赚的', 'Crafts that pay now'), [t('物品', 'item'), t('每天约赚（银）', 'silver a day'), t('每个净赚（银）', 'net each (silver)'), t('你每天约能卖几个', 'you can sell a day'), t('今天做几个', 'make today'), t('挂哪边', 'house')],
+    list.rows.slice(0, 12).map(row => [row[name], silver(row[daily]), silver(row[net]), row[sales], row[make], houses[row[house]] ?? row[house]]))
   return charts.length ? {hint: HINT, charts} : undefined
 }
 
