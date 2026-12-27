@@ -2300,9 +2300,9 @@ function compactCraftCost({x, r, recipe, qty, limit, makes, onlyAt, mats, incomp
 }
 
 // Match the first-page recommendation path before loading optional caches.
-// A question about one profession gets the same ranking, narrowed to its recipes.
+// A question about one profession, or sorted by profit, gets the table of paying crafts without the market report.
 export const craftReportRequested = args => !args.recipe && args.item == null &&
-  args.focus !== 'cost' && (!RANKS[args.sort] || args.sort === 'turnover') && !(args.offset > 0)
+  args.focus !== 'cost' && !['own_mats', 'vendor'].includes(args.sort) && !(args.offset > 0)
 
 // Both addon rosters contain learned recipes. A retained window can outlive
 // its profession, so reconcile it with the current profession list before
@@ -2786,7 +2786,7 @@ function craftPlan(live, snapshot, args, now, db, reference, news, context) {
       zh: zh(args), level: characterLevelObservation(snapChar, c).level,
       requiredLevel: item => db?.gear?.items?.[item]?.[3] ?? db?.items?.[item]?.requiredLevel,
       inbox: c?.sections?.auctionResults, auctionCost, limitOf: plan => limitOf({id: plan.recipeId}, plan.profession), discount, reference, now: now * 1000,
-      region, englishName, recipeNames, spellNames, outdated, scoped: !!profTerm,
+      region, englishName, recipeNames, spellNames, outdated, scoped: !!profTerm || rank !== 'turnover',
       side: c?.sections?.player?.data?.faction ?? snapChar?.faction ?? null})} : {}),
     counts: {recipes: plans.length, priced: priced.length,
       profitableBuyingAll: priced.filter(p => p.warnings.every(w => ordinaryWarnings.has(w.code)) && Math.max(p.copper.bestProfitBuyingAll, p.copper.neutralProfitBuyingAll ?? -Infinity) > 0).length,

@@ -788,3 +788,26 @@ test('shells that can be swapped for arrows are priced as arrows, for the side a
   assert.match(row.at(-1), /Artilleryman Sheldonore/)
   assert.equal(build('Horde', 60).rows.find(r => r[0] === 18042), undefined)
 })
+
+test('sorting by profit still returns the table of paying crafts', () => {
+  const f = fixture()
+  const ids = f.read().sellRecommendations.makeList.rows.map(r => r[0])
+  for (const sort of ['profit', 'neutral', 'turnover']) {
+    assert.deepEqual(f.read({sort}).sellRecommendations.makeList.rows.map(r => r[0]), ids, sort)
+    assert.deepEqual(f.read({sort, profession: 'Cooking'}).sellRecommendations.makeList.rows.map(r => r[0]), ids, sort)
+  }
+  for (const sort of ['own_mats', 'vendor']) assert.equal(f.read({sort}).sellRecommendations, undefined, sort)
+})
+
+test('a price spike at one house does not hide a craft that pays at the other', () => {
+  const f = fixture()
+  f.faction[0] = lot(101, 400)
+  f.series.faction[101] = history(400)
+  // Neutral asks far more today than on any day before, when it paid nothing.
+  f.neutral.push(lot(101, 1100))
+  f.series.neutral[101] = [[day - 3, 60, 60, 80], [day - 2, 60, 60, 40], [day - 1, 60, 60, 20], [day, 1100, 1100, 20]]
+  const {makeList: list} = f.read().sellRecommendations
+  const row = list.rows.find(r => r[0] === 101)
+  assert.ok(row, 'the craft stays on the list')
+  assert.equal(row[3], 'faction')
+})

@@ -1114,7 +1114,8 @@ function report(ctx, current, graph, region, listingTrends, inspectCandidate, so
     const {row, history, money, reject, screen, cheaper, opportunity, spike = null} = best
     if (ctx.recipes.has(item)) {
       const plan = row?.recipe && ctx.recipes.get(item).find(p => p.recipeId === row.recipe.id)
-      const made = makeRow(ctx, best, options ?? [], plan)
+      // A wild price at one house must not hide a craft that pays at the other.
+      const made = [best, ...options ?? []].map(o => makeRow(ctx, o, options ?? [], plan)).reduce((a, b) => b && !(a?.profit >= b.profit) ? b : a, null)
       if (made) makes.push(made)
       // What the player sells now, although the materials cost more than it brings in at either house.
       else if (reject === 'nonpositive_margin' && options.some(o => o.row.profitPerUnitCopper != null) && options.some(o => o.row.liquidity.sold > 0)) {
