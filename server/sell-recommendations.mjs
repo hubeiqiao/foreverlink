@@ -1049,7 +1049,7 @@ export const MAKE_ROWS = 20
 export const MAKE_RESERVED = 12
 const makeColumns = ['item', 'name', 'profession', 'house', 'price', 'cost', 'netPerUnit', 'otherHouseNet', 'unitsPerDay', 'profitPerDay', 'otherHousePerDay', 'make', 'materialsPerCraft', 'note']
 const makeHint = 'Every craft that pays now, best first. Compare profitPerDay with otherHousePerDay (? or empty: nobody counted sales there), never netPerUnit alone. steady: sells. region_best_case, uncounted: sales are a guess, at best that many. ' +
-  'heavy_supply: days of stock to outsell, ranked lower. slow_market: hardly sells, never the first pick. make 0: wait, the note says why. test_one: try one. usual_price_X: today is far above X, so profitPerDay uses X. unproven_price: one house asks over 3 times the other.'
+  'heavy_supply: days of stock to outsell, ranked lower. slow_market: hardly sells, never the first pick. make 0: wait, the note says why. other_house_X: why the other house is not chosen. test_one: try one. usual_price_X: today is far above X, so profitPerDay uses X. unproven_price: one house asks over 3 times the other.'
 // What the stricter screens say about a craft that still pays today. Anything else keeps it off the list.
 const makeNotes = {unproven_price: 'unproven_price', below_profit_floor: 'small_profit', holding_at_risk: 'price_falling', below_60d_baseline: 'below_60d_price', insufficient_history: 'short_history',
   three_loss_days: 'lost_money_some_days', under_five_positive_days: 'lost_money_some_days', low_level_slow: 'slow_seller',
@@ -1078,6 +1078,9 @@ function makeRow(ctx, option, options, plan) {
   const {item, bestHouse: house, liquidity} = row, {pace} = liquidity, daily = money.evidence?.turnoverPerDay ?? 0
   const other = options.filter(o => o.row.bestHouse !== house && o.row.profitPerUnitCopper != null)
     .sort((a, b) => b.row.profitPerUnitCopper - a.row.profitPerUnitCopper)[0]
+  // More a day on paper at the other house needs its reason beside it, or the row contradicts itself.
+  const passed = !test && other?.money?.profitPerDayCopper > money.profitPerDayCopper &&
+    (other.judged.waits ? other.judged.reason : other.row.warnings.includes('unproven_price') ? 'unproven_price' : other.row.liquidity.pace !== 'steady' ? other.row.liquidity.pace : other.reject ?? 'less_certain')
   const sold = liquidity.sold > 0, unproven = row.warnings.includes('unproven_price')
   const slow = test || unproven || pace === 'slow_market' || pace === 'uncounted'
   const wanted = slow ? 1 : sold ? Math.max(1, Math.ceil(daily)) : daily < 1 ? 1 : trialUnits(daily, liquidity.marketSalesPerDay ?? 0, row.profitPerUnitCopper)
@@ -1092,7 +1095,7 @@ function makeRow(ctx, option, options, plan) {
     lines.slice(0, 5).join(', ') + (lines.length > 5 ? ', +' + (lines.length - 5) : ''),
     [...new Set([unproven && 'unproven_price', !test && makeNotes[reject], (pace !== 'steady' || (!reject && !judged.waits)) && pace, test && 'test_one',
       judged.waits && judged.action, judged.waits && judged.reason, sold && 'you_sold_' + liquidity.sold + '_in_7d', row.atRecentPrice && 'usual_price_' + moneyText(row.atRecentPrice.priceCopper),
-      row.stations?.length && 'needs_' + row.stations.map(s => s.name).join('+'), row.cooldown && 'cooldown', plan?.exchange?.[ctx.zh ? 'zh' : 'en']])].filter(Boolean).join(', ')]}
+      row.stations?.length && 'needs_' + row.stations.map(s => s.name).join('+'), row.cooldown && 'cooldown', passed && 'other_house_' + passed, plan?.exchange?.[ctx.zh ? 'zh' : 'en']])].filter(Boolean).join(', ')]}
 }
 
 // Why recipes are not in the table, most frequent first. An empty table must never read as "nothing pays".

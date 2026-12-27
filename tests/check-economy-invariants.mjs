@@ -237,3 +237,19 @@ test('a craft to wait on is not hidden behind crafts that earn a few copper', as
   assert.match(robe.note, /hold, below_7d_median/)
   assert.ok(list[0].make > 0)
 })
+
+test('a house passed over with more a day on paper always has its reason in the row', async () => {
+  const coins = text => text ? (text.startsWith('-') ? -1 : 1) * [...text.matchAll(/(\d+)([gsc])/g)].reduce((sum, [, n, unit]) => sum + n * {g: 10000, s: 100, c: 1}[unit], 0) : null
+  const faction = house('faction', {102: quote(3000, 60, 10, 12)}, {102: week(Array(6).fill(3000))})
+  let passed = 0
+  // Few on sale, then weeks of stock at the neutral house, at a better price.
+  for (const units of [20, 400, 4000]) {
+    const neutral = house('neutral', {102: quote(9000, units, 3, 6)}, {102: week(Array(6).fill(9000))})
+    const out = await ask(player({...scanned, neutral: [lot(102, 9000, units)]}), 'craft_plan', {}, {markets: [faction, neutral]})
+    for (const row of makes(out)) if (coins(row.otherHousePerDay) > coins(row.profitPerDay)) {
+      passed++
+      assert.match(row.note, /other_house_\w+/)
+    }
+  }
+  assert.ok(passed > 0, 'the case came up')
+})

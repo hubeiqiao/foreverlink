@@ -150,7 +150,7 @@ function netWorth({snapshot, live, ctx, char, c, now, args, name, book, stock}) 
     inventory: ctx.bindings ? limit(items.sort((a, b) => b.value_copper - a.value_copper), args) : null,
     unpriced_item_types: ctx.bindings ? unpriced : null, total_copper: total, total_basis: 'asking_prices',
     proven: proven === null ? null : {copper: proven, ...goods, window_days: PROVEN_DAYS,
-      why: `Cash, vendor value, and auction value after the cut only for what the recent sales rate sells in ${PROVEN_DAYS} days. The rest of total_copper is asking prices, which nobody may pay.`},
+      why: `Give this figure first and measure any gold target from it. Cash, vendor value, and auction value after the cut only for what the recent sales rate sells in ${PROVEN_DAYS} days. The rest of total_copper is asking prices, which nobody may pay.`},
     ...(missing.length ? {total_missing: missing, total_why: total === null ? 'The cash was not read, so there is no total.' : 'A lower bound: the parts in total_missing were not read and are not in it.'} : {}),
     goal: target == null ? null : {target_copper: target, remaining_copper: remaining,
       basis: 'proven', percent: proven == null ? null : Math.round(1000 * proven / target) / 10, deadline: goal.deadline ?? null,
