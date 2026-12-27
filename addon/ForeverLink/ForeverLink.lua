@@ -3,7 +3,7 @@
 -- Read-only: it never acts on the character, the auction house or other players.
 
 local ADDON_NAME, addon = ...
-local VERSION = "0.4.76"
+local VERSION = "0.4.77"
 local PREFIX = "FLK1"
 local CHUNK = 800        -- characters of payload per line
 local session = string.format("%x", (time() % 1048576) * 1000 + math.random(0, 999))
@@ -98,12 +98,18 @@ local sinks = {}
 local PAD = "FLKP" .. string.rep("0", 3996)
 local PAD_GAP = 2 -- seconds: at most one padding burst per gap, so bursts of records share it
 local padQueued, lastPad = false, -100
-local function flushPad()
+local function flushPad(now)
   padQueued = false
   lastPad = GetTime and GetTime() or 0
   local n = db and db.padLines or 25
   if n <= 0 or not (C_Log and C_Log.LogMessage) then return end
-  for _ = 1, n do C_Log.LogMessage(PAD) end
+  -- A few lines per frame, so the padding is never one long frame. At logout no later frame comes.
+  local function pour()
+    for _ = 1, now == true and n or math.min(n, 5) do C_Log.LogMessage(PAD) end
+    n = n - 5
+    if n > 0 and now ~= true then C_Timer.After(0, pour) end
+  end
+  pour()
 end
 sinks.clog = function(line)
   if not (C_Log and C_Log.LogMessage) then return false end
@@ -2065,17 +2071,19 @@ end
 
 -- Direct physical equip effects for the legacy estimate and for inspecting the gear.
 -- The native ranged character-sheet total uses its own modifier and does not add this subtotal.
-local function equippedHitPercent()
+local function readHitPercent()
   equipTooltip = equipTooltip or api(CreateFrame, "GameTooltip", EQUIP_TOOLTIP, UIParent, "GameTooltipTemplate")
   local tip = equipTooltip
   if not (tip and GetInventoryItemID) then return end
-  local total, found = 0, false
+  local total, found, unread = 0, false, false
   for slot = 1, 19 do
     if api(GetInventoryItemID, "player", slot) then
       api(tip.SetOwner, tip, UIParent, "ANCHOR_NONE")
       api(tip.ClearLines, tip)
       api(tip.SetInventoryItem, tip, "player", slot)
-      for i = 1, api(tip.NumLines, tip) or 0 do
+      local lines = api(tip.NumLines, tip) or 0
+      if lines < 2 then unread = true end -- the client is still loading this item
+      for i = 1, lines do
         local line = _G[EQUIP_TOOLTIP .. "TextLeft" .. i]
         local text = line and api(line.GetText, line)
         if type(text) == "string" and #text <= 200 and not text:find("法术", 1, true) and not text:lower():find("spell", 1, true) then
@@ -2088,7 +2096,22 @@ local function equippedHitPercent()
     end
   end
   -- Without a line that this reader knows, the gear can still have hit in another wording. Send nothing, not 0.
-  if found then return total end
+  return found and total or nil, unread
+end
+
+-- Every buff that comes or goes reads the stats again. The tooltips only change with the gear.
+local function equippedHitPercent()
+  local links = {}
+  for slot = 1, 19 do
+    local link = api(GetInventoryItemLink, "player", slot)
+    links[slot] = type(link) == "string" and not api(issecretvalue, link) and link or ""
+  end
+  local gear = table.concat(links, "|")
+  local known = frame.hitGear
+  if known and known.gear == gear then return known.percent end
+  local percent, unread = readHitPercent()
+  frame.hitGear = not unread and gear:find("item:", 1, true) and { gear = gear, percent = percent } or nil
+  return percent
 end
 
 -- The character sheet's own numbers. Hit is the rating bonus plus the modifier, as the sheet adds them.
@@ -3202,7 +3225,7 @@ do
     for _, v in ipairs({visit or closed}) do if v.reading then pcall(v.reading.hurry) end end
     if visit then finish(visit, true) end
     -- The padding timer would never run: push the client's log buffer to disk now.
-    if db.lastAuctionScanAt ~= before then flushPad() end
+    if db.lastAuctionScanAt ~= before then flushPad(true) end
   end
 end
 
@@ -4548,6 +4571,11 @@ local function run(kind)
     pending[kind] = true
     return
   end
+  -- Every shot and every reagent used changes the bags. One read after the fight says the same.
+  if kind == "bags" and api(InCombatLockdown) then
+    crafting.dirtyBags, pending.bags = true, true
+    return
+  end
   if kind == "recipes" and not api(crafting.foreignWindow) then crafting.unreadable = true end
   if kind == "skills" then crafting.ready = false end
   if kind == "bags" then crafting.dirtyBags = true end
@@ -4588,7 +4616,7 @@ local function run(kind)
   end
   if travelInputs[kind] ~= nil then
     travelInputs[kind] = data or false
-    schedule("travel")
+    if not frame.syncStep then schedule("travel") end -- a sync sends it once, from every input
   end
   if kind == "recipes" then
     -- The list can load after the window opens without another event.
@@ -4601,13 +4629,13 @@ local function run(kind)
     if reason == "hidden" then
       -- "unavailable" would make every helper delete the last good record. Keep it, and say that newer values are hidden.
       pending[kind] = true
-      if kind == "auras" then lastHash.auras = nil end
+      if kind == "auras" then lastHash.auras, frame.timers.auras = nil, nil end
       frame.setHidden(kind, true)
       return
     end
     if reason == "unsure" then return end
     -- The same buffs read again afterwards must be sent again, or the answer stays "unavailable".
-    if kind == "auras" then lastHash.auras = nil end
+    if kind == "auras" then lastHash.auras, frame.timers.auras = nil, nil end
     emit(kind .. ".unavailable", { reason = reason })
     return
   end
@@ -4621,7 +4649,7 @@ local function run(kind)
   end
   if kind == "auras" then lastHash["auras.unavailable"] = nil end
   if kind == "rep" then frame.rememberFactions(data) end
-  if (kind == "meta" or kind == "travel") and frame.sameTimers(kind, data) then return end
+  if (kind == "meta" or kind == "travel" or kind == "auras") and frame.sameTimers(kind, data) then return end
   -- Timers only collect. emit compares the serialized content before writing.
   emit(kind, data, kind == "repair" or kind == "pvp")
   if kind == "auras" or kind == "stats" then frame.setHidden(kind, false) end
@@ -4632,9 +4660,9 @@ local function run(kind)
   end
 end
 
--- A cooldown that only counts down is not news: the last record already says when it ends.
+-- A cooldown or a buff that only counts down is not news: the last record already says when it ends.
 frame.sameTimers = function(kind, data)
-  local rows, left, ends = kind == "meta" and { data.hearthCooldown } or data.options or {}, {}, {}
+  local rows, left, ends = kind == "meta" and { data.hearthCooldown } or kind == "auras" and data.buffs or data.options or {}, {}, {}
   for i, row in pairs(rows) do
     left[i] = row.remainingSeconds
     if left[i] and left[i] > 0 then row.remainingSeconds, ends[i] = 1, time() + left[i] end
@@ -4925,17 +4953,30 @@ end
 
 local function fullSync()
   if not frame.ownerSent and isPlainString(api(UnitGUID, "player")) then lastHash.player = nil end
-  for _, kind in ipairs({ "player", "pos", "equip", "rep", "talents", "legacy", "quests", "skills", "bags", "lockouts", "prices",
-    "stats", "pet", "auras", "meta", "actionbars", "macros", "spellbook", "pvp", "collections" }) do
-    run(kind)
+  local kinds = { "player", "pos", "equip", "rep", "talents", "legacy", "quests", "skills", "bags", "lockouts", "prices",
+    "stats", "pet", "auras", "meta", "actionbars", "macros", "spellbook", "pvp", "collections" }
+  -- One read per frame: all of them at once is a visible stutter after a loading screen.
+  local i = 0
+  local function step()
+    if frame.syncStep ~= step then return end -- a later sync took over
+    i = i + 1
+    if kinds[i] then
+      pcall(run, kinds[i])
+      C_Timer.After(0, step)
+      return
+    end
+    frame.syncStep = nil
+    schedule("travel")
+    crafting.synced = true
+    schedule("exploration", 2)
+    frame.repriceAuctions()
+    if chardb.auctions then emit("auctions", {houses = chardb.auctions}) end
+    if chardb.pendingAuctions then emitAuctionPending(time()) end
+    frame.sendBids()
+    if chardb.auctionInboxSeen then emitAuctionResults(characterKey()) end
   end
-  crafting.synced = true
-  schedule("exploration", 2)
-  frame.repriceAuctions()
-  if chardb.auctions then emit("auctions", {houses = chardb.auctions}) end
-  if chardb.pendingAuctions then emitAuctionPending(time()) end
-  frame.sendBids()
-  if chardb.auctionInboxSeen then emitAuctionResults(characterKey()) end
+  frame.syncStep = step
+  step()
 end
 
 -- Daily gold totals from Journalator, for helpers that cannot match its rows to a character. Its newest store is an

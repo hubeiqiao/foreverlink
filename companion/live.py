@@ -235,33 +235,7 @@ class State:
                         self.char(cid)['sections'][kind] = sec
                         if saved_state.get('currentCharacter') == cid:
                             self.current = cid
-        if history_path:
-            try:
-                with gzip.open(history_path, 'rt') as f:
-                    picture = json.load(f)
-                    if not isinstance(picture, dict):
-                        raise ValueError('invalid history')
-                    self.history = {
-                        cid: {house: slot for house, slot in houses.items()
-                              if house in SCAN_SECTIONS and isinstance(slot, dict)
-                              and isinstance(slot.get('days'), dict) and isinstance(slot.get('latest'), dict)
-                              and isinstance(slot['latest'].get('eventTime'), (int, float))}
-                        for cid, houses in picture.items() if isinstance(houses, dict)
-                        and (not self.farm_owner or cid == self.farm_owner)
-                    }
-                    for houses in self.history.values():
-                        for slot in houses.values():
-                            slot['days'] = {
-                                day: {i: row for i, row in rows.items() if i.isascii() and i.isdigit()
-                                      and isinstance(row, list) and len(row) == 4
-                                      and type(row[0]) is int and type(row[3]) is int}
-                                for day, rows in slot['days'].items() if day.isascii() and day.isdigit()
-                                and isinstance(rows, dict)
-                            }
-            except FileNotFoundError:
-                pass
-            except (OSError, EOFError, ValueError):
-                print('could not read local auction history', file=sys.stderr)
+        self.read_history()
         newest = 0
         for cid, houses in self.history.items():
             self.char(cid)
@@ -270,7 +244,41 @@ class State:
                 if sec['eventTime'] > newest:
                     newest, self.current = sec['eventTime'], cid
 
+    def read_history(self):
+        if not self.history_path:
+            return False
+        try:
+            with gzip.open(self.history_path, 'rt') as f:
+                picture = json.load(f)
+                if not isinstance(picture, dict):
+                    raise ValueError('invalid history')
+                self.history = {
+                    cid: {house: slot for house, slot in houses.items()
+                          if house in SCAN_SECTIONS and isinstance(slot, dict)
+                          and isinstance(slot.get('days'), dict) and isinstance(slot.get('latest'), dict)
+                          and isinstance(slot['latest'].get('eventTime'), (int, float))}
+                    for cid, houses in picture.items() if isinstance(houses, dict)
+                    and (not self.farm_owner or cid == self.farm_owner)
+                }
+                for houses in self.history.values():
+                    for slot in houses.values():
+                        slot['days'] = {
+                            day: {i: row for i, row in rows.items() if i.isascii() and i.isdigit()
+                                  and isinstance(row, list) and len(row) == 4
+                                  and type(row[0]) is int and type(row[3]) is int}
+                            for day, rows in slot['days'].items() if day.isascii() and day.isdigit()
+                            and isinstance(rows, dict)
+                        }
+            return True
+        except FileNotFoundError:
+            pass
+        except (OSError, EOFError, ValueError):
+            print('could not read local auction history', file=sys.stderr)
+        return False
+
     def checkpoint(self):
+        # The auction history has its own file. Do not write up to 60 days of it again with every new log line.
+        saved = self.history and self.history_path and not self.history_dirty
         return {
             'data': {key: value for key, value in self.data.items() if key != 'probe'}, 'current': self.current, 'activeSession': self.active_session,
             'activeAt': None if self.active_at == float('-inf') else self.active_at,
@@ -278,7 +286,7 @@ class State:
                       for key, (started, header, parts) in self.parts.items()],
             'seen': list(self.seen), 'sessionCharacters': self.session_char, 'pending': self.pending,
             'farmEvents': self.farm_events, 'farmLocation': self.farm_location, 'players': self.players,
-            'combat': self.combat.checkpoint(), 'history': self.history, 'historyDirty': self.history_dirty,
+            'combat': self.combat.checkpoint(), 'history': None if saved else self.history, 'historyDirty': self.history_dirty,
         }
 
     def restore(self, checkpoint, combat_streams):
@@ -300,7 +308,10 @@ class State:
         self.farm_events, self.farm_location = checkpoint['farmEvents'], checkpoint['farmLocation']
         self.players = [tuple(player) for player in checkpoint['players']]
         self.combat.restore(checkpoint['combat'], combat_streams)
-        self.history, self.history_dirty = checkpoint['history'], checkpoint['historyDirty']
+        if checkpoint['history'] is not None:
+            self.history, self.history_dirty = checkpoint['history'], checkpoint['historyDirty']
+        elif not self.read_history():
+            raise ValueError('the auction history file is gone')  # start over from the logs, which still hold recent scans
 
     def scan(self, cid, body, meta):
         house, at = body.get('market'), body.get('at')

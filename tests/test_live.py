@@ -1056,6 +1056,27 @@ class LiveTest(unittest.TestCase):
         for key, price in [('ahScan', 9596), ('ahScanNeutral', 8100)]:
             self.assertEqual(sec[key]['data']['items'][0], [18334, price, 2, 55, 231111, [[price, 2], [price + 300, 53]]])
 
+    def test_checkpoint_carries_the_auction_history_only_until_its_file_is_written(self):
+        path, now = self.dir / 'ah-history.json.gz', 1796401200
+        options = {'now': lambda: now, 'history_path': path}
+        st = self.state_from(as_general_log(addon_lines('ah')), **options)
+        wanted = json.loads(json.dumps(st.history))
+        unsaved = json.loads(json.dumps(st.checkpoint()))
+        self.assertEqual(unsaved['history'], wanted)  # a crash now must not lose the scan
+        self.assertEqual(live.State(fake_alias, **options, checkpoint=unsaved, combat_streams={}).history, wanted)
+        st.market_snapshot()
+        saved = json.loads(json.dumps(st.checkpoint()))
+        self.assertIsNone(saved['history'])
+        self.assertLess(len(json.dumps(saved)), len(json.dumps(unsaved)))
+        restarted = live.State(fake_alias, **options, checkpoint=saved, combat_streams={})
+        self.assertEqual(json.loads(json.dumps(restarted.history)), wanted)
+        self.assertFalse(restarted.history_dirty)
+        # An older helper's checkpoint still wins over the file.
+        self.assertEqual(live.State(fake_alias, **options, checkpoint={**saved, 'history': {}}, combat_streams={}).history, {})
+        path.unlink()
+        with self.assertRaises(ValueError):  # restore_checkpoint then reads the logs from the start
+            live.State(fake_alias, **options, checkpoint=saved, combat_streams={})
+
     def test_scan_written_at_logout_reaches_market_history(self):
         # /reload at an open auction house with a batch that DungeonsForeverProf has just completed (204), then with the
         # addon's own read of the listings under way (206): the addon writes both at logout.
