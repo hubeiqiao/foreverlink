@@ -483,6 +483,9 @@ test('first page keeps twenty paying crafts, public prices and a plan across 210
     {region: 'EU', doc: {updatedAt: stamp(now - 3600), items: references}})
   assert.equal(data.counts.recipes, 210)
   assert.deepEqual([data.sellRecommendations.makeList.rows.length, data.sellRecommendations.makeList.total], [20, 210])
+  // ChatGPT follows a request it reads before the values, and skips one at the end.
+  const keys = Object.keys(data), at = key => keys.indexOf(key)
+  assert.ok(at('printFirst') >= 0 && at('printFirst') < at('sellRecommendations') && at('sellRecommendations') < at('plans'), keys.join())
   assert.ok(data.sellRecommendations.items.length >= 1)
   assert.ok(data.plans[0].shoppingList.items.length === 3 && data.page.nextOffset === data.plans.length)
   assert.deepEqual(data.sellRecommendations.makeList.rows.slice(0, 5).map(row => row[0]), [1210, 1209, 1208, 1207, 1206])

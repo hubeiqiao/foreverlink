@@ -225,6 +225,8 @@ export function buildCompactResult(out, replacer, lang, firstStep) {
 const flipFields = ['item', 'name', 'buyHouse', 'sellHouse', 'buyPrice', 'sellPrice', 'breakEvenCopper', 'stopCopper', 'unitsToBuy',
   'netProfitEach', 'salesPerDay', 'vendorBuy', 'recommendBuy']
 
+const PRINT_MAKE_LIST = 'Open the answer with sellRecommendations.makeList as one table: 10 or more rows if it has them, in its order, with house, price, cost, netPerUnit and make. Do not shorten it to your favourites. Say after it which to do first.'
+
 export function buildToolResult(out, evidence, offset = 0, card = null, replacer, {craft, grounding, followUp, visual, lang, firstStep} = {}) {
   let truncated = false
   let hasMore = false
@@ -392,7 +394,11 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
   // The RPC response carries structured and text representations, including text escaping.
   const finish = data => {
     const guidance = grounding?.(data)
-    const result = withPlayerSteps(compactProvenance(guidance ? {...data, grounding: guidance} : data), lang, firstStep)
+    const ready = withPlayerSteps(compactProvenance(guidance ? {...data, grounding: guidance} : data), lang, firstStep)
+    // The table of paying crafts comes first, with the request to print it. Told only at the end, ChatGPT named three of 46.
+    const result = ready.sellRecommendations?.makeList?.rows.length > 1
+      ? (({notLive, playerSteps, sellRecommendations, ...rest}) => ({...(notLive ? {notLive} : {}), ...(playerSteps ? {playerSteps} : {}),
+        printFirst: PRINT_MAKE_LIST, sellRecommendations, ...rest}))(ready) : ready
     if (followUp) result.followUp = followUp
     const both = data => ({content: [{type: 'text', text: JSON.stringify(data, replacer)}], structuredContent: card ? {...data, card} : data})
     // Charts repeat values of the answer, so they give way before any of its rows.
