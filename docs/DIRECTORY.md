@@ -24,7 +24,7 @@ Nine tools read character data. A tenth tool, `send_feedback`, writes a service 
 
 ### Same-PC API for the companion
 
-Set `CONNECT_LOCAL=1` in the Cloud Worker to enable this flow after installing a compatible companion. With the gate unset, `/authorize` serves the older consent flow (pairing code or previously linked browser). The older browser-link endpoints, `POST /v1/links` and `/link`, remain available to older helpers. A browser reuses one request for the same OAuth transaction during its ten-minute lifetime. New requests are capped per minute at eight per client, twelve per browser, twenty per network, and 240 service-wide. Pairing and Armory remain available when the request budget is exhausted.
+`npm run deploy -- --cloud` turns this flow on. Set `CONNECT_LOCAL=0` for that command to turn it off. With the flow off, `/authorize` serves the older consent flow (pairing code or previously linked browser). The older browser-link endpoints, `POST /v1/links` and `/link`, remain available to older helpers. A browser reuses one request for the same OAuth transaction during its ten-minute lifetime. New requests are capped per minute at eight per client, twelve per browser, twenty per network, and 240 service-wide. Pairing and Armory remain available when the request budget is exhausted.
 
 1. The **Approve on this computer** link navigates to `http://127.0.0.1:47615/connect#request=<id>&handoff=<proof>`. The companion's loopback page reads the fragment, immediately clears it with `history.replaceState`, and passes the fields to its own same-origin, session-protected handler. Keep the values in the local approval session and out of URLs, access logs and diagnostics. The request ID is a 22-character base64url string and the handoff proof is a 43-character base64url string.
 2. On a fresh installation, `POST /v1/accounts` on the configured issuer returns `201` with `account_id` and `upload_token`. Save the credential in private settings and reuse it on retries. This creates an empty account before preview.
@@ -35,7 +35,7 @@ Set `CONNECT_LOCAL=1` in the Cloud Worker to enable this flow after installing a
 
 ### Add a second computer
 
-Uses the same-PC API above, so it needs `CONNECT_LOCAL=1` and works with every helper that supports that API. Account A is the one the AI app is connected to. Account B belongs to the other computer.
+Uses the same-PC API above, so it needs that flow switched on and works with every helper that supports that API. Account A is the one the AI app is connected to. Account B belongs to the other computer.
 
 1. When a tool call needs live data and no game runs on A, the answer can carry `otherComputer`: one sentence with `<issuer>/computer?t=<ticket>`. A link appears unasked at most once a day, and once a month after three unused offers. A question about the connection (`character` → `status` or `sources`) brings one whenever no earlier link is still open. Accounts that already added a computer only get it that way. Reviewer accounts never do.
 2. The ticket is A's account ID and a random number, encrypted and authenticated with AES-GCM under a key derived from the signing key. A keeps the number for 30 minutes and spends it once.

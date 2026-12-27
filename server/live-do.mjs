@@ -33,6 +33,7 @@ import {PURGE_CN_GROUP_ROWS, dropGroupData, dropGroupMembers, groupDataBlock, kn
 
 const checkpointInterval = 2 * 60 * 60_000
 const secondsPerDay = 86_400
+const firstSaveSay = 'Nothing is broken. In one sentence, tell the player that this question is answered from their own character once these steps are done. Say it once, then give the steps.'
 // How long live data for another character waits for that character's save before it switches on its own.
 const switchWait = 3 * 60_000
 // Two computers playing at once never switch, so stop asking for auction retries after a while.
@@ -854,13 +855,13 @@ export class LiveState extends DurableObject {
       reportSaveWait(feed)
       reportUploadFailure(feed, cloudUpload)
       if (paused && feed) feed.explain = cnSyncPaused
-      const message = paused ? cnSyncPaused : 'Waiting for your first save. Log in to WoW with ForeverLink enabled and type /reload in game.\n' +
-        '正在等待首次保存。请启用 ForeverLink 插件，登录魔兽世界并在游戏中输入 /reload。' + (feed && !paused ? '\n' + feed.explain : '')
+      const message = paused ? cnSyncPaused : 'Your AI is connected. Your character has not arrived yet. Log in to WoW with ForeverLink enabled and type /reload in game.\n' +
+        '你的 AI 已经连接，还差你的角色。请启用 ForeverLink 插件，登录魔兽世界并在游戏中输入 /reload。' + (feed && !paused ? '\n' + feed.explain : '')
       const structuredContent = withPlayerSteps({status: paused ? 'cn_sync_paused' : 'waiting_for_first_save',
-        message: message + (paused ? '' : steps('login', 'save')), ...(feed ? {feed} : {})}, args.lang)
-      const {playerSteps} = structuredContent
+        message: message + (paused ? '' : steps('first_save', 'choose_account')), ...(paused ? {} : {say: firstSaveSay}), ...(feed ? {feed} : {})}, args.lang)
+      const {playerSteps, say} = structuredContent
       if (renderCard) structuredContent.card = characterCard('summary', {}, {}, args.lang ?? 'en')
-      return {content: [{type: 'text', text: structuredContent.message + (playerSteps ? '\n' + JSON.stringify({playerSteps}) : '')}], structuredContent}
+      return {content: [{type: 'text', text: structuredContent.message + (playerSteps ? '\n' + JSON.stringify({say, playerSteps}) : '')}], structuredContent}
     }
     if (name === 'dungeon_log' && state?.characters?.[owner]) {
       const live = state.characters[owner]

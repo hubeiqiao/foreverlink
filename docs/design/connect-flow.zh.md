@@ -185,6 +185,6 @@ ForeverLink 页面按实际状态只说下一件事：
 
 ## 实现状态
 
-云端第 1 步及安全评审修正已实现于 `codex/flk-connect-cloud`。`CONNECT_LOCAL` 默认关闭，保留主分支授权页；配套ForeverLink 客户端就绪后在 Cloud Worker 设置 `CONNECT_LOCAL=1`。Glama 仍只走审核员授权，签发及换 token 均检查审核员限制。
+云端第 1 步及安全评审修正已实现于 `codex/flk-connect-cloud`。云端部署默认打开（`CONNECT_LOCAL=1`），部署时设 `CONNECT_LOCAL=0` 可关闭并恢复旧授权页。Glama 仍只走审核员授权，签发及换 token 均检查审核员限制。
 
 ForeverLink 客户端第 2 步已实现于 `codex/flk-connect-companion`。本机页面清除 URL 片段，通过同源 POST 将交接凭证绑定到本机入口创建的连接专用会话。有多个魔兽账号文件夹时，玩家必须选择其一。ForeverLink 客户端首次创建空账号，读取摘要，玩家确认后上传快照并等待 204，再发起批准。本机结果页自动提交回执，云端确认页再自动点「连接」。配对码、已关联浏览器和英雄榜与同机批准共享授权事务结果。待确认的批准有短期有效期，确认连接时才占授权名额。接口字段、来源要求和错误码见[云端文档](../DIRECTORY.md#same-pc-api-for-the-companion)。

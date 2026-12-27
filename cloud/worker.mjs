@@ -284,9 +284,14 @@ const strings = {
     expires: minutes => `Code works for ${minutes} more minute${minutes === 1 ? '' : 's'}.`,
     code: 'Pairing code',
     approveHere: 'Approve on this computer',
-    approveHint: 'Opens ForeverLink on this computer. Install it first from <a href="https://wowforeverlink.com">wowforeverlink.com</a>.',
+    approveHint: 'Opens ForeverLink on this computer. <a href="https://wowforeverlink.com" target="_blank" rel="noopener">Install it first</a>. If your browser shows an error, go back to this page and open the steps below.',
     pairOther: 'Approval didn’t work, or your AI is on another device?',
-    pairFallback: 'On your WoW computer, open <strong>ForeverLink Pairing</strong>, click Get pairing code and paste it here.',
+    pairFallback: 'AI on another device? On the computer where you play, open <strong>ForeverLink Pairing</strong>, click Get pairing code and paste it here.',
+    phone: [
+      'On the computer where you play, double-click <strong>ForeverLink Pairing</strong> on the desktop. If it is not there, open <strong>wowforeverlink.com</strong> on that computer and install ForeverLink first.',
+      'Click <strong>Get pairing code</strong>.',
+      'Enter the code here.',
+    ],
     hint: `On the computer where you play, open <strong>ForeverLink Pairing</strong> from its desktop shortcut and copy the code. One code connects up to ${pairUses} apps for ${pairTTL / 60_000} minutes.`,
     allow: 'Allow read access', next: 'Continue', cancel: 'Cancel',
     armory: 'No addon? Use your Armory character', region: 'Region',
@@ -317,9 +322,10 @@ const strings = {
       phone: 'Open this link on the computer where you play.',
       help: 'Nothing opened?',
       steps: [
-        'If ForeverLink is not on this computer yet, open <a href="https://wowforeverlink.com">wowforeverlink.com</a> and install it. If it is, double-click <strong>ForeverLink Pairing</strong> on the desktop.',
-        'Start the game and log in to your character. Press Enter, type /reload and press Enter again.',
+        'If ForeverLink is not on this computer yet, open <a href="https://wowforeverlink.com" target="_blank" rel="noopener">wowforeverlink.com</a> and install it. If it is, double-click <strong>ForeverLink Pairing</strong> on the desktop.',
+        'If the game is open, quit it fully. Start it and log in to your character. Press Enter, type /reload and press Enter again.',
         'Come back to this page, reload it and click <strong>Approve on this computer</strong>.',
+        'Choose the line with your character’s name and click <strong>Allow and connect</strong>.',
       ],
       linked: ['This computer is linked', 'You can close this page. Your AI reads the computer where the game is running.'],
       remove: ['Remove this link?', name => `AI apps on the other computer will no longer be able to read ${name ? `the computer playing <strong>${name}</strong>` : 'the computer you added'}.`, 'Remove link'],
@@ -342,9 +348,14 @@ const strings = {
     character: label => `角色：<strong>${label}</strong>`, expires: minutes => `配对码还能用 ${minutes} 分钟。`,
     code: '配对码',
     approveHere: '在这台电脑上批准',
-    approveHint: '会打开这台电脑上的 ForeverLink 客户端，需要先从 <a href="https://wowforeverlink.com/zh">wowforeverlink.com</a> 安装。',
+    approveHint: '会打开这台电脑上的 ForeverLink 客户端，需要<a href="https://wowforeverlink.com/zh" target="_blank" rel="noopener">先安装</a>。如果浏览器显示出错，请返回这个页面，展开下面的步骤。',
     pairOther: '批准没成功，或 AI 在另一台设备上？',
-    pairFallback: '在玩游戏的电脑上打开桌面上的 <strong>ForeverLink Pairing</strong>，点「获取配对码」，粘贴到这里。',
+    pairFallback: 'AI 在另一台设备上？在玩游戏的电脑上打开桌面上的 <strong>ForeverLink Pairing</strong>，点「获取配对码」，粘贴到这里。',
+    phone: [
+      '在你玩游戏的电脑上，双击桌面上的 <strong>ForeverLink Pairing</strong>。如果没有这个图标，先在那台电脑上打开 <strong>wowforeverlink.com/zh</strong> 安装 ForeverLink。',
+      '点<strong>「获取配对码」</strong>。',
+      '把配对码填到这里。',
+    ],
     hint: `在你玩游戏的电脑上，从桌面快捷方式打开 <strong>ForeverLink Pairing</strong>，复制配对码。一个配对码 ${pairTTL / 60_000} 分钟内最多可连接 ${pairUses} 个应用。`,
     allow: '允许读取', next: '继续', cancel: '取消',
     armory: '没装插件？使用英雄榜角色', region: '地区',
@@ -396,9 +407,10 @@ const strings = {
       phone: '请在你玩游戏的电脑上打开这个链接。',
       help: '点了没反应？',
       steps: [
-        '这台电脑还没装 ForeverLink：打开 <a href="https://wowforeverlink.com/zh">wowforeverlink.com</a> 安装。已经装了：双击桌面上的 <strong>ForeverLink Pairing</strong>。',
-        '启动游戏，登录你的角色。按回车，输入 /reload，再按回车。',
-        '回到这个页面，刷新一下，再点<strong>在这台电脑上批准</strong>。',
+        '这台电脑还没装 ForeverLink：打开 <a href="https://wowforeverlink.com/zh" target="_blank" rel="noopener">wowforeverlink.com</a> 安装。已经装了：双击桌面上的 <strong>ForeverLink Pairing</strong>。',
+        '如果游戏开着，先完全退出。启动游戏，登录你的角色。按回车，输入 /reload，再按回车。',
+        '回到这个页面，刷新一下，再点<strong>「在这台电脑上批准」</strong>。',
+        '选择有你角色名字的那一行，点<strong>「允许并连接」</strong>。',
       ],
       linked: ['这台电脑已关联', '可以关掉这个页面了。游戏在哪台电脑上运行，你的 AI 就读取哪台。'],
       remove: ['要解除关联吗？', name => `另一台电脑上的 AI 应用将不能再读取${name ? `正在玩<strong>「${name}」</strong>的电脑` : '你添加的那台电脑'}。`, '解除关联'],
@@ -432,9 +444,12 @@ function armoryForm(t, entry, message, challenge) {
   </form>`
 }
 
-function codeFields(t, entry, autofocus, fallback = false) {
-  const label = fallback ? `<p class="hint" id="pair-hint" style="margin-bottom:8px">${t.pairFallback}</p>`
-    : `<label for="pair">${t.code}</label>`
+const stepList = (steps, id = '') => `<ol${id && ` id="${id}"`}>${steps.map(step => `<li>${step}</li>`).join('')}</ol>`
+
+// With a lead, that text says where the code comes from and takes the place of the label and the hint.
+function codeFields(t, entry, autofocus, lead = '') {
+  const fallback = Boolean(lead)
+  const label = lead || `<label for="pair">${t.code}</label>`
   const description = fallback ? '' : `
     <p class="hint" id="pair-hint">${t.hint}</p>`
   return `${label}
@@ -479,15 +494,22 @@ function consent(lang, redirect, providerName, message = '', status = 200, heade
   ${confirmation ? `<p class="who">${detail}</p>` : ''}
   ${entry ? '' : alert(message)}
   <form id="cancel" method="post"></form>
-  ${local ? `<div class="actions">
+  ${local?.phone ? `<form class="decide" method="post">
+    ${codeFields(t, entry, false, stepList(t.phone, 'pair-hint'))}
+    <div class="actions">
+      <button class="primary" type="submit">${t.next}</button>
+      <button class="quiet" form="cancel" name="decision" value="cancel">${t.cancel}</button>
+    </div>
+  </form>` : local ? `<div class="actions">
     ${approveLink(t, local)}
   </div>
   <p class="hint approve-hint">${t.approveHint}</p>
   <div class="actions"><button class="quiet" form="cancel" name="decision" value="cancel">${t.cancel}</button></div>
-  <details class="other"${local.phone ? ' open' : ''}>
+  <details class="other">
     <summary>${t.pairOther}</summary>
+    ${stepList(t.computer.steps)}
     <form class="decide" method="post">
-      ${codeFields(t, entry, false, true)}
+      ${codeFields(t, entry, false, `<p class="hint" id="pair-hint" style="margin-bottom:8px">${t.pairFallback}</p>`)}
       <div class="actions"><button class="quiet" type="submit">${t.next}</button></div>
     </form>
   </details>` : `<form class="decide" method="post">
@@ -611,7 +633,7 @@ ${computerConsent(t)}
 ${phone ? alert(c.phone) : `<div class="actions">
   ${approveLink(t, request)}
 </div>
-<details class="other"><summary>${c.help}</summary><ol>${c.steps.map(step => `<li>${step}</li>`).join('')}</ol></details>`}
+<details class="other"><summary>${c.help}</summary>${stepList(c.steps)}</details>`}
 </main></html>`, undefined, 200, {'Content-Language': t.lang, Vary: 'Accept-Language'})
   if (request) {
     response.headers.append('Set-Cookie', writeConnectCookie(connectCookie, nonce, 'Lax'))
@@ -817,7 +839,7 @@ async function authorize(req, env, url) {
       provider, browser, await digest(landing), await rateKey(req, env))
     const response = renderConsent('', 200, {'Set-Cookie': writeConnectCookie(connectCookie, nonce, 'Lax')},
       undefined, undefined, linked, challengeKey(env),
-      // A phone can’t approve “on this computer”, so it sees the code field at once.
+      // A phone can’t approve “on this computer”, so it gets the steps for a code instead.
       request && {...request, phone: phoneBrowser(req)})
     if (request) response.headers.append('Set-Cookie', writeConnectCookie(landingCookie, landing, 'None'))
     return response

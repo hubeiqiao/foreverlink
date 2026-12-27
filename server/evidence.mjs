@@ -396,7 +396,10 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
     if (followUp) result.followUp = followUp
     const both = data => ({content: [{type: 'text', text: JSON.stringify(data, replacer)}], structuredContent: card ? {...data, card} : data})
     // Charts repeat values of the answer, so they give way before any of its rows.
-    const drawn = visual && both({...result, visual})
+    // They come before the values: with the charts last, ChatGPT printed a table and drew only when asked.
+    // Only a warning about old data and the player's own steps come before them.
+    const {notLive, playerSteps, ...values} = result
+    const drawn = visual && both({...(notLive ? {notLive} : {}), ...(playerSteps ? {playerSteps} : {}), visual, ...values})
     const page = drawn && fits(drawn) ? drawn : both(result)
     if (!result.playerSteps || fits(page)) return page
     // Fewer rows can still make room for the rest, until one recipe is left.

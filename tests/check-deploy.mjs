@@ -54,7 +54,7 @@ assert.ok(cloud.durable_objects.bindings.some(binding => binding.name === 'PUBLI
 assert.ok(cloud.durable_objects.bindings.some(binding => binding.name === 'USAGE' && binding.class_name === 'CloudUsage'))
 assert.equal(cloud.vars.CLOUD_ORIGIN, 'https://cloud.example.org')
 assert.equal(cloud.vars.CLOUD_ENABLED, '1')
-assert.equal(cloud.vars.CONNECT_LOCAL, undefined)
+assert.equal(cloud.vars.CONNECT_LOCAL, '1')
 assert.equal(cloud.ratelimits.find(binding => binding.name === 'CONNECT_RATE').simple.limit, 30)
 assert.equal(cloud.observability.logs.invocation_logs, false)
 assert.equal(cloud.observability.logs.enabled, true)

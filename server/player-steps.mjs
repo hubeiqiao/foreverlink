@@ -34,12 +34,18 @@ const visit = (goal, who, more = []) => () => ({goal, steps: [who, ...more, clos
 const panel = (goal, tab, more = []) => ({goal, steps: [['Leave combat.', '先脱离战斗。'], characterWindow, tab, ...more], wait: now, worked: askAgain})
 const tabs = {reputation: ['Reputation', '声望'], currency: ['Currency', '货币'], skills: ['Skills', '技能']}
 
+// Disconnect comes first: an AI app that is already connected, for example to an Armory character, shows no Connect button.
+const approve = [
+  ['In ChatGPT, open Settings, then Plugins (or Apps), and choose ForeverLink. If it is connected, click Disconnect. Then click Connect. In another AI app, do this in its list of connectors.',
+    '在 ChatGPT 里打开「设置」→「插件」（或「应用」），选择 ForeverLink。如果显示已连接，先断开，再点击「连接」。用别的 AI 应用时，在它的连接器列表里这样做。'],
+  ['On the page that opens in your browser, click Approve on this computer.', '在浏览器打开的页面上，点击「在这台电脑上批准」。'],
+  ['Choose the line with your character’s name and click Allow and connect.', '选择有你角色名字的那一行，点击「允许并连接」。']]
+
 // Each text is [English, Chinese]. The order here is the order of the answer: what must work first comes first.
 const PROCEDURES = {
   helper_install: () => ({goal: ['Connect the game to your AI', '把游戏连接到你的 AI'], steps: [
     ['On the Mac or Windows PC where you play, open https://wowforeverlink.com and install the ForeverLink helper. It also installs the addon.', '在你玩游戏的 Mac 或 Windows 电脑上打开 https://wowforeverlink.com，安装 ForeverLink 客户端。它会一起装好插件。'],
-    ['In your AI app, click Connect for ForeverLink, then choose Approve on this computer.', '在你的 AI 应用里点击连接 ForeverLink，然后选择在这台电脑上批准。'],
-    ['Start World of Warcraft, or quit it fully and start it again if it was open. Log in to your character.', '启动魔兽世界；如果已经开着，先完全退出再启动。登录你的角色。'], reload],
+    ['Start World of Warcraft, or quit it fully and start it again if it was open. Log in to your character.', '启动魔兽世界；如果已经开着，先完全退出再启动。登录你的角色。'], reload, ...approve],
   wait: saved, worked: ['Ask again. The answer then names your character’s bags or gold.', '再问一次，答案里会出现你角色的背包或金币。']}),
   helper_restart: () => ({goal: ['Start the ForeverLink helper again', '让 ForeverLink 客户端重新运行'], steps: [
     ['Finish what you are doing, then close the game.', '先把游戏里手头的事做完，然后关掉游戏。'],
@@ -59,6 +65,13 @@ const PROCEDURES = {
     ['On the character selection screen, press Esc and click AddOns. Tick ForeverLink, then click Okay.', '在选择角色的界面按 Esc，点击「插件」，勾选 ForeverLink，点击「确定」。'],
     ['Enter the world with this character and stay out of combat.', '用这个角色进入游戏，不要进入战斗。']],
   wait: minute, worked: ['Ask again. If it is still missing, restart the computer and log in to the game again.', '再问一次。如果还是没有，重启电脑，再登录游戏。']}),
+  first_save: () => ({goal: ['Send your character for the first time', '第一次发送你的角色'], steps: [
+    ['Quit World of Warcraft fully, then start it again. A game that was open during the install has not loaded ForeverLink yet.', '完全退出魔兽世界，再重新启动。安装时开着的游戏还没有载入 ForeverLink。'],
+    ['On the character selection screen, press Esc and click AddOns. Tick ForeverLink, then click Okay. If it is not in the list, install it again from https://wowforeverlink.com.', '在选择角色的界面按 Esc，点击「插件」，勾选 ForeverLink，点击「确定」。如果列表里没有，到 https://wowforeverlink.com/zh 重新安装。'],
+    ['Enter the world with the character you want to ask about and stay out of combat.', '用你想问的那个角色进入游戏，不要进入战斗。'], reload],
+  wait: saved, worked: ['Ask again. The answer then names your character. If not, restart the computer, log in to the game and type /reload once more.', '再问一次，答案里会出现你的角色。如果没有，重启电脑，登录游戏，再输入一次 /reload。']}),
+  choose_account: () => ({goal: ['Only if the steps above did not help: choose the right WoW account', '只有上面的步骤没有用时才做：选择正确的魔兽账号'], steps: approve,
+  wait: minute, worked: ['Your browser returns to your AI app. Ask again.', '浏览器会回到你的 AI 应用。再问一次。']}),
   update_addon: () => ({goal: ['Update the ForeverLink addon', '更新 ForeverLink 插件'], steps: [
     ['Quit World of Warcraft fully.', '完全退出魔兽世界。'],
     ['Open the CurseForge app. Choose World of Warcraft and its Forever version, search for ForeverLink and update it. If it is not there yet, install it.', '打开 CurseForge 应用，选择 World of Warcraft 和它的 Forever 版本，搜索 ForeverLink 并更新。如果那里还没有，就安装。'],
@@ -254,7 +267,8 @@ export function withPlayerSteps(data, lang, first) {
   if (clean.demo) return clean
   if (first && found.size) found.set(first, new Set())
   // What must be repeated anyway: a login after new files, or a read after a restart, already does these.
-  if (found.has('helper_install')) for (const id of ['helper_update', 'helper_restart', 'login', 'update_addon', 'reload', 'save']) found.delete(id)
+  if (found.has('helper_install')) for (const id of ['helper_update', 'helper_restart', 'login', 'first_save', 'choose_account', 'update_addon', 'reload', 'save']) found.delete(id)
+  if (found.has('first_save')) for (const id of ['login', 'reload', 'save']) found.delete(id)
   if (found.has('helper_update')) for (const id of ['helper_restart', 'login', 'update_addon', 'restart_game', 'reload', 'save']) found.delete(id)
   if (['login', 'helper_restart', 'update_addon', 'restart_game'].some(id => found.has(id))) found.delete('reload')
   if (found.has('update_addon')) found.delete('restart_game')

@@ -73,6 +73,8 @@ code {
   background: rgba(239,143,122,.10); box-shadow: inset 0 0 0 1px rgba(239,143,122,.40);
 }
 form.decide { margin-top: 24px; }
+.consent ol { margin: 14px 0; padding-left: 1.4em; color: var(--soft); font-size: .9375rem; line-height: 1.5; }
+.consent li + li { margin-top: 8px; }
 label { display: block; margin-bottom: 8px; font-weight: 600; color: var(--ink); }
 .code {
   display: block; width: 100%; min-height: 64px; margin: 0; padding: 10px 12px 10px calc(12px + .4em);

@@ -50,7 +50,7 @@ function unzip(buffer) {
 // Package layout. Both products accept the manifest at the archive root.
 // More skills can be dropped into integrations/plugin/skills/<name>/SKILL.md; these must stay.
 const skills = [...files.keys()].filter(f => f.startsWith('skills/'))
-for (const skill of ['auction-flips', 'auction-house-plan', 'character-upgrade', 'getting-started', 'personal-fight-review', 'raid-readiness', 'team-review']) assert.ok(skills.includes(`skills/${skill}/SKILL.md`), skill)
+for (const skill of ['auction-flips', 'auction-house-plan', 'character-growth', 'character-upgrade', 'getting-started', 'personal-fight-review', 'raid-readiness', 'team-review']) assert.ok(skills.includes(`skills/${skill}/SKILL.md`), skill)
 assert.ok(skills.every(f => /^skills\/[a-z0-9-]+\/SKILL\.md$/.test(f)), 'one SKILL.md per skill folder')
 const expected = ['.claude-plugin/plugin.json', '.mcp.json', 'LICENSE', 'README.md', 'assets/foreverlink-icon.png',
   'assets/foreverlink-logo.png', 'mcp.json', 'plugin.json', ...skills]
@@ -119,6 +119,7 @@ for (const name of expected.filter(f => f.startsWith('skills/'))) {
   // Every result carries feed.status, so a separate status call only costs time.
   assert.match(body, /^\s*# [^\n]+\n[^#]*## Check the connection\n[^#]*`feed\.status`/, `${name}: connection check first`)
   assert.match(body, /`companion_offline`[^\n]*ForeverLink helper[^\n]*reconnect ForeverLink/, `${name}: offline guidance`)
+  if (dir !== 'getting-started') assert.match(body, /No ForeverLink tool can be called, or it asks to connect or sign in[^\n]*“Not connected yet” in the getting-started skill/, `${name}: not connected`)
   assert.match(body, /no realms or servers\. Never ask for a realm, server or PvP type/, `${name}: realms`)
   assert.match(body, /Never suggest automation, bots,[^\n]*memory reading/, `${name}: no automation`)
   assert.match(body, /Never call WoW Forever a private server/, `${name}: wording`)
@@ -150,6 +151,19 @@ const built = spawnSync(process.execPath, ['scripts/build-plugin.mjs', listingZi
 assert.equal(built.status, 0, built.stderr)
 const listed = spawnSync('unzip', ['-Z1', listingZip], {encoding: 'utf8'}).stdout.split('\n').filter(name => name.startsWith('skills/') && !name.endsWith('/'))
 assert.deepEqual(listed.sort(), skills, 'directory package has every skill')
+// No tool answers before the player connects, so the skill alone leads there. Its button names are the real ones.
+const start = files.get('skills/getting-started/SKILL.md').toString('utf8')
+assert.match(start.match(/^description: .+$/m)[0], /not connected[^]*sign in[^]*whatever the player asked/)
+const [connect] = start.match(/## Not connected yet\n[^]*?(?=\n## )/)
+assert.match(connect, /needs no tool\. Nothing is broken/)
+assert.match(connect, /install[^]*quit it fully[^]*\/reload[^]*click Connect[^]*Approve on this computer[^]*It worked when/i)
+assert.doesNotMatch(connect, /`|terminal|command/i)
+const pages = read('cloud/worker.mjs') + read('companion/pair_page.py')
+for (const label of ['Approve on this computer', 'Allow and connect', 'Get pairing code', 'Allow read access', 'No addon? Use your Armory character',
+  '在这台电脑上批准', '允许并连接', '获取配对码', '允许读取', '没装插件？使用英雄榜角色']) {
+  assert.ok(connect.includes(label), label)
+  assert.ok(pages.includes(`'${label}'`), `${label} is a button or heading`)
+}
 const raidSkill = files.get('skills/raid-readiness/SKILL.md').toString('utf8')
 assert.match(raidSkill, /`character_card` with `view: "raid"`/)
 assert.match(raidSkill, /`readiness` with `view: "raid"`/)

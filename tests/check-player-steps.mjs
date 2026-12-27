@@ -213,6 +213,18 @@ test('every procedure has short steps, a wait and a sign that it worked, in both
   }
 })
 
+test('an AI app that is already connected is told to disconnect before it connects again', () => {
+  for (const id of ['helper_install', 'choose_account']) {
+    assert.match(procedure(id).steps.join('\n'), /ChatGPT[^]*Disconnect\. Then click Connect[^]*Approve on this computer[^]*Allow and connect/)
+    assert.match(procedure(id, [], true).steps.join('\n'), /ChatGPT[^]*先断开，再点击「连接」[^]*在这台电脑上批准[^]*允许并连接/)
+  }
+  // The local page allows only a character that the game has saved, so the game comes first.
+  const install = procedure('helper_install').steps
+  assert.ok(install.findIndex(text => text.includes('/reload')) < install.findIndex(text => text.includes('Disconnect')))
+  const {playerSteps} = withPlayerSteps({why: 'x' + steps('login', 'save', 'reload', 'first_save', 'choose_account')}, 'en')
+  assert.deepEqual(playerSteps.procedures.map(row => row.id), ['first_save', 'choose_account'])
+})
+
 test('every answer about missing data carries the steps', () => {
   const found = new Map()
   for (const state of Object.keys(states)) for (const {label, name, args, input} of answers(state, 'en')) {

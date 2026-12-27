@@ -13,7 +13,7 @@ Look for ForeverLink's MCP tools (`character`, `journal`, `equipment`, `economy`
 
 Fetch the most specific view before answering questions about the player's own character, inventory, progress, prices or crafting costs unless the conversation already contains sufficiently fresh evidence. Specify the view explicitly. Report missing, incomplete or stale evidence and never invent player-specific values.
 
-If there are no ForeverLink tools, go to section 4.
+If there are no ForeverLink tools, or they ask to connect or sign in, nothing is broken: the player has not connected yet. Say in one sentence what their question will be answered from once ForeverLink is connected, then go to section 4. Do not guess what the character has.
 
 ## 2. Pick the view
 
@@ -56,6 +56,6 @@ When inventory, listings, mailbox outcomes or scans affect the answer, fetch the
 Ask which assistant the user wants to use, then follow https://github.com/hubeiqiao/foreverlink/blob/main/docs/SETUP_PROMPT.md:
 
 - **Claude Code, Codex, Gemini CLI, Cursor or Claude Desktop:** local stdio. Clone the repo into a permanent folder, install the addon into `_forever_/Interface/AddOns`, run the companion once, then register `server/local-mcp.mjs` with the client (for Claude Code: `claude mcp add --transport stdio --scope user forever -- <node> <repo>/server/local-mcp.mjs`).
-- **ChatGPT or Claude on the web:** ForeverLink Cloud at `https://mcp.wowforeverlink.com/mcp` as a custom OAuth connector. Without the addon, the user can choose "No addon? Use your Armory character" on its sign-in page and enter the character's name and surname.
+- **ChatGPT or Claude on the web:** Install the helper from https://wowforeverlink.com on the computer where the player plays, quit and restart the game, log in and type `/reload`. In ChatGPT, open the [ForeverLink plugin](https://chatgpt.com/plugins/plugin_asdk_app_6b19c25d84688191a7457cb7cdf257aa) and click **Connect**. In other apps, add ForeverLink Cloud at `https://mcp.wowforeverlink.com/mcp` as a custom OAuth connector. On the page that opens, click **Approve on this computer**, choose the line with the character’s name and click **Allow and connect**. On a phone, enter a code from **ForeverLink Pairing** on that computer’s desktop. Without the addon, the user can choose "No addon? Use your Armory character" on its sign-in page and enter the character's name and surname.
 
 The user enters pairing codes, tokens and passwords themselves. Never type them, ask for them in chat or print them.

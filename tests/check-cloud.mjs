@@ -3872,8 +3872,17 @@ await test('verified companion handoff previews without a snapshot and connects 
     assert.match(html, new RegExp(`>${approve}</a>\\s*</div>\\s*<p class="hint approve-hint">[^]*?</p>\\s*<div class="actions"><button class="quiet" form="cancel"[^>]*>[^<]+</button></div>\\s*<details class="other">\\s*<summary>[\\s\\S]*?${hint}[\\s\\S]*?<input[^>]*name="pair"[\\s\\S]*?>${next}</button>[\\s\\S]*?${armory}`))
     assert.doesNotMatch(html, /<label for="pair"|autofocus/)
   }
-  const phone = await startConnect(f, f.flow(client), {...request.headers, 'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) Mobile/15E148'})
-  assert.match(phone.html, /<details class="other" open>/, 'a phone sees the code field at once')
+  const phone = await f.request(f.flow(client), {headers: {...request.headers, 'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) Mobile/15E148'}})
+  const phoneZh = await f.request(f.flow(client), {headers: {...request.headers, 'Accept-Language': 'zh-CN', 'User-Agent': 'Mozilla/5.0 (Linux; Android 16) Mobile'}})
+  for (const [html, first, approve] of [[await phone.text(), 'If it is not there, open <strong>wowforeverlink.com</strong> on that computer', 'Approve on this computer'],
+    [await phoneZh.text(), '如果没有这个图标，先在那台电脑上打开 <strong>wowforeverlink.com/zh</strong>', '在这台电脑上批准']]) {
+    assert.match(html, new RegExp(`<ol id="pair-hint"><li>[^]*ForeverLink Pairing[^]*${first}[^]*</ol>\\s*<input class="code"[^>]*aria-describedby="pair-hint"`), 'a phone gets the steps and the code field at once')
+    assert.doesNotMatch(html, new RegExp(`${approve}|handoff=|<details`), 'nothing on a phone that only works on the computer')
+  }
+  // A click without the helper ends on the browser’s own error page, so the way back is told before it.
+  assert.match(request.html, /approve-hint">[^<]*<a href="https:\/\/wowforeverlink\.com" target="_blank" rel="noopener">Install it first<\/a>[^<]*shows an error, go back to this page/)
+  assert.match(request.html, /<details class="other">[^]*<ol>[^]*install it[^]*quit it fully[^]*\/reload[^]*reload it and click <strong>Approve on this computer[^]*Allow and connect[^]*<\/ol>[^]*name="pair"/)
+  assert.match(zh.html, /approve-hint">[^]*先安装[^]*返回这个页面[^]*<ol>[^]*完全退出[^]*允许并连接[^]*<\/ol>[^]*name="pair"/)
   const owner = await f.signUp()
   assert.equal((await connectSummary(f, request, null)).status, 401)
   assert.equal((await connectSummary(f, {...request, handoff: 'X'.repeat(43)}, owner)).status, 404)
@@ -4372,6 +4381,14 @@ await test('an unused companion account can link and answer tools before its fir
   })
   assert.match(waiting.content[0].text, /Log in.*\/reload/)
   assert.match(waiting.content[0].text, /登录.*\/reload/)
+  assert.match(waiting.structuredContent.say, /Nothing is broken/)
+  for (const {playerSteps, say} of [waiting.structuredContent, JSON.parse(waiting.content[0].text.split('\n').at(-1))]) {
+    assert.ok(say)
+    const [first, account, ...more] = playerSteps.procedures
+    assert.deepEqual([first.id, account.id, more.length], ['first_save', 'choose_account', 0])
+    assert.match(first.steps.join('\n'), /^Quit World of Warcraft fully[^]*Tick ForeverLink[^]*\/reload/)
+    assert.match(account.steps.join('\n'), /ChatGPT[^]*Disconnect[^]*Connect[^]*Approve on this computer[^]*Allow and connect/)
+  }
   const status = (await (await f.mcp(tokens.access_token, 'tools/call',
     {name: 'character', arguments: {view: 'status'}})).json()).result
   assert.equal(status.structuredContent.status, 'waiting_for_first_save')

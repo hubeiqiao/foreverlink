@@ -62,6 +62,8 @@ test('charts add little, hold no empty values, and every answer stays under its 
     assert.ok(size(result) <= 48 * 1024, view)
     const {visual, ...rest} = result.structuredContent
     if (!visual) continue
+    // Read last, the charts became a table in ChatGPT.
+    assert.ok(Object.keys(result.structuredContent).slice(0, 3).includes('visual'), 'charts come before the values')
     assert.doesNotMatch(JSON.stringify(visual), /null|undefined|NaN/)
     // Text and structured content both carry the chart.
     const added = size(result) - size({content: [{type: 'text', text: JSON.stringify(rest)}], structuredContent: rest})

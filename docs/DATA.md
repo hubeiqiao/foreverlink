@@ -172,7 +172,7 @@ From addon 0.4.71 the same scan, at a faction house, also yields its gear. For e
 
 ## Charts and tables
 
-When an answer has data worth drawing, it carries `visual` (`server/visuals.mjs`): final values with a title and column names, and one hint that asks for a chart or, where the client cannot draw, a table.
+When an answer has data worth drawing, it carries `visual` (`server/visuals.mjs`): final values with a title and column names, and one hint that asks the AI to draw without being asked, or to print a table where the app cannot draw. It comes before the values of the answer, because an AI that reads it last tends to print a table.
 
 | Form | Answers |
 |---|---|

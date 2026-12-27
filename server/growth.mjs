@@ -15,7 +15,7 @@ import titles from '../data/achievement-titles.json' with {type: 'json'}
 // (server/growth-record.mjs) with what the addon and the game date themselves. Only this character, only what was read.
 const NAMES = new Set(['growth', 'milestones', 'journey', 'timeline', 'trajectory', '成长', '成长轨迹', '成长记录', '里程碑'])
 export const isGrowthSection = section => typeof section === 'string' && NAMES.has(section.trim().toLowerCase())
-export const growthPointer = 'Growth over time (milestones, gold, gear, professions): character {"view":"detail","section":"growth"}.'
+export const growthPointer = '成长轨迹|成长|时间线|growth|journey|timeline → first character {"view":"detail","section":"growth"}: dated milestones, then and now, and charts. Never build a timeline from other views or from memory.'
 
 const SHOWN = 30
 const SLOT_ZH = {head: '头部', neck: '颈部', shoulder: '肩部', chest: '胸部', waist: '腰部', legs: '腿部', feet: '脚', wrist: '手腕', hands: '手', finger: '手指',
@@ -180,7 +180,7 @@ export function growthDetail({c, saved, snapshot, db, lang, now, itemName, growt
     milestones: all.slice(0, SHOWN), ...(all.length > SHOWN ? {olderMilestones: all.length - SHOWN} : {}),
     ...(compared?.rows.length || compared?.reputation ? {thenAndNow: compared} : {}),
     ...(Object.keys(missing).length ? {notRecorded: missing} : {}),
-    notes: ['Tell it as a story in order of time: milestones, then and now, then what is next. Say since when it covers. Before that is unknown, so never call it no progress.',
+    notes: ['Tell it as a story in order of time: milestones as a dated list (a timeline diagram is too small to read on a phone), then and now, then what is next. Say since when it covers. Before that is unknown, so never call it no progress.',
       'Days are UTC. after means the change came between that day and date. First on record says nothing about earlier kills, and an item first seen worn may be older.',
       'One answer covers one computer. If the player uses two, days on the other are missing here and its changes carry the day this one saw them.',
       ...(all.some(row => row.kind === 'attunement') ? ['Attunement steps come from the Attune addon and are unverified for Forever.'] : [])],

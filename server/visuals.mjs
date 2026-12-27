@@ -2,7 +2,7 @@ import {recordedGold} from './histories.mjs'
 
 // What an answer can show as a picture. Every chart has its final values, so the AI draws or prints them and calculates
 // nothing. An answer whose point is one number gets none (docs/DATA.md, "Charts and tables").
-export const HINT = 'Draw each chart if you can (line, bar or progress bars). Otherwise print it as a table. Values are final. A missing day has no record: leave a gap, never zero.'
+export const HINT = 'Draw each chart in this answer without being asked, above the text, with the chart or visualization feature of this app (ChatGPT and Claude have one). Do not replace a chart with a table, emoji or an offer to draw it. Print a table only in an app that cannot draw. Values are final. A missing day has no record: leave a gap, never zero.'
 const ROWS = 31
 export const gold = copper => Math.round(copper / 100) / 100
 const known = Number.isFinite
