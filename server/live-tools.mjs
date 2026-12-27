@@ -1031,6 +1031,19 @@ function planPerDay({profitPerUnitCopper, dailyLimit, cooldown, product}, salesP
   return Math.round(units * (dailyLimit?.profitPerUnitCopper ?? profitPerUnitCopper))
 }
 
+// Which house earns more a day, with how fast each one sells. Only the player's own sales decide
+// it here: a few scans days apart miss most of what sells. The list of paying crafts compares the hourly snapshots.
+function houseChoice(plan, neutralUnitProfit, neutral) {
+  const expected = plan.product.expectedPerCraft ?? plan.product.perCraft
+  const share = plan.stationCostCopper > 0 && neutral.salesPerDay > 0 ? stationShare(plan.stationCostCopper, neutral.salesPerDay, expected) : 0
+  const unit = round2(neutralUnitProfit - share)
+  const perDay = {faction: planPerDay(plan, plan.salesPerDay), neutral: planPerDay({...plan, dailyLimit: plan.dailyLimit && {units: plan.dailyLimit.units}, profitPerUnitCopper: unit}, neutral.salesPerDay)}
+  const best = Math.max(perDay.faction ?? 0, perDay.neutral ?? 0), known = [plan.salesBasis, neutral.salesBasis].includes('own_sales')
+  return {better: known && best > 0 ? perDay.faction === best ? 'faction' : 'neutral' : null, profitPerDayCopper: perDay,
+    salesPerDay: {faction: plan.salesPerDay ?? null, neutral: neutral.salesPerDay}, neutralSalesBasis: neutral.salesBasis, neutralProfitPerUnitCopper: unit,
+    hint: 'Sell at better. A higher price at the other house does not make up for slower sales. null: no own sales to judge by. Go by house in makeList (economy craft), else test one or two.'}
+}
+
 // The planned batch can use up the only cheap listing. Reprice the reagents for a day of sales and keep the most
 // profitable amount the listings allow. Null when the batch's own unit profit holds all day, or no depth was seen.
 function dailyLimit({expected, qty, unitProfit, total, rate, order}) {
@@ -2756,6 +2769,11 @@ function craftPlan(live, snapshot, args, now, db, reference, news, context) {
             Object.assign(plan, {confidence: 'low', verdict: 'verify_prices'})
           }
         }
+      }
+      // The neutral price alone says nothing about how many buyers it has. makeList says it for whole lists.
+      if ((filter || itemFilter != null) && rank !== 'neutral' && plan.copper?.neutralProfitBuyingAll != null && plan.copper.bestOutlet === 'auction' && tradable !== false) {
+        const {salesPerDay, salesBasis} = turnoverFor(own, x.item, 'neutral', now, null, nout)
+        plan.houseChoice = houseChoice({...plan, salesPerDay: turnover.salesPerDay, salesBasis: turnover.salesBasis}, plan.copper.neutralProfitBuyingAll / (expected * qty), {salesPerDay, salesBasis})
       }
       plans.push({...plan, profitPerDayCopper: plan.profitPerDayCopper ?? null,
         profitPerUnitCopper: plan.profitPerUnitCopper ?? null, ...turnover})

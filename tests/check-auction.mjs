@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { liveQuery } from '../server/live-tools.mjs'
+import { liveQuery , withPlanRates} from '../server/live-tools.mjs'
 import { contextQuery } from '../server/context-tools.mjs'
 import { projectLive } from '../server/live-schema.mjs'
 import { executeTool, resolveTool, tools } from '../server/tool-query.mjs'
@@ -172,6 +172,17 @@ const checks = {
     assert.deepEqual([byItem[23].salesPerDay, byItem[23].salesBasis, byItem[23].profitPerDayCopper, byItem[23].profitPerUnitCopper], [null, 'none', null, 94990])
     // A vendor buys the whole batch at once.
     assert.deepEqual([byItem[25].salesPerDay, byItem[25].salesBasis, byItem[25].profitPerDayCopper], [null, 'vendor_sale', 4990])
+    // The neutral house asks twice as much for the fast seller, but hardly anyone buys there.
+    const twoHouses = structuredClone(tlive), own2 = twoHouses.characters['fixture-owner'].sections
+    own2.ahScanNeutral = {data: {at: now - 5, market: 'neutral', items: [[21, 400, 50, 50, 400, [[400, 50]]], [23, 200000, 5, 5, 200000, [[200000, 5]]]], ref: []}}
+    twoHouses.priceHistory['fixture-owner'].neutral = {21: [[day - 4, 400, 400, 52], [day, 400, 400, 50]]}
+    const one = item => liveQuery(tsnap, twoHouses, 'craft_plan', {lang: 'en', item}, now).plans[0]
+    const fast = one(21), choice = fast.houseChoice
+    assert.ok(fast.copper.neutralProfitBuyingAll > fast.copper.bestProfitBuyingAll)
+    assert.equal(choice.better, 'faction')
+    assert.ok(choice.profitPerDayCopper.faction > choice.profitPerDayCopper.neutral && choice.salesPerDay.faction > choice.salesPerDay.neutral)
+    assert.equal(one(23).houseChoice.better, null, 'no own sales, no verdict')
+    assert.equal(one(24).houseChoice, undefined, 'nothing to choose without a neutral price')
     // Turnover: the fast seller first, then evidence-backed profit per day, then the gadget with no evidence despite its margin.
     assert.deepEqual(order({}), [21, 22, 25, 24, 23])
     assert.deepEqual(order({sort: 'turnover'}), [21, 22, 25, 24, 23])
