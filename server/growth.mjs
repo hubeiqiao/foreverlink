@@ -66,7 +66,7 @@ function milestones({record, c, saved, snapshot, db, lang, itemName, events, enc
     kills.set(String(row.id), {...known, count: known.count + 1, last: row.eventTime})
   }
   for (const [id, [at, name]] of Object.entries(record?.boss ?? {})) if (!(kills.get(id)?.at <= at)) kills.set(id, {...kills.get(id), name, at})
-  const told = new Set()
+  const told = new Set(), unproven = new Map()
   const firstKill = stat => {
     const {name, place} = bossOf(stat, zh)
     return t(`首次击杀 ${name}`, `First kill: ${name}`) + (place ? t(`（${place}）`, ` (${place})`) : '')
@@ -83,7 +83,14 @@ function milestones({record, c, saved, snapshot, db, lang, itemName, events, enc
     // The game counted exactly the kills on record, so there was none before them.
     const first = ids.length === 1 && row.count > 0 && row.last <= readAt && lifetime.get(ids[0]) === row.count
     const name = zh ? snapshot?.knowledge?.encountersZh?.[row.name] ?? row.name : byKey(db?.names?.bosses, row.name) ?? row.name
-    add(row.at, 'boss', first ? firstKill(ids[0]) : t(`有记录以来首次击杀 ${name}`, `First kill on record: ${name}`))
+    if (first) add(row.at, 'boss', firstKill(ids[0]))
+    else unproven.set(dayOf(row.at), [...unproven.get(dayOf(row.at)) ?? [], {at: row.at, name}])
+  }
+  // One dungeon can bring a dozen of these, and the player may have killed them all before. One line per day.
+  for (const rows of unproven.values()) {
+    const names = rows.sort((a, b) => b.at - a.at).slice(0, 4).map(row => row.name)
+    add(rows[0].at, 'boss', t('有记录以来首次击杀 ', 'First kill on record: ') + names.join(t('、', ', '))
+      + (rows.length > names.length ? t(` 等，共 ${rows.length} 场`, ` and ${rows.length - names.length} more`) : ''))
   }
 
   for (const {at, from, slot, id} of newGear(record, events)) {

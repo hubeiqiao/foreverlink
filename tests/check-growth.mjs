@@ -139,3 +139,11 @@ test('attunements, PvP rank and Legacy challenges are dated milestones', () => {
   assert.match(zh, /传承挑战：/)
   assert.match(JSON.stringify(read('en').growth.notes), /unverified for Forever/)
 })
+
+test('a dungeon run is one line per day, and a proven first kill keeps its own', () => {
+  const kills = Array.from({length: 9}, (_, i) => ({kind: 'encounter', id: 9000 + i, encounter: 'Guard ' + i, success: true, eventTime: now - 2 * DAY + i * 60}))
+  const combat = {encounters: [...kills, {...kills[0], id: 9100, encounter: 'Lone Guard', eventTime: now - DAY}]}
+  const bosses = lang => story(ask({lang}, second, {growth: start, combat})).filter(row => row[2] === 'boss').map(row => row[3])
+  assert.deepEqual(bosses('en'), ["First kill: Onyxia (Onyxia's Lair)", 'First kill on record: Lone Guard', 'First kill on record: Guard 8, Guard 7, Guard 6, Guard 5 and 5 more'])
+  assert.deepEqual(bosses('zh').slice(1), ['有记录以来首次击杀 Lone Guard', '有记录以来首次击杀 Guard 8、Guard 7、Guard 6、Guard 5 等，共 9 场'])
+})
