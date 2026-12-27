@@ -260,7 +260,7 @@ export function addAddonHints(out, name, args, {snapshot, live, db, gear, armory
         // An older addon cannot send item stats, so its update comes first. The scan needs no gear addon.
         const scanned = out.auctionGear
         delete out.auctionGear
-        if (scanned?.addonUpdate || scanned?.step && out.factionFullScan && !out.step) {
+        if (scanned?.addonUpdate || scanned?.tooLarge || scanned?.step && out.factionFullScan && !out.step) {
           delete out.step
           out.reason = scanned.step
           break

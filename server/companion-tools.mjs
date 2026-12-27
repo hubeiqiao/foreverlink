@@ -692,6 +692,12 @@ function combat({encounters, args, snapshot, base, db, c, now, char, groupBlock}
   const term = instanceKey(args.instance)
   const excluded = blockedInstance(args.instance)
   if (excluded) return {...base, ...unavailableInstance(excluded), encounters: []}
+  if (/^ordinary$/i.test(args.encounter ?? '')) {
+    const book = new Map((c?.sections?.spellbook?.data?.tabs ?? []).flatMap(tab => tab.spells ?? []).map(row => [row.id, row.name]))
+    const nameOf = ({id}) => ({id, name: (args.lang === 'en' ? english(spellNames[id], db?.names?.spells?.[id]) : spellNames[id]) ?? book.get(id) ?? null})
+    const fights = mobFights(c, nameOf, loadedAddonVersion(c), args) ?? {status: 'unknown', reason: 'This character has no record of ordinary fights.'}
+    return {...base, status: fights.status, as_of: fights.as_of ?? null, ...(fights.reason ? {reason: fights.reason} : {}), ordinaryFights: fights, encounters: []}
+  }
   const instance = r => args.lang === 'en' ? placeName(db, r.instance, r.instanceID, 'instances') : r.instance
   const bossName = r => (args.lang === 'en' && byKey(db?.names?.bosses, r.encounter)) || bosses[r.encounter] || r.encounter
   // The filter may be in the other language, name one wing, or name the boss.

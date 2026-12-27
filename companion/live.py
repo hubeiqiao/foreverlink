@@ -279,6 +279,8 @@ class State:
     def checkpoint(self):
         # The auction history has its own file. Do not write up to 60 days of it again with every new log line.
         saved = self.history and self.history_path and not self.history_dirty
+        # Without the key, a helper before 0.4.77 starts over from the logs. It cannot run on an empty value.
+        history = {} if saved else {'history': self.history, 'historyDirty': self.history_dirty}
         return {
             'data': {key: value for key, value in self.data.items() if key != 'probe'}, 'current': self.current, 'activeSession': self.active_session,
             'activeAt': None if self.active_at == float('-inf') else self.active_at,
@@ -286,7 +288,7 @@ class State:
                       for key, (started, header, parts) in self.parts.items()],
             'seen': list(self.seen), 'sessionCharacters': self.session_char, 'pending': self.pending,
             'farmEvents': self.farm_events, 'farmLocation': self.farm_location, 'players': self.players,
-            'combat': self.combat.checkpoint(), 'history': None if saved else self.history, 'historyDirty': self.history_dirty,
+            'combat': self.combat.checkpoint(), **history,
         }
 
     def restore(self, checkpoint, combat_streams):
@@ -308,7 +310,7 @@ class State:
         self.farm_events, self.farm_location = checkpoint['farmEvents'], checkpoint['farmLocation']
         self.players = [tuple(player) for player in checkpoint['players']]
         self.combat.restore(checkpoint['combat'], combat_streams)
-        if checkpoint['history'] is not None:
+        if checkpoint.get('history') is not None:  # 0.4.77 and 0.4.78 saved an empty value
             self.history, self.history_dirty = checkpoint['history'], checkpoint['historyDirty']
         elif not self.read_history():
             raise ValueError('the auction history file is gone')  # start over from the logs, which still hold recent scans

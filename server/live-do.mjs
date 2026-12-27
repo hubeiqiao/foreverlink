@@ -19,7 +19,7 @@ import {reserveFeedback, UsageStore} from './usage-store.mjs'
 import {accountHash, background, utcDay} from './usage-metrics.mjs'
 import {canonicalClass, capturedIdentity, classConflict, collisionGuard, describeCharacter, hideMixedStorage, identityWarning, isolateReturn,
   observeChanges, withMarketCapture} from './character-records.mjs'
-import {baseId, claimRecord, derivedId, isolateLogin, isolateMarket, isolateSave, lastLogin, newFamily, noteSave, noteUnproven, ownerAt, proven,
+import {dateByEquipment, baseId, claimRecord, derivedId, isolateLogin, isolateMarket, isolateSave, lastLogin, newFamily, noteSave, noteUnproven, ownerAt, proven,
   renameLive, sameGear, saveOwner, separated, splitHistory, uncertainAfter, withoutUncertain} from './namesakes.mjs'
 import {preRaidRequest} from './pre-raid.mjs'
 import {levelingRequest} from './leveling.mjs'
@@ -602,6 +602,10 @@ export class LiveState extends DurableObject {
     if (derivedId(id)) return {rejected: 'identity_conflict'}
     const family = this.#family(id)
     if (!family) return
+    if (claim?.equipAt) {
+      if (separated(family) || family.strict) dateByEquipment(doc.characters[0], claim.equipAt)
+      else claim = undefined
+    }
     const live = this.get(false), owner = snapshot?.characters?.[0]?.id ?? live?.currentCharacter
     const at = Date.parse(doc.characters[0].levelAt) / 1000
     if (!separated(family)) {

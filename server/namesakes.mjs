@@ -31,8 +31,16 @@ export function readClaim(row, character) {
 // The addon stores the same token with the equipment in its save, which released helpers pass on unchanged.
 export function readSaveClaim(saved) {
   const equip = saved?.readiness?.equip, login = equip?.data?.login, at = Date.parse(saved?.levelAt) / 1000
-  if (saved?.levelSource === addonRecord && token(login?.token) && time(login.since) &&
-      login.since <= equip.eventTime && login.since <= at) return {token: login.token, since: login.since}
+  if (!token(login?.token) || !time(login.since) || !(login.since <= equip.eventTime)) return
+  if (saved.levelSource === addonRecord) return login.since <= at ? {token: login.token, since: login.since} : undefined
+  // A bag addon's level is dated by its file, which is always newer than ForeverLink's own player record.
+  return {token: login.token, since: login.since, equipAt: equip.eventTime}
+}
+// The bag addon keys its rows by first name, so its level can be the other character's. Only the equipment is proven.
+export function dateByEquipment(saved, at) {
+  saved.level = null
+  saved.levelSource = addonRecord
+  saved.levelAt = new Date(at * 1000).toISOString()
 }
 
 const newest = (doc, base, since) => {

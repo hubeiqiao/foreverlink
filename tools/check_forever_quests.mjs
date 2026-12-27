@@ -2,10 +2,11 @@
 // Compare data/forever_quests.json with the lists Questie maintains for WoW Forever.
 // Run it when Blizzard opens content. It only reports: a person removes a group once the game offers its quests.
 import registry from '../data/forever_quests.json' with {type: 'json'}
+import {USER_AGENT} from '../server/reference-prices.mjs'
 
 const base = 'https://raw.githubusercontent.com/Questie/Questie/master/Database/Corrections/'
 const read = async name => {
-  const response = await fetch(base + name, {signal: AbortSignal.timeout(20_000)})
+  const response = await fetch(base + name, {headers: {'User-Agent': USER_AGENT}, signal: AbortSignal.timeout(20_000)})
   if (!response.ok) throw Error(`${name}: HTTP ${response.status}`)
   return response.text()
 }

@@ -177,6 +177,38 @@ test('a save from a session without any question is filed by the token saved wit
   }
 })
 
+// The bag addon's row has no time of its own, so helpers date the level by its file, which is always newer than ForeverLink's
+// own player record. The level and that time can be the other character's.
+test('with a bag addon installed, a save is still filed by the token saved with its equipment', async () => {
+  const f = account(), login = (token, since) => ({equip: {eventTime: since + 3, data: {items: items('A'), login: {token, since}}}})
+  await split(f)
+  const doc = (at, token, since, extra) => save({at, player: at + 1, level: 59, extra: {levelSource: 'SavedVariables:BagBrother', cashSource: 'SavedVariables:BagBrother',
+    bags: {0: [{slot: 1, id: 7001, count: 1}]}, readiness: login(token, since), ...extra}})
+  assert.equal(await f.save(doc(T0 + 900, B1, T0 + 600), T0 + 910), true)
+  assert.equal(await f.save(doc(T0 + 1200, A1, T0 + 1000), T0 + 1210), true)
+  const {current, rows} = await f.read(T0 + 1211)
+  assert.equal(current, X)
+  for (const id of [X, B]) {
+    const [row] = rows[id].save.characters
+    assert.deepEqual([row.level, row.copper, row.bags], [null, null, undefined], 'nothing from the bag addon is filed')
+    assert.ok(row.readiness.equip)
+  }
+  assert.equal(rows[X].save.characters[0].levelAt, new Date((T0 + 1003) * 1000).toISOString())
+  assert.doesNotMatch(text(rows), new RegExp(A1 + '|' + B1 + '|"login"|"claim"'))
+  for (const [i, bad] of [doc(T0 + 1300, A2, T0 + 1250), doc(T0 + 1301, B1, T0 + 20), doc(T0 + 1302, undefined, T0 + 1250)].entries()) {
+    assert.ok(reason(await f.save(bad, T0 + 1310 + i)), 'case ' + i)
+  }
+  // The live level still answers.
+  assert.match(text(await f.ask(T0 + 1320, 'summary')), /"level":30/)
+})
+
+test('with a bag addon, the first of two known characters keeps its saves before the other is uploaded', async () => {
+  const f = account()
+  assert.ok((await f.live(capture({since: T0, at: T0 + 60, equip: items('A'), owner: {token: A1, siblings: [B1]}}))).checkpoint)
+  const equip = {equip: {eventTime: T0 + 803, data: {items: items('B'), login: {token: A1, since: T0 + 800}}}}
+  assert.equal(await f.save(save({at: T0 + 910, player: T0 + 911, extra: {levelSource: 'SavedVariables:BagBrother', readiness: equip}}), T0 + 912), true)
+})
+
 test('a save that arrives after the switch is filed with its own character, without switching back', async () => {
   const f = account()
   await split(f)

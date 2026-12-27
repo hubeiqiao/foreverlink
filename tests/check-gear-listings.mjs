@@ -66,6 +66,25 @@ test('a scan that was read in part says so and asks for a full one', () => {
   assert.match(cut.auctionGear.incomplete, /about 57% of the gear listings were not read.*do not \/reload/)
 })
 
+test('a line break or color code in one effect does not cost the whole scan', () => {
+  for (const mark of ['\n', '\r\n', '|n', '|cn1:', '\u0001']) {
+    const texts = TEXTS.with(4, 'Equip: Chance on spell cast' + mark + 'to summon a fixture.')
+    const kept = stored(body(listed, owned, {texts}))
+    assert.ok(kept, JSON.stringify(mark))
+    assert.doesNotMatch(kept.texts[4], /[\p{Cc}|]/u)
+    assert.deepEqual([kept.rows, kept.texts.length], [body().rows, TEXTS.length])
+  }
+})
+
+test('a scan that was read but too large to send says so', () => {
+  const state = live(null), row = state.characters[id]
+  row.unavailable = {gearListings: {eventTime: at, lineTime: at, observedAt: at, source: 'general.log', reason: 'collector_unavailable'}}
+  const out = ask(state)
+  assert.equal(out.status, 'unknown')
+  assert.match(out.reason, /was read.*too large to send/)
+  assert.doesNotMatch(JSON.stringify(out), /has arrived yet/)
+})
+
 test('a caster compares a one-hander plus an owned off hand with a staff, without a gear addon', () => {
   const out = ask(live(body())), {auctionGear: gear} = out
   assert.equal(out.status, 'known')

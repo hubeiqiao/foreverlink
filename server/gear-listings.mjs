@@ -49,8 +49,11 @@ export function gearListingsData(value) {
       !['level', 'seen', 'beaten', 'more', 'unread'].every(key => count(value[key])) ||
       !['rows', 'names', 'own', 'ownNames'].every(key => line(value[key], 16384)) || !line(value.stats, 4096) || !/^[a-z0-9_,]*$/.test(value.stats)) return
   // The addon's Lua writes an empty list and an empty table alike.
-  const texts = Array.isArray(value.texts) ? value.texts : value.texts && typeof value.texts === 'object' && !Object.keys(value.texts).length ? [] : null
-  if (!texts || texts.length > 300 || !texts.every(text => line(text, 1000))) return
+  const texts = Array.isArray(value.texts) ? [...value.texts] : value.texts && typeof value.texts === 'object' && !Object.keys(value.texts).length ? [] : null
+  if (!texts || texts.length > 300) return
+  // Game tooltips can hold line breaks and color codes. An effect text stands alone, so clean it instead of losing the scan.
+  for (const [i, text] of texts.entries()) if (typeof text === 'string') texts[i] = text.replace(/\|c(?:n[^:|]*:|[0-9a-f]{8})|\|[nr]|[\p{Cc}|]+/giu, ' ')
+  if (!texts.every(text => line(text, 1000))) return
   if (value.part !== undefined && !(Number.isInteger(value.part) && value.part > 0 && value.part < 100)) return
   const {v, at, part, level, seen, beaten, more, unread, stats, rows, names, own, ownNames} = value
   const data = {v, at, ...(value.quick === 1 ? {quick: 1} : {}), ...(part ? {part} : {}), level, seen, beaten, more, unread, stats, texts, rows, names, own, ownNames}
@@ -151,6 +154,12 @@ const gearScan = ['auction_scan:faction', 'auction_scan:gear']
 // The scanned gear against what is worn, or the one step that is missing.
 export function auctionGear({character, job, version, db, args = {}, now, needsUpdate}) {
   const section = character?.sections?.gearListings, data = section?.data
+  // The addon sends an empty record instead of a list that is over the size limit.
+  const tooLarge = character?.unavailable?.gearListings
+  if (!data && tooLarge && now - tooLarge.eventTime <= DAY) {
+    return {status: 'unknown', tooLarge: true, scannedAt: new Date(tooLarge.eventTime * 1000).toISOString(),
+      step: 'The last full scan was read, but its gear list was too large to send. Scanning again now will most likely give the same result. Prices from the scan are not affected: use economy view history or inventory for one item.'}
+  }
   if (!data || !(data.at <= now + 300 && now - data.at <= DAY)) {
     return {status: 'unknown', ...(data ? {scannedAt: new Date(data.at * 1000).toISOString()} : {}), ...(needsUpdate && !data ? {addonUpdate: true} : {}),
       step: needsUpdate && !data ? `Item stats and random suffixes need ForeverLink addon ${GEAR_LISTINGS_ADDON} or later${version ? ` (loaded: ${version})` : ''}. ${version ? 'Update the addon, restart the game' : 'Log in first'}, then run a full scan at a faction auction house.` + steps(version ? 'update_addon' : 'login', ...gearScan)

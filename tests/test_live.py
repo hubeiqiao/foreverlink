@@ -1066,13 +1066,15 @@ class LiveTest(unittest.TestCase):
         self.assertEqual(live.State(fake_alias, **options, checkpoint=unsaved, combat_streams={}).history, wanted)
         st.market_snapshot()
         saved = json.loads(json.dumps(st.checkpoint()))
-        self.assertIsNone(saved['history'])
+        self.assertNotIn('history', saved)  # helpers before 0.4.77 discard a checkpoint without it, and crash on an empty one
         self.assertLess(len(json.dumps(saved)), len(json.dumps(unsaved)))
         restarted = live.State(fake_alias, **options, checkpoint=saved, combat_streams={})
         self.assertEqual(json.loads(json.dumps(restarted.history)), wanted)
         self.assertFalse(restarted.history_dirty)
         # An older helper's checkpoint still wins over the file.
-        self.assertEqual(live.State(fake_alias, **options, checkpoint={**saved, 'history': {}}, combat_streams={}).history, {})
+        self.assertEqual(live.State(fake_alias, **options, checkpoint={**saved, 'history': {}, 'historyDirty': False}, combat_streams={}).history, {})
+        released = {**saved, 'history': None, 'historyDirty': False}  # 0.4.77 and 0.4.78
+        self.assertEqual(json.loads(json.dumps(live.State(fake_alias, **options, checkpoint=released, combat_streams={}).history)), wanted)
         path.unlink()
         with self.assertRaises(ValueError):  # restore_checkpoint then reads the logs from the start
             live.State(fake_alias, **options, checkpoint=saved, combat_streams={})

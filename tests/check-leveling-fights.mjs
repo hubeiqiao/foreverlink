@@ -50,6 +50,26 @@ test('two ways to level are compared from the measured fights', async () => {
   assert.equal(out.spellEstimates.weaponSwing.min, 66)
 })
 
+test('every ordinary fight can be read one by one, in pages', async () => {
+  const live = doc({v: 1, fights: Array.from({length: 23}, (_, i) => fight(i + 1, {foeLevel: i + 1}))})
+  assert.match((await ask(live, 'my_combat')).ordinaryFights.more, /encounter "ordinary"/)
+  const levels = []
+  let offset = 0
+  for (let page = 0; page < 5 && offset !== undefined; page++) {
+    const out = await ask(live, 'my_combat', {encounter: 'ordinary', ...(offset ? {offset} : {})}), {ordinaryFights: o} = out
+    assert.equal(out.status, 'known')
+    assert.equal(out.review, undefined)
+    assert.deepEqual([o.count, o.fights[0].damage, o.fights[0].dps, o.fights[0].casts[0].casts], [23, 300, 30, 4])
+    levels.push(...o.fights.map(f => f.creatureLevel))
+    offset = o.nextOffset
+  }
+  assert.deepEqual(levels, Array.from({length: 23}, (_, i) => i + 1))
+  assert.equal((await ask(live, 'my_combat', {encounter: 'ordinary', limit: 3})).ordinaryFights.fights.length, 3)
+  const none = await ask(doc(null), 'my_combat', {encounter: 'ordinary'})
+  assert.equal(none.status, 'unknown')
+  assert.equal(none.ordinaryFights.status, 'unknown')
+})
+
 test('without records the estimate still answers, and nothing unreleased is offered', async () => {
   const old = await ask(doc(null, {version: '0.4.75'}), 'my_combat')
   assert.ok(old.spellEstimates.spells.length === 2)
