@@ -66,6 +66,8 @@ The Armory has no bags, bank, quests, auctions, currencies or live state. Media,
 
 The player's in-game observations take priority for the fields they cover. Selected gear, item and quest reads can check up to four public IDs against [wuxianwow.com](https://wuxianwow.com/). Each accepted page must match the ID and identify the Forever client build. The lookup excludes provisional drop lists, chain links and NPC locations. A client item level does not validate a suggested BiS rank or a boss name. Results flag remaining addon facts as unverified for Forever. See [profession leveling](PERSONAL-PLANS.md#profession-leveling) for skill range lookups.
 
+When a profession's rank is known but its recipes were never read, `economy` → `craft` adds `possibleCrafts`. It takes the profession's public leveling route from the same site, keeps the recipes within the rank and ranks them with the same sales estimates as learned recipes. The request names only the profession: the rank and the character stay on ForeverLink's side. One question looks up at most two professions with at most ten reads, from the shared 30-day cache and daily budget. These recipes are not confirmed as learned, so they never enter `plans`, `makeList` or `counts`. If the site fails or the budget is used up, the block says so and the rest of the answer stays.
+
 ## Region reference prices
 
 Each TradeSkillMaster reference identifies its WoW Forever US or EU region and observation date. Keep it separate from the player's auction scan and from CN house listings supplied by wuxianwow.com.

@@ -1,11 +1,12 @@
 import {completedQuests} from './journals.mjs'
 import {englishQuest, englishStanding, factionName, placeName} from './name-catalog.mjs'
 import {blockedInstance, blockedQuest, classicOrigin, closedQuest, questOrigin, questRule, foreverRaids, gateBeforeOpen, instanceInfo, raidGateFor, raidSummary} from './forever-content.mjs'
-import { characterCashObservation, characterCurrencies, characterLevelObservation, defaultCharacter, feedStatus, loadedAddonVersion, locationObservation, englishItem, itemNames, ownListingPricer, pendingAuctionSales, priceBook, restedXpGuide, vendorFacts } from './live-tools.mjs'
+import { characterCashObservation, characterCurrencies, characterLevelObservation, defaultCharacter, feedStatus, loadedAddonVersion, locationObservation, englishItem, itemNames, mailboxCapture, ownAuctionData, ownListingPricer, pendingAuctionSales, priceBook, restedXpGuide, turnoverFor, vendorFacts } from './live-tools.mjs'
 import { gearUpgrades } from './gear-tools.mjs'
 import {canTrade} from './feasibility.mjs'
 import {recordedGold} from './histories.mjs'
-import {ownedCounter, sumKnown} from './known.mjs'
+import {ownedCounter, sumKnown, unboundStock} from './known.mjs'
+import {saleCutPercent} from './auction-deposits.mjs'
 import { primeQuestIndex, questAllowedFor, questsSeen } from './quest-tools.mjs'
 import {readAgain, steps} from './player-steps.mjs'
 
@@ -58,7 +59,6 @@ export const ownsKey = own => item => {
   const {owned, atLeast} = own(item, {key: item !== NECK})
   return owned ?? atLeast
 }
-const unboundCount = (ctx, item) => sum(Object.values(ctx.bindings?.[item] ?? {}), counts => counts.unbound)
 
 function makeNames(snapshot, char, c, args, db, gear) {
   const names = itemNames(c, char, args)
@@ -74,12 +74,36 @@ function quote(book, item) {
   return p?.copper > 0 && !p.stale ? p : null
 }
 
-function netWorth({snapshot, live, ctx, char, c, now, args, name, book}) {
+// What the goods bring for certain enough to say "at least": the vendor price, or the auction price after the cut for
+// the units that the known sales rate sells within this many days. An asking price alone proves nothing.
+const PROVEN_DAYS = 7
+function provenGoods({lots, stock, own, book, vendor, now}) {
+  const left = new Map()
+  let vendorCopper = 0, auctionCopper = 0
+  const add = (item, units, house, asked) => {
+    const key = house + ':' + item, sell = vendor[item]?.sell > 0 ? vendor[item].sell : 0
+    const p = quote(book, item), seen = p && (!p.house || p.house === house) ? p.copper : null
+    if (!left.has(key)) left.set(key, Math.floor((turnoverFor(own, item, house, now, null, seen ? p : null).salesPerDay ?? 0) * PROVEN_DAYS))
+    const sold = own.results.filter(r => r.item === item && r.house === house && r.status === 'sold' && r.gross > 0 && r.quantity > 0).map(r => r.gross / r.quantity)
+    const price = Math.min(...[asked, seen ?? (sold.length ? Math.min(...sold) : null)].filter(value => value > 0))
+    // Without a quote or an own sale the asking price is the only price known.
+    const net = seen || sold.length ? price * (1 - saleCutPercent[house] / 100) : 0
+    const sells = net > sell ? Math.min(units, left.get(key)) : 0
+    left.set(key, left.get(key) - sells)
+    auctionCopper += sells * net
+    vendorCopper += (units - sells) * sell
+  }
+  for (const {item, quantity, house, unitCopper, bidOnly} of lots) if (!bidOnly) add(item, quantity, house, unitCopper)
+  for (const [item, units] of stock) if (canTrade(vendor[item]) !== false) add(item, units, 'faction', null)
+  return {vendor_copper: Math.round(vendorCopper), auction_copper: Math.round(auctionCopper)}
+}
+
+function netWorth({snapshot, live, ctx, char, c, now, args, name, book, stock}) {
   const [cash, cashAt, cashSource] = characterCashObservation(snapshot, char, c)
-  const houses = c?.sections?.auctions?.data?.houses || {}
+  const own = ownAuctionData(live, char?.id ?? args.id, c, snapshot, char, now), {houses} = own
   const active = Object.fromEntries(Object.entries(houses).filter(([, h]) => h.at <= now && h.at > now - 2 * DAY))
   const lotPrice = ownListingPricer(live, char?.id ?? args.id, c, snapshot, char, now)
-  const lots = Object.entries(active).flatMap(([house, h]) => (h.items || []).map(r => r.buyout === 0 ? {bidOnly: true} : lotPrice(r, house, h.at)))
+  const lots = Object.entries(active).flatMap(([house, h]) => h.items.map(r => ({...r, house, ...(r.buyout === 0 ? {bidOnly: true} : lotPrice(r, house, h.at))})))
   // A lot without a buyout sells for its highest bid, which nobody knows yet. It is left out, never worth 0.
   const bidOnly = lots.filter(r => r.bidOnly).length, priced = lots.filter(r => !r.bidOnly)
   const unknownLots = priced.filter(r => r.lotCopper === null).length
@@ -87,9 +111,8 @@ function netWorth({snapshot, live, ctx, char, c, now, args, name, book}) {
   const vendor = vendorFacts(c, char, snapshot)
   let unpriced = 0
   const items = []
-  for (const item of Object.keys(ctx.bindings || {}).map(Number)) {
-    const qty = unboundCount(ctx, item)
-    if (!qty || canTrade(vendor[item]) === false) continue
+  for (const [item, qty] of ctx.bindings ? stock : []) {
+    if (canTrade(vendor[item]) === false) continue
     const p = quote(book, item)
     const unit = p?.copper ?? vendor[item]?.sell
     if (!(unit > 0)) {
@@ -101,12 +124,15 @@ function netWorth({snapshot, live, ctx, char, c, now, args, name, book}) {
   }
   const inventory = ctx.bindings ? sum(items, x => x.value_copper) : null
   // Without the cash there is no net worth to name. Without another part the total is the least it can be.
-  const {known, missing} = sumKnown({cash, auctions, inventory})
+  const mailGold = mailboxCapture(c, now)?.money || 0
+  const {known, missing} = sumKnown({cash, auctions, inventory, ...(mailGold ? {mail: mailGold} : {})})
   const total = missing.includes('cash') ? null : known
-  const least = total !== null && (missing.length > 0 || bidOnly > 0)
+  const goods = provenGoods({lots, stock: ctx.bindings ? stock : [], own, book, vendor, now})
+  const proven = total === null ? null : cash + mailGold + goods.vendor_copper + goods.auction_copper
+  const least = total !== null && (missing.length > 0 || bidOnly > 0 || proven < total)
   const goal = snapshot.goals || {}
   const target = goal.gold_target_copper > 0 ? goal.gold_target_copper : null
-  const remaining = target != null && total != null ? Math.max(0, target - total) : null
+  const remaining = target != null && proven != null ? Math.max(0, target - proven) : null
   const {source, entries, days, daily} = ledgerView({ctx, c, now})
   const today = Math.floor(now / DAY)
   const week = days ? days.filter(d => d.day > today - 7).map(d => ({day: d.day, gold_copper: sum(Object.values(d.kinds), n => n)}))
@@ -119,17 +145,20 @@ function netWorth({snapshot, live, ctx, char, c, now, args, name, book}) {
     auctions_copper: copper(auctions), ...(unknownLots ? {auctions_unknown_lots: unknownLots,
       auctions_why: 'The stack price of these listings could be per unit or in total, and nothing dated settles it.'} : {}),
     ...(bidOnly ? {auctions_bid_only_lots: bidOnly, auctions_bid_only_why: 'These listings have no buyout price. Their worth is unknown and not in the total.'} : {}), auctions_as_of: Object.fromEntries(Object.entries(houses).map(([k, h]) => [k, iso(h.at)])),
+    ...(mailGold ? {mail_gold_copper: mailGold} : {}),
     inventory_copper: inventory, inventory_as_of: ctx.saved_at?.bindings ?? null,
     inventory: ctx.bindings ? limit(items.sort((a, b) => b.value_copper - a.value_copper), args) : null,
-    unpriced_item_types: ctx.bindings ? unpriced : null, total_copper: total,
+    unpriced_item_types: ctx.bindings ? unpriced : null, total_copper: total, total_basis: 'asking_prices',
+    proven: proven === null ? null : {copper: proven, ...goods, window_days: PROVEN_DAYS,
+      why: `Cash, vendor value, and auction value after the cut only for what the recent sales rate sells in ${PROVEN_DAYS} days. The rest of total_copper is asking prices, which nobody may pay.`},
     ...(missing.length ? {total_missing: missing, total_why: total === null ? 'The cash was not read, so there is no total.' : 'A lower bound: the parts in total_missing were not read and are not in it.'} : {}),
     goal: target == null ? null : {target_copper: target, remaining_copper: remaining,
-      percent: total == null ? null : Math.round(1000 * total / target) / 10, deadline: goal.deadline ?? null,
-      ...(least ? {lower_bound: true, lower_bound_why: 'Part of the net worth is unknown, so at least this percent is reached and at most remaining_copper is left.'} : {}),
+      basis: 'proven', percent: proven == null ? null : Math.round(1000 * proven / target) / 10, deadline: goal.deadline ?? null,
+      ...(least ? {lower_bound: true, lower_bound_why: 'Counted from proven.copper, so at least this percent is reached and at most remaining_copper is left.'} : {}),
       avg_daily_net_copper: copper(average), eta_days: remaining === 0 ? 0
         : remaining != null && average > 0 && (days || !ctx.ledger.unreadable_archives) ? Math.round(remaining / average * 100) / 100 : null,
       ledger_days_with_events: source || week.length ? new Set(week.map(e => e.day)).size : null},
-    notes: 'Estimated subtotal uses known components. Auction values are gross asking prices. Inventory includes only explicitly unbound stacks with a price. ETA divides observed seven-day net by seven.',
+    notes: 'total_copper values listings and items at asking prices, not at what they will bring. The goal and its ETA use proven.copper. Each place counts from its newest read, and inventory_as_of dates the binding record. Inventory includes only unbound stacks with a price. ETA divides observed seven-day net by seven.',
   }
 }
 
@@ -196,7 +225,7 @@ function ledgerNote({ctx, c}, {source, daily}) {
   if (!ledger && !saved_at.ledger) return {status: 'not_installed', detail: 'Journalator records only while it is enabled, so earlier income cannot be recovered.'}
   if (ledger?.other_entries > 0) return {status: 'no_entries_for_character', otherEntries: ledger.other_entries,
     detail: 'The entries from the last 30 days carry other character names.'}
-  if (!ledger?.observed_from) return {status: 'nothing_recorded', detail: 'It counts from the first sale, loot or cost.'}
+  if (!ledger?.observed_from) return {status: 'nothing_recorded', detail: (Date.parse(saved_at.ledger) ? `Its save was found and was read at ${saved_at.ledger}. ` : '') + 'It counts from the first sale, loot or cost.'}
   const version = loadedAddonVersion(c)
   const current = version && version.localeCompare(DAILY_TOTALS_ADDON, 'en', {numeric: true}) >= 0
   return {status: 'unmatched', detail: 'The Journalator save was found and read. ' +
@@ -654,7 +683,12 @@ export function contextQuery(snapshot, live, toolName, args = {}, now = Date.now
   const view = {snapshot, ctx: {...char.context, own: ownedCounter(snapshot, char, c, now)}, char, live, c, args, now, db, gear, zh: args.lang !== 'en',
     name: makeNames(snapshot, char, c, args, db, gear), book: {}}
   if (['net_worth', 'reputation_plan', 'next_steps'].includes(toolName)) {
-    const wanted = toolName === 'net_worth' ? Object.keys(char.context.bindings || {})
+    if (toolName === 'net_worth') {
+      const facts = vendorFacts(c, char, snapshot)
+      view.stock = unboundStock(snapshot, char, c, now, item => facts[item]?.bind === 0)
+    }
+    const wanted = toolName === 'net_worth' ? [...new Set([...view.stock.keys(),
+      ...Object.values(c?.sections?.auctions?.data?.houses ?? {}).flatMap(house => (house.items ?? []).map(row => row.item))])]
       : [...(snapshot.rep_quests || []), ...Object.values(db?.foreverQuests ?? {})].flatMap(r => (r.requirements || []).map(p => p.item))
     view.book = priceBook(c, snapshot, char, now, 'faction', wanted)
   }

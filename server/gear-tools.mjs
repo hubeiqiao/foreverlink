@@ -16,7 +16,8 @@ import {blockedInstance, blockedQuest, classicOrigin, closedQuest, developerItem
 // (item level, slot, source, BiS rank) and links quest rewards to quest_chain progress.
 import { logState, questChain, questAllowedFor, questsSeen } from './quest-tools.mjs'
 import { characterLevelObservation, englishItem, factionListings, fullScan, inventoryCapture, mailboxCapture, priceBook, vendorFacts } from './live-tools.mjs'
-import { scanStepFor } from './addon-hints.mjs'
+import { scanMarks, scanStepFor } from './addon-hints.mjs'
+import { scanState } from './causes.mjs'
 import {readAgain, steps} from './player-steps.mjs'
 
 export const gearTools = [{
@@ -880,8 +881,7 @@ export function gearUpgrades(gear, db, snapshot, live, args = {}, now = Date.now
 }
 
 // Says whether the faction house full scan this view needs has arrived, so an empty answer names the next step.
-function factionScanNote(c, snapshot, char, now) {
-  const at = fullScan(c, snapshot, char, 'faction')?.at
+function factionScanNote(c, snapshot, char, now, {at} = scanState(c, snapshot, char, now)) {
   if (!(at > 0)) return {factionFullScan: null, step: 'No full scan of the faction auction house has reached ForeverLink. Use a faction auction house (not the neutral one) and keep the helper running so it uploads. ' + scanStepFor(c)}
   return {factionFullScan: new Date(at * 1000).toISOString(), ...(now - at > 86400 ? {step: 'The newest faction full scan is over 24 hours old. Run a new full scan at a faction auction house and close the window.' + steps('auction_scan:faction')} : {})}
 }
@@ -908,9 +908,9 @@ export function upgradePerGold(gear, db, snapshot, live, args = {}, now = Date.n
     if (out.upgrades?.length) return {...out, ...note}
   }
   if (!Object.keys(listings).length) {
-    const eq = equipmentLoadout(gear, db, snapshot, char, c, args.lang)
+    const eq = equipmentLoadout(gear, db, snapshot, char, c, args.lang), scan = scanState(c, snapshot, char, now)
     return {character: id, status: 'unknown',
-      reason: 'No bind-on-equip items with a lowest faction listing and quantity observed in the last 24 hours.',
+      reason: scan.code === 'arrived' ? 'No bind-on-equip items with a lowest faction listing and quantity observed in the last 24 hours.' : scan.text + scanMarks(c),
       ...factionScanNote(c, snapshot, char, now),
       ...(eq ? {equipment: eq.items, sources: {equipment: eq.source}} : {})}
   }

@@ -144,7 +144,9 @@ test('B1 captured costs bypass Wuxian and only current skills can exclude a mark
     assert.ok(!filtered.plans[0].copper && !filtered.plans[0].shoppingList.items.length)
     const market = (await f.run({view:'craft'},state)).structuredContent
     assert.equal(market.plans.length,skew < 0 ? 1 : 0)
-    assert.deepEqual([f.calls.length,f.kv.list({prefix:''}).size],[0,0])
+    // Without a usable list, the profession that is still learned gets one guide lookup.
+    assert.equal(f.calls.length,skew < 0 ? 0 : 1)
+    assert.ok(f.calls.every(call => call.name === 'profession_guide' && call.arguments.profession === '采矿'),JSON.stringify(f.calls))
   }
 })
 

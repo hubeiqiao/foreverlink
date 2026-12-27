@@ -66,7 +66,7 @@ function parseRecipePage(doc, id) {
     return {item: Number(match[2]), name: match[1], qty: Number(match[3])}
   })
   if (reagents.length > 12) return null
-  const product = heading(doc, '产出')?.match(itemLink)
+  const product = heading(doc, '产出')?.match(new RegExp(itemLink.source + '(?: · ×(\\d{1,4}))?'))
   const teachers = heading(doc, '教授此配方的物品') ?? ''
   const scrolls = [...teachers.matchAll(new RegExp(itemLink.source, 'g'))]
   const scroll = Number(skill[2]) === enchantSkill ? scrolls.find(row => row[1].startsWith('附魔') && canonical(row[1]) === canonical(name)) : null
@@ -85,7 +85,7 @@ function parseRecipePage(doc, id) {
   return {recipeId: id, spell, name, ...(knownRecipes.has(spell) ? {nameEn: knownRecipes.get(spell)} : {}),
     profession: skill[1], skillLine: Number(skill[2]), effectText, reagents, ...(schematic ? {schematic} : {}),
     skillLevels: {learn: Number(tableField(doc, '学习需求（橙）')) || null, yellow: skillAt('黄'), green: skillAt('绿'), grey: skillAt('灰')},
-    product: product ? {item: Number(product[2]), name: product[1]}
+    product: product ? {item: Number(product[2]), name: product[1], qty: Number(product[3]) || 1}
       : scroll ? {item: Number(scroll[2]), name: scroll[1], kind: 'enchant_scroll'} : null,
     source: {name: WUXIAN_SOURCE, url: WUXIAN_ORIGIN + '/recipe/' + id, clientBuild: build},
     forever_verified: true}
@@ -131,7 +131,7 @@ const candidate = row => ({recipeId: row.recipeId, name: row.name,
   source: row.source})
 
 // The default route uses a particular CN house. Keep only public ranking
-// hints, never the guide's prices, craft estimates or ingredient quantities.
+// hints, how a recipe is learned and what one craft takes, never the guide's prices or craft estimates.
 const guideColors = new Map([['橙色','orange'], ['黄色','yellow'], ['绿色','green'], ['灰色','grey']])
 function parseGuide(data, profession) {
   if (data?.outcome !== 'ok' || data.name !== profession || !validAuctionItem(data.id) || !Array.isArray(data.plan)) return null
@@ -143,8 +143,12 @@ function parseGuide(data, profession) {
     if (from >= to || to > 300) continue
     const materials = Array.isArray(row.materials_per_craft)
       ? row.materials_per_craft.slice(0, 12).map(m => m?.item_id).filter(validAuctionItem) : []
+    const learn = cleanText(row.learn, 60)
+    // One unreadable count makes the whole list unusable.
+    const reagents = (row.materials_per_craft ?? []).map(m => ({item: m?.item_id, name: cleanText(m?.name, 120), qty: m?.count}))
+    const complete = reagents.length > 0 && reagents.length <= 12 && reagents.every(m => validAuctionItem(m.item) && Number.isSafeInteger(m.qty) && m.qty > 0)
     bands.push({from, to, recipeId: row.recipe_id, name: cleanText(row.name, 120), materials,
-      color: guideColors.get(row.colour) ?? null})
+      color: guideColors.get(row.colour) ?? null, ...(learn ? {learn} : {}), ...(complete ? {reagents} : {})})
   }
   return {skillLine: data.id, url: WUXIAN_ORIGIN + '/profession/' + data.id, bands}
 }
@@ -357,9 +361,34 @@ export class WuxianRecipeCache {
     return {ranges: [...route, ...ranges.filter(Boolean)], requestLimit: reserve + permit.remaining}
   }
 
+  // The guide route of each profession, then its recipe pages in the guide's own order. The caller's rank decides
+  // nothing here, so a request says only which profession was asked about.
+  async #possible({possibleCrafts, cn}, progress) {
+    this.#prune()
+    const permit = {remaining: cn ? 7 : 10}
+    const entries = progress.professions = possibleCrafts.slice(0, 2).map(() => ({recipes: []}))
+    const routes = await Promise.all(entries.map(async (entry, i) => {
+      const {guide, guideBlock, requestLimit} = await this.#guide(possibleCrafts[i])
+      permit.remaining -= 10 - requestLimit
+      Object.assign(entry, guide ? {guide} : {block: guideBlock})
+      return [...new Set(guide?.bands.map(band => band.recipeId))]
+    }))
+    const reads = []
+    for (let i = 0; i < Math.max(...routes.map(route => route.length)); i++) routes.forEach((route, n) => {
+      if (route[i]) reads.push(this.#page('recipe', route[i], permit, parseRecipePage).then(page => {
+        if (page?.skillLine !== entries[n].guide.skillLine) return
+        const fetched = this.kv.get(prefix + 'recipe:' + route[i])?.expires - RECIPE_TTL
+        entries[n].recipes.push({...page, as_of: Number.isFinite(fetched) ? new Date(fetched).toISOString() : null})
+      }).catch(() => null))
+    })
+    await Promise.all(reads)
+    return {professions: entries, requestLimit: permit.remaining + (cn ? 3 : 0)}
+  }
+
   async resolve(request, waitUntil) {
     const progress = {pending: true}
-    const pending = request.levelingGuide ? this.#guide(request.levelingGuide)
+    const pending = Array.isArray(request.possibleCrafts) ? this.#possible(request, progress)
+      : request.levelingGuide ? this.#guide(request.levelingGuide)
       : Array.isArray(request.levelingSpells) ? this.#ranges(request, progress)
       : Array.isArray(request.enchantSlots) ? this.#equipment(request)
       : Array.isArray(request.factIds) ? this.#facts(request.factIds).then(facts => ({facts})) : this.#resolve(request)

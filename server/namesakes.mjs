@@ -332,6 +332,18 @@ export function noteSave(record, doc) {
   if (!proven(record, at)) record.saves = [...record.saves ?? [], at].slice(-maxSaves)
 }
 const personal = ['equipment', 'bags', 'bank', 'questieCompleted', 'savedRecipes', 'context']
+// An earlier version filed a bag addon's rows under the token of the saved equipment. Such a save has no level, and
+// its other addon files are newer than that equipment. Rows carried over by isolateSave keep an older date.
+export function withdrawBagRows(snapshot) {
+  const [saved] = snapshot?.characters ?? [], at = Date.parse(saved?.levelAt)
+  if (!saved || saved.level !== null || saved.levelSource !== addonRecord) return snapshot
+  const other = Object.entries(snapshot.savedUTC ?? {}).filter(([key, date]) => !key.endsWith('-ForeverLink') && Date.parse(date) >= at)
+  if (!other.length) return snapshot
+  const {bankSavedAt, ...next} = structuredClone(snapshot)
+  for (const key of personal) delete next.characters[0][key]
+  for (const [key] of other) delete next.savedUTC[key]
+  return next
+}
 export function isolateSave(doc, record, prior, player) {
   const [saved] = doc.characters, own = at => proven(record, at)
   const before = prior?.characters?.[0]

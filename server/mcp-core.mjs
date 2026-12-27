@@ -275,11 +275,17 @@ function addObservationTimes(out, input, owner, now, name, args) {
 
 // A helper waiting locally cannot report which check failed. Only the authenticated
 // Cloud account can tell us that this connection uses the public Armory.
-export function reportSaveWait(feed, armoryOnly, saved) {
+export function reportSaveWait(feed, armoryOnly, saved, brief) {
   if (feed?.status !== 'no_live_data') return
-  if (armoryOnly) feed.connectionMode = 'armory_only'
-  const mode = armoryOnly ? 'This Armory-only connection cannot receive uploads. To sync your game, on the Mac or Windows PC where you play, install the ForeverLink helper from https://wowforeverlink.com. ' +
-    'Then reconnect through companion approval: click Connect in your AI app and choose Approve on this computer. Log in and type /reload. If that is done and data is still missing: ' : ''
+  let mode = ''
+  if (armoryOnly) {
+    feed.connectionMode = 'armory_only'
+    mode = 'This Armory-only connection cannot receive uploads. To sync your game, on the Mac or Windows PC where you play, install the ForeverLink helper from https://wowforeverlink.com. ' +
+    'Then reconnect through companion approval: click Connect in your AI app and choose Approve on this computer. Log in and type /reload.'
+    // Only the connection views go on to check a helper that is already installed.
+    if (brief) return void (feed.explain = mode + steps('helper_install'))
+    mode += ' If that is done and data is still missing: '
+  }
   feed.explain = mode + 'If companion.log repeats NoCharacterSave, check account approval and the save location. ' +
     'Log in with ForeverLink enabled and type /reload. On Windows or macOS, check which account folder just updated ' +
     '_forever_/WTF/Account/<account>/SavedVariables/ForeverLink.lua. ' +
@@ -466,7 +472,8 @@ export function callTool(name, args, input, now = Date.now() / 1000, {renderCard
   const notice = notLiveNotice(name, result0, input, now)
   const out = notice && result0 && typeof result0 === 'object' && !Array.isArray(result0) ? {notLive: notice, ...result0} : result0
   const feed = out.feed ?? out.live?.feed
-  if (name === 'live_status' || name === 'whoami') reportSaveWait(feed, input.armoryOnly, !!input.snapshot)
+  const connection = name === 'live_status' || name === 'whoami'
+  if (connection || input.armoryOnly) reportSaveWait(feed, input.armoryOnly, !!input.snapshot, !connection)
   if (!input.cloudUpload && (name === 'live_status' || name === 'whoami')) reportSavedDataSync(feed, input)
   reportUploadFailure(feed, input.cloudUpload)
   if (feed && input.syncPaused) {

@@ -13,13 +13,8 @@ export function sumKnown(parts) {
 
 const count = states => Object.values(states ?? {}).reduce((sum, n) => sum + (Number(n) || 0), 0)
 
-// How many of one item the character has. Each place counts from its newest read: the live one, or the Syndicator
-// save. {owned, atLeast, missing}: owned is null while a place that could hold more is unread, so 0 means that
-// bags, bank and worn gear were all looked at. A visited mailbox adds its items. An unvisited one is not asked for.
-// The live bags leave out the key ring. For an item that can be on it (key, the default), not seeing it live says
-// nothing, and only Syndicator can answer 0.
-export function ownedCounter(snapshot, char, c, now) {
-  const saved = char?.context?.bindings, savedAt = char?.context?.saved_at?.bindings ?? null
+// The newest read of each place that is not from Syndicator.
+function placeReads(snapshot, char, c, now) {
   const captures = Object.fromEntries(['bags', 'bank'].map(kind => {
     const capture = inventoryCapture(snapshot, char, c, kind, now)
     return [kind, capture && {counts: capture.counts, at: capture.meta.as_of, partial: capture.partial}]
@@ -30,8 +25,21 @@ export function ownedCounter(snapshot, char, c, now) {
     ? {rows: c.sections.equip.data.items.map(row => row?.[1]), at: iso(c.sections.equip.eventTime)}
     : Array.isArray(char?.equipment) ? {rows: char.equipment.map(row => row?.id), at: snapshot?.savedUTC?.[char.id.split('-')[0] + '-BagBrother'] ?? null} : null
   captures.equipped = worn && {counts: worn.rows.reduce((map, id) => map.set(id, (map.get(id) ?? 0) + 1), new Map()), at: worn.at}
-  // Syndicator reads bags and worn gear at login. It lists a bank or a mailbox only after a visit.
-  const visited = new Set(['bags', 'equipped', ...Object.values(saved ?? {}).flatMap(Object.keys)])
+  return captures
+}
+
+// Syndicator reads bags and worn gear at login. It lists a bank or a mailbox only after a visit.
+const visitedPlaces = saved => new Set(['bags', 'equipped', ...Object.values(saved ?? {}).flatMap(Object.keys)])
+
+// How many of one item the character has. Each place counts from its newest read: the live one, or the Syndicator
+// save. {owned, atLeast, missing}: owned is null while a place that could hold more is unread, so 0 means that
+// bags, bank and worn gear were all looked at. A visited mailbox adds its items. An unvisited one is not asked for.
+// The live bags leave out the key ring. For an item that can be on it (key, the default), not seeing it live says
+// nothing, and only Syndicator can answer 0.
+export function ownedCounter(snapshot, char, c, now) {
+  const saved = char?.context?.bindings, savedAt = char?.context?.saved_at?.bindings ?? null
+  const captures = placeReads(snapshot, char, c, now)
+  const visited = visitedPlaces(saved)
   return (item, {key = true} = {}) => {
     const parts = {}
     let more = 0 // seen in a place that was only partly read
@@ -49,4 +57,30 @@ export function ownedCounter(snapshot, char, c, now) {
     const {value, known, missing} = sumKnown(parts)
     return {owned: value, atLeast: (known ?? 0) + more || null, missing}
   }
+}
+
+// Units of each item that can be sold, with every place counted from its newest read. Only Syndicator tells bound from
+// unbound, so a newer count keeps the bound share it saw. An item it never saw counts only when it cannot bind.
+export function unboundStock(snapshot, char, c, now, neverBinds) {
+  const saved = char?.context?.bindings, savedAt = char?.context?.saved_at?.bindings ?? null
+  const visited = visitedPlaces(saved), captures = placeReads(snapshot, char, c, now)
+  const newer = Object.entries(captures).filter(([place, capture]) => capture && !capture.partial &&
+    (!visited.has(place) || (savedAt && compareInstants(capture.at, savedAt) > 0)))
+  const replaced = new Set(newer.map(([place]) => place))
+  const stock = new Map()
+  for (const item of new Set([...Object.keys(saved ?? {}).map(Number), ...newer.flatMap(([, capture]) => [...capture.counts.keys()])])) {
+    const places = Object.entries(saved?.[item] ?? {}), never = neverBinds(item)
+    const bound = Object.fromEntries(places.map(([place, row]) => [place, (row.bound ?? 0) + (row.unknown ?? 0)]))
+    const sum = rows => rows.reduce((total, [, row]) => total + (row.unbound ?? 0), 0)
+    const unbound = sum(places), free = never || (unbound > 0 && !Object.values(bound).some(Boolean))
+    let units = sum(places.filter(([place]) => !replaced.has(place)))
+    for (const [place, {counts}] of newer) {
+      const seen = counts.get(item) ?? 0
+      // Putting an item on can bind it.
+      units += place === 'equipped' && !never ? Math.min(seen, saved?.[item]?.equipped?.unbound ?? 0) : Math.max(0, seen - (never ? 0 : bound[place] ?? 0))
+    }
+    if (!free) units = Math.min(units, unbound)
+    if (units > 0) stock.set(item, units)
+  }
+  return stock
 }

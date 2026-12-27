@@ -2,6 +2,7 @@ import {withPetRoster} from './pet-roster.mjs'
 import {panelNeeds, unread} from './character-panels.mjs'
 import {byKey, english, placeName, spellName} from './name-catalog.mjs'
 import {blockedInstance, classicOrigin, foreverRaids, gateBeforeOpen, instanceInfo, raidSummary, unavailableInstance} from './forever-content.mjs'
+import {loadedBefore, meterOff, meterUnreported} from './causes.mjs'
 import { characterCashObservation, characterLevelObservation, characterExperience, characterState, defaultCharacter, feedStatus, fullScanSources, itemNames, loadedAddonVersion, observedCharacterName, placedFight, profName, sectionFreshness } from './live-tools.mjs'
 import {enchantGaps, equipmentLoadout, IN_GAME_GEAR, shootsAmmo} from './gear-tools.mjs'
 import {ENCHANT_RULE} from './enchant-effects.mjs'
@@ -99,10 +100,11 @@ function meterFights(c, encounters, now) {
 }
 function meterNote(c, groupBlock) {
   const data = c?.sections?.ownfights?.data
-  if (data?.status === 'unavailable') return 'The game’s damage meter is not available' + (data.reason ? ': ' + data.reason : '') + '. The addon reads the player’s own boss fights from it.'
+  if (data?.status === 'unavailable') return meterOff(data) + ' The addon reads the player’s own boss fights from it.'
+  if (data) return 'The game’s damage meter holds no boss fight of this character yet.'
+  if (!loadedBefore(c, '0.4.68')) return meterUnreported + steps('boss_fight')
   if (!groupBlock) return null
-  return data ? 'The game’s damage meter holds no boss fight of this character yet.'
-    : 'Boss reviews need ForeverLink addon 0.4.68 or later. It reads the player’s own boss fights from the game’s damage meter.' +
+  return 'Boss reviews need ForeverLink addon 0.4.68 or later. It reads the player’s own boss fights from the game’s damage meter.' +
       steps(loadedAddonVersion(c)?.localeCompare('0.4.68', 'en', {numeric: true}) < 0 && 'update_addon', 'boss_fight')
 }
 export const companionNames = new Set(companionTools.map(t => t.name))
@@ -543,7 +545,7 @@ function pvp({snapshot, c, base}) {
     season: season ? {...season, ...(season.endsAt ? {endsAt: iso(season.endsAt)} : {}),
       ...(season.points != null && season.weekMaxPoints ? {pointsToWeekCap: Math.max(0, season.weekMaxPoints - season.points)} : {})}
       : unread(panelNeeds(c, 'pvp')), ...battlegrounds(matches),
-    ...(matches ? {} : {battlegroundsNote: 'No battleground results yet. ForeverLink 0.4.41 or later records each battleground the character finishes.'}),
+    ...(matches ? {} : {battlegroundsNote: 'No battleground results yet. ' + (loadedBefore(c, '0.4.41') ? 'ForeverLink 0.4.41 or later records' : 'ForeverLink records') + ' each battleground the character finishes.'}),
     nextRank: next ? {rank: sec.data.rank + 1, rankPoints: next.points, cumulativeRankPoints: next.cumulative} : null,
     rankSource: snapshot?.knowledge?.sources?.DungeonsForeverPvP ?? null}
 }
@@ -744,7 +746,7 @@ function combat({encounters, args, snapshot, base, db, c, now, char, groupBlock}
     job: String(c?.sections?.player?.data?.class ?? char?.job ?? '').toUpperCase(), familyOf: a => families.get(a.id) ?? (normalized(a.name) || a.id)})
   return {...base, ...deathInfo, status: known ? 'known' : 'unknown', as_of: iso(rows[0]?.eventTime) ?? recentDamageTaken?.as_of ?? recentDeaths[0]?.diedAt ?? null,
     ...(recentDamageTaken ? {recentDamageTaken} : {}),
-    ...(known ? {} : {reason: 'No completed measured encounter with attributable owner or pet activity.' + steps('boss_fight')}),
+    ...(known ? {} : {reason: ['No boss fight of this character was measured in the last 14 days.', !available.length && meterNote(c, groupBlock)].filter(Boolean).join(' ') + steps('boss_fight')}),
     ...(metered.length ? {damageMeter: {src: 'ForeverLink/ownfights', as_of: iso(c.sections.ownfights.eventTime)}}
       : available.length ? {} : meterNote(c, groupBlock) ? {damageMeterNote: meterNote(c, groupBlock)} : {}),
     ...(groupBlock && encounters.length ? {rankNote: GROUP_DATA_REASONS[groupBlock]} : {}),

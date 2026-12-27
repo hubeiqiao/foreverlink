@@ -1,12 +1,10 @@
 // Buy at one house, sell at the other. Every check below must pass. A gap that fails one is reported with its code,
 // so the assistant can say why it is bait. Fees were measured on Forever; the thresholds are starting values.
 import {auctionDeposit, saleCutPercent} from './auction-deposits.mjs'
-import {CHANGE_COOLDOWN_HOURS, board, boardRow, money, round2, weekStats} from './auction-economics.mjs'
+import {CHANGE_COOLDOWN_HOURS, MAX_SUPPLY_DAYS, MIN_SALES_PER_DAY, board, boardRow, money, round2, weekStats} from './auction-economics.mjs'
 
 export const MIN_RETURN = 0.15 // net profit over the buy price
 export const EXIT_DROP = 0.15 // the sale must survive this fall, and a real fall this large ends the flip
-export const MIN_SALES_PER_DAY = 5
-export const MAX_SUPPLY_DAYS = 3
 export const MIN_BUY_DEPTH = 3 // units at the buy price
 export const MAX_GAP = 3 // a price ratio between the houses above this is a disagreement, not a margin
 export const THIN_LISTINGS = 3 // fewer listings at the selling house are one or two sellers' wish, not a price
@@ -93,7 +91,7 @@ export function crossHouseFlips({items, quotes, assess, facts, cash, regionPerDa
     const {buy: vendorCopper, buyStamp} = facts[item] ?? {}, vendorCheaper = vendorCopper > 0 && vendorCopper < buy.copper
     const warnings = [quote.depositCopper == null && 'unknown_deposit', stats.medianCopper == null && 'no_week_of_prices',
       thin && stats.previousCopper == null && 'thin_selling_house', vendorCheaper && 'vendor_may_be_cheaper',
-      stats.volatile && 'volatile', cash == null && 'gold_unknown'].filter(Boolean).map(code => ({code, item, house: sellHouse}))
+      liquidity.pace === 'region_best_case' && 'region_best_case', stats.volatile && 'volatile', cash == null && 'gold_unknown'].filter(Boolean).map(code => ({code, item, house: sellHouse}))
     const saleCutCopper = Math.floor(sellPrice * cut / 100)
     const view = q => ({copper: q.copper, lowest: q.low, house: q.house, kind: 'lowest', totalUnits: q.totalUnits, source: q.source, seen: q.seen, ageSeconds: q.ageSeconds})
     passed.push({row: {item, name: name(item), direction: buyHouse + '_to_' + sellHouse, buyHouse, sellHouse, buyPrice: buy.copper, sellPrice,
@@ -104,7 +102,7 @@ export function crossHouseFlips({items, quotes, assess, facts, cash, regionPerDa
       ...(vendorCheaper ? {vendorBuy: {copper: vendorCopper, status: buyStamp ? 'player_paid' : 'unconfirmed'}} : {}),
       ...(liquidity.marketSalesCap ? {marketSalesCap: liquidity.marketSalesCap} : {}),
       ...(liquidity.sharePercent ? {marketSalesPerDay: liquidity.marketSalesPerDay, sharePercent: liquidity.sharePercent, shareBasis: liquidity.shareBasis} : {}),
-      reason: `${salesBasis === 'own_sales' ? '~' : 'At most ~'}${round2(marketSales)} sales/day at ${sellHouse}, ${round2(daysOfSupply)} days of supply, ${Math.round(100 * netProfitEach / buy.copper)}% net after the ${cut}% cut.`,
+      reason: `${salesBasis === 'own_sales' ? '~' : 'At most ~'}${round2(marketSales)} sales/day ${liquidity.pace === 'region_best_case' ? 'in the whole region, so fewer ' : ''}at ${sellHouse}, ${round2(daysOfSupply)} days of supply, ${Math.round(100 * netProfitEach / buy.copper)}% net after the ${cut}% cut.`,
       buy: view(buy), sell: view(sell), warnings, recommendBuy: warnings.every(w => w.code === 'volatile' || w.code === 'gold_unknown')},
     stats, marketSales, score: netProfitEach * salesPerDay * EVIDENCE_WEIGHT[salesBasis], reject})
   }
@@ -155,7 +153,7 @@ export function crossHouseFlips({items, quotes, assess, facts, cash, regionPerDa
     rejectedCodes: Object.fromEntries([...new Set(shown.map(r => r.code))].map(code => [code, reasons[code]])),
     ...(flips.length ? {} : {crossHouseResult: 'No cross-house flip passes every check now. That is a complete answer: do not suggest one of the rejected gaps.'}),
     flipRules: `sellPrice is the lower of the current p25 and the 7-day median, and of the last earlier day when under ${THIN_LISTINGS} listings are up. ` +
-      `Market sales are half of the units that left the house, as cancelled listings leave too, and never above the region’s daily sales. unitsToBuy is the smallest of ${SIZE_OF_SALES * 100}% of ${SIZE_DAYS} days of sales, ${SIZE_DAYS} days of your expected share, ` +
+      `Market sales are half of the units that left the house, as cancelled listings leave too, and never above the region’s daily sales. region_best_case: that cap applied, so nobody knows this house’s own sales. Check first. unitsToBuy is the smallest of ${SIZE_OF_SALES * 100}% of ${SIZE_DAYS} days of sales, ${SIZE_DAYS} days of your expected share, ` +
       `the units at that price and ${GOLD_SHARE * 100}% of your gold (${CONSUMABLE_GOLD_SHARE * 100}% for all herbs and potions together). Stop at stopCopper (a ${EXIT_DROP * 100}% fall), after ${HOLD_DAYS} days unsold, or when an official change ` +
       `touches the item. No new buys within ${CHANGE_COOLDOWN_HOURS} hours of such a change. Ranked by net profit per day weighted by evidence.`,
     ...(flips.some(({row}) => !(facts[row.item]?.buy > 0)) ? {vendorCheck: 'Before buying, check that no vendor sells it cheaper. The catalog lists no vendor for rows without vendorBuy.'} : {}),

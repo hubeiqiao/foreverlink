@@ -414,6 +414,8 @@ export class ArmoryCache {
 
 // Views that may read the cached Armory result. Only character views accept the armory argument.
 const characterViews = new Set(['armory', 'whoami', 'summary', 'character', 'live_status', 'talents', 'pvp_status'])
+// With the addon, these two read the game's own ranks.
+const withoutAddon = new Set(['professions', 'craft_plan'])
 const consumers = new Set(['armory', 'whoami', 'character', 'talents', 'loadout_audit', 'raid_ready', 'gear_upgrades', 'upgrade_per_gold'])
 
 function requestedLink(args) {
@@ -427,7 +429,7 @@ function requestedLink(args) {
 // Nothing here changes which character is linked: only the sign-in page does that.
 export async function loadArmory(name, args, source, options = {}) {
   const given = characterViews.has(name) && args?.armory != null
-  if (!given && !options.renderCard && !consumers.has(name)) return undefined
+  if (!given && !options.renderCard && !consumers.has(name) && (options.hasAddon || !withoutAddon.has(name))) return undefined
   try {
     const cache = source instanceof ArmoryCache ? source : new ArmoryCache(source, options)
     if (given) return await cache.lookup(requestedLink(args))
@@ -473,7 +475,7 @@ export function applyArmory(name, out, armory, args = {}) {
   }
   if (armory?.status !== 'known' || !record(out)) return false
   const {data} = armory
-  if (name === 'character') {
+  if (name === 'character' || (name === 'summary' && out.status === 'unknown')) {
     if (out.status === 'unknown' && args.section === 'equipment') return Object.assign(out, {status: undefined, value: undefined,
       why: undefined, origin: 'blizzard-armory', equipment: gearRows(armory)}) && clean(out)
     if (out.status === 'unknown' && args.section === 'stats') return Object.assign(out, {status: undefined, value: undefined,

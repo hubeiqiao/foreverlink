@@ -10,6 +10,7 @@ import {levelingRequest, levelingShortlist} from './leveling.mjs'
 import {enchantRequest} from './enchant-options.mjs'
 import {isEnchantQuery} from './wuxian-recipes.mjs'
 import {schematicVendors} from './vendors.mjs'
+import {bindPossibleCrafts, possibleRequest} from './possible-crafts.mjs'
 
 const fold = value => String(value ?? '').normalize('NFKC').trim().toLowerCase()
 const itemIdOf = value => /^(?:item:)?\d{1,9}$/.test(fold(value)) && validAuctionItem(Number(fold(value).replace('item:', '')))
@@ -130,6 +131,14 @@ export async function withForeverRecipe(call, load, name, args, input, now = Dat
   const original = call(name, args, input, now, options)
   if (load) {
     const out = original.structuredContent
+    const possible = possibleRequest(name, args, out, input)
+    if (possible) {
+      const cn = (input.snapshot?.region ?? input.live?.region ?? input.armory?.link?.region)?.toUpperCase() === 'CN'
+      const [plan, news] = await Promise.all([load({possibleCrafts: possible.rows.map(row => profName(row.prof, {lang: 'zh'})), cn}).catch(() => null),
+        input.news ?? Promise.resolve(options.loadMarketNotes?.()).catch(() => null)])
+      factMarketLimits.set(original, plan?.requestLimit ?? 3)
+      return bindPossibleCrafts(original, call, args, {...input, news}, possible, plan, now)
+    }
     const request = name === 'gear_upgrades' && out.enchants ? enchantRequest(out.enchants, input) : null
     const factIds = factRequest(name, args, out)
     if (request || (factIds.length && !eligibleForFallback(name, args, out, input))) {

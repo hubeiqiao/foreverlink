@@ -274,3 +274,70 @@ test('each direction has its own list, passes first, then the near misses with t
     assert.deepEqual(flipsFor(options).byDirection.neutral_to_faction, [])
   }
 })
+
+// One pile of 100 fish: in the bags at the last logout, then posted, then sold and collected.
+const iso = at => new Date(at * 1000).toISOString()
+const at = (data, eventTime = now - 60) => ({...sec(data), eventTime})
+function worth({cash = 5000, bags = [], bagsAt = now - 60, listings, listedAt = now - 200, results = [], saved = {[FISH]: {bags: {unbound: 100}}}, scan = [lot(FISH, 100)],
+  vendor = {}, goal, sections = {}, history} = {}) {
+  const snapshot = {characters: [{id, postingAccount: 'a', faction: 'Alliance', context: {saved_at: {bindings: iso(now - 7200)}, money: 5000, bindings: saved}}],
+    auctionPostings: {a: {[FISH]: [[now - 300, 100, 100]]}}, auctionItems: {vendor}, ...(goal ? {goals: {gold_target_copper: goal}} : {})}
+  const live = {currentCharacter: id, characters: {[id]: {sections: {player: at({money: cash}, bagsAt), bags: at({money: cash, items: bags}, bagsAt),
+    ahScan: sec({at: now - 120, market: 'faction', items: scan}), auctions: at({houses: {faction: {at: listedAt, items: listings ?? []}}}, listedAt),
+    auctionResults: sec({items: results}), ...sections}}}, ...(history ? {priceHistory: {[id]: {faction: history}}} : {})}
+  return {net: contextQuery(snapshot, live, 'net_worth', {id, lang: 'en'}, now), mine: liveQuery(snapshot, live, 'my_auctions', {lang: 'en'}, now)}
+}
+const pile = listed(FISH, 100, 10000)
+const sale = {status: 'sold', item: FISH, name: 'Fish', quantity: 100, gross: 10000, net: 9500, house: 'faction', at: now - 100, seenListedAt: now - 200}
+
+test('a pile counts once in net worth, wherever its newest read finds it', () => {
+  const parts = options => { const {net} = worth(options); return [net.cash_copper, net.auctions_copper, net.inventory_copper, net.total_copper] }
+  assert.deepEqual(parts({bags: [[FISH, 100]], bagsAt: now - 7200}), [5000, 0, 10000, 15000], 'in the bags')
+  assert.deepEqual(parts({listings: [pile]}), [5000, 10000, 0, 15000], 'posted')
+  assert.deepEqual(parts({cash: 14500}), [14500, 0, 0, 14500], 'sold and collected, listing gone')
+  assert.deepEqual(parts({cash: 14500, listings: [pile], results: [sale]}), [14500, 0, 0, 14500], 'sold, listing read before the sale')
+  assert.deepEqual(parts({listings: [pile], results: [sale], sections: {mail: sec({mails: [{kind: 'auction', money: 9500, days: 29, items: []}]})}}),
+    [5000, 0, 0, 14500], 'the gold is still in the mailbox')
+  // A place that was not read again keeps its saved count.
+  assert.deepEqual(parts({saved: {[FISH]: {bags: {unbound: 60}, bank: {unbound: 40}}}}), [5000, 0, 4000, 9000])
+  // Bound units stay out of a newer count, and an item only seen live needs a known binding.
+  assert.equal(parts({bags: [[FISH, 30]], saved: {[FISH]: {bags: {bound: 10, unbound: 20}}}})[2], 2000)
+  assert.equal(parts({bags: [[ARROW, 10]], scan: [lot(ARROW, 50)], saved: {}, vendor: {[ARROW]: [1, 5, 0]}})[2], 500)
+  assert.equal(parts({bags: [[ARROW, 10]], scan: [lot(ARROW, 50)], saved: {}, vendor: {[ARROW]: [1, 5, 1]}})[2], 0)
+})
+
+test('a listing with a later result is not open any more', () => {
+  const rows = options => { const {mine} = worth(options), [m] = mine.sellThrough; return [mine.listings.length, m.listed, m.open, m.sold, m.expired + m.cancelled] }
+  assert.deepEqual(rows({listings: [pile], results: [sale]}), [0, 100, 0, 100, 0])
+  assert.deepEqual(rows({listings: [pile, pile], results: [sale]}), [1, 200, 100, 100, 0], 'one result ends one listing')
+  assert.deepEqual(rows({listings: [pile], results: [{...sale, status: 'expired', gross: undefined, net: undefined}]}), [0, 100, 0, 0, 100])
+  // Not this listing: an older sale, another price, another size, the other house, a purchase.
+  for (const other of [{deliveredAt: now - 300}, {seenListedAt: now - 9000}, {gross: 9000}, {quantity: 50, gross: 5000}, {house: 'neutral'}, {status: 'bought'}]) {
+    assert.equal(rows({listings: [pile], results: [{...sale, ...other}]})[0], 1, JSON.stringify(other))
+  }
+})
+
+test('a goal is reached only by cash, vendor value and what recent sales support', () => {
+  const SWORD = 505, swords = {saved: {[SWORD]: {bags: {unbound: 2}}}, bags: [[SWORD, 2]], listings: [listed(SWORD, 1, 5000000)], cash: 50000,
+    scan: [lot(SWORD, 5000000, 1)], vendor: {[SWORD]: [1000, null, 2]}, goal: 15000000}
+  const {net} = worth(swords)
+  assert.equal(net.total_copper, 15050000)
+  assert.equal(net.proven.copper, 53000)
+  assert.deepEqual([net.goal.percent, net.goal.remaining_copper, net.goal.lower_bound], [0.4, 14947000, true])
+  assert.notEqual(net.goal.eta_days, 0)
+  // Two sold in the last day support what the window holds, at the lower price and after the cut.
+  const sold = {status: 'sold', item: FISH, name: 'Fish', quantity: 1, gross: 100, net: 95, house: 'faction', at: now - 3600}
+  const some = worth({listings: [pile], results: [sold, sold], goal: 100000}).net
+  assert.equal(some.proven.auction_copper, 14 * 95)
+  assert.equal(some.proven.copper, 5000 + 14 * 95)
+  const plenty = worth({listings: [pile], results: Array(60).fill(sold), goal: 14500}).net
+  assert.deepEqual([plenty.proven.copper, plenty.goal.percent, plenty.goal.remaining_copper], [14500, 100, 0])
+})
+
+test('the Syndicator file date never dates cash that a character record also holds', () => {
+  const cash = (sections, more = {}) => contextQuery({characters: [{id, context: {money: 777, saved_at: {bindings: iso(now - 100)}, bindings: {}}, ...more}]},
+    {currentCharacter: id, characters: {[id]: {sections}}}, 'net_worth', {id, lang: 'en'}, now)
+  assert.equal(cash({player: at({money: 50000}, now - 5000)}).cash_copper, 50000)
+  assert.equal(cash({}, {copper: 600, cashSource: 'SavedVariables:ForeverLink identity', cashAt: iso(now - 9000)}).cash_copper, 600)
+  assert.equal(cash({}).cash_copper, 777)
+})

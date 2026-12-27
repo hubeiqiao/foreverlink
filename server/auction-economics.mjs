@@ -34,6 +34,22 @@ export function listingUnitPrice({quantity, buyout, unitBuyout}, {posts = [], qu
   return {unitCopper: null, basis: 'unknown'}
 }
 
+// Listings stay as last seen until the player opens the Auctions tab again. A later sale, expiry or cancellation from the
+// mailbox ends one of them. A sale is dated by its mail, which arrives up to an hour after it.
+export function openListings(houses, results = []) {
+  const open = Object.fromEntries(Object.entries(houses ?? {}).map(([house, read]) => [house, {...read, items: [...read.items ?? []]}]))
+  for (const r of results) {
+    if (!['sold', 'expired', 'cancelled'].includes(r.status) || r.item == null || !(r.quantity > 0)) continue
+    const ends = ({buyout, unitBuyout, quantity}) => quantity === r.quantity && (r.status !== 'sold' || !positive(r.gross) || !(buyout > 0 || unitBuyout > 0) ||
+      [buyout, buyout * quantity, unitBuyout * quantity].includes(r.gross))
+    const found = Object.entries(open).filter(([house, {at}]) => (r.house === house || !['faction', 'neutral'].includes(r.house)) &&
+      (r.deliveredAt ?? r.at) > at && !(r.seenListedAt < at)).map(([, {items}]) => ({items, i: items.findIndex(row => row.item === r.item && ends(row))}))
+      .filter(({i}) => i >= 0)
+    if (found.length === 1) found[0].items.splice(found[0].i, 1)
+  }
+  return open
+}
+
 // Expected sales for one player. Starting values, not measured: tune them against own sale records.
 export const CANCELLED_SHARE = 0.5 // of the units leaving a house, counted as cancelled or expired rather than sold
 export const MAX_SHARE = 0.2 // of a day's sales one player can expect
@@ -76,6 +92,29 @@ export function expectedSales({own = null, dropsPerDay = null, dropsBasis = 'mar
   if (regionPerDay != null) return {salesPerDay: Math.min(UNCOUNTED_DAILY_CAP, regionPerDay), salesBasis: 'region_reference'}
   return {salesPerDay: null, salesBasis: 'none'}
 }
+
+// The one judgement of how an item sells at one house. Every table labels and orders by it. The region's rate, alone or
+// as the cap of what left the house, belongs to all houses together: a best case, never a measurement.
+export const MIN_SALES_PER_DAY = 5
+export const MAX_SUPPLY_DAYS = 3
+// At least one a day, and most of what was listed: reached against the very stock that is on sale.
+export const sellsDaily = ({salesBasis, salesPerDay, sold = 0, expired = 0, cancelled = 0}) =>
+  salesBasis === 'own_sales' && salesPerDay >= 1 && sold > expired + cancelled
+// orderWeight is the part of the daily profit to rank by, given only when stock or a region-wide rate stands in the way.
+export function salesPace(rates, units) {
+  const {salesBasis, salesPerDay, marketSalesPerDay, marketSalesCap} = rates
+  if (salesPerDay == null || salesBasis === 'none' || salesBasis === 'region_reference') return {pace: 'uncounted'}
+  if (sellsDaily(rates)) return {pace: 'steady'}
+  const own = salesBasis === 'own_sales' ? salesPerDay : 0
+  const market = Math.max(marketSalesPerDay ?? 0, own)
+  // One sale in a week proves no market, one a day does.
+  if (!(salesPerDay > 0) || (market < MIN_SALES_PER_DAY && own < 1)) return {pace: 'slow_market'}
+  const days = units / market, capped = marketSalesCap && own < 1
+  const weight = Math.min(1, days > 0 ? MAX_SUPPLY_DAYS / days : 1) * (capped ? 0.5 : 1)
+  return {pace: days > MAX_SUPPLY_DAYS ? 'heavy_supply' : capped ? 'region_best_case' : 'steady', ...(weight < 1 ? {orderWeight: Math.round(weight * 1000) / 1000} : {})}
+}
+// Counted sales first, compared by weighted profit. Then a slow market, then what nobody counted.
+export const paceTier = pace => pace === 'uncounted' ? 2 : pace === 'slow_market' ? 1 : 0
 
 // Own outcomes for one item at one house in the last seven UTC days. Older sales say little about demand today.
 export function ownOutcomes(own, house, item, now) {

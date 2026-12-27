@@ -1,3 +1,4 @@
+import {openListings} from './auction-economics.mjs'
 import {farmReport} from './farm-tools.mjs'
 import {blockedInstance, instanceInfo} from './forever-content.mjs'
 import {legacyChallengeProgress} from './legacy-challenges.mjs'
@@ -46,7 +47,7 @@ function mail({c, now, nameOf}) {
 
 function auctions({c, now}) {
   const sec = c?.sections?.auctions
-  return Object.entries(sec?.data?.houses ?? {}).flatMap(([house, {at, items}]) => {
+  return Object.entries(openListings(sec?.data?.houses, c?.sections?.auctionResults?.data?.items)).flatMap(([house, {at, items}]) => {
     const ending = items.filter(row => AUCTION_ENDS[row.timeLeft] && at + AUCTION_ENDS[row.timeLeft] > now)
     return ending.length ? [{kind: 'auctions', name: `${house} auction house`, status: 'ends_by', lots: ending.length,
       ends: Math.min(...ending.map(row => at + AUCTION_ENDS[row.timeLeft])), from: {...sec, eventTime: at}, kindOf: 'auctions'}] : []
@@ -80,6 +81,7 @@ export function eveningPlan({snapshot, live, farm, args, now, db, id}) {
     ask: 'Did the player say how much time they have? If not, ask how many minutes before ordering an evening. Then plan deadlines first, and only then groups.',
     deadlines, ...(timers.length ? {cooldowns: timers.slice(0, 6)} : {}),
     ownGoldPerHour: zones.filter(row => row.goldPerHour.vendor !== null).slice(0, 3).map(row => ({place: place(row), ...row.goldPerHour, minutesMeasured: row.minutes, sessions: row.sessions})),
+    ...(zones.some(row => row.goldPerHour.ahAsking > row.goldPerHour.ah) ? {goldNote: 'Plan with ah. ahAsking also counts loot nobody is known to buy.'} : {}),
     ownDurations: zones.filter(row => row.instance).slice(0, 5).map(row => ({instance: row.instance, averageMinutes: round(row.minutes / row.sessions), visits: row.sessions})),
     durationNote: 'ownDurations are the player\'s own measured visits in the last 14 days, finished runs or not. The time for any other step is unknown: say so, never estimate it.',
     legacy: legacy.status === 'unknown' ? {status: 'unknown', why: legacy.reason} : {status: legacy.status, nextEasiest: legacy.nextEasiest, src: legacy.src, as_of: iso(legacy.eventTime)},

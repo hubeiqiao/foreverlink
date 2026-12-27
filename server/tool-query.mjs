@@ -1,5 +1,6 @@
 import {describeCharacter, characterObservation, identityWarning, separateSteps} from './character-records.mjs'
 import {addAddonHints} from './addon-hints.mjs'
+import {scanState} from './causes.mjs'
 import {factionName, placeName} from './name-catalog.mjs'
 import {guardForever} from './forever-content.mjs'
 import {bindSellPage} from './sell-recommendations.mjs'
@@ -479,7 +480,7 @@ function scannedGear(d, live, id, args, now, db) {
   const character = live?.characters?.[id]
   if (!character?.sections) return
   const version = loadedAddonVersion(character)
-  return auctionGear({character, version, db, args, now, job: character.sections.player?.data?.class ?? d?.characters?.find(row => row.id === id)?.job,
+  return auctionGear({character, version, db, args, now, scan: scanState(character, d, d?.characters?.find(row => row.id === id), now), job: character.sections.player?.data?.class ?? d?.characters?.find(row => row.id === id)?.job,
     needsUpdate: !version || version.localeCompare(GEAR_LISTINGS_ADDON, 'en', {numeric: true}) < 0})
 }
 

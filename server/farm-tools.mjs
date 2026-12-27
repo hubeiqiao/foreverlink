@@ -1,7 +1,7 @@
 import {canTrade} from './feasibility.mjs'
 import {locationNames} from './name-catalog.mjs'
 import { ledgerView } from './context-tools.mjs'
-import { AH_CUT, characterCash, englishItem, feedStatus, itemNames, ownAuctionData, priceBook, vendorFacts } from './live-tools.mjs'
+import { AH_CUT, characterCash, englishItem, feedStatus, itemNames, ownAuctionData, priceBook, turnoverFor, vendorFacts } from './live-tools.mjs'
 import {steps} from './player-steps.mjs'
 
 export const FARM_DAYS = 14
@@ -169,7 +169,7 @@ function rawCopper(rows) {
   return total + Math.max(live, ledger)
 }
 
-function valueLoot({id, count, bind, vendor, name}, {facts, book, names, days, sales, now, db, zh}) {
+function valueLoot({id, count, bind, vendor, name}, {facts, book, names, days, sales, sellable, now, db, zh}) {
   if (!Number.isSafeInteger(id) || id <= 0 || !Number.isSafeInteger(count) || count <= 0) return null
   const fact = facts[id]
   const unitVendor = vendor ?? fact?.sell
@@ -177,14 +177,26 @@ function valueLoot({id, count, bind, vendor, name}, {facts, book, names, days, s
   const p = book[id]
   const auction = canTrade({bind: bind ?? fact?.bind, bop: fact?.bop}) && p?.kind === 'lowest' &&
     p.house === 'faction' && !p.stale && p.copper > 0
-  const ahCopper = auction ? Math.floor(p.copper * count * (1 - AH_CUT)) : vendorCopper
+  const askingCopper = auction ? Math.floor(p.copper * count * (1 - AH_CUT)) : vendorCopper
+  // An asking price is income only for what the house can sell. The rest counts at the vendor.
+  const share = auction ? sellable(id, p) : 0
+  const ahCopper = share > 0 ? Math.floor(askingCopper * share + (vendorCopper ?? 0) * (1 - share)) : vendorCopper
   const historyDays = (days[id] || []).filter(([day]) => day >= Math.floor((now - 30 * DAY) / DAY) && day <= Math.floor(now / DAY)).length
   const sale = sales[id]
   const resolved = sale ? sale.sold + sale.expired + sale.cancelled : 0
   const sellThrough = !auction ? null : resolved >= 5
     ? (sale.sellThroughRate < 0.5 ? 'low_observed_sell_through' : 'observed')
     : historyDays < 3 ? 'limited_history' : 'unmeasured'
-  return {id, name: (zh ? name || names[id] || db?.items?.[id]?.zn : englishItem(db, id, name, names[id])) || null, count, vendorCopper, ahCopper, sellThrough}
+  return {id, name: (zh ? name || names[id] || db?.items?.[id]?.zn : englishItem(db, id, name, names[id])) || null, count, vendorCopper, ahCopper, askingCopper, sellThrough}
+}
+
+// The part of an item's loot in the window that its own sales or its measured house can take in that time.
+function sellableShare(own, looted, days, now) {
+  const shares = new Map()
+  return (id, quote) => {
+    if (!shares.has(id)) shares.set(id, Math.min(1, (turnoverFor(own, id, 'faction', now, null, quote).salesPerDay ?? 0) * days / looted.get(id)))
+    return shares.get(id)
+  }
 }
 
 function totals(rows, rateEligible = true) {
@@ -194,22 +206,23 @@ function totals(rows, rateEligible = true) {
     if (!prev) items.set(item.id, {...item})
     else {
       prev.count += item.count
-      for (const k of ['vendorCopper', 'ahCopper']) if (item[k] != null) prev[k] = (prev[k] ?? 0) + item[k]
+      for (const k of ['vendorCopper', 'ahCopper', 'askingCopper']) if (item[k] != null) prev[k] = (prev[k] ?? 0) + item[k]
       prev.sellThrough ??= item.sellThrough
     }
   }
   const seconds = sum(rows, r => r.seconds)
-  const {vendor, ah} = Object.fromEntries(['vendor', 'ah'].map(k => [k, sum(rows, r => r.copper[k])]))
+  const {vendor, ah, ahAsking} = Object.fromEntries(['vendor', 'ah', 'ahAsking'].map(k => [k, sum(rows, r => r.copper[k])]))
   const sorted = [...items.values()].sort((a, b) => Math.max(b.ahCopper, b.vendorCopper) - Math.max(a.ahCopper, a.vendorCopper))
   return {
     minutes: round(seconds / 60), goldPerHour: {
       vendor: rateEligible && seconds ? round(vendor * HOUR / seconds / 10000) : null,
       ah: rateEligible && seconds ? round(ah * HOUR / seconds / 10000) : null,
+      ahAsking: rateEligible && seconds ? round(ahAsking * HOUR / seconds / 10000) : null,
     },
     deaths: sum(rows, r => r.deaths),
     ...missingParts(rows),
-    unpricedItemTypes: sorted.filter(i => i.vendorCopper == null && i.ahCopper == null).length,
-    topItems: sorted.filter(i => i.vendorCopper > 0 || i.ahCopper > 0).slice(0, 5),
+    unpricedItemTypes: sorted.filter(i => i.vendorCopper == null && i.askingCopper == null).length,
+    topItems: sorted.filter(i => i.vendorCopper > 0 || i.askingCopper > 0).slice(0, 5),
   }
 }
 
@@ -231,7 +244,7 @@ function valueSession(s, prices, covers) {
     repairSource: actual ? 'ledger' : estimated != null ? 'durability_estimate' : covered ? 'ledger' : null,
     missing: covered ? [] : Object.keys(parts).filter(k => k !== 'repairs' || estimated == null),
     copper: {rawLoot, quest, repairs, consumables,
-      vendor: cash + sum(items, i => i.vendorCopper ?? 0), ah: cash + sum(items, i => i.ahCopper ?? 0)},
+      vendor: cash + sum(items, i => i.vendorCopper ?? 0), ah: cash + sum(items, i => i.ahCopper ?? 0), ahAsking: cash + sum(items, i => i.askingCopper ?? 0)},
   }
 }
 
@@ -276,9 +289,11 @@ export function farmReport(snapshot, live, history, args = {}, now = Date.now() 
   const days = Number.isSafeInteger(args.days) ? Math.max(1, Math.min(FARM_DAYS, args.days)) : FARM_DAYS
   const cutoff = now - days * DAY
   const wanted = [...new Set(history.filter(e => e.kind === 'loot' && e.eventTime >= cutoff && e.eventTime <= now).map(e => e.data?.id))]
-  const prices = {facts: vendorFacts(c, char, snapshot), book: priceBook(c, snapshot, char, now, 'faction', wanted),
+  const looted = new Map(), own = ownAuctionData(live, id, c, snapshot, char, now)
+  for (const {kind, eventTime, data} of history) if (kind === 'loot' && eventTime >= cutoff && eventTime <= now && data?.count > 0) looted.set(data.id, (looted.get(data.id) ?? 0) + data.count)
+  const prices = {sellable: sellableShare(own, looted, days, now), facts: vendorFacts(c, char, snapshot), book: priceBook(c, snapshot, char, now, 'faction', wanted),
     names: itemNames(c, char, args, null, args.lang === 'en' ? snapshot?.auctionItems?.itemNames : {}), db, zh: args.lang !== 'en', days: live?.priceHistory?.[id]?.faction || {},
-    sales: ownAuctionData(live, id, c, snapshot, char, now).byHouse.faction, now}
+    sales: own.byHouse.faction, now}
   const view = ledgerView({ctx, c, now})
   const savedAt = Date.parse(ctx.saved_at?.ledger) / 1000
   const covers = s => view.source === 'helper' && !(ctx.ledger.observed_from > s.start) && !(savedAt < s.end)
@@ -297,7 +312,7 @@ export function farmReport(snapshot, live, history, args = {}, now = Date.now() 
   const session = (s, rated) => ({...(prices.zh ? s.place : locationNames(db, s.place)), start: iso(s.start), end: iso(s.end),
     ...totals([s], rated), copper: s.copper, repairSource: s.repairSource, durabilityLost: s.durabilityLost,
     ...(!rated ? {tooShort: true} : {})})
-  const copper = Object.fromEntries(['rawLoot', 'quest', 'repairs', 'consumables', 'vendor', 'ah']
+  const copper = Object.fromEntries(['rawLoot', 'quest', 'repairs', 'consumables', 'vendor', 'ah', 'ahAsking']
     .map(k => [k, sessions.some(s => s.copper[k] != null) ? sum(sessions, s => s.copper[k]) : null]))
   const {missing} = missingParts(sessions)
   return {
@@ -318,6 +333,6 @@ export function farmReport(snapshot, live, history, args = {}, now = Date.now() 
       c.sections.timeLedger?.data && 'section progress has experience and gold per active hour by place.',
       c.sections.lootLedger?.data && 'section loot has corpses looted and drops per creature, loot.<creature or item> one of them. Kills per creature are not recorded.'].filter(Boolean).join(' ')} : {}),
     ledger_as_of: ctx.saved_at?.ledger ?? null,
-    notes: 'Auction values use observed faction asking prices minus the assumed 5% cut, with vendor fallback. Listings give limited evidence of sales. Costs reflect matched ledger entries or estimated wear. Sessions under 10 minutes count toward totals only. Net values and hourly rates leave out each part listed in missing.',
+    notes: 'ah counts an observed faction price, minus the 5% cut, only for units that own sales or falling supply show the house can take, else the vendor price. ahAsking and askingCopper count every unit at its asking price: a wish, not income. Costs reflect matched ledger entries or estimated wear. Sessions under 10 minutes count toward totals only. Net values and hourly rates leave out each part listed in missing.',
   }
 }

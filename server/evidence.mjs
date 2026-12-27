@@ -36,7 +36,7 @@ const liveReads = {
   my_auctions: ['auctions', 'auctionBids', 'auctionPending', 'auctionResults', 'prices', 'ahScan'], income: ['auctionPending', 'auctionResults', 'ledgerDays'],
   loadout_audit: ['actionbars', 'macros', 'spellbook', 'bags', 'talents', 'equip'],
   raid_ready: ['equip', 'bags', 'pet', 'stats', 'auras', 'rep', 'repair', 'lockouts'],
-  reputation_plan: ['rep', 'quests', 'bags', 'ahScan'], reputation: ['rep'], net_worth: ['bags', 'player', 'auctions', 'ahScan', 'meta', 'ledgerDays'],
+  reputation_plan: ['rep', 'quests', 'bags', 'ahScan'], reputation: ['rep'], net_worth: ['bags', 'bank', 'mail', 'equip', 'player', 'auctions', 'auctionResults', 'ahScan', 'meta', 'ledgerDays'],
   summary: ['meta'],
   next_steps: ['quests', 'equip', 'rep', 'guideStep', 'completedQuests'], gear_upgrades: ['equip', 'quests', 'weaponEnchants'], upgrade_per_gold: ['equip', 'ahScan', 'gearListings'],
   quest_chain: ['quests', 'pos', 'offers', 'completedQuests'], dungeon_log: ['player', 'lockouts', 'lockoutDetail'],
@@ -203,6 +203,13 @@ export function expandProvenance(data) {
 }
 
 const NULL_REASON = 'No supporting observation for this field'
+const PARTS = 'The parts of this answer were captured at different times. Each dated part has its own time.'
+// A reason too long to repeat still gives its first sentence.
+const firstSentence = v => typeof v === 'string' ? plain(v).match(/^.{1,300}?(?:[.!?](?=\s|$)|。|！|$)/s)?.[0] || null : null
+const noValue = entries => {
+  const empty = entries.filter(([, x]) => hasNull(x)).map(([k]) => k)
+  return empty.length ? 'No value for: ' + empty.slice(0, 6).join(', ') + (empty.length > 6 ? ` and ${empty.length - 6} more` : '') + '.' : null
+}
 const MAX_RESPONSE = 48 * 1024
 const GEAR_CONTINUATION_BASE = 1_000_000
 const gearCandidateFields = new Set(['item', 'name', 'itemLevel', 'gain', 'owned', 'location', 'source', 'sourceKind',
@@ -383,8 +390,11 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
     if (['unknown', 'unavailable', 'not_found'].includes(v.status) && !entries.some(([, x]) => hasNull(x)) &&
         !Object.hasOwn(v, 'value')) entries.push(['value', null])
     if ((v.why && out.leveling) || !at || entries.some(([k, x]) => k !== 'enchant' && hasNull(x))) {
-      // A reason too long to repeat still beats the generic sentence, which would contradict it.
-      stamp.why = reasonText(v.why) || token(v.reason) || (typeof v.reason === 'string' ? 'See reason.' : !at ? 'No recorded source timestamp' : NULL_REASON)
+      // Data with a few empty fields names them. The generic sentence would read as if the whole answer were unsupported.
+      const unknown = ['unknown', 'unavailable', 'not_found'].includes(v.status)
+      const why = reasonText(v.why) || (depth ? token : reasonText)(v.reason) || firstSentence(v.reason) || (unknown && depth && (out.why || out.reason) ? 'For the reason given at the top of this answer.' : null) ||
+        (!at ? depth || unknown ? 'No recorded source timestamp' : PARTS : unknown ? NULL_REASON : noValue(entries))
+      if (why) stamp.why = why
     } else if (reasonText(v.why)) stamp.why = v.why
     return Object.fromEntries([...entries, ...Object.entries(stamp)])
   }
@@ -524,7 +534,7 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
   }
   if (craft && Array.isArray(out.plans)) {
     const {plans: saved, sellRecommendations, ...summary} = out
-    const plans = sellRecommendations ? withPlanRates(saved, sellRecommendations.planRates) : saved
+    const plans = sellRecommendations ? withPlanRates(saved, sellRecommendations.planRates, out.rankedBy === 'neutral' ? 'neutral' : 'faction') : saved
     const normalized = visit(summary, evidence, 64)
     if (sellRecommendations) normalized.sellRecommendations = compactSell(sellRecommendations)
     if (craft.publicMarket) normalized.publicMarket = craft.publicMarket

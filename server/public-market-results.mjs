@@ -6,10 +6,12 @@ import {factMarketLimits} from './forever-facts.mjs'
 import {applyPlanPrices, priceRequest} from './plan-prices.mjs'
 import {enchantPriceRequest} from './enchant-options.mjs'
 import {preRaidQuery} from './pre-raid.mjs'
-import {sellQuery} from './sell-recommendations.mjs'
+import {removalSales} from './auction-economics.mjs'
+import {removalRate, sellQuery} from './sell-recommendations.mjs'
+import {possibleCrafts} from './possible-crafts.mjs'
 import {REFERENCE_CREDIT, REFERENCE_LINK, REFERENCE_SOURCE, referenceLookup, referenceScope} from './reference-prices.mjs'
 import {
-  AUCTION_HOUR, AUCTION_ITEM_LIMIT, AUCTION_MAX_AGE, AUCTION_STALE, PUBLIC_AUCTION_CREDIT, PUBLIC_AUCTION_SOURCE,
+  AUCTION_HOUR, AUCTION_ITEM_LIMIT, SELL_ITEM_LIMIT, AUCTION_MAX_AGE, AUCTION_STALE, PUBLIC_AUCTION_CREDIT, PUBLIC_AUCTION_SOURCE,
   auctionDemand, auctionScanSample, matchOwnScan, unpackAuctionSummary, validAuctionItem,
 } from './public-auctions.mjs'
 import {CN_AUCTION_CREDIT, CN_AUCTION_MAX_AGE, CN_AUCTION_SOURCE, CN_AUCTION_STALE, wuxianAuctionDemand,
@@ -17,7 +19,7 @@ import {CN_AUCTION_CREDIT, CN_AUCTION_MAX_AGE, CN_AUCTION_SOURCE, CN_AUCTION_STA
 
 const estimateNote = 'Prefer a newer own scan for the same house. Otherwise cite the public snapshot and its age. ' +
   'Removed quantity is an estimate of listings removed before possible expiry, including cancellations. It bounds sales among those removals. ' +
-  'Days of supply uses dated WoW Forever regional sales when available. Prices are buyout copper per unit.'
+  'Days of supply uses half of the units that left this house, as cancelled listings leave too. With region_cap the whole region sells less than that, so it is at least that many days. Prices are buyout copper per unit.'
 // No input parameter selects a house: ChatGPT caches tool schemas, and the player's own scan is the evidence.
 const assumedNote = 'A house marked assumed is the Normal ruleset house for the player’s side, because no scan has identified ' +
   'the player’s own house yet. If the player is on another ruleset (PvP, Hardcore, RP or RP-PvP), say these quotes may be ' +
@@ -213,6 +215,19 @@ export async function marketWithin(pending, ms) {
 }
 
 export async function withPublicMarket(result, name, args, input, armory, load, now = Date.now(), inspectCandidate, options) {
+  const possible = possibleCrafts(result)
+  if (!possible) return marketAnswer(result, name, args, input, armory, load, now, inspectCandidate, options)
+  // One read of the market prices both the answer and the recipes that are only possible.
+  const region = (input.snapshot?.region || input.live?.region || armory?.link?.region || '').toUpperCase()
+  const limit = region === 'CN' ? AUCTION_ITEM_LIMIT : SELL_ITEM_LIMIT
+  let shared
+  const joint = load && (request => shared ??= Promise.resolve(load({...request, items: [...new Set([...possible.ids, ...request.items])].filter(validAuctionItem).slice(0, limit)})))
+  const answer = await marketAnswer(result, name, args, input, armory, joint, now, inspectCandidate, options)
+  const markets = await shared?.catch(() => null) ?? []
+  return Promise.resolve(possible.attach(answer, markets, now, {news: input.news, marketRegion: region || undefined, referencePrices: input.referencePrices})).catch(() => answer)
+}
+
+async function marketAnswer(result, name, args, input, armory, load, now, inspectCandidate, options) {
   const char = input.snapshot?.characters?.[0]
   const live = input.live?.characters?.[input.owner]
   const region = input.snapshot?.region || input.live?.region || armory?.link?.region
@@ -281,10 +296,14 @@ export async function withPublicMarket(result, name, args, input, armory, load, 
       const history = days > 0 && market.history?.[item]
       if (!summary && !history) continue
       const values = summary ? unpackAuctionSummary(summary) : null
-      // The region rate says nothing about the small neutral house. Divided by it, a slow item looked sold out within a day.
-      const soldPerDay = market.house !== 'neutral' && market.region.toUpperCase() === input.referencePrices?.region ? tsm.soldPerDay(item, true) : null
+      // Only this house's own hourly record counts. Divided by the sales of the whole region, a slow item looked sold out within a day.
+      const removed = removalRate(market.history?.[item]?.hourly ?? [])
+      const sales = removed && removalSales(removed.dropsPerDay, removed.scans)
+      // One house cannot sell more than its region.
+      const region = market.region.toUpperCase() === input.referencePrices?.region ? tsm.soldPerDay(item, true) : null
+      const capped = region > 0 && sales > region, soldPerDay = capped ? region : sales
       const daysOfSupply = values && soldPerDay > 0 ? Math.round(values.totalQuantity / soldPerDay * 100) / 100 : null
-      tsmUsed ||= daysOfSupply !== null
+      tsmUsed ||= capped && daysOfSupply !== null
       historyUsed ||= Boolean(history)
       const own = book[item]
       if (assumed && values?.minUnitPrice > 0 && own?.house === market.house && own.kind === 'lowest' && own.copper > 0) {
@@ -292,7 +311,7 @@ export async function withPublicMarket(result, name, args, input, armory, load, 
         if (Math.abs(values.minUnitPrice - own.copper) <= own.copper * .2) agreed++
       }
       rows.push({item, ...values, ...ownObservation(scanAt, own, market.house, market.observedAt, now, assumed),
-        ...(daysOfSupply !== null ? {daysOfSupply, salesAsOf: tsm.stamp(item).as_of} : {}), ...(history ? {history} : {})})
+        ...(daysOfSupply !== null ? {daysOfSupply, daysOfSupplyBasis: capped ? 'region_cap' : 'house_removals', ...(capped ? {salesAsOf: tsm.stamp(item).as_of} : {})} : {}), ...(history ? {history} : {})})
     }
     if (rows.length) sources.push({house: market.house, label: market.label + ' (' + market.selection + ')',
       mapping: market.mapping, selection: market.selection, region: market.region.toUpperCase(),

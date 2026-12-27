@@ -20,7 +20,7 @@ import {accountHash, background, utcDay} from './usage-metrics.mjs'
 import {canonicalClass, capturedIdentity, classConflict, collisionGuard, describeCharacter, hideMixedStorage, identityWarning, isolateReturn,
   observeChanges, withMarketCapture} from './character-records.mjs'
 import {dateByEquipment, baseId, claimRecord, derivedId, isolateLogin, isolateMarket, isolateSave, lastLogin, newFamily, noteSave, noteUnproven, ownerAt, proven,
-  renameLive, sameGear, saveOwner, separated, splitHistory, uncertainAfter, withoutUncertain} from './namesakes.mjs'
+  renameLive, sameGear, saveOwner, separated, splitHistory, uncertainAfter, withdrawBagRows, withoutUncertain} from './namesakes.mjs'
 import {preRaidRequest} from './pre-raid.mjs'
 import {levelingRequest} from './leveling.mjs'
 import {archiveScans, archiveStock, craftReportRequested, dungeonSince, feedStatus, inventoryNames, marketNotesRequested, marketScanTimes, observedCharacterName, withSiblingScans} from './live-tools.mjs'
@@ -282,13 +282,14 @@ export class LiveState extends DurableObject {
     } else if (current && version < prior) return false
     let previous
     if (kind === 'snapshot') {
-      const refused = this.env.hosted && this.#routeSave(doc, current, claim)
-      if (refused?.archive) return this.#archiveSave(doc, refused)
-      if (refused) return refused
+      const filed = this.env.hosted ? this.#routeSave(doc, current, claim) : undefined
+      if (filed?.archive) return this.#archiveSave(doc, filed)
+      if (filed?.rejected) return filed
       const next = doc.characters[0]
       if (groupDataBlock(this.characterRegion(next.id, doc))) dropGroupData(doc)
       const returning = next.id !== current?.characters?.[0]?.id && this.hasAlt(next.id)
       previous = returning ? JSON.parse(this.read('z' + next.id + ':p*')) : current
+      if (filed?.record) previous = withdrawBagRows(previous)
       // After a switch without a save, the active save can be older than an archived one or missing. A delayed
       // save must then also be newer than its own archive, or a retry would bring the old character back.
       if (this.env.hosted && returning && previous && this.#getSwitch('live') && version <= generation(previous, kind)) {
@@ -297,7 +298,7 @@ export class LiveState extends DurableObject {
       if (this.env.hosted && !replay) {
         const saved = previous?.characters?.[0]
         const live = returning ? JSON.parse(this.read('z' + next.id + ':s*')) : this.get(false)
-        const guard = !this.#separated(next.id) && this.#guard(next.id, saved?.id === next.id ? saved : null,
+        const guard = !filed?.record && this.#guard(next.id, saved?.id === next.id ? saved : null,
           live?.characters?.[next.id]?.sections?.player, next)
         if (guard?.blocked) return {rejected: 'identity_conflict'}
         // BagBrother's file timestamp cannot establish who opened the bank.
@@ -603,25 +604,37 @@ export class LiveState extends DurableObject {
     if (derivedId(id)) return {rejected: 'identity_conflict'}
     const family = this.#family(id)
     if (!family) return
+    // Another character is known here, by its token or only because an upload of it was refused.
+    const lock = this.#identity(id)?.collision
+    const named = claim && family.records.some(record => record.tokens.includes(claim.token))
+    const shared = separated(family) || family.strict || (named && !!lock)
     if (claim?.equipAt) {
-      if (separated(family) || family.strict) dateByEquipment(doc.characters[0], claim.equipAt)
+      if (shared) dateByEquipment(doc.characters[0], claim.equipAt)
       else claim = undefined
     }
     const live = this.get(false), owner = snapshot?.characters?.[0]?.id ?? live?.currentCharacter
     const at = Date.parse(doc.characters[0].levelAt) / 1000
     if (!separated(family)) {
       const [record] = family.records
-      if ((!record.tokens.length && !family.strict) || proven(record, at) || saveOwner(family, doc, claim)) return
+      if (!record.tokens.length && !family.strict) return
+      const owned = saveOwner(family, doc, claim)
+      if (!shared && (owned || proven(record, at))) return
       const prior = this.#evidence(id, snapshot, live, owner)
       // The class lock below already refuses the only other character known here.
-      const lock = prior.identity?.collision
       if (family.siblings === false && lock?.job && !lock.minLevel && lock.job === canonicalClass(doc.characters[0].job)) return
-      const gear = [prior.live?.sections?.equip, prior.saved?.readiness?.equip].filter(Boolean).sort((a, b) => b.eventTime - a.eventTime)[0]
-      const same = sameGear(gear, doc.characters[0].readiness?.equip)
-      if (same) return
-      if (family.strict) return {rejected: 'identity_conflict'}
-      this.#noteUnproven(id, family, at, prior)
-      return
+      if (!owned && !proven(record, at)) {
+        const gear = [prior.live?.sections?.equip, prior.saved?.readiness?.equip].filter(Boolean).sort((a, b) => b.eventTime - a.eventTime)[0]
+        const same = sameGear(gear, doc.characters[0].readiness?.equip)
+        if (!same && family.strict) return {rejected: 'identity_conflict'}
+        if (!same) this.#noteUnproven(id, family, at, prior)
+        if (!shared) return
+      }
+      // A token or a proven login outranks the class and level, which a bag addon can take from the other character.
+      if (!owned && this.#guard(id, prior.saved, prior.live?.sections?.player, doc.characters[0])?.blocked) return {rejected: 'identity_conflict'}
+      if (owned) noteSave(record, doc)
+      isolateSave(doc, record, withdrawBagRows(prior.snapshot), prior.live?.sections?.player?.data)
+      this.#saveFamily(id, family)
+      return {record}
     }
     const record = saveOwner(family, doc, claim)
     if (!record) return {rejected: 'identity_conflict'}
@@ -631,10 +644,12 @@ export class LiveState extends DurableObject {
     const late = active && !(at > Math.max(lastLogin(active)?.[1] ?? 0, Date.parse(snapshot?.characters?.[0]?.levelAt) / 1000 || 0))
     if (record.id !== owner && (late ? !this.hasAlt(record.id) : at < lastLogin(record)[0])) return {rejected: 'different_character'}
     const prior = this.#evidence(record.id, snapshot, live, owner)
+    prior.snapshot = withdrawBagRows(prior.snapshot)
     noteSave(record, doc)
     isolateSave(doc, record, prior.snapshot, prior.live?.sections?.player?.data)
     if (late) return {archive: record.id, family, prior}
     this.#saveFamily(id, family)
+    return {record}
   }
 
   // File a late save of the character that is not playing. Nothing about the current one changes.

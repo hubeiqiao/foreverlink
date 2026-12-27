@@ -20,6 +20,7 @@ import {preRaidRequest} from './pre-raid.mjs'
 import {levelingRequest} from './leveling.mjs'
 import {archiveScans, archiveStock, craftReportRequested, marketNotesRequested, marketScanTimes, observedCharacterName, withSiblingScans} from './live-tools.mjs'
 import {withPublicMarket} from './public-market-results.mjs'
+import {possibleCrafts} from './possible-crafts.mjs'
 import {WuxianRecipeCache} from './wuxian-recipes.mjs'
 import {compactArgumentError, compactScalar, compactView, loadCatalog, needsCatalog, needsEquipmentNames, needsNews, resolveTool, normalizeArguments, toolErrorMessage, toolNames, toolRouteError, tools} from './tool-query.mjs'
 import {FARM_DAYS} from './farm-tools.mjs'
@@ -308,7 +309,7 @@ async function main() {
       }
       const base = await withForeverRecipe(callTool, request => recipes.resolve(request), name, args, input, now, {renderCard, loadMarketNotes})
       // Reuse the journal file without a public-market fetcher on stdio.
-      const result = name === 'craft_plan' && craftReportRequested(args) && input.news
+      const result = name === 'craft_plan' && craftReportRequested(args) && (input.news || possibleCrafts(base))
         ? await withPublicMarket(base, name, args, input, null, null, now * 1000) : base
       metric.finish(outcomeOf({result}), byteLength(JSON.stringify(result)))
       return result

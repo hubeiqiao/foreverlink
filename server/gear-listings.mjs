@@ -152,13 +152,19 @@ const cjk = /[\u3400-\u9fff]/
 const gearScan = ['auction_scan:faction', 'auction_scan:gear']
 
 // The scanned gear against what is worn, or the one step that is missing.
-export function auctionGear({character, job, version, db, args = {}, now, needsUpdate}) {
+export function auctionGear({character, job, version, db, args = {}, now, needsUpdate, scan}) {
   const section = character?.sections?.gearListings, data = section?.data
   // The addon sends an empty record instead of a list that is over the size limit.
   const tooLarge = character?.unavailable?.gearListings
   if (!data && tooLarge && now - tooLarge.eventTime <= DAY) {
     return {status: 'unknown', tooLarge: true, scannedAt: new Date(tooLarge.eventTime * 1000).toISOString(),
       step: 'The last full scan was read, but its gear list was too large to send. Scanning again now will most likely give the same result. Prices from the scan are not affected: use economy view history or inventory for one item.'}
+  }
+  // The prices of a scan arrive at once. Its item stats follow over minutes, and only for the character that scanned.
+  if (!(data && now - data.at <= DAY) && !needsUpdate && scan?.code === 'arrived') {
+    return {status: 'unknown', step: (scan.sibling ? `The scan from ${scan.when} came from another of your characters, with prices only. Item stats need a scan by this character.`
+      : `Your scan from ${scan.when} arrived with prices, but its item stats did not. Reading them continues after the scan and stops on /reload, logout or combat.`) +
+      ' The prices work now: use economy view history or inventory for one item. For the stats: Run a full scan at a faction auction house and stay logged in for 5 minutes after it ends, out of combat and without /reload.' + steps(...gearScan)}
   }
   if (!data || !(data.at <= now + 300 && now - data.at <= DAY)) {
     return {status: 'unknown', ...(data ? {scannedAt: new Date(data.at * 1000).toISOString()} : {}), ...(needsUpdate && !data ? {addonUpdate: true} : {}),

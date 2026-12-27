@@ -1,6 +1,7 @@
 // The player's ordinary fights from the game's damage meter, grouped by the spell or attack that did most of the damage,
 // so that two ways to level can be compared.
 import release from '../data/helper-release.json' with {type: 'json'}
+import {meterOff, meterUnreported} from './causes.mjs'
 import {steps} from './player-steps.mjs'
 
 const SINCE = '0.4.76', before = version => version.localeCompare(SINCE, 'en', {numeric: true}) < 0
@@ -18,7 +19,8 @@ export function mobFights(c, nameOf, version, page) {
     // Never send a player to a version that nobody can download yet.
     if (old && before(release.version)) return null
     return {status: 'unknown', reason: (old ? `The loaded ForeverLink addon is ${version}. Version ${SINCE} or later reads ordinary fights from the game’s damage meter.`
-      : 'No ordinary fight was read from the game’s damage meter yet.') + steps(old && 'update_addon', 'mob_fight')}
+      : 'No ordinary fight was read from the game’s damage meter yet. ' + (c?.sections?.ownfights?.data?.status === 'unavailable' ? meterOff(c.sections.ownfights.data)
+        : c?.sections?.ownfights ? 'It records the next fights.' : meterUnreported)) + steps(old && 'update_addon', 'mob_fight')}
   }
   const at = f => new Date((f.start + f.secs) * 1000).toISOString()
   const row = f => ({endedAt: at(f), seconds: f.secs, ...(f.level ? {level: f.level} : {}), ...(f.foe ? {creature: f.foe} : {}), ...(f.foeLevel ? {creatureLevel: f.foeLevel} : {}),

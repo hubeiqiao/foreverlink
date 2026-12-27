@@ -34,7 +34,7 @@ const views = {
     return chart('bar', t('每日净收入', 'Net gold per day'), [t('日期', 'day'), t('金', 'gold')], daily)
   },
   net_worth(out, t) {
-    const parts = [[t('现金', 'cash'), out.cash_copper], [t('在售拍卖', 'auctions'), out.auctions_copper], [t('物品', 'items'), out.inventory_copper]].filter(([, copper]) => copper > 0)
+    const parts = [[t('现金', 'cash'), out.cash_copper], [t('邮箱金币', 'mail gold'), out.mail_gold_copper], [t('在售拍卖', 'auctions'), out.auctions_copper], [t('物品', 'items'), out.inventory_copper]].filter(([, copper]) => copper > 0)
     return chart('bar', t('资产构成', 'Net worth by part'), [t('部分', 'part'), t('金', 'gold')], parts.map(([name, copper]) => [name, gold(copper)]), 2)
   },
   farm_report(out, t) {
@@ -88,7 +88,7 @@ export function makeChart(list, lang) {
   const houses = {faction: t('阵营', 'faction'), neutral: t('中立', 'neutral')}
   const [name, house, net, daily, sales, make] = ['name', 'house', 'netPerUnit', 'profitPerDay', 'unitsPerDay', 'make'].map(at)
   const charts = chart('bar', t('现在做了能赚的', 'Crafts that pay now'), [t('物品', 'item'), t('每天约赚（银）', 'silver a day'), t('每个净赚（银）', 'net each (silver)'), t('你每天约能卖几个', 'you can sell a day'), t('今天做几个', 'make today'), t('挂哪边', 'house')],
-    list.rows.slice(0, 12).map(row => [row[name], silver(row[daily]), silver(row[net]), row[sales], row[make], houses[row[house]] ?? row[house]]))
+    list.rows.slice(0, 12).filter(row => row[daily] !== '?').map(row => [row[name], silver(row[daily]), silver(row[net]), row[sales], row[make], houses[row[house]] ?? row[house]]))
   return charts.length ? {hint: HINT, charts} : undefined
 }
 

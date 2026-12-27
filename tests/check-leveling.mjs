@@ -39,6 +39,21 @@ test('cached economy craft route subtracts registered inventory once and dates i
   assert.equal(data.shoppingList.stockUsed[0].alts, 3)
   assert.ok(!JSON.stringify(data).includes(alt))
 })
+test('an old record that may be the same character adds no stock', () => {
+  const twin = (id, n, age, job = 'mage') => ({id, job, region: 'US', bags: {...stock(n), eventTime: now - age}, bank: {...stock(1), eventTime: now - age}})
+  const alts = (rows, job = 'MAGE') => {
+    const state = fixture()
+    state.snapshot.characters[0].job = job
+    state.altStock = rows
+    const {shoppingList} = read(state).structuredContent
+    return [shoppingList.stockUsed[0].alts ?? 0, !!shoppingList.stockIncomplete]
+  }
+  // The second part of an ID is the name, the first the game folder. A moved folder gives the same character a new ID.
+  assert.deepEqual(alts([twin('cccccccc-00000001', 3, 9000)]), [0, true])
+  assert.deepEqual(alts([twin('cccccccc-00000001', 3, 9000, 'warrior')]), [4, false])
+  assert.deepEqual(alts([twin('aaaaaaaa-00000002', 1, 9000), twin('cccccccc-00000002', 3, 90)]), [4, true], 'only the newest of the two')
+  assert.deepEqual(alts([twin('aaaaaaaa-00000001-n2', 3, 9000)]), [4, false], 'told apart by their tokens')
+})
 test('unknown rank, missing depth, capped skill and training gates stay explicit', () => {
   const state = fixture()
   delete state.live.characters[owner].sections.ahScan

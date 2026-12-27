@@ -1,6 +1,7 @@
 import {completedQuests, journalNeeds} from './journals.mjs'
 import {fullScan, loadedAddonVersion, summaryScan, vendorFacts} from './live-tools.mjs'
 import {readAgain, sameSteps, steps} from './player-steps.mjs'
+import {firstData, scanState} from './causes.mjs'
 
 // Keys match the saved file or indexed directory. Bundled readers share a download.
 const project = slug => 'https://www.curseforge.com/wow/addons/' + slug
@@ -89,7 +90,7 @@ const AUCTIONATOR_API = 'Auctionator.API.v1.GetAuctionPriceByItemID'
 export const scanMarks = (c, houses = ['faction']) => steps(c?.client?.data?.caps?.[AUCTIONATOR_API] === false && 'install:Auctionator', houses.map(house => 'auction_scan:' + house))
 const scanStep = 'Run a full scan in the auction house, then close the auction house window.' + steps('auction_scan:faction')
 // The addon reads the game's own full scan list, whichever addon asked for it. Page-by-page scans never fill that list.
-const otherScanner = 'Another auction addon also works if it uses the game\'s full scan, with ForeverLink addon 0.4.32 or later. ' +
+const otherScanner = c => 'Another auction addon also works if it uses the game\'s full scan' + (loadedAddonVersion(c)?.localeCompare('0.4.32', 'en', {numeric: true}) >= 0 ? '. ' : ', with ForeverLink addon 0.4.32 or later. ') +
   'If its scans do not arrive, scan with Auctionator.'
 const alternateScan = 'In Auctionator\'s options under Advanced, turn on "Use alternate slower scan mode by default" (默认使用较慢的备用扫描模式)'
 const depthStep = 'The last scan was Auctionator\'s quick scan, which has only the lowest price and total quantity. For the quantity at each price: ' +
@@ -137,6 +138,7 @@ export function addAddonHints(out, name, args, {snapshot, live, db, gear, armory
   if (name === 'whoami' || name === 'live_status') {
     const target = name === 'whoami' ? out.sources : out
     target.optionalAddons = summary(detectedAddons(snapshot, char, current, db), !!char)
+    if (name === 'whoami' && out.status === 'unknown' && !out.reason && !char && !current) out.reason = armory ? `${needsHelper}. ${armoryData}` + steps('helper_install') : firstData
     if (name === 'whoami' && id && !populated(target.auctionFullScans))
       target.auctionScansReason = 'No full auction scan has reached ForeverLink. ' + need('Auctionator', scanStepFor(current))
     return
@@ -170,7 +172,7 @@ export function addAddonHints(out, name, args, {snapshot, live, db, gear, armory
       : `If ${install} is not installed, install it. Enable it, then restart the game.`) + marks})
     const evidence = addon === 'Auctionator' && auctionatorLoaded(current) === false ? 'It was not loaded at the last login.'
       : char ? 'No data from it was found.' : 'It is not known whether you have it.'
-    return `Needs the ${label} addon, installed and enabled. ${evidence}` + (addon === 'Auctionator' && step ? ' ' + otherScanner : '') + marks
+    return `Needs the ${label} addon, installed and enabled. ${evidence}` + (addon === 'Auctionator' && step ? ' ' + otherScanner(current) : '') + marks
   }
   function needHelper() {
     if (!hints.length) hints.push({addon: 'ForeverLink', action: 'install', url: 'https://wowforeverlink.com', step: helperSetup,
@@ -183,7 +185,7 @@ export function addAddonHints(out, name, args, {snapshot, live, db, gear, armory
     return 'Questie is installed. ' + step
   }
   function recipes(reason) {
-    if (/nothing to open/.test(reason)) return
+    if (/nothing to open|没有配方可读/.test(reason)) return
     capture('ForeverLink', 'Open the crafting profession window on this character to capture learned recipes.' + steps('recipes'), 'Learned recipes')
   }
 
@@ -194,11 +196,16 @@ export function addAddonHints(out, name, args, {snapshot, live, db, gear, armory
     const text = parts.filter(Boolean).join(' ')
     if (text) out[key] = text
   }
+  // A scan of the other house is worth saying: the player did scan.
+  const heard = (house, text) => {
+    const {code, text: said} = scanState(current, snapshot, char, now, house)
+    return code === 'other_house' && text ? said + ' ' + text : text
+  }
   const prices = (house = 'faction') => {
     // A scan without a listing isn't evidence of a missing addon.
     if (scan(house) || populated(snapshot?.markets?.[char?.market]) ||
         priceSections.some(key => sections?.[key]?.data?.prices?.some(p => p.min > 0))) return
-    return need('Auctionator', scanStepFor(current, house))
+    return heard(house, need('Auctionator', scanStepFor(current, house)))
   }
   // A price from an old scan is still shown with its age. Only a new scan can replace it.
   const refresh = house => {
@@ -207,7 +214,7 @@ export function addAddonHints(out, name, args, {snapshot, live, db, gear, armory
   }
   // ForeverLink 0.4.32 records an Auctionator full scan directly; DungeonsForeverProf is only an alternative.
   const depth = () => {
-    if (!scan('faction')) return need('Auctionator', scanStepFor(current))
+    if (!scan('faction')) return heard('faction', need('Auctionator', scanStepFor(current)))
     if (summaryScan(fullScan(current, snapshot, char, 'faction'))) capture('Auctionator', depthStep)
   }
   const ledger = () => {
@@ -408,15 +415,26 @@ export function addAddonHints(out, name, args, {snapshot, live, db, gear, armory
       break
   }
   // Without an addon connection, every other gap has the same single cause.
-  if (armory && !armoryAnswers.has(name) && (out.status !== 'known' || (name === 'character' && !args.section) || name === 'raid_ready')) {
+  if (armory && !armoryAnswers.has(name) && (out.status !== 'known' || (name === 'character' && !args.section) || ['raid_ready', 'summary', 'talents'].includes(name))) {
     needHelper()
     const text = `${needsHelper}. ${armoryData}` + steps('helper_install')
     for (const section of ['bags', 'bank', 'mail']) if (out[section]?.status === 'unknown' && args.section === section) out[section].why = text
     if (out.recipes?.status === 'unknown') out.recipes.reason = text
+    if (out.legacy?.status === 'unknown') {
+      const {challenges, rewardTrack, ...legacy} = out.legacy
+      out.legacy = {...legacy, reason: text, ...(challenges?.status === 'unknown' ? {challenges: {...challenges, reason: text}} : {}),
+        ...(rewardTrack?.status === 'unknown' ? {rewardTrack: {status: 'unknown', why: text}} : {})}
+    }
     if (out.status === 'unknown' && ![out.reason, out.why].some(value => value?.startsWith(needsHelper) || value?.includes(armoryData))) {
       out.reason = text
       delete out.why
     }
+  }
+  // Before the first character arrives, no optional addon can be the reason. Its own step comes after the login.
+  if (!char && !current && !armory && !armoryAnswers.has(name) && (out.status === 'unknown' || hints.length)) {
+    const key = out.reason || !out.why ? 'reason' : 'why'
+    out[key] = [firstData, out[key]].filter(Boolean).join(' ')
+    hints.unshift({addon: 'ForeverLink', action: 'capture', step: firstData, unlocks: 'Your character'})
   }
   // A missing name index only affects an English read if a client label survived untranslated.
   if (args.lang !== 'zh' && char && !hints.length) {

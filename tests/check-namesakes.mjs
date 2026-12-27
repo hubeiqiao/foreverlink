@@ -209,6 +209,81 @@ test('with a bag addon, the first of two known characters keeps its saves before
   assert.equal(await f.save(save({at: T0 + 910, player: T0 + 911, extra: {levelSource: 'SavedVariables:BagBrother', readiness: equip}}), T0 + 912), true)
 })
 
+// The token names the owner whatever kind of lock an earlier upload of the other character left behind.
+const W = {job: 'WARRIOR', race: 'Orc'}
+const bagRows = {levelSource: 'SavedVariables:BagBrother', cashSource: 'SavedVariables:BagBrother', copper: 123, equipment: [{slot: 1, id: 7003}],
+  bags: {0: [{slot: 1, id: 7001, count: 172}]}, bank: {6: [{slot: 1, id: 7002, count: 172}]}, questieCompleted: [7004]}
+const tokenSave = (at, token, since, {bag, job = 'WARRIOR', level = 60, extra} = {}) => save({at, player: bag ? at + 1 : since + 5, job, level,
+  extra: {race: 'Orc', cashSource: 'SavedVariables:ForeverLink identity', readiness: {equip: {eventTime: since + 3, data: {items: items('A'), login: {token, since}}}},
+    ...(bag ? bagRows : {}), ...extra},
+  doc: {savedUTC: {'aaaaaaaa-ForeverLink': new Date(at * 1000).toISOString(), ...(bag ? {'aaaaaaaa-BagBrother': new Date((at + 1) * 1000).toISOString()} : {})}}})
+const other = {level: {...W, level: 30}, class: {job: 'MAGE', race: 'Gnome', level: 60}}
+for (const old of [false, true]) for (const lock of ['none', 'level', 'class']) for (const siblings of [[], [B1]]) for (const bag of [false, true]) {
+  test(`a token files the save: lock ${lock}, siblings ${siblings.length}, bag addon ${bag}, stored by the ${old ? 'released' : 'current'} server`, async () => {
+    const f = account({old})
+    assert.ok((await f.live(capture({since: T0, at: T0 + 60, level: 60, equip: items('A'), ...W}))).checkpoint)
+    const rival = at => f.live(capture({since: at, at: at + 60, equip: items('B'), ...other[lock]}))
+    if (lock !== 'none') assert.equal(reason(await rival(T0 + 100)), 'identity_conflict')
+    f.deploy('current')
+    assert.ok((await f.live(capture({since: T0 + 300, at: T0 + 360, level: 60, equip: items('A'), owner: {token: A1, siblings}, ...W}))).checkpoint)
+    // The bag addon's row is whichever character it saw last, so its class and level can be the other's.
+    const row = bag && lock !== 'none' ? other[lock] : {}
+    assert.equal(await f.save(tokenSave(T0 + 400, A1, T0 + 300, {bag, ...row}), T0 + 410), true)
+    const [saved] = (await f.read(T0 + 411)).rows[X].save.characters
+    assert.equal(saved.job, 'WARRIOR')
+    assert.equal(saved.readiness.equip.eventTime, T0 + 303)
+    if (bag && (lock !== 'none' || siblings.length)) {
+      assert.doesNotMatch(text(saved), /700[1-4]|"copper":123|"level":30/)
+      assert.match(text(await f.ask(T0 + 412, 'summary')), /"level":60/)
+    }
+    // Nothing proves a token never seen here once another character is known.
+    if (lock !== 'none' || siblings.length) {
+      const stranger = tokenSave(T0 + 1300, A2, T0 + 1200, {bag, ...other[lock === 'none' ? 'level' : lock]})
+      stranger.characters[0].readiness.equip.data.items = items('B')
+      assert.equal(reason(await f.save(stranger, T0 + 1310)), 'identity_conflict')
+    }
+  })
+}
+
+test('a lock set after the token was seen does not refuse the owner’s next save', async () => {
+  for (const lock of ['level', 'class']) for (const bag of [false, true]) {
+    const f = account()
+    assert.ok((await f.live(capture({since: T0, at: T0 + 60, level: 60, equip: items('A'), owner: {token: A1}, ...W}))).checkpoint)
+    assert.equal(reason(await f.live(capture({since: T0 + 100, at: T0 + 160, equip: items('B'), ...other[lock]}))), 'identity_conflict')
+    assert.equal(await f.save(tokenSave(T0 + 400, A1, T0 + 300, {bag, ...(bag ? other[lock] : {})}), T0 + 410), true, lock + ' ' + bag)
+    assert.doesNotMatch(text((await f.read(T0 + 411)).rows[X].save), /700[1-4]/)
+  }
+})
+
+test('a save before the first token waits for it, then is filed', async () => {
+  const f = account()
+  assert.ok((await f.live(capture({since: T0, at: T0 + 60, level: 60, equip: items('A'), ...W}))).checkpoint)
+  await f.live(capture({since: T0 + 100, at: T0 + 160, equip: items('B'), ...other.level}))
+  assert.equal(reason(await f.save(tokenSave(T0 + 400, A1, T0 + 300, {bag: true, level: 30}), T0 + 410)), 'identity_conflict')
+  assert.ok((await f.live(capture({since: T0 + 300, at: T0 + 460, level: 60, equip: items('A'), owner: {token: A1}, ...W}))).checkpoint)
+  assert.equal(await f.save(tokenSave(T0 + 470, A1, T0 + 300, {bag: true, level: 30}), T0 + 480), true)
+})
+
+test('bag addon rows that an earlier server filed by a token are withdrawn by the next save', async () => {
+  for (const both of [false, true]) {
+    const f = account()
+    assert.ok((await f.live(capture({since: T0, at: T0 + 60, level: 60, equip: items('A'), owner: {token: A1, siblings: [B1]}, ...W}))).checkpoint)
+    assert.equal(await f.save(tokenSave(T0 + 100, A1, T0, {bag: true}), T0 + 110), true)
+    // As stored before: the token's equipment date with every row of the bag addon.
+    const doc = (await f.read(T0 + 111)).rows[X].save, {levelSource, cashSource, ...rows} = bagRows
+    Object.assign(doc.characters[0], rows)
+    doc.savedUTC['aaaaaaaa-BagBrother'] = new Date((T0 + 101) * 1000).toISOString()
+    await f.run({sql: `UPDATE live SET v = '${text(doc)}' WHERE k = 'p000000'`, at: T0 + 112})
+    assert.match(text((await f.read(T0 + 113)).rows[X].save), /7001/)
+    if (both) {
+      assert.ok((await f.live(capture({since: T0 + 200, at: T0 + 260, equip: items('B'), owner: {token: B1, siblings: [A1]}, ...W}))).checkpoint)
+      assert.ok((await f.live(capture({since: T0 + 300, at: T0 + 360, level: 60, equip: items('A'), owner: {token: A1, siblings: [B1]}, ...W}))).checkpoint)
+    }
+    assert.equal(await f.save(tokenSave(T0 + 500, A1, T0 + 400, {bag: true}), T0 + 510), true)
+    assert.doesNotMatch(text((await f.read(T0 + 511)).rows[X].save), /700[1-4]/, 'both ' + both)
+  }
+})
+
 test('a save that arrives after the switch is filed with its own character, without switching back', async () => {
   const f = account()
   await split(f)

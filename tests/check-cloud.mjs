@@ -1468,7 +1468,8 @@ await runtime(async f => {
   assert.equal(marketOf(age).preferred, 'ownScan')
   assert.equal(age.publicMarket.houses[0].ownScanAgrees, false)
   assert.match(age.publicMarket.selectionNote, /different house/)
-  assert.equal(marketOf(age).daysOfSupply, 0.15)
+  // One hourly row shows no movement, and the sales of the whole region are not this house's.
+  assert.ok(!('daysOfSupply' in marketOf(age)))
   // The region's sales are not those of the small neutral house.
   const neutralRows = age.publicMarket.houses.find(house => house.house === 'neutral').items
   assert.ok(neutralRows.length && neutralRows.every(row => row.totalQuantity > 0 && !('daysOfSupply' in row)))

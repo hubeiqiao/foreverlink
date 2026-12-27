@@ -183,8 +183,10 @@ assert.equal(worth.cash_copper, 2500)
 assert.equal(worth.auctions_copper, 160)
 assert.equal(worth.inventory_copper, 160)
 assert.equal(worth.total_copper, 2820)
-assert.equal(worth.goal.remaining_copper, 7180)
-assert.equal(worth.goal.eta_days, 37.23)
+// Nothing sold here lately, so only cash and vendor value count toward the goal.
+assert.deepEqual(worth.proven && [worth.proven.copper, worth.proven.vendor_copper, worth.proven.auction_copper], [2510, 10, 0])
+assert.equal(worth.goal.remaining_copper, 7490)
+assert.equal(worth.goal.eta_days, 38.84)
 assert.equal(worth.inventory.find(i => i.item === 25).name, '布')
 assert.equal(call('net_worth', {id: 'test-alt'}).status, 'unknown')
 

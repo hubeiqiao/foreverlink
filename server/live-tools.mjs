@@ -8,7 +8,8 @@ import {auctionPurchases} from './auction-purchases.mjs'
 import {levelingPlan, levelingRequest} from './leveling.mjs'
 import {recipeColors, recipeNeeds} from './recipe-colors.mjs'
 import {scanMarks, scanProblem} from './addon-hints.mjs'
-import {identityWarning} from './character-records.mjs'
+import {canonicalClass, identityWarning} from './character-records.mjs'
+import {baseId} from './namesakes.mjs'
 import {craftShopping} from './craft-shopping.mjs'
 import {crossHouseFlips} from './auction-flips.mjs'
 import {PUBLIC_AUCTION_SOURCE, SELL_ITEM_LIMIT, validAuctionItem} from './public-auctions.mjs'
@@ -24,7 +25,7 @@ import {currencyVendors} from './vendors.mjs'
 import {auctionBids, completedSummary, lockoutDetails, newerCounts, questDetails} from './journals.mjs'
 import {legacyChallengeProgress} from './legacy-challenges.mjs'
 import {auctionDeposit, depositNote, saleCutPercent} from './auction-deposits.mjs'
-import {atRecentPrice, dailyDrops, expectedSales, listingUnitPrice, ownOutcomes, recentChange, round2, UNCOUNTED_DAILY_CAP, weekStats} from './auction-economics.mjs'
+import {atRecentPrice, dailyDrops, expectedSales, listingUnitPrice, openListings, ownOutcomes, paceTier, recentChange, round2, salesPace, UNCOUNTED_DAILY_CAP, weekStats} from './auction-economics.mjs'
 import {dailySeries, depthPrice, market as houseMarket, masterChef, newestQuotes, priceSources, sellRecommendations, weeklyOutcomes} from './sell-recommendations.mjs'
 import {canTrade, cooldownKey, craftLimit} from './feasibility.mjs'
 import {spellEstimates} from './spell-damage.mjs'
@@ -32,6 +33,7 @@ import {pricedStation, requiredNames, stationNote, stationOf, stationShare, stat
 import {reputationVendors} from './reputation-vendors.mjs'
 import fishingItems from '../data/fishing-items.json' with {type: 'json'}
 import {newerAddon, readAgain, steps} from './player-steps.mjs'
+import {noProfessions, questNames} from './causes.mjs'
 
 export const AH_CUT = saleCutPercent.faction / 100
 const NEUTRAL_AH_CUT = saleCutPercent.neutral / 100
@@ -63,9 +65,9 @@ const PROF_LINES = {Alchemy: 171, Blacksmithing: 164, Enchanting: 333, Engineeri
 const LINE_PROF = {...Object.fromEntries(Object.entries(PROF_LINES).map(([prof, line]) => [line, prof])), 40: 'Poisons', 633: 'Lockpicking'}
 // Live names follow the client locale; saved ones are English. Key by English, show in the asked language.
 // Pass the skill line whenever the record has one: only Chinese names can be resolved without it.
-const canonProf = (prof, skillLine) => LINE_PROF[skillLine] ?? (byKey(PROF_EN, prof) || prof)
+export const canonProf = (prof, skillLine) => LINE_PROF[skillLine] ?? (byKey(PROF_EN, prof) || prof)
 // A bare name (a cooldown record, the player's question): the character's own records say which line it is.
-function profOf(c, name) {
+export function profOf(c, name) {
   const same = other => other?.toLowerCase() === name?.toLowerCase()
   const line = Object.entries(c?.recipes ?? {}).find(([other, row]) => same(other) && row?.data?.skillLine)?.[1].data.skillLine ??
     c?.sections?.skills?.data?.skills?.find(row => same(row.name))?.skillLine
@@ -586,16 +588,20 @@ export function characterLevelObservation(char, c) {
 }
 
 export function characterCashObservation(snapshot, char, c) {
+  const syndicator = 'SavedVariables:Syndicator'
   const sources = [
     ...['player', 'bags'].map(k => {
       const section = c?.sections?.[k]
       return [section?.data?.money, iso(section?.eventTime || section?.lineTime), (section?.source || 'ForeverLink') + '/' + k, k]
     }),
-    [char?.context?.money, char?.context?.saved_at?.bindings, 'SavedVariables:Syndicator'],
+    [char?.context?.money, char?.context?.saved_at?.bindings, syndicator],
     [char?.copper, char?.cashSource ? char.cashAt : snapshot?.savedUTC?.[char?.id?.split('-')[0] + '-BagBrother'],
       char?.cashSource ?? 'SavedVariables:BagBrother'],
   ].filter(([v]) => Number.isSafeInteger(v) && v >= 0).sort((a, b) => compareInstants(b[1], a[1]))
-  const [cash, asOf, source, kind] = sources[0] ?? []
+  // Syndicator's file is saved for the whole account, so its date says nothing about this character's cash. It never
+  // outranks a record with a date of its own.
+  const dated = sources.some(([, at, src, live]) => at && src !== syndicator && (live || char?.cashSource))
+  const [cash, asOf, source, kind] = (dated && sources.find(([, at, src]) => at && src !== syndicator)) || sources[0] || []
   return [cash ?? null, asOf ?? null, source ?? null, kind]
 }
 
@@ -913,8 +919,8 @@ export function auctionCost(p, need) {
 
 export function ownAuctionData(live, id, c, snapshot, snapChar, now) {
   const since = now - 30 * DAY
-  const houses = c?.sections?.auctions?.data?.houses || {}
   const results = (c?.sections?.auctionResults?.data?.items || []).filter(r => r.status !== 'bought' && r.at >= since && r.at <= now)
+  const houses = openListings(c?.sections?.auctions?.data?.houses, results)
   const postings = snapshot?.auctionPostings?.[snapChar?.postingAccount] || {}
   const byHouse = {faction: {}, neutral: {}, [unknownHouse]: {}}
   const metrics = (house, item, name) => byHouse[house][item ?? `name:${name}`] ??= {
@@ -1009,7 +1015,8 @@ export function turnoverFor(own, item, house, now, regionSoldPerDay = null, quot
   const outcomes = own ? ownOutcomes(own, house, item, now) : null
   const drops = house === unknownHouse ? null : dailyDrops(own?.live?.priceHistory?.[own.id]?.[house]?.[item], now)
   const marketUnitsDroppedPerDay = drops ? round2(drops.dropsPerDay) : null
-  const region = Number.isFinite(regionSoldPerDay) && regionSoldPerDay >= 0 ? regionSoldPerDay : null
+  // The region rate says nothing about the small neutral house.
+  const region = house !== 'neutral' && Number.isFinite(regionSoldPerDay) && regionSoldPerDay >= 0 ? regionSoldPerDay : null
   const estimate = expectedSales({own: outcomes, dropsPerDay: drops?.dropsPerDay, scans: drops?.scans, regionPerDay: region,
     units: quote?.totalUnits ?? null, priceLevels: quote?.depth?.length || null})
   const {marketSalesPerDay, marketSalesCap, ...shown} = estimate
@@ -1021,7 +1028,7 @@ export function turnoverFor(own, item, house, now, regionSoldPerDay = null, quot
     marketUnitsDroppedPerDay, regionSoldPerDay: region}
   // The raw market and region rates stay visible: salesPerDay is only this player's expected part of them.
   const used = salesBasis === 'own_sales' ? 'ownSoldPerDay' : salesBasis === 'region_reference' && region === salesPerDay ? 'regionSoldPerDay' : null
-  return {...shown, ...Object.fromEntries(Object.entries(others).filter(([k, v]) => v !== null && k !== used))}
+  return {...shown, ...salesPace({...outcomes, ...estimate}, quote?.totalUnits), ...Object.fromEntries(Object.entries(others).filter(([k, v]) => v !== null && k !== used))}
 }
 // Profit per day at a sales rate, within what the recipe's cooldown and the reagents on sale allow. Null when unknown.
 function planPerDay({profitPerUnitCopper, dailyLimit, cooldown, product}, salesPerDay) {
@@ -1530,7 +1537,8 @@ function quests(live, snapshot, snapChar, args, now, questdb = null) {
   const sec = c?.sections?.quests
   const out = {character: id, feed, questieCompletedCount: snapChar?.questieCompleted?.length ?? null,
     completedQuests: completedSummary(snapshot, snapChar, c, id, questdb)}
-  if (out.completedQuests.count > 0 && questdb?.quests) out.completedQuests.names = 'journal chain, quest "dungeon quests" or "<place> quests"'
+  if (out.completedQuests.count > 0) out.completedQuests.names = Object.keys(questdb?.quests ?? {}).length
+    ? 'journal chain, quest "dungeon quests" or "<place> quests"' : questNames(Array.isArray(snapChar?.questieCompleted))
   if (c) out.restedXp = restedXpGuide(c, now)
   if (!sec) return {...out, ...missing(c, 'quests', 'No quest log received yet for this character.')}
   const names = inventoryNames(snapshot, snapChar, c, questdb, zh(args) ? 'zh' : 'en')
@@ -1743,7 +1751,14 @@ export function skillRank(c, prof, roster) {
     rank_source: best.source ?? 'ForeverLink'} : {rank: null, max: roster?.data.max ?? null}
 }
 
-function professions(live, snapshot, args, now, db, reference, news) {
+// The public Armory shows ranks but no recipes. A record of the player's own game always comes first.
+export function armoryRanks(armory, c) {
+  if (c || armory?.status !== 'known') return []
+  return (armory.data?.professions ?? []).filter(row => row.name && Number.isSafeInteger(row.skill) && row.skill > 0)
+    .map(row => ({prof: canonProf(row.name), rank: row.skill, max: row.max ?? null, rank_as_of: armory.as_of ?? null, rank_source: 'Armory'}))
+}
+
+function professions(live, snapshot, args, now, db, reference, news, armory) {
   const [id, c] = pickCharacter(live, args, snapshot)
   const snapChar = snapshot?.characters?.find(x => x.id === id) || null
   const feed = feedStatus(live, c, now)
@@ -1789,6 +1804,7 @@ function professions(live, snapshot, args, now, db, reference, news) {
     .filter(prof => !sets[prof]).map(prof => [profName(prof, args, db, windowRead(c, prof)?.data?.skillLine), skillRank(c, prof)])), ...recipes})
     .filter(([, row]) => row.rank != null)
     .map(([name, {rank, max, rank_as_of, rank_source}]) => ({name, rank, max, rank_as_of, rank_source}))
+    .concat(armoryRanks(armory, c).map(({prof, ...row}) => ({name: profName(prof, args, db), ...row})))
   return {character: id, feed,
     skills: sec?.data?.skills?.length ? {status: 'known', ...sectionMeta(sec, now), list: sec.data.skills.map(k => ({...k, name: profName(k.name, args, db, k.skillLine)}))}
       : ranks.length ? {status: 'known', partial: true, list: ranks}
@@ -1798,7 +1814,7 @@ function professions(live, snapshot, args, now, db, reference, news) {
     ...(sec ? {otherSkills: 'Weapon, defense and other skills: character view detail with section "skills".'} : {}),
     ...timers.summary,
     ...([...ranks, ...sec?.data?.skills ?? []].some(row => !NO_RECIPE_WINDOW.has(canonProf(row.name, row.skillLine))) ? {levelingGuide: 'For a shopping list call economy view craft with profession and recipe "leveling" for the next bracket or "leveling 300" for a target.'} : {}),
-    recipes: Object.keys(recipes).length ? recipes : {status: 'unknown', reason: recipeStep(c, sets, args, db) ?? 'Open each profession window once in game to capture its recipes.' + steps('recipes')},
+    recipes: Object.keys(recipes).length ? recipes : {status: 'unknown', reason: recipeStep(c, sets, args, db) ?? noProfessions(c, zh(args)) ?? 'Open each profession window once in game to capture its recipes.' + steps('recipes')},
     ...(() => {
       const status = recipeStatus(c, sets, args, db)
       return Object.keys(status).length ? {recipeStatus: status} : {}
@@ -2222,9 +2238,11 @@ const RANKS = {
 // Turnover: positive profit per day with sales evidence first, then crafts with no evidence (by unit profit),
 // then those whose evidence shows no profitable sales.
 function rankPlans(plans, rank) {
-  const score = p => RANKS[rank](p) ?? -Infinity
+  const score = p => (RANKS[rank](p) ?? -Infinity) * (rank === 'turnover' ? p.orderWeight ?? 1 : 1)
   const recommends = p => !p.warnings.length && score(p) > 0
-  const tier = p => rank !== 'turnover' || !p.copper || p.atRecentPrice?.profitPerUnitCopper <= 0 ? 0 : p.profitPerDayCopper > 0 ? 2
+  const tier = p => rank !== 'turnover' || !p.copper || p.atRecentPrice?.profitPerUnitCopper <= 0 ? 0
+    // A vendor buys at once. By profit a day it stands beside the slowest measured sellers.
+    : p.profitPerDayCopper > 0 ? 4 - paceTier(p.pace ?? 'slow_market')
     : p.profitPerDayCopper == null && p.profitPerUnitCopper > 0 ? 1 : 0
   const secondary = p => (rank === 'turnover' ? p.profitPerUnitCopper : null) ?? -Infinity
   return plans.sort((a, b) => Number(recommends(b)) - Number(recommends(a)) || tier(b) - tier(a) || score(b) - score(a) ||
@@ -2233,12 +2251,12 @@ function rankPlans(plans, rank) {
 
 // sellRecommendations is ranked again once the public snapshot arrives. Give the plans the same sales estimate, so one
 // answer never shows two rates for an item. Order only within a page: the next page is built without the snapshot.
-export function withPlanRates(plans, rates = {}) {
+export function withPlanRates(plans, rates = {}, house = 'faction') {
   return plans.map(plan => {
-    const rate = rates[plan.product?.item]
+    const rate = rates[house]?.[plan.product?.item]
     if (!plan.copper || plan.salesBasis === 'vendor_sale' || rate?.salesPerDay == null) return plan
-    const {ownSoldPerDay, marketUnitsDroppedPerDay, sharePercent, shareBasis, ...rest} = plan
-    return {...rest, salesPerDay: rate.salesPerDay, salesBasis: rate.salesBasis, profitPerDayCopper: planPerDay(plan, rate.salesPerDay),
+    const {ownSoldPerDay, marketUnitsDroppedPerDay, sharePercent, shareBasis, orderWeight, ...rest} = plan
+    return {...rest, salesPerDay: rate.salesPerDay, salesBasis: rate.salesBasis, pace: rate.pace, ...(rate.orderWeight ? {orderWeight: rate.orderWeight} : {}), profitPerDayCopper: planPerDay(plan, rate.salesPerDay),
       ...(rate.sharePercent != null ? {sharePercent: rate.sharePercent, shareBasis: rate.shareBasis} : {}),
       ...(rate.dropsPerDay != null ? {marketUnitsDroppedPerDay: rate.dropsPerDay} : {})}
   })
@@ -2343,16 +2361,27 @@ export function archiveStock(id, snapshot, live, identity) {
   if (!id || (snapshot && (saved?.id !== id || snapshot.characters.length !== 1)) ||
       (live && live.currentCharacter !== id) || identityWarning(identity)) return null
   const {bags, bank} = live?.characters?.[id]?.sections ?? {}
-  return {id, region: snapshot?.region ?? live?.region, bags, bank, saved: saved && {
+  return {id, job: canonicalClass(live?.characters?.[id]?.sections?.player?.data?.class ?? saved?.job), region: snapshot?.region ?? live?.region, bags, bank, saved: saved && {
     id, bags: saved.bags, bank: saved.bank, context: {bindings: saved.context?.bindings}},
     savedUTC: snapshot?.savedUTC, bankSavedAt: snapshot?.bankSavedAt}
 }
 
-function levelingInventory(id, bags, bank, altStock, region, facts, now) {
+// The first part of an ID is the game folder, the second the name. A moved folder gives one character a second ID.
+const maybeSame = (a, b) => baseId(a.id) !== baseId(b.id) && a.id.split('-')[1] !== undefined && a.id.split('-')[1] === b.id.split('-')[1] &&
+  (!a.job || !b.job || a.job === b.job)
+const stockReadAt = row => Math.max(row.bags?.eventTime ?? 0, row.bank?.eventTime ?? 0, ...Object.values(row.savedUTC ?? {}).map(at => Date.parse(at) / 1000 || 0))
+
+function levelingInventory(id, bags, bank, altStock, region, facts, now, job) {
   const alts = new Map(), seen = new Set([id])
   let oldest, incomplete = !bags || !bank || bank.partial
-  for (const row of altStock ?? []) {
-    if (!row || seen.has(row.id) || (row.region && row.region.toUpperCase() !== region)) continue
+  const counted = [{id, job: canonicalClass(job)}]
+  for (const row of [...altStock ?? []].filter(Boolean).sort((a, b) => stockReadAt(b) - stockReadAt(a))) {
+    if (seen.has(row.id) || (row.region && row.region.toUpperCase() !== region)) continue
+    if (counted.some(other => maybeSame(row, other))) {
+      incomplete = true
+      continue
+    }
+    counted.push(row)
     seen.add(row.id)
     const snapshot = {characters: [row.saved], savedUTC: row.savedUTC}
     if (row.bankSavedAt !== undefined) snapshot.bankSavedAt = row.bankSavedAt
@@ -2456,7 +2485,7 @@ function craftPlan(live, snapshot, args, now, db, reference, news, context) {
     const prof = [...Object.keys(sets), ...skills.map(row => canonProf(row.name, row.skillLine))].find(name =>
       name?.toLowerCase() === term.toLowerCase()) ?? knownProf(term, db) ?? term
     const roster = Object.hasOwn(sets, prof) ? sets[prof] : null
-    const skill = skillRank(c, prof, roster)
+    const skill = armoryRanks(context?.armory, c).find(row => row.prof === prof) ?? skillRank(c, prof, roster)
     if (!roster && skills.some(row => row.kind === 'profession') &&
         !skills.some(row => canonProf(row.name, row.skillLine) === prof)) skill.rank = null
     const unlearned = roster ? null : unlearnedProfession(c, prof, recipeSets(c, snapChar)[prof] ?? windowRead(c, prof), args, db)
@@ -2467,7 +2496,7 @@ function craftPlan(live, snapshot, args, now, db, reference, news, context) {
       skillLine: NO_RECIPE_WINDOW.has(prof) ? null : byKey(PROF_LINES, prof),
       window: prof === 'Mining' ? 'Smelting' : `the ${profName(prof, args, db)} window`,
       readStep: roster ? undefined : recipeStep(c, sets, args, db, name => profOf(c, name) === prof),
-      stationOf: x => stationOf(x, zh(args)), review: {outdated}, ...levelingInventory(id, bags, bank, context?.altStock, region, facts, now),
+      stationOf: x => stationOf(x, zh(args)), review: {outdated}, ...levelingInventory(id, bags, bank, context?.altStock, region, facts, now, c?.sections?.player?.data?.class ?? snapChar?.job),
       book, publicPrices: context?.planPrices, facts, makers, itemName, recipeName: rname,
       recipeStamp: r => ({src: r.source, as_of: iso(r.eventTime)}), auctionCost, now})}
   }
@@ -2736,6 +2765,8 @@ function craftPlan(live, snapshot, args, now, db, reference, news, context) {
           // Auction evidence stays listed beside the vendor basis.
           if (turnover.salesBasis === 'own_sales') turnover.ownSoldPerDay = turnover.salesPerDay
           Object.assign(turnover, {salesPerDay: null, salesBasis: 'vendor_sale'})
+          delete turnover.pace
+          delete turnover.orderWeight
         }
         if (plan.stationCostCopper > 0) {
           const fixed = plan.stationCostCopper, revenue = {neutral: plan.copper.neutralProductsNet, vendor: plan.copper.vendorProductsNet,
@@ -2806,9 +2837,10 @@ function craftPlan(live, snapshot, args, now, db, reference, news, context) {
       inbox: c?.sections?.auctionResults, auctionCost, limitOf: plan => limitOf({id: plan.recipeId}, plan.profession), discount, reference, now: now * 1000,
       region, englishName, recipeNames, spellNames, outdated, scoped: !!profTerm || rank !== 'turnover',
       side: c?.sections?.player?.data?.faction ?? snapChar?.faction ?? null})} : {}),
-    counts: {recipes: plans.length, priced: priced.length,
+    // Without a recipe nothing was compared, so zero would read as a result.
+    counts: {recipes: plans.length, priced: priced.length, ...(plans.length ? {
       profitableBuyingAll: priced.filter(p => p.warnings.every(w => ordinaryWarnings.has(w.code)) && Math.max(p.copper.bestProfitBuyingAll, p.copper.neutralProfitBuyingAll ?? -Infinity) > 0).length,
-      vendorFlips: priced.filter(p => !p.warnings.length && p.product.vendorObserved && p.copper.vendorProfitBuyingAll > 0).length},
+      vendorFlips: priced.filter(p => !p.warnings.length && p.product.vendorObserved && p.copper.vendorProfitBuyingAll > 0).length} : {profitableBuyingAll: null, vendorFlips: null})},
     bags: bags ? {...bags.meta, ...bags.freshness} : missing(c, 'bags', 'No bag contents received yet.'),
     bank: bank?.meta ?? {...missing(c, 'bank', 'No bank contents received yet.'), as_of: null},
     ...(mail ? {mail: mail.meta} : {}), // omitted when never read: craft answers sit near the response budget
@@ -2830,7 +2862,7 @@ function craftPlan(live, snapshot, args, now, db, reference, news, context) {
     ...recipeGaps(c, sets, args, db),
     ...(plans.length ? {} : {status: 'unknown', reason: (profTerm || !Object.keys(sets).length) && recipeStep(c, sets, args, db, !profTerm ? undefined
       : name => [name, profName(name, {lang: 'zh'}), profName(name, {lang: 'en'}, db)].some(n => n.toLowerCase().includes(profTerm))) ||
-      (Object.keys(sets).length ? 'No recipe matched.' : 'Open each profession window once in game to capture its recipes.' + steps('recipes'))})}
+      (Object.keys(sets).length ? 'No recipe matched.' : noProfessions(c, zh(args)) ?? 'Open each profession window once in game to capture its recipes.' + steps('recipes'))})}
 }
 
 export function craftPageReferences(plans, reference) {
@@ -2865,7 +2897,7 @@ export function liveQuery(snapshot, live, name, args = {}, now = Date.now() / 10
       characters: Object.keys(live?.characters || {})}
   }
   if (name === 'quests') return quests(live, snapshot, snapChar, {...args, id}, now, questdb)
-  if (name === 'professions') return professions(live, snapshot, args, now, questdb, reference, news)
+  if (name === 'professions') return professions(live, snapshot, args, now, questdb, reference, news, context?.armory)
   if (name === 'dungeon_log') return dungeonLog(live, snapshot, {...args, id}, now, questdb)
   if (name === 'price_history') {
     const history = priceHistory(live, snapshot, {...args, id}, now, questdb, reference)
