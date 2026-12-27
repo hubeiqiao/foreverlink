@@ -13,7 +13,9 @@ function amount([base, perLevel, coefficient], levels, power) { return base + pe
 export function spellDamage(id, {level, power, crit, haste}) {
   const row = Object.hasOwn(table.spells, id) ? table.spells[id] : null
   if (!row || !known(level)) return null
-  const [mask, castMs, mana, spellLevel, maxLevel, direct, periodic] = row
+  const [mask, castTime, mana, spellLevel, maxLevel, direct, periodic] = row
+  // The client marks a ranged shot without a cast bar with a large negative time.
+  const castMs = Math.max(0, castTime)
   const powers = SCHOOLS.filter(([bit]) => mask & bit).map(([, name]) => power?.[name])
   if (!powers.length || !powers.every(known)) return null
   const levels = Math.max(0, Math.min(level, maxLevel || level) - spellLevel), bonus = Math.min(...powers)

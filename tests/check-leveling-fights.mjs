@@ -3,6 +3,7 @@ import {test} from 'node:test'
 import {assembleState, callTool as compactCallTool} from '../server/mcp-core.mjs'
 import {projectLive} from '../server/live-schema.mjs'
 import {spellDamage} from '../server/spell-damage.mjs'
+import table from '../data/spell-damage.json' with {type: 'json'}
 import {expanded} from './provenance.mjs'
 import release from '../data/helper-release.json' with {type: 'json'}
 
@@ -36,6 +37,13 @@ test('a spell estimate follows the client tables', () => {
   assert.equal(spellDamage(5177, {level: 40, power, crit: 0}).hit, spellDamage(5177, {level: 12, power, crit: 0}).hit, 'a rank stops growing at its highest level')
   assert.equal(spellDamage(5177, {level: 13, power: {arcane: 5}}), null, 'an unread power is not zero')
   assert.equal(spellDamage(5487, {level: 13, power}), null)
+})
+
+test('a ranged shot without a cast bar is instant, not a negative time', () => {
+  // The client marks these with a cast time of -1,000 seconds.
+  const power = Object.fromEntries(['holy', 'fire', 'nature', 'frost', 'shadow', 'arcane'].map(school => [school, 0]))
+  for (const id of Object.keys(table.spells)) assert.ok(spellDamage(id, {level: 60, power}).castSeconds >= 0, id)
+  assert.equal(spellDamage(14287, {level: 60, power}).castSeconds, 0)
 })
 
 test('two ways to level are compared from the measured fights', async () => {
