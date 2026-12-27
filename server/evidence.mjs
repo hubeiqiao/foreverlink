@@ -295,7 +295,7 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
           ...(!as_of || !name ? {why: 'Armory name or update time unavailable.'} : {})}))
       }
       // The board is a small printable table of plain values. Its lists and tuples stay whole.
-      if (v === out.board?.rows || v === out.board?.columns) return v
+      if (v === out.board?.rows || v === out.board?.columns || Object.values(out.byDirection ?? {}).includes(v)) return v
       // The event selector limits these stamped rows. Preserve each link and relation together.
       if (v === out.marketEvents) return v
       // The flight list shares one source and capture time, even after a cooldown refresh.

@@ -1,7 +1,7 @@
 // Buy at one house, sell at the other. Every check below must pass. A gap that fails one is reported with its code,
 // so the assistant can say why it is bait. Fees were measured on Forever; the thresholds are starting values.
 import {auctionDeposit, saleCutPercent} from './auction-deposits.mjs'
-import {CHANGE_COOLDOWN_HOURS, board, boardRow, round2, weekStats} from './auction-economics.mjs'
+import {CHANGE_COOLDOWN_HOURS, board, boardRow, money, round2, weekStats} from './auction-economics.mjs'
 
 export const MIN_RETURN = 0.15 // net profit over the buy price
 export const EXIT_DROP = 0.15 // the sale must survive this fall, and a real fall this large ends the flip
@@ -17,6 +17,9 @@ export const GOLD_SHARE = 0.05 // per item
 export const CONSUMABLE_GOLD_SHARE = 0.2 // herbs, potions, elixirs and flasks together
 const EVIDENCE_WEIGHT = {own_sales: 1, public_removals: 0.7, market_drops: 0.5}
 const REJECTED_ROWS = 8
+const DIRECTION_ROWS = 10
+const NEAR_MARGIN = 0.05 // net over the buy price that still makes a rejected flip worth naming
+const NEAR_CODES = new Set(['oversupplied', 'thin_margin', 'slow_market', 'no_safety_margin', 'watch_falling_price', 'thin_buy_depth', 'slow_for_you'])
 
 const reasons = {
   no_units: 'The newest view of the buying house has no units for sale.',
@@ -51,7 +54,8 @@ export function crossHouseFlips({items, quotes, assess, facts, cash, regionPerDa
     const gap = Math.max(afterCut(seenSell.low), afterCut(seenSell.copper)) - Math.min(seenBuy.low, seenBuy.copper)
     if (gap <= 0) return
     const base = {item, buyHouse, sellHouse}
-    const reject = code => { rejected.push({...base, code, gapCopper: Math.round(gap), buyPrice: seenBuy.low, sellPrice: seenSell.low}) }
+    let near = {}
+    const reject = code => { rejected.push({...base, code, near, gapCopper: Math.round(gap), buyPrice: seenBuy.low, sellPrice: seenSell.low}) }
     const buy = from.quote, sell = to.quote
     if (!buy) return reject('no_units')
     if (!sell) return reject('no_sell_price')
@@ -63,15 +67,17 @@ export function crossHouseFlips({items, quotes, assess, facts, cash, regionPerDa
     const sellPrice = Math.round(Math.min(sell.copper, stats.medianCopper ?? Infinity, (thin ? stats.previousCopper : null) ?? Infinity))
     const {quote, liquidity} = assess(item, sell)
     const {salesPerDay, salesBasis} = liquidity
+    const loss = quote.expectedDepositLossCopper ?? 0
+    const net = copper => afterCut(copper) - loss - buy.copper
+    near = {buyCopper: buy.copper, sellCopper: sellPrice, netCopper: round2(net(sellPrice)), salesPerDay}
     if (!(salesPerDay > 0)) return reject(salesBasis === 'none' && regionPerDay(item) > 0 ? 'region_rate_only' : 'no_sales_evidence')
     const marketSales = Math.max(liquidity.marketSalesPerDay ?? 0, salesBasis === 'own_sales' ? salesPerDay : 0)
     if (marketSales < MIN_SALES_PER_DAY) return reject('slow_market')
     const daysOfSupply = sell.totalUnits / marketSales
+    near.daysOfSupply = round2(daysOfSupply)
     if (daysOfSupply > MAX_SUPPLY_DAYS) return reject('oversupplied')
     if (stats.price === 'down' && stats.supply === 'up') return reject('falling_price_rising_supply')
     if (stats.price === 'down' && stats.supply === 'down') return reject('watch_falling_price')
-    const loss = quote.expectedDepositLossCopper ?? 0
-    const net = copper => afterCut(copper) - loss - buy.copper
     if (net(sellPrice) < MIN_RETURN * buy.copper) return reject('thin_margin')
     const stopCopper = Math.floor(sellPrice * (1 - EXIT_DROP))
     if (net(stopCopper) < 0) return reject('no_safety_margin')
@@ -121,7 +127,18 @@ export function crossHouseFlips({items, quotes, assess, facts, cash, regionPerDa
   rejected.sort((a, b) => unreal(a) - unreal(b) || b.gapCopper - a.gapCopper || a.item - b.item)
   const rejectedCounts = {}
   for (const {code} of rejected) rejectedCounts[code] = (rejectedCounts[code] ?? 0) + 1
-  const shown = rejected.slice(0, REJECTED_ROWS).map(row => ({...row, name: name(row.item)}))
+  const shown = rejected.slice(0, REJECTED_ROWS).map(({near, ...row}) => ({...row, name: name(row.item)}))
+  // A player who asks about one direction should not have to dig it out of the other. The nearest misses follow the flips that pass.
+  const byDirection = {columns: ['item', 'name', 'buy', 'sell', 'netEach', 'salesPerDay', 'daysOfSupply', 'units', 'check'],
+    ...Object.fromEntries([['neutral', 'faction'], ['faction', 'neutral']].map(([from, to]) => {
+      const good = flips.filter(f => f.row.buyHouse === from).map(({row}) => [row.item, row.name, money(row.buyPrice), money(row.sellPrice), money(row.netProfitEach),
+        row.salesPerDay, row.daysOfSupply, row.unitsToBuy, row.recommendBuy ? 'passes' : row.warnings.map(w => w.code).join(', ')])
+      const close = rejected.filter(x => x.buyHouse === from && NEAR_CODES.has(x.code) && x.near.netCopper >= Math.max(1, NEAR_MARGIN * x.near.buyCopper))
+        .sort((a, b) => b.near.netCopper * b.near.salesPerDay - a.near.netCopper * a.near.salesPerDay || a.item - b.item)
+        .map(({item, code, near}) => [item, name(item), money(near.buyCopper), money(near.sellCopper), money(near.netCopper), near.salesPerDay, near.daysOfSupply ?? null, 0, code])
+      return [from + '_to_' + to, [...good, ...close].slice(0, DIRECTION_ROWS)]
+    })),
+    hint: 'For a question about one direction, print that list as a table. passes: buy up to units. Any other check says why it fell short: show it as a near miss, not as a buy. netEach is after the cut.'}
   const rows = flips.map(({row, stats, marketSales}) => boardRow({item: row.item, name: row.name, house: row.buyHouse + ' > ' + row.sellHouse,
     copper: row.sellPrice, stats, unitsOnSale: row.sell.totalUnits, marketSalesPerDay: marketSales, salesPerDay: row.salesPerDay, netCopper: row.netProfitEach,
     units: row.unitsToBuy, action: row.recommendBuy ? 'buy' : 'check_first',
@@ -134,7 +151,7 @@ export function crossHouseFlips({items, quotes, assess, facts, cash, regionPerDa
       unitsOnSale: quote?.totalUnits, marketSalesPerDay: liquidity?.marketSalesPerDay, salesPerDay: liquidity?.salesPerDay, netCopper: null, units: 0,
       action: row.code === 'watch_falling_price' ? 'watch' : 'avoid', reasons: [row.code, stats.volatile && 'volatile']}))
   }
-  return {crossHouse: flips.map(f => f.row), rejected: shown, rejectedCounts,
+  return {crossHouse: flips.map(f => f.row), byDirection, rejected: shown, rejectedCounts,
     rejectedCodes: Object.fromEntries([...new Set(shown.map(r => r.code))].map(code => [code, reasons[code]])),
     ...(flips.length ? {} : {crossHouseResult: 'No cross-house flip passes every check now. That is a complete answer: do not suggest one of the rejected gaps.'}),
     flipRules: `sellPrice is the lower of the current p25 and the 7-day median, and of the last earlier day when under ${THIN_LISTINGS} listings are up. ` +

@@ -1951,7 +1951,7 @@ function vendorFlips(live, snapshot, args, now, db, reference, news, context) {
   for (const row of flips.crossHouse) if (row.marketSalesCap && reference.soldPerDay(row.item) != null) row.regionSales = reference.stamp(row.item)
   // An empty result is an answer only when both houses had prices to compare.
   const unpriced = ['faction', 'neutral'].filter(house => !Object.keys(scans.books[house]).length && !byHouse.has(house))
-  if (unpriced.length) Object.assign(flips, {crossHouse: null,
+  if (unpriced.length) Object.assign(flips, {crossHouse: null, byDirection: undefined,
     crossHouseResult: `Unknown. A cross-house flip needs prices from both houses. No prices for: ${unpriced.join(', ')}.` + scanMarks(c, unpriced)})
   const plan = craftPlan(live, snapshot, {...args, sort: 'vendor'}, now, db, null, news)
   const crafts = plan.plans.filter(p => p.copper?.vendorProfitBuyingAll > 0).map(p => ({

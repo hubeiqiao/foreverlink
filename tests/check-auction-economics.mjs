@@ -260,3 +260,17 @@ test('listings filters by item, by ID or by name, and says when nothing matches'
   assert.deepEqual(read(FISH).pendingSales.items.map(r => r.name), ['Fixture Fish: Large'])
   for (const item of [undefined, '', '0', 0]) assert.deepEqual([read(item).listings.length, read(item).itemFilter], [2, undefined])
 })
+
+test('each direction has its own list, passes first, then the near misses with the reason', () => {
+  const pass = flipsFor().byDirection
+  assert.equal(pass.columns.length, pass.neutral_to_faction[0].length)
+  assert.deepEqual(pass.neutral_to_faction, [[1, 'Item 1', '1s', '2s', '90c', 10, 1.2, 10, 'passes']])
+  assert.deepEqual(pass.faction_to_neutral, [])
+  const full = flipsFor({sell: {totalUnits: 151}})
+  assert.deepEqual(full.byDirection.neutral_to_faction, [[1, 'Item 1', '1s', '2s', '90c', 10, 3.02, 0, 'oversupplied']])
+  assert.ok(full.rejected.every(row => !('near' in row)))
+  // A gap without sales, or one that hardly pays, is not a near miss.
+  for (const options of [{disagreement: true}, {liquidity: {salesPerDay: null, salesBasis: 'none'}}, {days: flat(108)}]) {
+    assert.deepEqual(flipsFor(options).byDirection.neutral_to_faction, [])
+  }
+})
