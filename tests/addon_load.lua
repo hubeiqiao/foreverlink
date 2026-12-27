@@ -193,3 +193,36 @@ combat = false
 fire("PLAYER_REGEN_ENABLED")
 advance(5)
 io.write("after\t0\t0\tbags=" .. (recs.bags or 0) .. "\n")
+-- A corpse: how many kinds one frame reads at most, and whether known items are looked up again.
+advance(30)
+ammo, money, progress = ammo - 1, money + 5, progress + 1
+fire("BAG_UPDATE_DELAYED"); fire("PLAYER_MONEY"); fire("QUEST_LOG_UPDATE"); fire("UNIT_AURA", "player")
+local most, looked, stop = 0, 0, clock + 9
+while clock < stop do
+  local next_ = stop
+  for _, t in ipairs(timers) do next_ = math.min(next_, math.max(clock, t.at)) end
+  clock = next_
+  local due = {}
+  for i = #timers, 1, -1 do if timers[i].at <= clock + 0.001 then table.insert(due, 1, table.remove(timers, i)) end end
+  measure("", function() for _, t in ipairs(due) do t.f() end end, true)
+  local kinds = {}
+  for _, k in ipairs(curKinds) do if k == "bags" or k == "quests" then kinds[k] = true end end
+  local n = 0
+  for _ in pairs(kinds) do n = n + 1 end
+  most, looked = math.max(most, n), looked + (calls.GetItemStats or 0)
+end
+io.write("corpse\t", most, "\t", looked, "\tbags=", recs.bags or 0, "\n")
+-- Moving alone writes to the disk at most once every thirty seconds.
+advance(20)
+for _ = 1, 60 do advance(1); fire("ZONE_CHANGED") end
+local total = advance(60).pad
+io.write("moving\t", math.floor(total), "\t0\tbags=0\n")
+local shown = {}
+print = function(text) shown[#shown + 1] = text end
+C_AddOnProfiler = { IsEnabled = function() return true end,
+  GetTopKAddOnsForMetric = function() return { { addOnName = "OtherAddon", metricValue = 40 } } end,
+  GetAddOnMetric = function(name, m) return m == 7 and 3 or name == "OtherAddon" and 88 or 12 end }
+Enum.AddOnProfilerMetric = { PeakTime = 4, CountTimeOver10Ms = 7 }
+local logged = logLines
+SlashCmdList.FOREVERLINK("perf")
+io.write("perf\t", logLines - logged, "\t0\tbags=0\t", table.concat(shown, " / "), "\n")

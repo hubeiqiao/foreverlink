@@ -6179,8 +6179,8 @@ if scenario == "basic" then
     "bag variants must retain stats and dedupe identical links")
   local before, previousLines = statReads[bagCape], #lines
   fire("PLAYER_MONEY"); drain()
-  assert(statReads[bagCape] == before + 1 and #lines == previousLines,
-    "identical links share one read per bag capture and unchanged payloads are deduped")
+  assert(statReads[bagCape] == before and #lines == previousLines,
+    "a known item is not looked up again and unchanged payloads are deduped")
   local stats = assert(output:match(" stats 1/[^\n]+"), "missing stats")
   assert(stats:find('"rangedHitModifier":5.2500', 1, true), "missing native ranged hit modifier")
   assert(stats:find('"resistances":{"arcane":16,"fire":12,"frost":14,"holy":11,"nature":13,"shadow":15}', 1, true),

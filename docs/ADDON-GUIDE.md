@@ -61,7 +61,7 @@ It does not record chat text, macro text, mail text or subjects, other players' 
 
 - **Chat logging.** ForeverLink leaves WoW’s chat logging setting alone.
 - **Combat logging.** Outside China, in dungeons and raids the addon turns on the combat log (`Logs/WoWCombatLog*.txt`) so the companion can measure boss fights, and checks it again at every boss pull. When you leave, it turns logging off again, but only if it was the one that turned it on. Boss fights include the names and combat numbers of your group. A checkbox under Options → AddOns → ForeverLink switches this off. From 0.4.69, turning the log off with `/combatlog` anywhere is remembered as well, until you turn it on with `/combatlog` or in `/flk settings`. The game saves this at logout or `/reload`, so a crash before then loses it. On China realms the addon never turns the log on and records nothing about other players.
-- **Log padding.** The game holds addon log lines in a buffer before writing them. After a batch of records the addon writes 25 short filler lines so the batch reaches disk at once. `/flk pad` changes the count.
+- **Log padding.** The game holds addon log lines in a buffer before writing them. After a batch of records the addon writes 25 short filler lines so the batch reaches disk at once. After changes that happen all the time it waits: up to 10 seconds for bags and quests, up to 30 seconds for position, buffs and stats. `/flk pad` changes the count.
 
 ## How the companion gets it
 
@@ -126,6 +126,7 @@ Settings are saved for your account.
 | `/flk probe` | Writes a test marker to each output channel. The companion log reports which log files received it and how late. |
 | `/flk sinks` | Lists the output channels in use. The default is `clog` (`General.log`). |
 | `/flk sink <name>` | Turns one output channel on or off: `clog`, `chat`, `hiddenchat`, `frame` or `console`. Only for troubleshooting a client whose logs stay empty. |
+| `/flk perf` | Shows in chat which steps of ForeverLink, and which addons, had the slowest frames. Nothing is sent. |
 | `/flk pad <0-100>` | Sets how many filler lines follow a batch of records (default 25). `0` turns padding off, which can delay records by minutes. |
 
 ## Troubleshooting

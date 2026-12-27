@@ -3,7 +3,7 @@
 -- Read-only: it never acts on the character, the auction house or other players.
 
 local ADDON_NAME, addon = ...
-local VERSION = "0.4.77"
+local VERSION = "0.4.78"
 local PREFIX = "FLK1"
 local CHUNK = 800        -- characters of payload per line
 local session = string.format("%x", (time() % 1048576) * 1000 + math.random(0, 999))
@@ -95,17 +95,34 @@ local sinks = {}
 -- The client buffers about 96 KiB before writing, so after a batch we log padding that
 -- pushes the buffer to disk at once (technique from Witchcraft's LogCarrier, MIT,
 -- github.com/Geraldlol/witchcraft). /flk pad 0 turns the padding off for measurement.
+-- The slowest call of each piece of work since login, for /flk perf. Shown to the player only, never logged.
+frame.slow = {}
+function frame.timed(name, fn, ...)
+  local clock = debugprofilestop
+  local began = type(clock) == "function" and clock()
+  local ok, err = pcall(fn, ...)
+  if type(began) == "number" then
+    local took, row = clock() - began, frame.slow[name]
+    if not row then row = { most = 0, over = 0 }; frame.slow[name] = row end
+    row.most = math.max(row.most, took)
+    if took > 5 then row.over = row.over + 1 end
+  end
+  if not ok then error(err, 0) end
+end
+
 local PAD = "FLKP" .. string.rep("0", 3996)
 local PAD_GAP = 2 -- seconds: at most one padding burst per gap, so bursts of records share it
-local padQueued, lastPad = false, -100
+-- Running, looting and buffs change these all the time, and each burst makes the client write to the disk.
+frame.routine = { pos = 30, auras = 30, stats = 30, meta = 30, travel = 30, bags = 10, quests = 10 }
+local padDue, lastPad = nil, -100
 local function flushPad(now)
-  padQueued = false
+  padDue = nil
   lastPad = GetTime and GetTime() or 0
   local n = db and db.padLines or 25
   if n <= 0 or not (C_Log and C_Log.LogMessage) then return end
   -- A few lines per frame, so the padding is never one long frame. At logout no later frame comes.
   local function pour()
-    for _ = 1, now == true and n or math.min(n, 5) do C_Log.LogMessage(PAD) end
+    frame.timed("log", function() for _ = 1, now == true and n or math.min(n, 5) do C_Log.LogMessage(PAD) end end)
     n = n - 5
     if n > 0 and now ~= true then C_Timer.After(0, pour) end
   end
@@ -114,10 +131,11 @@ end
 sinks.clog = function(line)
   if not (C_Log and C_Log.LogMessage) then return false end
   C_Log.LogMessage(line)
-  if not padQueued then
-    padQueued = true
-    local since = (GetTime and GetTime() or 0) - lastPad
-    C_Timer.After(since >= PAD_GAP and 0 or PAD_GAP - since, flushPad)
+  local now = GetTime and GetTime() or 0
+  local due = math.max(now, lastPad + (frame.routineNow or PAD_GAP))
+  if not padDue or due < padDue then -- other news does not wait for a routine burst
+    padDue = due
+    C_Timer.After(due - now, function() if padDue == due then flushPad() end end)
   end
   return true
 end
@@ -390,6 +408,7 @@ local function emit(kind, payload, force)
   end
   local now = time()
   local targets = kind == "combatIdentity" and {"clog"} or activeSinks()
+  frame.routineNow = frame.routine[kind]
   publish(kind, body, now, targets)
   supplement(kind, payload, now, targets)
   if kind == "player" then
@@ -406,6 +425,7 @@ local function emit(kind, payload, force)
   if kind == "stats" then supplement("statsSheet", payload, now, targets) end
   if kind == "meta" then supplement("currencies", payload, now, targets) end
   if kind == "actionbars" then supplement("barExtras", payload, now, targets) end
+  frame.routineNow = nil
   return now
 end
 
@@ -1074,10 +1094,10 @@ function frame.itemStats(link)
   return stats, keys
 end
 
-local function itemDetail(link, id, gearOnly)
+function frame.readItemDetail(link, id, gearOnly)
   local name, _, quality, baseLevel, _, _, _, _, equipLoc, _, _, classID, subclass, _, _, setID = api(ItemInfo, link or id)
   if gearOnly and (type(equipLoc) ~= "string" or not equipLoc:match("^INVTYPE_") or equipLoc == "INVTYPE_NON_EQUIP"
-      or equipLoc == "INVTYPE_BAG" or equipLoc == "INVTYPE_QUIVER" or equipLoc == "INVTYPE_AMMO") then return end
+      or equipLoc == "INVTYPE_BAG" or equipLoc == "INVTYPE_QUIVER" or equipLoc == "INVTYPE_AMMO") then return nil, equipLoc end
   local detail = {
     name = boundedText(name, 160),
     itemLevel = itemNumber((api(DetailedItemLevel, link or id)), 0, 10000) or itemNumber(baseLevel, 0, 10000),
@@ -1110,6 +1130,27 @@ local function itemDetail(link, id, gearOnly)
   end
   detail.name = detail.name or detail.displayName
   return detail, equipLoc, classID, subclass
+end
+
+-- The same link always describes the same item, so a full bag is not looked up again after every corpse.
+-- An answer is kept only once the client has loaded the item.
+frame.itemCache, frame.itemCacheSize = {}, 0
+local function itemDetail(link, id, gearOnly)
+  local key = isPlainString(link) and (gearOnly and "g" or "w") .. link
+  local known = key and frame.itemCache[key]
+  if not known then
+    local detail, equipLoc, classID, subclass = frame.readItemDetail(link, id, gearOnly)
+    local loaded = key and api(ItemInfo, link) and equipLoc
+      and (not detail or detail.itemLevel and detail.stats and (not detail.setID or detail.setName))
+    if not loaded then return detail, equipLoc, classID, subclass end
+    if frame.itemCacheSize >= 1000 then frame.itemCache, frame.itemCacheSize = {}, 0 end
+    known = { detail or false, equipLoc, classID, subclass }
+    frame.itemCache[key], frame.itemCacheSize = known, frame.itemCacheSize + 1
+  end
+  if not known[1] then return end
+  local copy = {} -- callers add durability and the slot
+  for field, value in pairs(known[1]) do copy[field] = value end
+  return copy, known[2], known[3], known[4]
 end
 
 local function containerItem(bag, slot, strict)
@@ -2037,7 +2078,10 @@ local function collectEquip(durabilityOnly)
         detail.enchantUnknown = not field or nil
         if enchant and enchant > 0 then
           detail.enchant = enchant
-          detail.enchantText = enchantTooltipText(slot, link)
+          local key = slot .. link -- a lost point of durability changes no enchant
+          frame.enchants = frame.enchants or {}
+          detail.enchantText = frame.enchants[key] or enchantTooltipText(slot, link)
+          frame.enchants[key] = detail.enchantText
         end
         if slot == 16 or slot == 17 then detail.equipLoc = equipLoc end
         if slot == 18 and classID == 2 then detail.subclass = subclassID end
@@ -4684,8 +4728,14 @@ schedule = function(kind, delay)
   if scheduled[kind] then return end
   local function collect()
     if scheduled[kind] ~= collect then return end
+    -- A corpse changes bags, gold and quests at once: read one of them per frame.
+    if frame.reading then C_Timer.After(0, collect); return end
+    -- Travel is made from these three. After a swap, half of them would describe an item in two places.
+    if kind == "travel" and (scheduled.bags or scheduled.equip or scheduled.spellbook) then C_Timer.After(0.1, collect); return end
+    frame.reading = true
+    C_Timer.After(0, function() frame.reading = nil end)
     scheduled[kind] = nil
-    run(kind)
+    frame.timed(kind, run, kind)
   end
   scheduled[kind] = collect
   C_Timer.After(delay or 0.5, collect)
@@ -4961,7 +5011,7 @@ local function fullSync()
     if frame.syncStep ~= step then return end -- a later sync took over
     i = i + 1
     if kinds[i] then
-      pcall(run, kinds[i])
+      pcall(frame.timed, kinds[i], run, kinds[i])
       C_Timer.After(0, step)
       return
     end
@@ -7383,9 +7433,9 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
       -- Lets the companion tell "nothing changed" from "the log channel stopped".
       beating = true
       C_Timer.NewTicker(120, function() emit("beat", { t = time() }, true) end)
-      C_Timer.NewTicker(10, posTick)
+      C_Timer.NewTicker(10, function() frame.timed("pos", posTick) end)
       C_Timer.After(8, function() frame.readJournalator() end)
-      C_Timer.NewTicker(300, function() frame.readJournalator() end)
+      C_Timer.NewTicker(300, function() frame.timed("journalator", frame.readJournalator) end)
       C_Timer.After(8, function() frame.readGuideStep() end)
       C_Timer.After(8, function() pcall(frame.bossHealth); pcall(frame.sendFights); pcall(frame.sendMobFights, true) end)
       pcall(frame.ledgerTick)
@@ -7398,16 +7448,20 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
         if key ~= "lockoutDetail" and key ~= "collections" then frame.journalSoon(key, 15 * math.ceil(i / 2)) end
       end
       C_Timer.NewTicker(15, function()
-        frame.readGuideStep()
+        -- One per frame: together they would be a hitch every 15 seconds.
+        local jobs = { "readGuideStep", "readStatistics", "sendLayouts", "sendMobFights", "sendVendors", "readPanels", "readJournals" }
         frame.rereadHidden(0)
-        pcall(frame.ledgerTick)
+        pcall(frame.ledgerTick) -- counts the time since the last tick, so it is never late
         pcall(frame.lootTick)
-        if time() >= (frame.statisticsDue or 0) then pcall(frame.readStatistics) end
-        pcall(frame.sendLayouts)
-        pcall(frame.sendMobFights)
-        pcall(frame.sendVendors)
-        pcall(frame.readPanels)
-        pcall(frame.readJournals)
+        local i = 0
+        local function step()
+          i = i + 1
+          local name = jobs[i]
+          if not name then return end
+          C_Timer.After(0, step)
+          if name ~= "readStatistics" or time() >= (frame.statisticsDue or 0) then pcall(frame.timed, name, frame[name]) end
+        end
+        step()
       end)
     end
   elseif event == "PLAYER_REGEN_DISABLED" then
@@ -7652,6 +7706,31 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
 end)
 frame:RegisterEvent("ADDON_LOADED")
 
+-- Which addon had the slow frames, by the game's own count since it started. Printed for the player, never sent.
+function frame.showSlow(chinese)
+  local profiler, metric = C_AddOnProfiler, Enum and Enum.AddOnProfilerMetric or {}
+  local function out(text) print("|cff88ccffForeverLink|r " .. text) end
+  local mine = {}
+  for name, row in pairs(frame.slow) do mine[#mine + 1] = { name, row.most, row.over } end
+  table.sort(mine, function(a, b) return a[2] > b[2] end)
+  for i = 1, #mine do mine[i] = string.format("%s %.1f ms (%d)", mine[i][1], mine[i][2], mine[i][3]) end
+  out(VERSION .. (chinese and " 自己最慢的几步（括号里是超过 5 毫秒的次数）：" or " slowest steps (times over 5 ms): ")
+    .. (mine[1] and table.concat(mine, ", ", 1, math.min(#mine, 6)) or "-"))
+  local over, peak = metric.CountTimeOver10Ms, metric.PeakTime
+  if not (profiler and over and peak and api(profiler.IsEnabled)) then
+    out(chinese and "游戏没有提供其他插件的数据。" or "The game gives no numbers for other addons.")
+    return
+  end
+  local function line(name, count, most) return string.format("%s: %d x >10 ms, max %.0f ms", name, count or 0, most or 0) end
+  out(chinese and "各插件超过 10 毫秒的次数和最长一次：" or "Frames over 10 ms and the longest one, per addon:")
+  local seen
+  for _, row in ipairs(api(profiler.GetTopKAddOnsForMetric, over, 6) or {}) do
+    if row.addOnName == ADDON_NAME then seen = true end
+    print("  " .. line(row.addOnName, row.metricValue, api(profiler.GetAddOnMetric, row.addOnName, peak)))
+  end
+  if not seen then print("  " .. line(ADDON_NAME, api(profiler.GetAddOnMetric, ADDON_NAME, over), api(profiler.GetAddOnMetric, ADDON_NAME, peak))) end
+end
+
 SLASH_FOREVERLINK1 = "/flk"
 SlashCmdList.FOREVERLINK = function(msg)
   local cmd, arg = (msg or ""):match("^(%S*)%s*(.-)$")
@@ -7668,6 +7747,7 @@ SlashCmdList.FOREVERLINK = function(msg)
     end
   elseif cmd == "settings" or cmd == "options" then
     if ForeverLinkOptionsOpen then ForeverLinkOptionsOpen() end
+  elseif cmd == "perf" then frame.showSlow(chinese)
   elseif cmd == "probe" then probe(true)
   elseif cmd == "sync" then fullSync(); print("|cff88ccffForeverLink|r full sync sent")
   elseif cmd == "sink" and sinks[arg] then
@@ -7679,7 +7759,7 @@ SlashCmdList.FOREVERLINK = function(msg)
   elseif cmd == "sinks" then
     print("|cff88ccffForeverLink|r sinks: " .. table.concat(activeSinks(), ", "))
   else
-    print("|cff88ccffForeverLink|r " .. VERSION .. "  /flk guide | settings | ask | copy | probe | sync | sinks | pad <0-100> | sink <clog|chat|hiddenchat|frame|console>")
+    print("|cff88ccffForeverLink|r " .. VERSION .. "  /flk guide | settings | ask | copy | perf | probe | sync | sinks | pad <0-100> | sink <clog|chat|hiddenchat|frame|console>")
     print("  chat log: " .. tostring(LoggingChat and LoggingChat()) .. "  combat log: " .. tostring(combatLog.read()))
     print(chinese and "有问题欢迎反馈：GitHub 或 X @hubeiqiao"
       or "Questions or bugs? GitHub or X @hubeiqiao")
