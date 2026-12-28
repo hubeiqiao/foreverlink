@@ -254,6 +254,7 @@ In any client, ask it to call `character` with `view: "sources"` and report the 
 ### Other MCP apps
 
 - **Gemini web** — Go to **gemini.google.com → Settings → Connected Apps → Custom apps → Add a custom app** and paste `https://mcp.wowforeverlink.com/mcp`. Custom apps require a personal Google Account and are available in the US for ages 18 and up.
+- **Google Antigravity** — Go to **Plugins → Installed → MCP Servers → Add MCP Server (+) → + Custom**, paste `https://mcp.wowforeverlink.com/mcp` and choose **Continue → Add → Authenticate**. After you approve in the browser, copy the code it shows, paste it into **Enter authorization code** and choose **Submit**. See [Google’s Antigravity MCP help](https://antigravity.google/docs/mcp).
 - **Grok (paid plans)** — Go to `grok.com/connectors`, choose **New Connector → Custom**, and paste `https://mcp.wowforeverlink.com/mcp`.
 - **Perplexity (Pro)** — Go to **Settings → Connectors → + Custom connector → Remote** and paste `https://mcp.wowforeverlink.com/mcp`.
 - **Le Chat** — Go to **Connectors → + Add Connector → Custom MCP Connector** and paste `https://mcp.wowforeverlink.com/mcp`.

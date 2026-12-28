@@ -252,6 +252,7 @@ args = ["/absolute/path/to/forever/server/local-mcp.mjs"]
 ### 其他 MCP 应用
 
 - **Gemini 网页版**：在 gemini.google.com 打开 **Settings → Connected Apps → Custom apps → Add a custom app**，粘贴 `https://mcp.wowforeverlink.com/mcp`。自定义应用仅在美国提供，要求年满 18 岁并使用个人 Google 账号。
+- **Google Antigravity**：打开 **Plugins → Installed → MCP Servers → Add MCP Server（+）→ + Custom**，粘贴 `https://mcp.wowforeverlink.com/mcp`，依次点 **Continue → Add → Authenticate**。在浏览器里批准后，复制页面显示的代码，粘贴到 **Enter authorization code**，再点 **Submit**。见 [Google 的 Antigravity MCP 说明](https://antigravity.google/docs/mcp)。
 - **Grok（付费套餐）**：在 grok.com/connectors 选择 **New Connector → Custom**，粘贴 `https://mcp.wowforeverlink.com/mcp`。
 - **Perplexity（Pro）**：打开 **Settings → Connectors → + Custom connector → Remote**，粘贴 `https://mcp.wowforeverlink.com/mcp`。
 - **Le Chat**：打开 **Connectors → + Add Connector → Custom MCP Connector**，粘贴 `https://mcp.wowforeverlink.com/mcp`。

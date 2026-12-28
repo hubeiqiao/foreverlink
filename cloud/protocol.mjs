@@ -48,6 +48,8 @@ const exactRedirects = new Map([
   // Glama runs health checks and tool indexing as a dedicated test profile.
   ['https://glama.ai/api/mcp/oauth/callback', 'Glama'],
   ['https://glama.ai/api/app/mcp/oauth/callback', 'Glama'],
+  // https://antigravity.google/docs/mcp: the page shows a one-time code that the player pastes into Antigravity.
+  ['https://antigravity.google/oauth-callback', 'Antigravity'],
   ['https://grok.com/connectors-oauth-exchange-code/', 'Grok'],
   ['https://grok.com/connectors/oauth/callback', 'Grok'],
   ['https://console.x.ai/connectors-oauth-exchange-code/', 'Grok'],

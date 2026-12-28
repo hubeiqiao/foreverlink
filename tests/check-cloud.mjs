@@ -2390,6 +2390,7 @@ const namedWebCallbacks = [
   ['Le Chat', ['https://callback.mistral.ai/v1/integrations_auth/oauth2_callback']],
   ['Cursor', ['https://www.cursor.com/agents/mcp/oauth/callback', 'https://www.cursor.com/bot/mcp/oauth/callback']],
   ['VS Code', ['https://vscode.dev/redirect']],
+  ['Antigravity', ['https://antigravity.google/oauth-callback']],
   ['Meta AI', ['https://agent.meta.ai/api/hatch/oauth/callback', 'https://muse.ai/api/hatch/oauth/callback',
     'https://platform.muse.ai/oauth/credential-test/callback']],
 ]
@@ -4480,7 +4481,7 @@ await test('rejected OAuth registrations log only safe URI components and bounde
   const report = await registrationLog(f, data, {Authorization: 'Bearer synthetic', 'CF-Connecting-IP': '192.0.2.1'})
   assert.equal(report.status, 400)
   assert.deepEqual(report.error, {error: 'invalid_redirect_uri',
-    error_description: 'Register up to six callbacks for one supported provider (ChatGPT, Claude, Gemini, Grok, Perplexity, Le Chat, Meta AI, Cursor, VS Code, Glama, WorkBuddy, CodeBuddy) or loopback addresses. Loopback addresses can accompany a provider other than Glama.'})
+    error_description: 'Register up to six callbacks for one supported provider (ChatGPT, Claude, Gemini, Grok, Perplexity, Le Chat, Meta AI, Cursor, VS Code, Antigravity, Glama, WorkBuddy, CodeBuddy) or loopback addresses. Loopback addresses can accompany a provider other than Glama.'})
   assert.deepEqual(report.messages, [[{client_name: 'Perplexity', count: 6, reason: 'unsupported_redirect_uri',
     redirect_uris: [
       {scheme: 'https', host: 'callback.fixture.example:8443', path: '/path'},
