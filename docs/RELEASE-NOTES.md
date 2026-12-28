@@ -2,6 +2,11 @@
 
 The addon and the helper update by hand. ForeverLink Cloud updates by itself, so what is listed under Cloud needs nothing from you.
 
+## Cloud, December 28, 2026
+
+- Your GearScore, computed from the items you wear with the formula TacoTip uses. No addon update needed.
+- A class without a pet is no longer asked to summon one.
+
 ## Cloud, December 27, 2026
 
 - Google Antigravity can sign in.

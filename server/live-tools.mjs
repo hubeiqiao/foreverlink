@@ -485,7 +485,7 @@ export function characterState(live, id, now = Date.now() / 1000, includeLoadout
       if (kind === 'stats') {
         const notRead = unreadStats(c, sec.data)
         if (notRead) out.stats.notRead = notRead
-        if (sec.data?.itemLevel) out.stats.itemLevelNote = 'The game’s average item levels. This is not a GearScore: GearScore addons use their own formula, which ForeverLink does not read.'
+        if (sec.data?.itemLevel) out.stats.itemLevelNote = 'The game’s average item levels. This is not a GearScore, which is in gearScore.'
       }
       if (kind === 'spellbook') out.spellbook = spellbookPanel(c, out.spellbook)
       // Addons before 0.4.66 also counted companions the old way, which is always 0 beside a pet journal.

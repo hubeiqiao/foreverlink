@@ -144,3 +144,23 @@ test('without fights the answer names the addon version or the reason', async ()
     assert.doesNotMatch(await text(value, {region: 'CN'}), /combatlog|combat logging|flk settings/i)
   }
 })
+
+test('an addon that reports the meter at login gets no guess when the report is missing', async () => {
+  for (const encounter of [undefined, 'ordinary']) {
+    const out = await ask(upload(undefined, {version: '0.4.79'}), encounter ? {encounter} : {})
+    const text = JSON.stringify(out)
+    assert.match(text, /reports the game’s damage meter at every login, but that report has not arrived/)
+    assert.doesNotMatch(text, /Either it is off/)
+    assert.ok(out.playerSteps.procedures.some(row => row.id === 'reload'))
+    assert.match(JSON.stringify(await ask(upload(undefined, {version: '0.4.78'}), encounter ? {encounter} : {})), /Either it is off/)
+  }
+})
+
+test('a measured ordinary fight proves that the meter works', async () => {
+  const doc = upload(undefined, {version: '0.4.79'})
+  doc.characters[id].sections.mobfights = {eventTime: now - 10, lineTime: now - 10, observedAt: now - 10, source: 'general.log',
+    data: {v: 1, fights: [{start: now - 300, secs: 20, done: {total: 900, spells: [[75, 900]]}}]}}
+  const out = await ask(doc)
+  assert.match(out.reason, /damage meter worked at 20.*does not need to be turned on/)
+  assert.doesNotMatch(out.reason, /Either it is off|has not arrived\. This does not mean/)
+})

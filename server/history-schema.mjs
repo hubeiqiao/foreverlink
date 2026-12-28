@@ -265,10 +265,17 @@ function ofFiles(kind, data, files) {
 }
 const readable = (kind, section) => section?.data && historySections[kind](section.data) ? section : undefined
 
+// The addon sends these only when they change. A helper that starts over does not have them, and nothing would send them again.
+const sentOnce = ['ownfights', 'mobfights', 'statistics']
+
 // A client that crashes never saves, and the addon drops its oldest rows, so keep what already arrived. A history is an
 // extra: whatever is wrong with one must not refuse the upload that carries it.
 export function mergeHistories(row, previous, now = Date.now() / 1000) {
   if (!row?.sections) return
+  for (const kind of sentOnce) {
+    const prior = previous?.sections?.[kind]
+    if (prior && !row.sections[kind] && !row.unavailable?.[kind]) row.sections[kind] = prior
+  }
   for (const [kind, merge] of Object.entries(merges)) {
     try {
       const prior = readable(kind, previous?.sections?.[kind]), next = readable(kind, row.sections[kind])

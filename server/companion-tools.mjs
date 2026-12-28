@@ -5,6 +5,7 @@ import {blockedInstance, classicOrigin, foreverRaids, gateBeforeOpen, instanceIn
 import {loadedBefore, meterCause, meterUnreported} from './causes.mjs'
 import { NO_PET, petless, unreadMeaning, characterCashObservation, characterLevelObservation, characterExperience, characterState, defaultCharacter, feedStatus, fullScanSources, itemNames, loadedAddonVersion, observedCharacterName, placedFight, profName, sectionFreshness } from './live-tools.mjs'
 import {enchantGaps, equipmentLoadout, IN_GAME_GEAR, shootsAmmo} from './gear-tools.mjs'
+import {gearScore} from './gear-score.mjs'
 import {ENCHANT_RULE} from './enchant-effects.mjs'
 import {activeGearAdvice, closestEncounter} from './live-schema.mjs'
 import {statCaptures} from './compact-reads.mjs'
@@ -104,7 +105,7 @@ function meterNote(c, groupBlock) {
   if (cause?.state === 'unavailable') return cause.text + ' The addon reads the player’s own boss fights from it.'
   if (cause && cause.state !== 'on') return cause.text + steps('damage_meter')
   if (data) return (cause ? cause.text + ' ' : '') + 'The game’s damage meter holds no boss fight of this character yet.'
-  if (!loadedBefore(c, '0.4.68')) return meterUnreported + steps('boss_fight')
+  if (!loadedBefore(c, '0.4.68')) return meterUnreported(c) + steps('boss_fight')
   if (!groupBlock) return null
   return 'Boss reviews need ForeverLink addon 0.4.68 or later. It reads the player’s own boss fights from the game’s damage meter.' +
       steps(loadedAddonVersion(c)?.localeCompare('0.4.68', 'en', {numeric: true}) < 0 && 'update_addon', 'boss_fight')
@@ -199,8 +200,9 @@ function audit({snapshot, live, char, c, id, now, args, base, names, db, gear, e
   const macros = sections.macros?.data?.items
   const tabs = sections.spellbook?.data?.tabs
   const eq = equipmentLoadout(gear, db, snapshot, char, c, args.lang)
+  const score = gearScore(eq?.items, sections.player?.data?.class ?? char?.job)
   const out = {...base, as_of: latest([asOf(c, 'actionbars', 'macros', 'spellbook', 'bags'), eq?.source.at]),
-    ...(eq ? {equipment: eq.items} : {}),
+    ...(eq ? {equipment: eq.items} : {}), ...(score ? {gearScore: {...score, src: eq.source.src, as_of: eq.source.as_of}} : {}),
     ammo: withAmmo(sections.bags?.data?.ammo, names)}
   if (!Array.isArray(tabs) || !Array.isArray(bars)) {
     return {...out, status: 'unknown', reason: 'Loadout audit needs observed action slots and spellbook data.' + readAgain(c)}
@@ -658,7 +660,8 @@ function unrecordedFights({c, encounters, groupBlock, measured = encounters, lat
         : groupBlock ? ['not_measured', 'No measured record of this fight exists.']
         : f.logged ? ['no_player_activity', 'The combat log saw this fight end but holds no complete record with this character’s activity. Releasing outside, disconnecting or reloading during the fight causes this.']
         : loggingOn ? ['log_incomplete', `Combat logging was on at ${iso(client.eventTime)}, so the log was probably turned off later, incomplete or not read yet.`]
-          : ['combat_logging_off', 'Most likely combat logging was not on. Type /combatlog in game before the pull.' + steps('combat_log')]
+          : ['combat_logging_off', 'Most likely combat logging was not on. Type /combatlog in game before the pull.' +
+            (loadedBefore(c, '0.4.68') ? '' : ' The addon’s own record of this fight, read from the game’s damage meter, has not arrived either.') + steps('combat_log')]
       return {boss: f.name ? bossName({encounter: f.name}) : bossName(encounters.find(e => e.id === f.id) ?? {encounter: null}),
         ...(f.instance ? {instance: args.lang === 'en' ? placeName(db, f.instance, undefined, 'instances') : f.instance} : {}),
         ...(f.died ? {diedAt: iso(f.at), bossBasis: 'the source of the killing hit'} : f.cut ? {startedAt: iso(f.at)} : {endedAt: iso(f.at)}),

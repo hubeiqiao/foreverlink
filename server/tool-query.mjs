@@ -11,6 +11,7 @@ import {inventoryLookup, itemSlots, selectedStat} from './compact-reads.mjs'
 import {guildBankDetail} from './guild-bank.mjs'
 import {questTools, questChain} from './quest-tools.mjs'
 import {bindPreRaid, preRaidEstimate, preRaidRequest} from './pre-raid.mjs'
+import {gearScore} from './gear-score.mjs'
 import {equipmentLoadout, gearTools, gearUpgrades, missingEquipment, upgradePerGold} from './gear-tools.mjs'
 import {contextTools, contextToolNames, contextQuery} from './context-tools.mjs'
 import {farmTool, farmReport} from './farm-tools.mjs'
@@ -568,6 +569,11 @@ function queryTool(name, args, input, now, reference = null) {
     const eq = equipmentLoadout(gear, db, d, cached, liveChar, args.lang)
     if (field === 'equipment' && !eq) return {id: id ?? null, status: 'unknown', value: null, why: missingEquipment(liveChar)}
     if (!cached && !state) return {id: id ?? null, status: 'unknown', value: null, why: 'No character capture is available' + steps('login', 'save')}
+    const score = eq && gearScore(eq.items, liveChar?.sections?.player?.data?.class ?? cached?.job)
+    if (score) Object.assign(score, {src: eq.source.src, as_of: eq.source.as_of})
+    // The full detail holds many sections, so there a known total is enough and stands once.
+    const total = field ? score : score?.status === 'known' && {value: score.value, src: score.src, as_of: score.as_of}
+    if (score && field && state?.stats && state.stats.status !== 'unknown') state.stats.gearScore = score
     if (state?.equip?.items) {
       state.equip.items = equipmentLoadout(gear, db, d, cached, liveChar, args.lang, true).items
     }
@@ -575,7 +581,7 @@ function queryTool(name, args, input, now, reference = null) {
       bank: inventoryDetail('bank', d, cached, liveChar, args, now, db),
       ...(!field && guildbank ? {guildbank: shared()} : {}),
       mail: inventoryDetail('mail', d, cached, liveChar, args, now, db),
-      ...(eq ? {equipment: eq.items, ...(liveChar ? {weaponEnchants: weaponEnchants(live, liveChar, db, args.lang, now)} : {})} : {}),
+      ...(eq ? {equipment: eq.items, ...(total ? {gearScore: total} : {}), ...(liveChar ? {weaponEnchants: weaponEnchants(live, liveChar, db, args.lang, now)} : {})} : {}),
       ...(panelSections(liveChar).length ? {moreSections: panelSections(liveChar)} : {}), ...(state ? {live: state} : {})}
     const context = raw.context
     if (args.lang === 'en' && context) {
@@ -588,9 +594,9 @@ function queryTool(name, args, input, now, reference = null) {
     if (field === 'stats' && !Object.hasOwn(raw, 'stats')) {
       const saved = cached?.readiness?.stats
       const stats = state?.stats ?? (record(saved?.data) ? {...saved.data, as_of: iso(saved.eventTime), src: 'Owner snapshot/ForeverLink/stats'} : null)
-      if (stats) return {id, stats}
+      if (stats) return {id, stats: {...stats, ...(score ? {gearScore: score} : {})}}
     }
-    if (field === 'equipment' && raw.weaponEnchants) return {id, equipment: raw.equipment, weaponEnchants: raw.weaponEnchants}
+    if (field === 'equipment' && raw.weaponEnchants) return {id, equipment: raw.equipment, ...(score ? {gearScore: score} : {}), weaponEnchants: raw.weaponEnchants}
     if (isCollectionSection(field)) {
       const names = inventoryNames(d, cached, liveChar, db, args.lang)
       const lists = collectionLists(liveChar, field, db, args.lang, (item, seen) => names.name(item) ?? seen, args.offset)
@@ -613,6 +619,7 @@ function queryTool(name, args, input, now, reference = null) {
       if (kind === 'pet' && petless(liveChar?.sections?.player?.data?.class ?? cached?.job)) return {id, pet: {...NO_PET}}
       if (!Object.hasOwn(raw, field)) return {id, status: 'unknown', value: null, why: LIVE_UNREAD[kind] + (LIVE_STEPS[kind] ? steps(LIVE_STEPS[kind]) : readAgain(liveChar))}
     }
+    if (field === 'equipment') return {id, equipment: raw.equipment, ...(score ? {gearScore: score} : {})}
     if (field) return typeof field === 'string' && Object.hasOwn(raw, field) ? {id, [field]: raw[field]}
       : {id, status: 'unknown', value: null, why: 'No capture for the requested section'}
     return raw

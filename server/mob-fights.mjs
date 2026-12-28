@@ -18,7 +18,7 @@ export function mobFights(c, nameOf, version, page) {
     const cause = old ? undefined : meterCause(c), usable = cause?.state !== 'unavailable', unticked = usable && cause?.state !== 'on'
     return {status: 'unknown', reason: (old ? `The loaded ForeverLink addon is ${version}. Version ${SINCE} or later reads ordinary fights from the game’s damage meter.`
       : 'No ordinary fight was read from the game’s damage meter yet. ' + (cause ? cause.text + (cause.state === 'on' ? ' It records the next fights.' : '')
-        : c?.sections?.ownfights ? 'It records the next fights.' : meterUnreported)) + steps(old && 'update_addon', unticked && 'damage_meter', usable && 'mob_fight')}
+        : c?.sections?.ownfights ? 'It records the next fights.' : meterUnreported(c))) + steps(old && 'update_addon', unticked && 'damage_meter', usable && 'mob_fight')}
   }
   const at = f => new Date((f.start + f.secs) * 1000).toISOString()
   const row = f => ({endedAt: at(f), seconds: f.secs, ...(f.level ? {level: f.level} : {}), ...(f.foe ? {creature: f.foe} : {}), ...(f.foeLevel ? {creatureLevel: f.foeLevel} : {}),

@@ -31,8 +31,15 @@ export function noProfessions(c, zh) {
     : `The game reports no profession on this character (read ${minute(section.eventTime)}), so there is nothing to open. A profession trainer in a city teaches the first one.`
 }
 
-// The addon sends nothing while it has no fight, whether or not the meter is on.
-export const meterUnreported = 'The addon has not reported whether the game’s damage meter is on. Either it is off, or no fight has finished since it was turned on.'
+// Why no word of the damage meter is here. Before 0.4.79 the addon sends nothing while it has no fight, whether or not the
+// meter is on. Later addons report the meter at every login, so a missing report was lost on its way and proves nothing.
+export function meterUnreported(c) {
+  const worked = c?.sections?.mobfights?.data?.fights?.[0]
+  if (worked) return `The game’s damage meter worked at ${minute(worked.start + worked.secs)}, when it measured an ordinary fight, so it does not need to be turned on. No record of a boss fight has arrived.` + steps('reload')
+  if (!loadedBefore(c, '0.4.79')) return `The loaded addon (${loadedAddonVersion(c)}) reports the game’s damage meter at every login, but that report has not arrived. ` +
+    'This does not mean that the meter is off. After /reload the addon sends the report and the last boss fights again.' + steps('reload')
+  return 'The addon has not reported whether the game’s damage meter is on. Either it is off, or no fight has finished since it was turned on.'
+}
 export const meterOff = data => 'The game’s damage meter is not available' + (data.reason ? ': ' + data.reason : '') + '.'
 // What a newer addon read of the meter itself, at login and at every change. The game can hold numbers while the box is
 // not ticked, so an empty box is told as an empty box and never as proof. Nothing when the addon did not report it.

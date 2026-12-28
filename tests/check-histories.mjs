@@ -391,3 +391,17 @@ test('an hour and a day played again after a crash keep one version, never both 
 test('a creature first looted after the last save keeps both counts over a crash', () => {
   assert.equal(wolfCount(arrive(wolves(10, {start: 1796400000}), wolves(5, {start: 1796400060}), wolves(60, {start: 1796400060}), wolves(10, {start: 1796400000}))), 70)
 })
+
+test('a section that the addon sends once survives an upload without it', () => {
+  for (const kind of ['ownfights', 'mobfights', 'statistics']) {
+    const prior = {eventTime: 5, data: {v: 1, fights: []}}, next = {sections: {}}
+    mergeHistories(next, {sections: {[kind]: prior}})
+    assert.deepEqual(next.sections[kind], prior)
+    const newer = {sections: {[kind]: {eventTime: 9, data: {v: 1, fights: []}}}}
+    mergeHistories(newer, {sections: {[kind]: prior}})
+    assert.equal(newer.sections[kind].eventTime, 9)
+    const gone = {sections: {}, unavailable: {[kind]: {eventTime: 9}}}
+    mergeHistories(gone, {sections: {[kind]: prior}})
+    assert.equal(gone.sections[kind], undefined, 'a newer failure is not hidden')
+  }
+})
