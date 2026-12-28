@@ -278,7 +278,11 @@ test('next steps without a quest log still give dated, level-based zones', () =>
   assert.deepEqual([out.byLevel.level_as_of, out.byLevel.race.as_of, out.byLevel.class.as_of], [at(now - 90), at(now - 500), at(now - 90)])
   assert.match(out.byLevel.basis, /No quest log was captured/)
   assert.match(out.grounding, /Forever/)
-  assert.ok(JSON.stringify(out).length < 6000, String(JSON.stringify(out).length))
+  assert.ok(out.levelingBoosts.cityBuffs)
+  // Its missing prices bring the steps of an auction house scan.
+  const {levelingBoosts, playerSteps, ...rest} = out
+  assert.ok(JSON.stringify(rest).length < 6000, String(JSON.stringify(rest).length))
+  assert.ok(JSON.stringify(levelingBoosts).length < 2700, String(JSON.stringify(levelingBoosts).length))
   // A captured quest log needs no fallback.
   assert.equal(call('next_steps').byLevel, undefined)
 })

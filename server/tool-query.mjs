@@ -12,6 +12,7 @@ import {guildBankDetail} from './guild-bank.mjs'
 import {questTools, questChain} from './quest-tools.mjs'
 import {bindPreRaid, preRaidEstimate, preRaidRequest} from './pre-raid.mjs'
 import {gearScore} from './gear-score.mjs'
+import {levelingBoosts} from './leveling-boosts.mjs'
 import {equipmentLoadout, gearTools, gearUpgrades, missingEquipment, upgradePerGold} from './gear-tools.mjs'
 import {contextTools, contextToolNames, contextQuery} from './context-tools.mjs'
 import {farmTool, farmReport} from './farm-tools.mjs'
@@ -626,7 +627,9 @@ function queryTool(name, args, input, now, reference = null) {
   }
   if (contextToolNames.has(name)) {
     const out = contextQuery(d, live, name, args, now, db, gear)
-    return name === 'next_steps' && out.groups ? {...out, evening: eveningPlan({snapshot: d, live, farm, args, now, db, id: out.character})} : out
+    if (name !== 'next_steps') return out
+    const boosts = levelingBoosts({snapshot: d, live, id: out.character, lang: args.lang, now})
+    return {...out, ...(out.groups ? {evening: eveningPlan({snapshot: d, live, farm, args, now, db, id: out.character})} : {}), ...(boosts ? {levelingBoosts: boosts} : {})}
   }
   if (name === 'gear_upgrades') {
     const out = gearUpgrades(gear, db, d, live, args, now, id, null, null, input.armory, {...input, reference})
@@ -643,7 +646,11 @@ function queryTool(name, args, input, now, reference = null) {
     return scanned ? withAuctionGear(out, scanned) : out
   }
   if (name === 'quest_chain') return questChain(db, d, live, args, now, id)
-  if (liveToolNames.has(name)) return liveQuery(d, live, name, args, now, db, reference, input.news, input)
+  if (liveToolNames.has(name)) {
+    const out = liveQuery(d, live, name, args, now, db, reference, input.news, input)
+    const boosts = name === 'talents' && levelingBoosts({snapshot: d, live, id, lang: args.lang, now})
+    return boosts ? {...out, levelingBoosts: boosts} : out
+  }
   if (name === 'summary') {
     const current = live?.characters?.[id]
     const player = current?.sections?.player?.data

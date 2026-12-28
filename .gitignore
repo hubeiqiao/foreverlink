@@ -48,6 +48,7 @@ last-upload*
 !data/exploration.json
 !data/legacy-challenges.json
 !data/statistics.json
+!data/leveling-boosts.json
 !demo/character.json
 !/plugins/foreverlink/plugin.json
 !/plugins/foreverlink/mcp.json
