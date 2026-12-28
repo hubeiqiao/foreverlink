@@ -8061,3 +8061,58 @@ await test('second computer: two approvals at once give one link, and a replay a
   assert.notEqual((await finishPost(f, ...(winner === b ? x : y))).status, 200)
   assert.equal((await winner.data())['reader:' + c.a.id], undefined)
 }, connectVars))
+
+// Real clocks: these two cover how long a question waits for a computer that answers after the usual 2.5 seconds.
+const slowUsage = {durableObjects: {...options.durableObjects, USAGE: {className: 'CloudUsage', useSQLite: true}}}
+const slowDoc = at => ({version: 1, updatedAt: at, heartbeat: {at, gameRunning: true, companionVersion: '0.4.79'}, currentCharacter: 'fixture-a', characters: {'fixture-a': {sections: {}}}})
+const slowComputer = async (f, delays) => {
+  const owner = await f.signUp(), client = await (await f.register(callbacks[0])).json(), tokens = await f.link(owner, client)
+  assert.equal((await f.put('/live', owner.upload_token, slowDoc(Date.now() / 1000 - 600))).status, 204)
+  const ask = async lang => {
+    const started = Date.now()
+    const {feed} = (await (await f.mcp(tokens.access_token, 'tools/call', {name: 'character', arguments: {view: 'status', lang}})).json()).result.structuredContent
+    return {age: (Date.now() - Date.parse(feed.uploadedAt)) / 1000, took: Date.now() - started}
+  }
+  const connect = async () => {
+    const socket = (await f.request('/live/socket', {headers: {...auth(owner.upload_token), Upgrade: 'websocket'}})).webSocket
+    socket.addEventListener('message', event => {
+      const message = JSON.parse(event.data)
+      if (message.type !== 'pull') return
+      const delay = delays.length > 1 ? delays.shift() : delays[0]
+      setTimeout(() => { try { socket.send(JSON.stringify({type: 'live', id: message.id, doc: slowDoc(Date.now() / 1000)})) } catch {} }, delay)
+    })
+    socket.accept()
+    return socket
+  }
+  return {ask, connect}
+}
+const pauseFor = ms => new Promise(resolve => setTimeout(resolve, ms))
+await Promise.all([
+  test('a question that joins a background pull gets its own wait', () => runtime(async f => {
+    const {ask, connect} = await slowComputer(f, [2900])
+    await ask('en') // leaves a question waiting, so the new connection asks the computer by itself
+    const socket = await connect()
+    await pauseFor(2200)
+    const {age, took} = await ask('zh')
+    assert.ok(age < 5, `data ${age} s old after ${took} ms`)
+    socket.close()
+  }, {}, slowUsage)),
+  test('a computer that always needs over 2.5 seconds is waited for after its first late answer', () => runtime(async f => {
+    const {ask, connect} = await slowComputer(f, [3200])
+    const socket = await connect()
+    assert.ok((await ask('en')).age > 60, 'the first question does not know that this computer is slow')
+    await pauseFor(11_000) // longer than an idle object keeps its memory
+    const {age, took} = await ask('zh')
+    assert.ok(age < 5, `data ${age} s old after ${took} ms`)
+    socket.close()
+  }, {}, slowUsage)),
+  test('a computer that was stuck for longer does not make the next question wait longer', () => runtime(async f => {
+    const {ask, connect} = await slowComputer(f, [4600, 60_000])
+    const socket = await connect()
+    await ask('en')
+    await pauseFor(11_000)
+    const {took} = await ask('zh')
+    assert.ok(took < 3600, `waited ${took} ms`)
+    socket.close()
+  }, {}, slowUsage)),
+])

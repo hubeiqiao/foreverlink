@@ -54,6 +54,9 @@ const SELECTION_RETRY = 15 * 60_000
 // Retries stop once the scan is this old: the next scan gets its own check.
 const SELECTION_FRESH = 3 * 3600_000
 const readRetryWindow = 10_000
+// A computer that needed longer than pullBudget last time gets its own time plus a margin. One that needed longer than
+// slowReply was stuck, not slow, and waiting longer would not help the player.
+const slowReply = 4000, slowMargin = 1000
 // A linked computer that does not say in time whether its game runs is left out of this answer.
 const computerWait = 1500
 // Its whole answer: the pull (pullBudget) and the slowest market read (3.5 s) fit well within this. Then this account answers.
@@ -1161,7 +1164,10 @@ export class CloudAccount extends DurableObject {
     if (held && this.#silent(socket)) return {...this.#unasked('silent'), helperGone: this.#helperGone(socket)}
     if (held && this.#pullBackoff?.socket === socket && this.#pullBackoff.until > Date.now()) return this.#unasked('backoff')
     const started = performance.now()
-    const deadline = this.#pull?.deadline ?? this.#reconnect?.deadline ?? Date.now() + pullBudget
+    const slow = socket?.deserializeAttachment()?.slow
+    // A background pull may be nearly out of time. The question that joins it gets a full wait of its own.
+    const deadline = (this.#pull?.background ? undefined : this.#pull?.deadline) ?? this.#reconnect?.deadline ??
+      Date.now() + (slow ? slow + slowMargin : pullBudget)
     let status = 'no_socket'
     let interrupted = !socket
     // Never hold the admission gate while waiting. A read interrupted mid-pull can transfer once
@@ -1195,8 +1201,14 @@ export class CloudAccount extends DurableObject {
       const id = random(12)
       let finish
       const done = new Promise(resolve => { finish = resolve })
-      const cancelDeadline = this.livePullDeadline(finish, Math.max(0, deadline - Date.now()))
-      this.#pull = {id, socket, done, finish, combat, background, deadline}
+      let cancelDeadline
+      const wait = until => {
+        cancelDeadline?.()
+        this.#pull.deadline = until
+        cancelDeadline = this.livePullDeadline(finish, Math.max(0, until - Date.now()))
+      }
+      this.#pull = {id, socket, done, finish, combat, background, wait, sent: Date.now()}
+      wait(deadline)
       try { socket.send(JSON.stringify({type: 'pull', id})) } catch { finish('no_socket') }
       let status
       try {
@@ -1210,22 +1222,25 @@ export class CloudAccount extends DurableObject {
         return status
       } finally {
         cancelDeadline()
-        const {id: last, socket: asked} = this.#pull
+        const {id: last, socket: asked, sent} = this.#pull
         this.#pull = undefined
         if (status === 'timeout' && asked.readyState === WebSocket.OPEN) {
-          this.#latePulls.set(last, asked)
+          this.#latePulls.set(last, {socket: asked, sent})
           for (const key of this.#latePulls.keys()) if (this.#latePulls.size > 4) this.#latePulls.delete(key)
         }
       }
     }
-    if (!background) this.#pull.background = false
+    if (!background && this.#pull.background) {
+      this.#pull.background = false
+      this.#pull.wait(deadline)
+    }
     if (combat) this.#pull.combat = true
     return this.#pull.done
   }
 
   async webSocketMessage(socket, message) {
     const current = this.#pull
-    const expected = current?.socket === socket || [...this.#latePulls.values()].includes(socket)
+    const expected = current?.socket === socket || [...this.#latePulls.values()].some(asked => asked.socket === socket)
     if (!expected || socket.readyState !== WebSocket.OPEN ||
         typeof message !== 'string' || message.length > socketLiveLimit) return
     const size = encoder.encode(message).byteLength
@@ -1234,9 +1249,14 @@ export class CloudAccount extends DurableObject {
     try { data = JSON.parse(message) } catch { return }
     if (data?.type !== 'live' || !/^[\w-]{16}$/.test(data?.id ?? '')) return
     // The answer to an expired pull is stored like any other capture, but no question waits for it.
-    const late = !(current?.socket === socket && current.id === data.id) && this.#latePulls.get(data.id) === socket
+    const overdue = this.#latePulls.get(data.id)
+    const late = !(current?.socket === socket && current.id === data.id) && overdue?.socket === socket
     if (!late && (current?.socket !== socket || current.id !== data.id)) return
     if (late) this.#latePulls.delete(data.id)
+    // Kept on the socket, because this object's memory is gone after a few idle seconds.
+    const took = Date.now() - (late ? overdue : current).sent, known = socket.deserializeAttachment()
+    const slow = took > pullBudget && took <= slowReply ? took : undefined
+    if (slow || known?.slow) socket.serializeAttachment({...known, slow})
     const pending = late ? {id: data.id, followed: true, finish() {}} : current
     const {hash, keyId} = socket.deserializeAttachment() ?? {}
     if (!signingKeys(this.env).some(key => key.id === keyId)) { socket.close(1008, 'Credential expired'); return }
@@ -1282,7 +1302,7 @@ export class CloudAccount extends DurableObject {
       this.#kv.put('socketContact', {session, at: Date.now(), missing: Date.now()})
     }
     if (this.#pull?.socket === socket) this.#pull.finish('no_socket')
-    for (const [id, asked] of this.#latePulls) if (asked === socket) this.#latePulls.delete(id)
+    for (const [id, asked] of this.#latePulls) if (asked.socket === socket) this.#latePulls.delete(id)
     if (socket.readyState !== WebSocket.CLOSED) socket.close(1000, 'Session ended')
   }
 

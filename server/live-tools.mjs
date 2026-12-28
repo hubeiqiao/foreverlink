@@ -220,9 +220,7 @@ const startHelper = 'Restart the computer where you play, or sign out and back i
   'On Windows it runs in the background with no window or tray icon. The pairing page is not the helper. ' +
   'Then type /reload or /flk sync in WoW with ForeverLink enabled. Recheck character status for a fresh heartbeat and capture.'
 // Setup steps, only for an account that has never sent anything.
-const checkLog = ' If the startup entry is missing, rerun your existing helper installer. ' +
-  'If nothing arrives, check companion.log for a wrong WoW folder, pairing or upload errors. ' +
-  'The log is in %LOCALAPPDATA%\\forever-mcp on Windows and ~/Library/Logs/forever-mcp on macOS.'
+const neverSent = ' If the startup entry is missing, rerun your existing helper installer. If that was already done, do not ask for another restart alone.' + steps('helper_reinstall', 'helper_network')
 
 // After a character switch the helper reads the combat log from its start. A fight from before the first login it
 // saw goes to the character playing now, without an instance. Such a fight may be another character's.
@@ -255,7 +253,7 @@ export function recentGameClose(live, now) {
 export function feedStatus(live, c, now) {
   if (live?.archived) return {status: 'capture_stale', uploadedAt: iso(live.updatedAt),
     explain: 'Last recorded data for this character. It is not confirmed by the active session.'}
-  if (!live) return {status: 'no_live_data', explain: 'The companion has never reported live data. If the helper was never installed, get the installer at https://wowforeverlink.com. ' + startHelper + checkLog}
+  if (!live) return {status: 'no_live_data', explain: 'The companion has never reported live data. If the helper was never installed, get the installer at https://wowforeverlink.com. ' + startHelper + neverSent}
   const hb = live.heartbeat
   const companionVersion = companionReleaseVersion(hb?.companionVersion) ?? null
   const addonVersion = loadedAddonVersion(c)

@@ -88,6 +88,13 @@ const PROCEDURES = {
     ['Close the game, open the file and wait until setup says it is complete. If Windows removes it again, stop here and send the name shown in Protection history to support@wowforeverlink.com.', '关掉游戏，打开这个文件，等到提示安装完成。如果 Windows 又把它删除了，就先停下，把「保护历史记录」里显示的名称发到 support@wowforeverlink.com。'],
     ['Start the game and log in to your character.', '启动游戏，登录你的角色。']],
   wait: minute, worked: ['Ask again. It worked if the answer gives a time from the last few minutes.', '再问一次。答案里的数据时间是最近几分钟，就说明好了。']}),
+  helper_network: () => ({goal: ['Only if the helper is installed and still nothing arrives: see whether your network blocks it', '只有客户端已经装好、还是没有任何数据时才做：看看是不是网络挡住了'], steps: [
+    ['Close the game. Turn off any VPN, proxy or game accelerator.', '关掉游戏，再关掉 VPN、代理和游戏加速器。'],
+    ['Connect the computer to another network, for example your phone’s hotspot.', '让电脑连上另一个网络，比如手机热点。'],
+    ['Restart the computer while it stays on that network. Without the restart the helper may keep the old connection.', '保持连着这个网络，重启电脑。不重启的话，客户端可能还在用原来的连接。'],
+    ['Start the game and log in to your character.', '启动游戏，登录你的角色。'],
+    ['If it works there but not at home, your home network, accelerator or security program blocks ForeverLink. Send that to support@wowforeverlink.com.', '如果这样能用、换回家里的网络又不行，就是家里的网络、加速器或安全软件挡住了 ForeverLink。把这个结果发到 support@wowforeverlink.com。']],
+  wait: ['3 minutes', '3 分钟'], worked: ['Ask “Is ForeverLink connected?” It worked if the answer gives a time from the last few minutes.', '问「ForeverLink 连上了吗？」。答案里的数据时间是最近几分钟，就说明好了。']}),
   helper_update: () => ({goal: ['Update the ForeverLink helper', '更新 ForeverLink 客户端'], steps: [
     ['Finish what you are doing, then close the game.', '先把游戏里手头的事做完，然后关掉游戏。'],
     ['On a Mac, sign out and sign in again, then go to the last step. The next three steps are for Windows.', '如果是 Mac，注销后重新登录，然后直接看最后一步。下面三步是给 Windows 的。'],

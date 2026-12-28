@@ -7,6 +7,8 @@ The addon and the helper update by hand. ForeverLink Cloud updates by itself, so
 - Your GearScore, computed from the items you wear with the formula TacoTip uses. No addon update needed.
 - A class without a pet is no longer asked to summon one.
 - Characters below 60: today’s plan and talent answers now name the city buffs worth picking up, and the food and elixirs that your own auction house sells for at most 5% of the character’s gold.
+- A computer that answers slowly is given more time after its first late answer, so the next question gets current data. A question right after a reconnect no longer gives up early.
+- No data at all after the install: the answer now has steps that show whether the network blocks ForeverLink.
 
 ## Cloud, December 27, 2026
 

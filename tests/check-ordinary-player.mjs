@@ -133,6 +133,7 @@ function sequence(seed) {
 const clean = value => JSON.parse(JSON.stringify(value, (key, entry) =>
   // Advice to the assistant may be reworded between releases. The observations may not change.
   key.startsWith('!FLK2:owner') || ['why', 'addonHint', 'guide', 'how', 'playerSteps', 'refreshPrice', 'say'].includes(key) ||
+    (key === 'explain' && /The companion has never reported live data\./.test(entry)) ||
     (key === 'message' && /^(Waiting for your first save|Your AI is connected)\./.test(entry)) ? undefined : entry))
 // The last release let a proven login of another character wait three minutes for a save. Now it switches at once. Where
 // that happened, the reference gets the same upload after its wait, so everything that follows is still compared.

@@ -445,8 +445,8 @@ export function notLiveNotice(name, out, input, now) {
     return {live: false, status: 'refresh_unanswered', lastCaptureAt: isoTime(at),
       ...(seconds === null ? {} : {ageSeconds: seconds}),
       say: `Saved data from the last capture at ${isoTime(at) ?? 'an unknown time'}${seconds === null ? '' : ` (${agoText(seconds)})`}, not live. ` +
-        'The ForeverLink helper did not answer in time, so newer changes in game may be missing. ' +
-        'Open the answer with this, then give the values with their time. A later question can bring newer data.'}
+        'The ForeverLink helper did not answer in time, so newer changes in game may be missing. Ask again in about 15 seconds for newer data. ' +
+        'Open the answer with this, then give the values with their time.'}
   }
   const hours = Number.isFinite(at) && at > 0 && at <= now ? Math.round((now - at) / 360) / 10 : null
   const when = isoTime(at) ? `${isoTime(at)}${hours === null ? '' : ` (${hours} hours ago)`}` : 'an unknown time'
