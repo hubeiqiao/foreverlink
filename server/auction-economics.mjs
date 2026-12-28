@@ -158,7 +158,7 @@ export function salesPace(rates, units) {
   const returns = (rates.expired ?? 0) + (rates.cancelled ?? 0) + (rates.unassignedFailures ?? 0)
   const success = rates.sold ? rates.sold / (rates.sold + returns) : 1
   const weight = Math.min(1, days > 0 ? MAX_SUPPLY_DAYS / days : 1) * (capped ? 0.5 : 1) * success
-  return {pace: days > MAX_SUPPLY_DAYS ? 'heavy_supply' : salesBasis === 'own_sales' && !sellsDaily(rates) ? 'slow_market' : capped ? 'region_best_case' : 'steady', ...(weight < 1 ? {orderWeight: Math.round(weight * 1000) / 1000} : {})}
+  return {pace: days > MAX_SUPPLY_DAYS ? 'heavy_supply' : salesBasis === 'own_sales' && returns >= (rates.sold ?? 0) ? 'slow_market' : capped ? 'region_best_case' : 'steady', ...(weight < 1 ? {orderWeight: Math.round(weight * 1000) / 1000} : {})}
 }
 // Counted sales first, compared by weighted profit. Then a slow market, then what nobody counted.
 export const paceTier = pace => pace === 'uncounted' ? 2 : pace === 'slow_market' ? 1 : 0

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {assembleState, callTool} from '../server/mcp-core.mjs'
 import {liveQuery, ownAuctionData} from '../server/live-tools.mjs'
-import {money} from '../server/auction-economics.mjs'
+import {money, salesPace} from '../server/auction-economics.mjs'
 import boosts from '../data/leveling-boosts.json' with {type: 'json'}
 
 const day = 86400, now = 1797854400
@@ -222,4 +222,24 @@ test('all learned substitute groups fit the bilingual MCP answer alongside a rec
     assert.equal(effectGroups.length, boosts.sameEffect.length)
     assert.equal(capitalPlan.totalCashCopper, capitalPlan.rows.reduce((sum, row) => sum + row.cashNeededCopper, 0))
   }
+})
+
+test('a test budget follows the purse, not a fixed amount', () => {
+  const spend = gold => {
+    const f = kitchen({gold, sold: 0})
+    f.sections.ahScan.data.items[0] = lot(food, 90000, 20)
+    f.sections.ahScan.data.items[1] = lot(meat, 40000, 80)
+    return f.read().sellRecommendations.capitalPlan
+  }
+  assert.equal(spend(240).rows.length, 1)
+  assert.equal(spend(240).totalCashCopper, 40000)
+  assert.equal(spend(20).rows.length, 0)
+  assert.match(spend(20).reason, /small test budget/)
+})
+
+test('a few sales a week with no returns are not a slow market when the house is busy', () => {
+  const rates = {salesBasis: 'own_sales', salesPerDay: 0.7, marketSalesPerDay: 12, sold: 5}
+  assert.equal(salesPace(rates, 20).pace, 'steady')
+  assert.equal(salesPace({...rates, expired: 5}, 20).pace, 'slow_market')
+  assert.equal(salesPace({...rates, unassignedFailures: 6}, 20).pace, 'slow_market')
 })

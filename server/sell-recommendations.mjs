@@ -1359,7 +1359,7 @@ function report(ctx, current, graph, region, listingTrends, inspectCandidate, so
   const advice = {capitalPlan: plan, ...(groups.length ? {effectGroups: groups, effectSource} : {}),
     ...(unknown ? {unknownReturns: {units: unknown, why: say('House unknown. Each return counts once, split across possible houses.', '退货来自哪个拍卖行尚不确定，每件只计一次，在可能的拍卖行之间均分。')}} : {})}
   for (const m of compared) {
-    m.cells[11] = m.make
+    m.cells[11] = Math.floor(m.make)
     if (m.stop) m.cells[13] += ', hold, ' + m.stop
     if (!m.make && m.order < WAITS) m.order += WAITS
   }

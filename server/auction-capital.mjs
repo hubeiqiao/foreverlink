@@ -2,6 +2,7 @@
 // its own demand and listings. Inventory, spending and ingredient depth belong to the player.
 import boosts from '../data/leveling-boosts.json' with {type: 'json'}
 import {money, round2} from './auction-economics.mjs'
+import {GOLD_SHARE} from './auction-flips.mjs'
 import {cooldownKey} from './feasibility.mjs'
 
 export const effectSource = boosts.source
@@ -125,7 +126,8 @@ export function capitalPlan(ctx, current, makes, cartFor) {
     const remaining = available - totalCashCopper
     const lotCost = Math.max(perCraft, (usual ?? expectedYield) * row.unitCostCopper)
     const budget = Math.max(0, Math.min(remaining - perCraft, remaining / (1 + Math.sqrt(remaining / lotCost)),
-      trial ? 10000 - trialSpent : Infinity))
+      // Goods nobody has proven share the slice of gold a single flip may use, so a test fits the player's purse.
+      trial ? available * GOLD_SHARE - trialSpent : Infinity))
     const batch = crafts => {
       const cart = cartFor(plan, mats, crafts, stock)
       const {shoppingList: list} = cart
@@ -137,7 +139,8 @@ export function capitalPlan(ctx, current, makes, cartFor) {
       return {cart, stations, cashNeededCopper, crafts}
     }
     let lo = 1, hi = Math.floor(m.make / expectedYield), selected, gold = false
-    if (trial && expectedYield < 2 && m.make >= 1) hi = 1
+    // One craft of a dish that yields 1.5 is the smallest batch there is.
+    if (expectedYield < 2 && m.make >= 1) hi = Math.max(1, hi)
     while (lo <= hi) {
       const count = Math.floor((lo + hi) / 2), attempt = batch(count)
       if (attempt && !attempt.overBudget) {
