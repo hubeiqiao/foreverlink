@@ -9,7 +9,13 @@ const day = 86400, now = 1797854400
 const food = 20452, steak = 250071, meat = 501, venison = 502, forge = 279955
 const capture = data => ({source: 'fixture', eventTime: now - 60, data})
 const lot = (item, price, units) => [item, price, units, units, price, [[price, units]]]
-const mail = (item, status, quantity, house = 'faction') => ({item, status, quantity, house, at: now - day})
+const mail = (item, status, quantity, house = 'faction') => ({item, status, quantity, house, ...(status === 'sold' && {seenListedAt: now - day}), at: now - day / 2})
+// A busy seller needs independent receipts. A single stack is tested separately.
+const receipts = (item, units, house, age = 0.5) => {
+  const n = Math.min(units, 10)
+  return Array.from({length:n}, (_, i) => ({...mail(item, 'sold', Math.floor((i+1)*units/n)-Math.floor(i*units/n), house),
+    seenListedAt: now - (age + 0.5) * day, at: now - age * day - i * 60}))
+}
 const names = {[food]: 'Smoked Desert Dumplings', [steak]: 'Steaming Stag Steak', [meat]: 'Fixture Meat', [venison]: 'Fixture Venison'}
 function kitchen({gold = 240, sold = 20, depth = 80, stock = [], listed = 0, pair = false, station = false, failures = []} = {}) {
   const products = pair ? [food, steak] : [food]
@@ -20,7 +26,7 @@ function kitchen({gold = 240, sold = 20, depth = 80, stock = [], listed = 0, pai
     auctions: capture({houses: {faction: {at: now - 60, items: listed ? [{item: food, quantity: listed, buyout: 30000}] : []}}}),
     ahScan: capture({at: now - 60, market: 'faction', items: [...products.map((id,i) => lot(id, 30000 - i * 5000, 20)),
       lot(meat, 12000, depth), lot(venison, 15000, depth), lot(forge, 3000, 10)]}),
-    auctionResults: capture({items: [...(sold ? products.map(id => mail(id, 'sold', sold)) : []), ...failures]})}
+    auctionResults: capture({items: [...(sold ? products.flatMap(id => receipts(id, sold)) : []), ...failures]})}
   const snapshot = {characters: [{id: 'fixture'}], auctionItems: {itemNames: names, vendor: Object.fromEntries(products.map(id => [id, [100, null, 0]]))}}
   const live = {currentCharacter: 'fixture', characters: {fixture: {sections, recipes: {Cooking: capture({profession: 'Cooking', recipes})}}}}
   const read = (args = {}) => liveQuery(snapshot, live, 'craft_plan', {lang: 'en', ...args}, now)
@@ -46,6 +52,14 @@ test('match a return once, keep ambiguous returns separate, and penalize only pl
   assert.ok(byHouse.faction[food].sellThroughRate < 1)
 })
 
+test('one large receipt alone never funds a bulk restock', () => {
+  for (const quantity of [1, 5, 20, 90, 255]) {
+    const f = kitchen({sold: 0})
+    f.sections.auctionResults.data.items.push(mail(food, 'sold', quantity))
+    assert.ok(f.read().sellRecommendations.capitalPlan.rows[0].crafts <= 2)
+  }
+})
+
 test('202 held and 140 listed cover two days of demand', () => {
   const r = kitchen({stock: [[food, 202]], listed: 140}).read().sellRecommendations
   const [row] = table(r.makeList)
@@ -57,6 +71,11 @@ test('202 held and 140 listed cover two days of demand', () => {
 test('the same market gives different plans for proven, overstocked, poor and new sellers', () => {
   const plan = options => {
     const f = kitchen(options)
+    // Keep ten two-unit receipts, spread evenly across today and yesterday.
+    f.sections.auctionResults.data.items.forEach((r, i) => {
+      r.at = now - (i + 1) * day / 10
+      r.seenListedAt = r.at - day / 2
+    })
     f.sections.ahScan.data.items[1] = lot(meat, 8000, 80)
     return f.read().sellRecommendations.capitalPlan
   }
@@ -67,12 +86,12 @@ test('the same market gives different plans for proven, overstocked, poor and ne
   const [row] = rich.rows
   assert.equal(row.materialsToBuy[0].quantity, row.crafts - 2)
   assert.equal(rich.totalCashCopper, (row.crafts - 2) * 8000)
-  assert.equal(row.usualLot, 20)
-  assert.ok(row.quantity > 20 && row.quantity <= 40 && row.expectedProfitCopper > 0 && row.daysToSell <= 2)
+  assert.equal(row.sold, 20)
+  assert.ok(row.quantity > 20 && row.quantity <= 40 && row.expectedProfitCopper > 0 && row.daysToSell <= 2 + 1 / row.crafts)
   assert.ok(poor.totalCashCopper < 30000 && poor.totalCashCopper < rich.totalCashCopper)
   assert.ok(newSeller.totalCashCopper < poor.totalCashCopper && newSeller.rows.length === 1)
   assert.ok(stocked.tiedUpCopper > 0 && !stocked.rows.length)
-  assert.match(rich.reason, /sold|sales/i)
+  assert.match(rich.reason, /sold|sales|demand/i)
   assert.match(poor.reason, /gold/i)
   assert.match(stocked.reason, /stock/i)
   assert.match(newSeller.reason, /no .*sales|uncounted/i)
@@ -119,7 +138,7 @@ test('board, makeList, plan and cost focus agree on yield, station and net per u
     const result = f.read({quantity}), [plan] = result.plans, r = result.sellRecommendations
     const cost = f.read({item: food, focus: 'cost', quantity})
     assert.equal(cost.expectedYield, 1.5)
-    assert.equal(cost.unitCostCopper, 12000 / 1.5 + 3000 / (80 * 1.5))
+    assert.equal(cost.unitCostCopper, 8000 + Math.round(300000 / Math.min(120, 7 * plan.salesPerDay)) / 100)
     assert.equal(cost.unitCostCopper, one.unitCostCopper)
     assert.equal(cost.profitPerUnitCopper, one.profitPerUnitCopper)
     assert.equal(cost.unitCostCopper, plan.unitCostCopper)
@@ -132,8 +151,10 @@ test('board, makeList, plan and cost focus agree on yield, station and net per u
   }
 })
 
-test('ten days of supply cuts the quantity even after successful sales', () => {
-  const f = kitchen(), before = table(f.read().sellRecommendations.makeList)[0]
+test('crowding reduces the batch even after successful sales', () => {
+  const f = kitchen({sold: 5})
+  f.sections.ahScan.data.items[1] = lot(meat, 34000, 80)
+  const before = table(f.read().sellRecommendations.makeList)[0]
   f.sections.ahScan.data.items[0] = lot(food, 30000, 200)
   const [after] = table(f.read().sellRecommendations.makeList)
   assert.match(after.note, /heavy_supply/)
@@ -170,7 +191,7 @@ test('bank, paid mail and house-specific listings reduce the neutral batch', () 
   f.sections.bank = capture({items: [[food, 3]]})
   f.sections.mail = capture({mails: [{days: 4, items: [[food, 5]]}, {days: 4, cod: 1, items: [[food, 42]]}]})
   f.sections.ahScanNeutral = capture({at: now - 60, market: 'neutral', items: [lot(food, 40000, 12)]})
-  f.sections.auctionResults.data.items = [mail(food, 'sold', 10, 'neutral')]
+  f.sections.auctionResults.data.items = receipts(food, 10, 'neutral')
   f.sections.auctions.data.houses.neutral = {at: now - 60, items: [{item: food, quantity: 5}]}
   const out = f.read({sort: 'neutral'}), [row] = table(out.sellRecommendations.makeList)
   assert.equal(row.house, 'neutral')
@@ -225,7 +246,7 @@ test('all learned substitute groups fit the bilingual MCP answer alongside a rec
   }
 })
 
-test('a test budget follows the purse, not a fixed amount', () => {
+test('one blind test must leave enough liquid gold to absorb its loss', () => {
   const spend = gold => {
     const f = kitchen({gold, sold: 0})
     f.sections.ahScan.data.items[0] = lot(food, 90000, 20)
@@ -233,16 +254,16 @@ test('a test budget follows the purse, not a fixed amount', () => {
     return f.read().sellRecommendations.capitalPlan
   }
   assert.equal(spend(240).rows.length, 1)
-  assert.equal(spend(240).totalCashCopper, 40000)
-  assert.equal(spend(20).rows.length, 0)
-  assert.match(spend(20).reason, /small test budget/)
+  assert.equal(spend(240).trialReserveCopper, spend(240).trialLossCopper)
+  assert.equal(spend(9).rows.length, 0)
+  assert.match(spend(9).reason, /loss limit/)
 })
 
 test('a few sales a week with no returns are not a slow market when the house is busy', () => {
   const rates = {salesBasis: 'own_sales', salesPerDay: 0.7, marketSalesPerDay: 12, sold: 5}
   assert.equal(salesPace(rates, 20).pace, 'steady')
-  assert.equal(salesPace({...rates, expired: 5}, 20).pace, 'slow_market')
-  assert.equal(salesPace({...rates, unassignedFailures: 6}, 20).pace, 'slow_market')
+  assert.equal(salesPace({...rates, expired: 5}, 20).pace, 'steady')
+  assert.equal(salesPace({...rates, unassignedFailures: 6}, 20).pace, 'steady')
 })
 
 test('the fee on a sale tells which house sold it, and its returns follow', () => {
@@ -269,15 +290,14 @@ test('unsold goods tie up what they bring in, not a far higher cost', () => {
   assert.equal(f.read().sellRecommendations.capitalPlan.tiedUpCopper, 500000)
 })
 
-test('pennies are left out for a full purse and kept for a small one', () => {
+test('positive small batches face the same decision at both balances', () => {
   const plan = gold => {
     const f = kitchen({gold, sold: 5})
     f.sections.ahScan.data.items[0] = lot(food, 400, 20)
     f.sections.ahScan.data.items[1] = lot(meat, 100, 80)
     return f.read().sellRecommendations.capitalPlan
   }
-  assert.equal(plan(240).rows.length, 0)
-  assert.match(plan(240).reason, /earns too little/)
+  assert.deepEqual(plan(240).rows, plan(1).rows)
   assert.equal(plan(1).rows.length, 1)
 })
 
@@ -303,11 +323,12 @@ test('foods the player trades come first, and the material margin shows without 
 
 test('own sales in a crowded house still fill a batch that pays for the forge', () => {
   const f = kitchen({sold: 90, station: true, failures: [mail(food, 'expired', 40)]})
-  f.sections.auctionResults.data.items[0] = {...mail(food, 'sold', 90), at: now - 6 * day}
+  f.sections.auctionResults.data.items = [...receipts(food, 90, 'faction', 6), mail(food, 'expired', 40)]
   f.sections.ahScan.data.items[0] = lot(food, 30000, 900)
   const {capitalPlan: plan, makeList} = f.read().sellRecommendations, [row] = table(makeList)
   assert.match(row.note, /heavy_supply/)
-  assert.ok(row.make >= 7 && row.make <= 14, String(row.make))
+  assert.ok(row.make >= 7 && row.make <= Math.ceil(2 * row.unitsPerDay))
+  assert.ok(plan.rows[0].expectedProfitCopper > 0)
   assert.equal(plan.rows.length, 1)
 })
 
@@ -336,7 +357,7 @@ test('a purse that never ran short is not named as the limit', () => {
   assert.doesNotMatch(kitchen({gold: 3}).read().sellRecommendations.capitalPlan.reason, /gold enough/)
 })
 
-test('goods the player has sold enter the plan before better looking estimates, and a full plan says so', () => {
+test('unproven goods share a loss allowance independent of response size', () => {
   const f = kitchen({sold: 20})
   f.live.priceHistory = {fixture: {faction: {}, neutral: {}}}
   const others = Array.from({length: 40}, (_, i) => 3000 + i)
@@ -347,10 +368,10 @@ test('goods the player has sold enter the plan before better looking estimates, 
     f.live.priceHistory.fixture.faction[id] = [3, 2, 1].map((ago, i) => [Math.floor(now / day) - ago, 90000, 90000, 60 - 10 * i])
   }
   const {capitalPlan: plan, makeList} = f.read().sellRecommendations
-  assert.equal(plan.rows[0].item, food)
-  assert.ok(plan.rows.length > 8 && plan.rows.length < 41, String(plan.rows.length))
-  assert.match(JSON.stringify(makeList), /answer_size/)
-  assert.ok(JSON.stringify(plan).length < 8000)
+  assert.ok(plan.rows.some(row => row.item === food))
+  assert.ok(plan.trialLossCopper > 0 && plan.trialReserveCopper <= plan.remainingCopper)
+  assert.ok(plan.rows.length > 5 && plan.trialReserveCopper > 0)
+  assert.doesNotMatch(JSON.stringify(makeList), /answer_size/)
 })
 
 // One gadget sold one at a time. Its part is cheaper to make than to buy.
@@ -369,20 +390,24 @@ function gadget({results = [], owned = []} = {}) {
   return {...f, toy, row}
 }
 const hour = 3600
-const outcome = (status, ago, extra = {}) => ({item: 601, status, quantity: 1, house: 'faction', at: now - ago * hour, ...extra})
+const outcome = (status, ago, extra = {}) => ({item: 601, status, quantity: 1, house: 'faction', seenListedAt: now - (ago + 12) * hour, at: now - ago * hour, ...extra})
 const seenSold = (ago, gross = 270000) => ({item: 601, name: 'Toy', quantity: 1, gross, house: 'faction', seenAt: now - ago * hour})
 const returned = [150, 140, 130, 120, 110, 100].map(ago => outcome('expired', ago))
 
-test('sales of the last two days outweigh earlier returns, and later returns still stop a craft', () => {
+test('recent sales outweigh older ones and later returns still stop a craft', () => {
   const selling = gadget({results: [...returned, outcome('sold', 30), outcome('sold', 5)]})
   assert.ok(selling.row().make >= 1, JSON.stringify(selling.row()))
-  assert.match(selling.row().note, /you_sold_2_in_2d/)
+  assert.match(selling.row().note, /you_sold_2_in_7d/)
   assert.equal(selling.read().sellRecommendations.capitalPlan.rows[0].item, selling.toy)
   const old = gadget({results: [...returned, outcome('sold', 90), outcome('sold', 80)]})
-  assert.equal(old.row().make, 0)
-  assert.match(old.row().note, /frequent_returns/)
+  assert.ok(selling.row().unitsPerDay > old.row().unitsPerDay)
+  assert.match(old.row().note, /you_sold_2_in_7d/)
   const turned = gadget({results: [outcome('sold', 40), outcome('sold', 38), ...[20, 15, 10].map(ago => outcome('expired', ago))]})
+  const clean = gadget({results: [outcome('sold', 40), outcome('sold', 38)]})
+  assert.ok(turned.read().plans[0].profitPerUnitCopper < clean.read().plans[0].profitPerUnitCopper)
+  assert.ok(clean.row().make > 0)
   assert.equal(turned.row().make, 0)
+  assert.equal(old.row().make, 0)
 })
 
 test('a sale seen in the Auctions tab counts without its mail, and once with it', () => {
@@ -407,7 +432,7 @@ test('one recipe alone costs the same as in the full list when its part is made'
 test('a test craft never uses up a costly item the player owns, and the plan names what it takes from stock', () => {
   const costly = gadget()
   costly.sections.bags.data.items = [[602, 2]]
-  // Nobody was seen buying the toy. Two owned parts are worth 8g, the whole test budget is 5% of 250g or less.
+  // Nobody was seen buying the toy. The two owned parts alone exceed the maximum loss.
   costly.sections.ahScan.data.items[2] = lot(603, 60000, 200)
   assert.ok(!costly.read().sellRecommendations.capitalPlan.rows.some(r => r.item === costly.toy))
   const cheap = gadget({results: [outcome('sold', 30), outcome('sold', 5)]})

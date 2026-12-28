@@ -1,4 +1,4 @@
-import {craftPageReferences, feedStatus, profName, rankPlanPage, sectionFreshness, withPlanRates} from './live-tools.mjs'
+import {craftCounts, craftPageReferences, feedStatus, profName, rankPlanPage, sectionFreshness, withPlanRates} from './live-tools.mjs'
 import {referenceLookup, referenceScope, REFERENCE_SOURCE} from './reference-prices.mjs'
 import {isLiveSection, liveKind, needsCatalog, needsEquipmentNames} from './tool-query.mjs'
 import {isExplorationSection} from './exploration.mjs'
@@ -10,9 +10,8 @@ import {isHistorySection} from './histories.mjs'
 import {isGrowthSection} from './growth.mjs'
 import {isVendorSection} from './vendors.mjs'
 import {COMPACT_NOTE, LEAN_NOTE, compactApplied, compactOption, compactWorn, enchantGroups, keepOptions} from './enchant-options.mjs'
-import {BOARD_ROWS, SHORT_HINT} from './auction-economics.mjs'
-import {compactSell, MAKE_RESERVED, MIN_BOARD_ROWS} from './sell-recommendations.mjs'
-import {makeChart} from './visuals.mjs'
+import {BOARD_ROWS} from './auction-economics.mjs'
+import {compactSell} from './sell-recommendations.mjs'
 import {briefSteps, plain, withPlayerSteps} from './player-steps.mjs'
 
 // Fields with no capture time keep a null timestamp. Mixed calculations list their input feeds.
@@ -402,24 +401,20 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
   const withEvidence = (normalized, rows = evidence.observations) => ({...normalized,
     evidence: rows.slice(0, 24).map(r => r.as_of == null ? {...r, why: 'No recorded source timestamp'} : r)})
   // The RPC response carries structured and text representations, including text escaping.
-  let chartsOptional = false
   const finish = data => {
     const guidance = grounding?.(data)
     const ready = withPlayerSteps(compactProvenance(guidance ? {...data, grounding: guidance} : data), lang, firstStep)
-    // The table of paying crafts comes first and as a chart. ChatGPT named three of 46 when only asked to print the table.
-    const result = ready.sellRecommendations?.makeList?.rows.length > 1
+    // The funded plan precedes price comparisons, even when there is nothing to buy.
+    const result = ready.sellRecommendations?.capitalPlan
       ? (({notLive, playerSteps, sellRecommendations, ...rest}) => ({...(notLive ? {notLive} : {}), ...(playerSteps ? {playerSteps} : {}),
         sellRecommendations, ...rest}))(ready) : ready
-    const makes = !offset && makeChart(result.sellRecommendations?.makeList, lang), picture = makes || visual
     if (followUp) result.followUp = followUp
     const both = data => ({content: [{type: 'text', text: JSON.stringify(data, replacer)}], structuredContent: card ? {...data, card} : data})
     // Charts repeat values of the answer, so they give way before any of its rows.
     // They come before the values: with the charts last, ChatGPT printed a table and drew only when asked.
     // Only a warning about old data and the player's own steps come before them.
     const {notLive, playerSteps, ...values} = result
-    const drawn = picture && both({...(notLive ? {notLive} : {}), ...(playerSteps ? {playerSteps} : {}), visual: picture, ...values})
-    // The chart of crafts is the answer itself, so single recipes and long explanations give way before it.
-    if (makes && !chartsOptional) return drawn
+    const drawn = visual && both({...(notLive ? {notLive} : {}), ...(playerSteps ? {playerSteps} : {}), visual, ...values})
     const page = drawn && fits(drawn) ? drawn : both(result)
     if (!result.playerSteps || fits(page)) return page
     // Fewer rows can still make room for the rest, until one recipe is left.
@@ -430,8 +425,21 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
   const fits = result => {
     // Leave room for grounding on a full gear page. 832 bytes cover the RPC envelope,
     // including a 128-character request ID escaped at up to six bytes per character.
-    const envelope = !craft && result.structuredContent.grounding ? 832 : 1024
+    const envelope = craft ? 4096 : result.structuredContent.grounding ? 832 : 1024
     return encoder.encode(JSON.stringify(result)).byteLength + envelope <= MAX_RESPONSE
+  }
+  // Search whole rows using the final serialized size, including both MCP representations.
+  const largestPage = (low, high, build) => {
+    let best
+    while (low <= high) {
+      const count = Math.floor((low + high) / 2)
+      const result = build(count)
+      if (fits(result)) {
+        best = {count, result}
+        low = count + 1
+      } else high = count - 1
+    }
+    return best
   }
   // Keep totals for the full plan on every page. Never trim individual
   // purchases or silently drop the tail of a nested shopping list.
@@ -509,18 +517,10 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
       return finish(data)
     }
     const remaining = Math.max(0, total - start)
-    let low = Math.min(1, remaining), high = Math.min(64, remaining), best
-    while (low <= high) {
-      const count = Math.floor((low + high) / 2)
-      const result = buildPage(count)
-      if (fits(result)) {
-        best = result
-        low = count + 1
-      } else high = count - 1
-    }
-    if (best) return best
-    // Give the recipe priority over unrelated section timestamps and large skill lists.
     const count = Math.min(1, remaining)
+    const best = largestPage(count, Math.min(64, remaining), buildPage)
+    if (best) return best.result
+    // Give the recipe priority over unrelated timestamps and skill lists.
     if (summary.feed?.sectionObservations) {
       const {sectionObservations, ...feed} = summary.feed
       summary.feed = feed
@@ -535,17 +535,20 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
   }
   if (craft && Array.isArray(out.plans)) {
     const {plans: saved, sellRecommendations, ...summary} = out
-    const plans = sellRecommendations ? withPlanRates(saved, sellRecommendations.planRates, out.rankedBy === 'neutral' ? 'neutral' : 'faction') : saved
+    const start = offset ?? 0
+    // A newer quote can move any recipe across break-even, including recipes on later pages.
+    const rates = sellRecommendations?.planRates
+    const plans = rates ? rankPlanPage(withPlanRates(saved, rates, out.rankedBy === 'neutral' ? 'neutral' : 'faction'), out.rankedBy) : saved
+    if (rates?.refresh) summary.counts = craftCounts(plans)
     const normalized = visit(summary, evidence, 64)
     if (sellRecommendations) normalized.sellRecommendations = compactSell(sellRecommendations)
     if (craft.publicMarket) normalized.publicMarket = craft.publicMarket
-    const start = offset ?? 0
     const page = (end, why) => ({src: 'ForeverLink/response budget', as_of: evidence.as_of, truncated: true, offset: start,
       ...(end < plans.length ? {nextOffset: end} : {}), why})
     let reportFocus = false
     const buildPage = (count, list = plans) => {
       const end = start + count
-      const shown = sellRecommendations ? rankPlanPage(list.slice(start, end)) : list.slice(start, end)
+      const shown = list.slice(start, end)
       const selected = reportFocus ? {plans: shown} :
         craftPageReferences(shown, referenceLookup(craft.referencePrices, craft.now))
       const reference = selected.regionReference
@@ -561,56 +564,26 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
         ? 'Pass nextOffset as offset for more recipes.' : 'Final page of recipes.')
       return finish(data)
     }
-    let low = 1
-    let high = Math.min(24, plans.length - start)
-    // Keep the five comparisons ahead of unrelated section timestamps and
-    // extra public detail. Both MCP representations share this byte budget.
-    const sell = normalized.sellRecommendations
-    const first = high > 0 ? 1 : 0
-    if (sell && !fits(buildPage(first))) {
-      const stamps = normalized.feed?.sectionObservations
-      if (stamps) {
-        const relevant = new Set([...liveReads.craft_plan, 'bags', 'bank', 'mail', 'src', 'as_of', 'why'])
-        normalized.feed.sectionObservations = Object.fromEntries(Object.entries(stamps).filter(([key]) => relevant.has(key)))
-      }
-      // The combined source can list every profession, inventory location and
-      // scan. Summary groups inherit identical stamps from the response root.
-      for (const group of [normalized.counts, normalized.assumptions, normalized.feed, normalized.feed?.sectionObservations]) {
-        if (group?.src === normalized.src) {
-          delete group.src
-          if (group.as_of === normalized.as_of) delete group.as_of
-        }
-      }
-      if (craft.publicMarket && !fits(buildPage(first))) {
-        normalized.publicMarket = {...craft.publicMarket, truncated: true,
-          houses: craft.publicMarket.houses.map(h => h.items ? {...h, items: h.items.slice(0, 1)} : h)}
-      }
-      // The professions view repeats this notice, so a full craft answer drops it before any compared item.
-      if (!fits(buildPage(first))) delete normalized.recipeCapture
-    }
-    const trimSell = () => {
-      // The tail of the board repeats items below it. Shorten that before losing a compared item.
-      if (sell.board && sell.board.hint !== SHORT_HINT) return void (sell.board.hint = SHORT_HINT)
-      if (sell.board?.rows.length > MIN_BOARD_ROWS) return void sell.board.rows.pop()
-      // The end of the table gives way before the costs of the best craft.
-      if (sell.items.length === 1 && sell.makeList?.rows.length > MAKE_RESERVED) return void sell.makeList.rows.pop()
-      sell.items.pop()
-      sell.truncated = true
-    }
-    if (!first) {
-      while (sell?.items.length && !fits(buildPage(0))) trimSell()
-      if (sell && !fits(buildPage(0))) normalized.sellRecommendations = compactSell(sellRecommendations, 12_000)
-      return buildPage(0)
-    }
+    const high = Math.min(24, plans.length - start)
     let best
-    while (low <= high) {
-      const count = Math.floor((low + high) / 2)
-      const result = buildPage(count)
-      if (fits(result)) {
-        best = result
-        low = count + 1
-      } else high = count - 1
+    if (sellRecommendations) {
+      const first = high > 0 ? 1 : 0
+      const firstPage = buildPage(first)
+      if (fits(firstPage)) {
+        if (!first) return firstPage
+        best = firstPage
+      } else {
+        if (normalized.feed) delete normalized.feed.sectionObservations
+        if (craft.publicMarket) normalized.publicMarket = {...craft.publicMarket, truncated: true,
+          houses: craft.publicMarket.houses.map(h => h.items ? {...h, items: h.items.slice(0, 1)} : h)}
+        delete normalized.recipeCapture
+        const lean = compactSell(sellRecommendations, first ? 19_900 : 12_000, true)
+        normalized.sellRecommendations = lean
+        while (lean.items.length > 1 && !fits(buildPage(first))) lean.items.pop()
+      }
     }
+    if (high <= 0) return buildPage(0)
+    best = largestPage(best ? 2 : 1, high, buildPage)?.result ?? best
     if (best) return best
     // One recipe with a deep tree can exceed the budget on its own. Keep the recommendation
     // (shoppingList, decisions, craftSteps) and drop the bulkiest detail before giving up.
@@ -627,57 +600,20 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
       const result = buildPage(1, trimmed)
       if (fits(result)) return result
     }
-    // Keep the ranked research ahead of duplicate legacy detail. Only a
-    // very large first plan should require trimming whole research entries.
-    while (sell?.items.length) {
-      trimSell()
-      const result = buildPage(1, trimmed)
-      if (fits(result)) return result
-    }
-    if (sell) {
+    if (sellRecommendations) {
       reportFocus = true
-      // The shopping list already carries what each choice came to. The table of every paying craft needs the room more.
+      normalized.src = 'ForeverLink/captured craft data'
       if (sellRecommendations.makeList?.total > 1) {
         const {decisions, leftovers, stalePrices, ...plan} = trimmed[start]
         trimmed[start] = {...plan, trimmed: 'Detail fields were removed to fit the response budget. shoppingList is complete.'}
       }
-      // The report already cites each price, rate and margin. Keep the
-      // first plan's source and replace the long all-professions root label.
-      normalized.src = 'ForeverLink/captured craft data'
-      for (const group of Object.values(normalized)) {
-        if (group?.src === evidence.src) delete group.src
-      }
-      if (normalized.feed) {
-        const {status, confirmedAt, as_of, src} = normalized.feed
-        normalized.feed = {status, ...(confirmedAt ? {confirmedAt} : {}), ...(as_of ? {as_of} : {}), ...(src ? {src} : {})}
-      }
-      if (normalized.assumptions) {
-        const {prices, reagents, shoppingList, ...required} = normalized.assumptions
-        normalized.assumptions = {...required, auctionHouseCut: 'Faction 5%', neutralAuctionHouse: 'Neutral 15%. Faction reagent prices.',
-          deposit: 'Unit profit includes known deposit risk.'}
-        if (normalized.bank?.as_of) normalized.assumptions.bank = 'Retrieve banked reagents.'
-      }
-      normalized.sellRecommendations = compactSell({...sellRecommendations, items: []}, 19_900, true)
-      const focused = normalized.sellRecommendations
-      // A chart repeats makeList. Keep the actual comparisons and the reconciled cash plan first.
-      if (focused.effectColumns) {
-        chartsOptional = true
-        while (focused.makeList.rows.length > 3 && !fits(buildPage(1, trimmed))) focused.makeList.rows.pop()
-      }
-      for (;;) {
+      // Reuse the comparison serializer instead of trimming each table again here.
+      for (const limit of [19_900, 18_000, 16_000, 14_000, 12_000, 10_000, 8000, 6000]) {
+        normalized.sellRecommendations = compactSell({...sellRecommendations, items: sellRecommendations.items.slice(0, 1)}, limit, true)
         const result = buildPage(1, trimmed)
         if (fits(result)) return result
-        if (!focused.marketEvents.length) break
-        focused.marketEvents.pop()
-        focused.eventsTruncated = true
       }
     }
-    if (sell) for (const limit of [18_000, 16_000, 15_000, 14_000, 13_000, 12_000, 11_000, 10_000, 8000, 6000]) {
-      normalized.sellRecommendations = compactSell({...sellRecommendations, items: []}, limit)
-      const result = buildPage(1, trimmed)
-      if (fits(result)) return result
-    }
-    chartsOptional = true
     // The decisions still quote each alternative. Keep line totals and all warnings.
     trimmed[start] = {...trimmed[start], reagents: reduced.reagents.map(({unitCost, ...line}) => line)}
     const totals = buildPage(1, trimmed)
@@ -726,15 +662,8 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
     for (const [cap, compact, lean] of [[64], [8], ...(optionLists.length ? [[8, true], [2, true]] : [[2], [1]]), [1, true], [1, true, true]]) {
       // Reagents give way first. Give up the stats of worn items only when a slot would otherwise lose its first upgrade.
       if ((lean || (compact && !optionLists.length)) && (start || best?.count >= firstUpgrades)) break
-      let low = (best?.count ?? (remaining ? 0 : -1)) + 1, high = Math.min(remaining, 256)
-      while (low <= high) {
-        const count = Math.floor((low + high) / 2)
-        const result = buildPage(count, cap, compact, lean)
-        if (fits(result)) {
-          best = {count, result}
-          low = count + 1
-        } else high = count - 1
-      }
+      const low = best ? best.count + 1 : Math.min(1, remaining)
+      best = largestPage(low, Math.min(remaining, 256), count => buildPage(count, cap, compact, lean)) ?? best
       if (best && best.count >= target) break
     }
     if (best) return best.result
@@ -770,17 +699,8 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
       const {history = [], trend, ...quote} = data.regionReference
       const compact = rows => finish({...data, regionReference:{...quote, trend,
         ...(rows ? {history:history.slice(-rows)} : {}), historyTruncated:true}})
-      let best = compact(0)
-      if (fits(best)) {
-        let low = 1, high = history.length - 1
-        while (low <= high) {
-          const middle = Math.floor((low + high) / 2)
-          const candidate = compact(middle)
-          if (fits(candidate)) { best = candidate; low = middle + 1 }
-          else high = middle - 1
-        }
-        return best
-      }
+      const minimum = compact(0)
+      if (fits(minimum)) return largestPage(1, history.length - 1, compact)?.result ?? minimum
       const minimal = finish({...data, regionReference:{...quote, historyTruncated:true}})
       if (fits(minimal)) return minimal
       const {regionReference, ...local} = data
@@ -792,21 +712,15 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
       // Preserve the talent and Legacy tree fields when the combined response runs out of room.
       const withChallenges = challenges => finish({...data, legacy: {...data.legacy, challenges}})
       const count = progress.items.filter(row => row.criteria).length
-      let low = 0, high = count - 1, best
-      while (low <= high) {
-        const keep = Math.floor((low + high) / 2)
+      const best = largestPage(0, count - 1, keep => {
         const items = progress.items.map((item, index) => {
           if (index < keep || !item.criteria) return item
           const {criteria, ...row} = item
           return row
         })
-        const reduced = withChallenges({...progress, items, criteriaOmitted: count - keep})
-        if (fits(reduced)) {
-          best = reduced
-          low = keep + 1
-        } else high = keep - 1
-      }
-      if (best) return best
+        return withChallenges({...progress, items, criteriaOmitted: count - keep})
+      })
+      if (best) return best.result
       const {items: omitted, ...summary} = progress
       const summarized = withChallenges({...summary, itemsOmitted: omitted.length})
       if (fits(summarized)) return summarized

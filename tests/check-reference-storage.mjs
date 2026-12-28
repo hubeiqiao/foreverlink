@@ -282,8 +282,8 @@ try {
     const pick = stable.find(row => row.item===1)
     return [changesBasis,pick?.verdict,pick?.recommendBuy!==false,craft.plans[0].verdict,craft.counts.profitableBuyingAll]
   }), ['bundled_official_notes','bundled_official_notes','bundled_official_notes','cached_official_notes']
-    .map(basis => [basis,'先少量试做。',true,'buy_craft_auction',1]),
-    'legacy, null and empty hosted registries should allow actionable craft verdicts alongside an explicit empty market')
+    .map(basis => [basis,'仅供比较。',false,'buy_craft_auction',1]),
+    'legacy, null and empty hosted registries should keep priced comparisons without authorizing purchases with an unknown balance alongside an explicit empty market')
   const memo = await (await mf.dispatchFetch('https://fixture.invalid/filtered')).json()
   assert.deepEqual(memo.rows, [
     {region:'US',cold:[1,1],total:[1,1],costs:[null,null],flips:0},

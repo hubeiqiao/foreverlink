@@ -241,7 +241,9 @@ test('a quick Auctionator scan and an addon that cannot read it each get their o
   const live = input.live.characters[char.id].sections
   const items = live.ahScan.data.items
   live.ahScan = {...live.ahScan, data: {...live.ahScan.data, items: items.map(([id, low,, total]) => [id, low, 0, total, low, []])}}
-  const hint = read('craft_plan', {...cost, quantity: 500}).addonHint
+  const estimate = read('craft_plan', {...cost, quantity: 500})
+  assert.equal(estimate.missingDepth, true)
+  const hint = estimate.addonHint
   assert.equal(hint?.action, 'capture')
   assert.match(hint.step, /only the lowest price and total quantity.*alternate slower scan mode/)
 })

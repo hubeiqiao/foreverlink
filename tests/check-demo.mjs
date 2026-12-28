@@ -176,8 +176,13 @@ try {
   assert.deepEqual([fight.rank.rank, fight.split.owner.boss, fight.mana.minPct, fight.threat], [9, 91200, 2, null])
   assert.ok(Buffer.byteLength(JSON.stringify(samples.encounters)) < 12 * 1024)
   assert.equal(samples.recipes.recipes.Mining.recipes.length, 2)
+  // The tube's faction receipt counts even without a posting timestamp.
   const [tube] = samples.craft.plans
-  assert.equal(tube.recipe, 'Thorium Tube')
+  assert.deepEqual([tube.recipe, tube.salesBasis], ['Thorium Tube', 'own_sales'])
+  assert.ok(tube.salesPerDay > 0 && tube.salesPerDay <= 1)
+  const more = await client.callTool({name: 'economy', arguments: {view: 'craft', lang: 'en', offset: samples.craft.page.nextOffset}})
+  const [scope] = more.structuredContent.plans
+  assert.deepEqual([scope.recipe, scope.salesBasis], ['Sniper Scope', 'own_sales'])
   assert.deepEqual([tube.canCraftNow, tube.copper.profitIfBuyingAllReagents, tube.copper.neutralProfitBuyingAll], [5, 7875, 11750])
   for (const house of ['faction', 'neutral']) {
     assert.equal(samples.history.series[house].latest.depth.length, 2)

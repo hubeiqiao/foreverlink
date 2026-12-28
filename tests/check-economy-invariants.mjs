@@ -56,7 +56,7 @@ test('the sales of the whole region are never the measured sales of one house', 
     assert.doesNotMatch(robe.note, /steady/)
     assert.notEqual(out.sellRecommendations.stable[0]?.item, 101)
   }
-  // Few on sale, so supply looks fine, but the rate is still the region's: half of the profit counts.
+  // Few on sale, so supply looks fine, but the rate is still the region's: crowding still discounts daily profit.
   const few = price => house('faction', {101: quote(price, 24, 6, 6), 102: quote(3000, 60, 10, 12)}, {101: week(Array(6).fill(price)), 102: week(Array(6).fill(3000))})
   for (const [price, first] of [[14000, 102], [40000, 101]]) {
     const out = await ask(player({...scanned, age: 5 * HOUR}), 'craft_plan', {}, {markets: [few(price)]}), list = makes(out)
@@ -64,13 +64,14 @@ test('the sales of the whole region are never the measured sales of one house', 
     assert.equal(list[0].item, first)
     const [robe, bag] = [101, 102].map(id => out.plans.find(plan => plan.product.item === id))
     assert.ok(robe.profitPerDayCopper > bag.profitPerDayCopper)
-    assert.equal(robe.orderWeight, .5)
+    assert.equal(robe.orderWeight, 9 / (9 + 24 / 3))
   }
   const flips = await ask(player({recipes: [], faction: [lot(101, 40000, 24)], neutral: [lot(101, 20000, 20)], age: 9 * HOUR}), 'vendor_flips', {},
     {markets: [few(40000), house('neutral', {101: quote(20000, 20, 1, 4)}, {101: week(Array(6).fill(20000))})], news: {checkedAt: now * 1000, changes: []}})
   const [flip] = flips.crossHouse
-  assert.equal(flip.recommendBuy, false)
-  assert.ok(flip.warnings.some(w => w.code === 'region_best_case'))
+  assert.equal(flip?.recommendBuy ?? false, false)
+  if (flip) assert.ok(flip.warnings.some(w => w.code === 'region_best_case'))
+  else assert.equal(flips.rejected[0].code, 'slow_for_you')
 })
 
 test('a neutral price changes neither the house nor the order until sales were counted there', async () => {
@@ -166,9 +167,9 @@ test('a craft without counted sales is offered as a test, and an empty list alwa
   const once = {recipes: [101, 102, 103, 104, 105, 106, 107].map(recipe), faction: [101, 102, 103, 104, 105, 106, 107].map(id => lot(id, 3000 + id, 20))}
   for (const region of ['CN', 'EU']) {
     const {makeList} = (await ask(player({...once, region}), 'craft_plan', {}, {prices: null})).sellRecommendations
-    assert.equal(makeList.rows.length, 5)
+    assert.equal(makeList.rows.length, 7)
     assert.ok(rows(makeList).every(row => row.make === 1 && row.profitPerDay === '?' && row.unitsPerDay === null && /test_one/.test(row.note)))
-    assert.equal(makeList.notListed.no_turnover, 2)
+    assert.equal(makeList.notListed?.no_turnover, undefined)
     assert.match(makeList.why, /No sales were counted/)
   }
   const auctionator = capture({market: 'faction', prices: [101, 102, 201].map(id => ({id, min: 3000, ageDays: 0}))})
@@ -187,8 +188,9 @@ test('a craft without counted sales is offered as a test, and an empty list alwa
 })
 
 // Hundreds on sale, and still the player sells out every day.
-const outcomes = (item, sold, expired = 0) => ({auctionResults: capture({items: [[sold, 'sold'], [expired, 'expired']].filter(([n]) => n)
-  .map(([quantity, status]) => ({item, status, quantity, house: 'faction', at: now - 6 * 86400}))})})
+const outcomes = (item, sold, expired = 0) => ({auctionResults: capture({items: Array.from({length: 7}, (_, i) => ({
+  item, house: 'faction', at: now - (i + 0.1) * 86400, status: 'sold', quantity: Math.floor((i+1)*sold/7)-Math.floor(i*sold/7)
+})).concat(expired ? [{item, house: 'faction', at: now - 60, status: 'expired', quantity: expired}] : [])})})
 const packed = house('faction', {101: quote(20000, 5000, 20, 40), 102: quote(3000, 60, 10, 12)}, {101: week(Array(6).fill(20000)), 102: week(Array(6).fill(3000))})
 const own = (...sales) => player({faction: [lot(101, 20000, 5000), lot(102, 3000, 60)], age: 5 * HOUR, sections: outcomes(101, ...sales)})
 
@@ -208,8 +210,8 @@ test('own sales do not hide heavy supply', async () => {
 })
 
 test('counted sales rank by profit a day, less what stands in the way, not by label', async () => {
-  // Ten days of stock leave three tenths of the profit, which still beats a few copper.
-  const markets = price => [house('faction', {101: quote(price, 960, 8, 6), 102: quote(200, 60, 10, 12)}, {101: week(Array(6).fill(price)), 102: week(Array(6).fill(200))})]
+  // Ten days of stock discount daily profit, which still beats a few copper.
+  const markets = price => [house('faction', {101: quote(price, 960, 8, 6), 102: quote(200, 60, 3, 12)}, {101: week(Array(6).fill(price)), 102: week(Array(6).fill(200))})]
   const seen = async price => {
     const out = await ask(player({faction: [lot(101, price, 960), lot(102, 200, 60)], age: 5 * HOUR}), 'craft_plan', {}, {markets: markets(price), prices: null})
     assert.deepEqual(out.plans.map(p => p.product.item), makes(out).map(r => r.item), 'plans and table agree')
@@ -220,7 +222,7 @@ test('counted sales rank by profit a day, less what stands in the way, not by la
   const rich = await seen(20000)
   assert.deepEqual(rich.map(r => r.item), [101, 102])
   assert.match(rich[0].note, /heavy_supply/)
-  assert.deepEqual((await seen(300)).map(r => r.item), [102, 101])
+  assert.deepEqual((await seen(115)).map(r => r.item), [102, 101])
 })
 
 test('a craft to wait on is not hidden behind crafts that earn a few copper', async () => {

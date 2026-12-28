@@ -81,3 +81,36 @@ test('each source marks its own facts', () => {
   const marked = source => { const f = fixture(source); return !!vendorFacts(f.live.characters.owner, null, f.snapshot)[ORE].sellObserved }
   assert.deepEqual(['catalog', 'web', 'observed'].map(kind => marked(sources[kind])), [false, false, true])
 })
+
+test('an unknown purse keeps observed trades conditional without reserving gold', () => {
+  for (const lang of ['en', 'zh']) {
+    const flips = fixture(sources.observed).read('vendor_flips', {lang})
+    for (const row of [flips.buyAndVendor.items[0], flips.craftAndVendor[0]]) {
+      assert.ok(row.recommendBuy)
+      assert.match(row.goldCheck, lang === 'zh' ? /背包.*金币/ : /bags.*gold/i)
+      assert.equal(row.unitsToBuy, undefined)
+    }
+    assert.equal(flips.remainingCopper, null)
+  }
+})
+
+test('vendor comparisons retain unconfirmed prices even when auction proceeds win', () => {
+  const f = fixture(sources.catalog)
+  f.live.characters.owner.sections.ahScan.data.items.push(lot(BLADE, 130000))
+  const [row] = f.read('vendor_flips').craftAndVendor
+  assert.ok(codes(row).includes('vendor_price_unconfirmed'))
+  assert.equal(row.recommendBuy, false)
+})
+
+test('vendor margins charge the required station once per batch in both tools', () => {
+  const f = fixture(sources.observed)
+  const c = f.live.characters.owner
+  c.recipes.Blacksmithing.data.recipes[0].requires = [[0, 'Master Forge']]
+  c.sections.ahScan.data.items.push(lot(279955, 3000))
+  const vendor = n => f.read('craft_plan', {item: BLADE, quantity: n}).plans[0]
+  for (const n of [1, 3]) assert.equal(vendor(n).copper.vendorProfitBuyingAll, n * (80000 - 5100) - 3000)
+  assert.equal(f.read('vendor_flips').craftAndVendor[0].profitPerCraft, 71900)
+  c.sections.ahScan.data.items.pop()
+  assert.equal(vendor(1).copper.vendorProfitBuyingAll, null)
+  assert.equal(f.read('vendor_flips').craftAndVendor.length, 0)
+})

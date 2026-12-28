@@ -1,8 +1,7 @@
 // All quantities are finished units except crafts and the ingredient counts. A house gets
 // its own demand and listings. Inventory, spending and ingredient depth belong to the player.
 import boosts from '../data/leveling-boosts.json' with {type: 'json'}
-import {money, round2} from './auction-economics.mjs'
-import {GOLD_SHARE} from './auction-flips.mjs'
+import {money, ownOutcomes, round2} from './auction-economics.mjs'
 import {saleCutPercent} from './auction-deposits.mjs'
 import {cooldownKey} from './feasibility.mjs'
 
@@ -16,29 +15,18 @@ export function demand(ctx, row, daily, test) {
   const {item, bestHouse: house, liquidity: l} = row
   const ids = substitutes.get(item) ?? [item]
   const stock = ids.reduce((sum, id) => sum + held(ctx, id) + listed(ctx, id, house), 0)
-  // The median size of the player's own lots guards against scaling a single good day.
-  const lots = ctx.own.results.filter(r => r.house === house && r.item === item && r.quantity > 0).map(r => r.quantity)
-  for (const lot of ctx.own.houses[house]?.items ?? []) if (lot.item === item) lots.push(lot.quantity)
-  lots.sort((a, b) => a - b)
-  // Goods sold one at a time have no stack size, so a lot of one limits nothing.
-  const middle = lots[Math.floor((lots.length - 1) / 2)], usual = middle > 1 ? middle : undefined
   const failures = l.expired + l.cancelled + (l.unassignedFailures ?? 0)
-  // The player's own rate was reached against the competition, so a crowded house shortens the batch to a day
-  // and returns shrink it. An estimated rate takes the whole supply discount.
-  const days = l.sold && l.pace !== 'heavy_supply' ? 2 : 1
-  const returning = failures > 0 && failures >= l.sold && !l.recent
-  const share = l.sold ? l.sold / (l.sold + failures) : l.orderWeight ?? 1
-  const limit = Math.min(days * daily, usual ? daily + usual : Infinity)
-  // Under one sale in two days, or a crowded market the player never sold in: a test, not a batch.
-  const trial = test || l.pace === 'uncounted' || l.pace === 'slow_market' || (daily < 0.5 && !l.recent)
-  const unproven = trial || (l.pace === 'heavy_supply' && !l.sold)
-  const units = trial ? 1 : Math.max(Math.min(row.expectedYield, limit), 1, Math.floor(limit * share),
-    // What sold in the last two days can sell once more, up to a usual lot.
-    l.recent ? Math.floor(Math.min(l.recent.sold, usual ? daily + usual : Infinity)) : 0)
-  const remaining = Math.max(0, units - stock)
-  const make = returning ? 0 : Math.min(remaining,
-    row.cooldown ? row.expectedYield : row.availableUnits ?? Infinity)
-  return {make, stock, ownStock: held(ctx, item) + listed(ctx, item, house), usual, failures, returning, daily, trial, risky: unproven}
+  const quote = row.houses[house]
+  const gain = row.atRecentPrice?.profitPerUnitCopper ?? row.profitPerUnitCopper
+  const {sales = 0, cohort = 0} = l
+  // Carrying an extra unit costs a deposit plus the part of its value still exposed after repeat sales.
+  const carry = quote.depositCopper + row.unitCostCopper * (1 + cohort + Math.log1p(quote.totalUnits / Math.max(1, l.marketSalesPerDay ?? 0))) / (4 + 9 * sales + cohort)
+  const excess = 2 * Math.max(0, l.netReturns ?? 0) / Math.max(1, sales)
+  const repeat = l.repeat ?? 0
+  const days = 2 + repeat / (1 + repeat) / (1 + daily)
+  const units = test ? 1 : Math.ceil(days * daily * gain / (gain + carry) - excess)
+  const make = Math.min(Math.max(0, units - stock), row.cooldown ? row.expectedYield : row.availableUnits ?? Infinity)
+  return {make, stock, ownStock: held(ctx, item) + listed(ctx, item, house), failures, daily, trial: test}
 }
 
 export function effectGroups(ctx, routes, makes) {
@@ -47,14 +35,14 @@ export function effectGroups(ctx, routes, makes) {
     const learned = ids.filter(id => ctx.recipes.has(id))
     if (learned.length < 2) continue
     const choices = makes.filter(m => learned.includes(m.row.item))
-    const best = choices.find(m => m.make > 0 && !m.unproven) ?? choices.find(m => !m.unproven)
+    const best = choices.find(m => m.accepted) ?? choices.find(m => !m.unproven)
     const members = learned.map(item => {
       const [, , minLevel, minutes, , en, zh] = effects.get(item)
       const houses = {}
       for (const house of ['faction', 'neutral']) {
         const route = routes.get(item)?.filter(r => r.bestHouse === house)
           .sort((a, b) => (b.profitPerUnitCopper ?? -Infinity) - (a.profitPerUnitCopper ?? -Infinity))[0]
-        const l = route?.liquidity ?? ctx.own.byHouse[house][item]
+        const l = route?.liquidity ?? ownOutcomes(ctx.own, house, item, ctx.own.now)
         houses[house] = {listed: listed(ctx, item, house), sold: l?.sold ?? 0, expired: l?.expired ?? 0, cancelled: l?.cancelled ?? 0,
           ...(l?.unassignedFailures ? {unassignedFailures: l.unassignedFailures} : {}),
           ...(route ? {priceCopper: route.houses[house].unitPriceCopper, supply: route.houses[house].totalUnits,
@@ -65,23 +53,16 @@ export function effectGroups(ctx, routes, makes) {
       return {item, name: ctx.zh ? zh : en, minLevel, minutes, held: held(ctx, item), houses}
     })
     const [, kind, , , stats] = effects.get(learned[0])
-    const why = () => !best ? (ctx.zh ? '没有可靠的盈利报价。' : 'No reliable profitable quote.')
-      : best.stop === 'answer_size' ? (ctx.zh ? '值得做，但这次列不下。按专业单独再问一次。' : 'Worth making, but this list is full. Ask again for its profession alone.')
+    const why = !best ? (ctx.zh ? '没有可靠的盈利报价。' : 'No reliable profitable quote.')
       : !best.make ? (best.stock ? ctx.zh ? '先卖库存。' : 'Sell stock first.' : ctx.zh ? '同类里最划算，但现在不值得做，原因见制作清单。' : 'Best of its kind, but not worth making now. makeList says why.')
       : best.trial ? (ctx.zh ? '销量不确定，只试一份。' : 'Sales uncertain. Test one.')
-      : ctx.zh ? '考虑销量和竞争后，预计每天赚得最多。' : 'Best daily profit after allowing for sales and competing stock.'
+      : ctx.zh ? '同类买家中可行的首选批次。' : 'Best feasible batch for these buyers.'
     const own = members.some(m => m.held || Object.values(m.houses).some(h => h.listed || h.sold || h.expired || h.cancelled || h.unassignedFailures))
-    if (best || own) groups.push({own, worth: best?.profit ?? 0, pick: best, kind, stats, members, bestItem: best?.row.item ?? null, bestHouse: best?.row.bestHouse ?? null,
+    if (best || own) groups.push({own, worth: best?.profit ?? 0, make: Math.floor(best?.make ?? 0), kind, stats, members, bestItem: best?.row.item ?? null, bestHouse: best?.row.bestHouse ?? null,
       bestName: members.find(m => m.item === best?.row.item)?.name ?? null, why})
-    // Only one substitute can claim the same buyers, even when the first batch uses little cash.
-    for (const m of choices) if (m !== best && m.make) stop(m, 'same_effect')
   }
-  // What the player already trades first, then what pays most.
   return groups.sort((a, b) => b.own - a.own || b.worth - a.worth).map(({own, worth, ...group}) => group)
 }
-
-// The plan decides the quantities, so the groups read them afterwards.
-export const settleGroups = groups => groups.map(({pick, why, ...group}) => ({...group, make: Math.floor(pick?.make ?? 0), why: why()}))
 
 function stop(m, reason) {
   m.make = 0
@@ -89,8 +70,6 @@ function stop(m, reason) {
 }
 
 // Spend only on whole crafts. Each accepted cart consumes stock and depth for all later rows.
-// About fourteen crafts with their materials. The rest of the answer still needs its share.
-const PLAN_BYTES = 6000
 export function capitalPlan(ctx, current, makes, cartFor) {
   const [onHandCopper, as_of, src] = ctx.cash
   const say = (en, zh) => ctx.zh ? zh : en
@@ -109,14 +88,14 @@ export function capitalPlan(ctx, current, makes, cartFor) {
     const value = Math.max(...routes.map(r => r.houses[r.bestHouse].unitPriceCopper ?? 0))
     if (cost && value) tiedUpCopper += Math.round((ctx.holdings.get(id)?.quantity ?? 0) * Math.min(cost, value))
   }
-  // The stock is already paid for. Reduce risk as more of the player's working capital sits unsold.
-  const liquid = Math.max(0, onHandCopper - repairCopper)
-  const available = liquid ? Math.floor(liquid * liquid / (liquid + tiedUpCopper)) : 0
+  const available = Math.max(0, onHandCopper - repairCopper)
+  let safetyCeilingRemaining = Math.floor(available / 2)
+  const claimed = new Set()
   const stock = new Map([...ctx.stock].map(([id, row]) => [id, row.availableUnits]))
   const bought = new Map(), placed = new Set(), clocks = new Set(), weights = new Map()
-  // The answer names the three facts that decided most, by the daily profit or the gold behind each.
   const limits = {add: (text, weight = 0) => weights.set(text, (weights.get(text) ?? 0) + weight)}
-  let totalCashCopper = 0, trialSpent = 0, bytes = 0, goldLimited = false
+  let downside = 0, variance = 0, trialReserveCopper = 0
+  let totalCashCopper = 0, depositCopper = 0, trialLossCopper = 0, goldLimited = false
   if (!ctx.recipes.size) limits.add(say('no learned recipes recorded', '尚未记录学会的配方'))
   if (repairCopper) limits.add(say('repairs', '修理费'))
   if (tiedUpCopper) limits.add(say('unsold stock', '未卖出的库存'))
@@ -125,17 +104,18 @@ export function capitalPlan(ctx, current, makes, cartFor) {
     if (routes.some(r => r.liquidity.salesPerDay === 0)) limits.add(say('no sales', '没有成交'))
   }
   if (!makes.length && !weights.size) limits.add(say('no proven profitable demand or missing prices', '缺少有利润的需求或报价'))
-  // What the player has sold comes before what is only estimated. The order is otherwise kept.
-  const provenFirst = [...makes].sort((a, b) => Number(b.row.liquidity.sold > 0) - Number(a.row.liquidity.sold > 0))
-  for (const m of provenFirst) {
-    const {row, daily, trial, risky, stock: existing, usual, failures} = m
+  for (const m of makes) {
+    const {row, daily, trial, stock: existing, failures} = m
     const weight = m.profit || 0
     const {item, bestHouse: house, expectedYield, recipe, liquidity} = row
-    if (failures) limits.add(say('returns', '退货'), weight)
-    if (trial && !liquidity.sold) limits.add(say('no reliable sales history', '缺少可靠销量'), weight)
-    if (usual && usual < daily) limits.add(say('usual stack size', '平时每组数量'), weight)
+    const group = substitutes.get(item) ?? item
+    if (claimed.has(group)) {
+      stop(m, 'same_effect')
+      continue
+    }
+    if (failures && !m.make) limits.add(say('sales and returns', '成交与退货'), weight)
+    if (!liquidity.sold) limits.add(say('no recorded sales for this item here', '这件物品在本拍卖行没有成交记录'), weight)
     if (liquidity.pace === 'heavy_supply') limits.add(say('heavy supply', '在售量过多'), weight)
-    if (m.returning) continue
     if (row.sellInstead && m.make) stop(m, 'sell_materials_instead')
     if (!m.make || m.unproven || ctx.news?.marketUnavailable || row.sellInstead) {
       if (existing) limits.add(say('sell stock first', '先卖库存'), weight)
@@ -150,92 +130,124 @@ export function capitalPlan(ctx, current, makes, cartFor) {
     }
     const plan = ctx.recipes.get(item).find(p => p.recipeId === recipe.id)
     const mats = plan.reagents.map(r => [r.item, r.need / plan.quantity])
-    // One placed object serves every craft of the plan made in the same quarter of an hour.
-    const shared = !!row.stations?.length && row.stations.every(s => placed.has(s.item))
-    const fixed = shared ? 0 : row.stationCostCopper ?? 0
-    const perCraft = Math.max(1, Math.round((row.unitCostCopper - (row.stationPerUnitCopper ?? 0)) * expectedYield))
-    // Keep enough for a repeat craft. A large wallet can scale a normal lot, but a single item
-    // gets less of it as the number of affordable lots grows. A costly lot always leaves cash over.
-    const remaining = available - totalCashCopper
-    const lotCost = Math.max(perCraft, (usual ?? expectedYield) * row.unitCostCopper)
-    const budget = Math.max(0, Math.min(remaining - perCraft, remaining / (1 + Math.sqrt(remaining / lotCost)),
-      // Goods nobody has proven share the slice of gold a single flip may use, so a test fits the player's purse.
-      risky ? available * GOLD_SHARE - trialSpent : Infinity))
+    const quote = row.houses[house]
+    const newStations = (row.stations ?? []).filter(s => s.usedUp && !placed.has(s.item))
+    const fixed = newStations.reduce((sum, s) => sum + s.costCopper, 0)
+    const remaining = available - totalCashCopper - depositCopper
+    const lower = liquidity.dailyRange?.[0] ?? 0
+    const repeat = liquidity.repeatDayUnits ?? 0
+    const history = Math.min(liquidity.sales ?? 0, 1 + 2 * repeat)
+    const support = 2 * (lower + history / Math.sqrt(1 + (liquidity.cohort ?? 0)))
+    const vendor = ctx.facts[item]
+    const recovery = vendor?.sellObserved ? vendor.sell : null
     const batch = crafts => {
-      const cart = cartFor(plan, mats, crafts, stock)
-      const {shoppingList: list} = cart
+      const cart = cartFor(plan, mats, crafts, stock, row)
+      const list = cart.shoppingList
       if (list.totalCopper == null || list.comparisonLimitReached || list.items.some(line => line.source === 'auction' &&
           ((bought.get(line.item) ?? 0) + line.quantity > current.inputs[line.item].accessible || current.inputs[line.item].stale))) return null
-      const stations = (row.stations ?? []).filter(s => s.usedUp && !placed.has(s.item) && !(stock.get(s.item) > 0))
+      const stations = newStations.filter(s => !(stock.get(s.item) > 0))
       const cashNeededCopper = list.totalCopper + stations.reduce((sum, s) => sum + s.costCopper, 0)
-      // A test also risks the player's own materials, not only the cash still to spend.
-      const atRisk = risky ? Math.max(cashNeededCopper, perCraft * crafts) : cashNeededCopper
-      if (atRisk > budget) return {overBudget: true}
-      return {cart, stations, cashNeededCopper, atRisk, crafts}
+      const expectedUnits = round2(crafts * expectedYield)
+      const deposit = Math.ceil(expectedUnits) * quote.depositCopper
+      if (cashNeededCopper + deposit > remaining) return 'cash'
+      // Use the actual whole cart. Stock can be dearer to sell separately than to replace by crafting.
+      let cost = list.totalCopper + fixed
+      if (cart.stockUsed.length) {
+        const replacement = cartFor(plan, mats, crafts, new Map(), row).shoppingList
+        if (replacement.totalCopper == null || replacement.comparisonLimitReached) return null
+        const owned = cart.stockUsed.reduce((sum, {item, quantity}) => {
+          const p = current.inputs[item]
+          const resale = p && !p.stale && ctx.facts[item]?.bop !== true ? p.listCopper : null
+          return sum + quantity * Math.max(ctx.facts[item]?.sell ?? 0, resale ? resale - Math.floor(resale * saleCutPercent.faction / 100) : 0)
+        }, 0)
+        cost = fixed + Math.max(replacement.totalCopper, list.totalCopper + owned)
+      }
+      const loss = Math.max(0, cost + deposit - (recovery ?? 0) * Math.floor(expectedUnits))
+      const chance = daily && liquidity.dailyRange ? support / (support + existing + expectedUnits) : null
+      const miss = 1 - (chance ?? 0)
+      const mean = downside + miss * loss
+      const spread = variance + miss * (1 - miss) * loss ** 2
+      const reserve = Math.ceil(Math.sqrt(mean ** 2 + spread))
+      const free = remaining - cashNeededCopper - deposit
+      // Stress the purse against all funded goods failing together, even for independent bets.
+      const cushion = (free - reserve) * free / Math.max(1, remaining + tiedUpCopper + trialLossCopper + loss)
+      const fallback = row.atRecentPrice?.profitPerUnitCopper ?? row.profitPerUnitCopper
+      const gain = expectedUnits * (quote.netPerUnitCopper + Math.min(0, fallback - row.profitPerUnitCopper)) - cost
+      // With no rate, stress a single sale against a week of failures on both cost and proceeds.
+      if (free < trialReserveCopper) return 'cash'
+      if (!repeat && loss > safetyCeilingRemaining) return 'ceiling'
+      if (reserve > free || miss * loss ** 2 > cushion * gain * (chance ?? 1 / 49) ||
+          (2 * loss > remaining && repeat < expectedUnits)) return 'risk'
+      return {cart, crafts, expectedUnits, stations, cashNeededCopper, cost, deposit, loss, mean, spread, chance, reserve}
     }
-    let lo = 1, hi = Math.floor(m.make / expectedYield), selected, gold = false
-    // One craft of a dish that yields 1.5 is the smallest batch there is.
-    if (expectedYield < 2 && m.make >= 1) hi = Math.max(1, hi)
+    let lo = 1, hi = Math.max(existing ? 0 : 1, Math.floor(m.make / expectedYield)), selected, limit = 'demand'
     while (lo <= hi) {
       const count = Math.floor((lo + hi) / 2), attempt = batch(count)
-      if (attempt && !attempt.overBudget) {
+      if (attempt?.cart) {
         selected = attempt
         lo = count + 1
       } else {
-        gold ||= !!attempt?.overBudget
+        limit = attempt ?? 'supply'
         hi = count - 1
       }
     }
-    if (gold && !risky) goldLimited = true
-    if (gold) limits.add(risky ? say('small test budget', '试卖预算') : say('gold kept for other crafts', '为其他配方留出金币'), weight)
+    if (limit === 'ceiling') {
+      limits.add(say('safety ceiling of half the free gold for goods sold on fewer than two days', '成交不足两天的商品合计亏损安全上限为可用金币的一半'), Infinity)
+      limit = 'risk'
+    } else if (limit === 'risk') limits.add(say('gold loss limit', '亏损上限'), weight)
+    if (limit === 'cash' || limit === 'risk') goldLimited = true
+    if (limit === 'cash') limits.add(say('gold after deposits', '预留押金后的金币'), weight)
     if (!selected) {
-      if (!gold) limits.add(say('demand or material supply', '需求或材料供应'), weight)
-      stop(m, gold ? 'gold_limit' : 'batch_too_large')
+      if (limit === 'supply') limits.add(say('material supply', '材料供应'), weight)
+      stop(m, limit === 'risk' ? 'loss_limit' : limit === 'cash' ? 'gold_limit' : 'batch_too_large')
       continue
     }
-    const {cart, crafts, stations, cashNeededCopper, atRisk} = selected
-    const expectedUnits = round2(crafts * expectedYield), quantity = Math.floor(expectedUnits)
-    const margin = row.atRecentPrice?.profitPerUnitCopper ?? row.profitPerUnitCopper
-    const expectedProfitCopper = Math.round(expectedUnits * (margin + (row.stationPerUnitCopper ?? 0)) - fixed)
-    // Pennies only matter to a small purse. A slow seller counts by its whole batch, a fast one by the day.
-    // Where nobody counted sales, one test finds out.
-    if (!m.test && expectedProfitCopper > 0 && margin * Math.max(expectedUnits, daily) < Math.min(5000, available / 200)) {
-      stop(m, 'too_little_profit')
-      limits.add(say('the rest earns too little', '其余利润太小'), weight)
-      continue
-    }
-    if (expectedProfitCopper <= 0) {
-      stop(m, 'station_not_paid_back')
-      limits.add(say('station cost', '设施成本'), weight)
+    const {cart, crafts, expectedUnits, stations, cashNeededCopper, cost, deposit, loss, mean, spread, chance, reserve} = selected
+    const quantity = Math.floor(expectedUnits)
+    const net = quote.netPerUnitCopper
+    const expectedProfitCopper = Math.round(expectedUnits * net - cost)
+    const recent = row.atRecentPrice
+    const low = recent ? Math.round(expectedUnits * (net + recent.profitPerUnitCopper - row.profitPerUnitCopper) - cost) : expectedProfitCopper
+    if (Math.min(low, expectedProfitCopper) <= 0) {
+      stop(m, fixed ? 'station_not_paid_back' : 'sell_materials_instead')
+      limits.add(say('batch cost', '整批成本'), weight)
       continue
     }
     const materialsToBuy = cart.shoppingList.items.map(({item, name, quantity, source, totalCopper}) => ({item, name, quantity, source, totalCopper}))
     for (const s of stations) materialsToBuy.push({item: s.item, name: s.name, quantity: 1, source: s.costBasis ?? 'station', totalCopper: s.costCopper})
-    const entry = {item, name: row.name, house, crafts, quantity, ...(expectedUnits !== quantity ? {expectedUnits} : {}), priceCopper: row.houses[house].unitPriceCopper,
-      materialsToBuy, ...(cart.stockUsed.length ? {fromStock: cart.stockUsed.map(r => ({item: r.item, name: ctx.itemName(r.item), quantity: r.quantity}))} : {}),
-      cashNeededCopper, expectedProfitCopper, daysToSell: daily > 0 ? round2((expectedUnits + existing) / daily) : null,
-      ...(shared ? {sharesStation: row.stations.map(s => s.name).join('+')} : {}), sold: liquidity.sold, failures, ...(usual ? {usualLot: usual} : {}), ...(liquidity.unassignedFailures ? {confidence: 'low'} : {}), ...(trial ? {trial: true} : {})}
-    bytes += new TextEncoder().encode(JSON.stringify(entry)).length
-    if (bytes > PLAN_BYTES) {
-      limits.add(say('answer size', '篇幅限制'), weight)
-      stop(m, 'answer_size')
-      continue
-    }
+    const fromStock = [...cart.stockUsed, ...newStations.filter(s => !stations.includes(s)).map(s => ({item: s.item, name: s.name, quantity: 1}))]
+    const entry = {item, recipeId: recipe.id, name: row.name, house, crafts, quantity, ...(expectedUnits !== quantity ? {expectedUnits} : {}), priceCopper: quote.unitPriceCopper,
+      materialsToBuy, ...(fromStock.length ? {fromStock} : {}), cashNeededCopper, costCopper: cost, depositCopper: deposit,
+      expectedProfitCopper, profitRangeCopper: [Math.min(low, expectedProfitCopper) - deposit, expectedProfitCopper], lossAtRiskCopper: loss,
+      dailyRange: liquidity.dailyRange, daysToSell: daily > 0 ? round2((expectedUnits + existing) / daily) : null,
+      limit: limit !== 'demand' ? limit : clock ? 'cooldown' : trial ? 'trial' : failures ? 'returns' : 'demand',
+      ...(row.stations?.length && !newStations.length ? {sharesStation: row.stations.map(s => s.name).join('+')} : {}),
+      sold: liquidity.sold, failures, ...(liquidity.unassignedFailures ? {confidence: 'low'} : {}), ...(trial ? {trial: true} : {})}
+    claimed.add(group)
+    m.accepted = true
+    depositCopper += deposit
+    trialReserveCopper = reserve
+    downside = mean
+    variance = spread
+    if (!repeat) safetyCeilingRemaining -= loss
+    trialLossCopper += loss
+    entry.trialSaleChance = chance == null ? null : round2(chance)
+    if (quote.warnings.includes('thin_market')) entry.warnings = ['thin_market']
     if (clock) clocks.add(clock)
-    for (const r of cart.stockUsed) stock.set(r.item, stock.get(r.item) - r.quantity)
-    for (const s of row.stations ?? []) if (s.usedUp && !placed.has(s.item) && !stations.includes(s)) stock.set(s.item, stock.get(s.item) - 1)
+    for (const r of fromStock) stock.set(r.item, stock.get(r.item) - r.quantity)
     for (const s of row.stations ?? []) placed.add(s.item)
     for (const line of materialsToBuy) if (line.source === 'auction') bought.set(line.item, (bought.get(line.item) ?? 0) + line.quantity)
     rows.push(entry)
     totalCashCopper += cashNeededCopper
-    if (risky) trialSpent += atRisk
     m.make = quantity
     if (!trial) limits.add(clock ? say('cooldown', '冷却时间') : row.availableUnits <= 2 * daily ? say('material supply', '材料供应') :
-      failures ? say('sales and returns', '成交与退货') : liquidity.sold ? say('own sales and two days of demand', '个人销量与两天需求') : say('estimated demand', '预估需求'), weight)
+      failures ? say('sales and returns', '成交与退货') : liquidity.sold ? say('demand and holding cost', '需求与库存成本') : say('estimated demand', '预估需求'), weight)
   }
+  if (rows.some(row => row.warnings)) limits.add(say('thin market', '在售稀少'), Infinity)
   if (!weights.size) limits.add(say('demand', '需求'))
   const reasons = [...weights].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([text]) => text).join(ctx.zh ? '、' : ', ')
-  return {onHandCopper, as_of, src, ...(!as_of ? {why: 'Undated balance.'} : {}), ...(tiedUpCopper ? {tiedUpCopper} : {}), ...(repairCopper ? {repairCopper} : {}), rows, totalCashCopper,
+  return {onHandCopper, as_of, src, ...(!as_of ? {why: 'Undated balance.'} : {}), ...(tiedUpCopper ? {tiedUpCopper} : {}), ...(repairCopper ? {repairCopper} : {}), rows, totalCashCopper, depositCopper,
+    remainingCopper: available - totalCashCopper - depositCopper, trialLossCopper, trialReserveCopper, worstCaseLossCopper: trialLossCopper, goldLimited,
     reason: say(`Plan ${money(totalCashCopper)} from ${money(onHandCopper)}. ${goldLimited ? '' : 'There is gold enough. '}Limited by ${reasons}.`,
       `现有 ${money(onHandCopper)}，计划花 ${money(totalCashCopper)}。${goldLimited ? '' : '不是缺金币。'}限制：${reasons}。`)}
 }

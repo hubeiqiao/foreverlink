@@ -17,7 +17,7 @@ const recipe = (item, mats = [[201, 1]], min = 1) => ({id: item + 500, name: 'Re
 const history = (price, units = [80, 60, 40, 20]) =>
   units.map((n, i) => [day - units.length + i + 1, price, price, n])
 const outcome = (item, status, quantity, house = 'faction') =>
-  ({item, status, quantity, house, at: now - 86400, bidder: 'SyntheticBidder'})
+  ({item, status, quantity, house, seenListedAt: now - 2 * 86400, at: now - 86400, bidder: 'SyntheticBidder'})
 function fixture() {
   const vendor = {101: [0, null, 0], 102: [0, null, 0], 103: [0, null, 0], 201: [1, 95, 0]}
   const char = {id: 'fixture', context: {}}
@@ -49,7 +49,7 @@ test('a one-unit bait price changes neither the target price nor the ingredient 
   assert.ok(row.warnings.includes('bait_listing'))
   assert.ok(row.reagents.find(r => r.item === 202).bait)
   assert.equal(row.reagents.find(r => r.item === 201).source, 'vendor')
-  assert.equal(f.read().plans[0].product.auction.copper, 1, 'original observed minimum is preserved')
+  assert.equal(f.read().plans[0].product.auction.copper, 600, 'a rejected bait price cannot reappear as the product price')
 })
 
 test('a higher neutral price must cover the extra cut and expected deposit losses', () => {
@@ -130,7 +130,7 @@ test('new liquid crafts beat higher-margin thin, flooded and previously sold wea
     const row = rows.find(r => r.item === item)
     assert.ok(row.warnings.includes(warning))
     assert.ok(row.profitPerUnitCopper > rows[0].profitPerUnitCopper)
-    assert.ok(row.profitPerDayCopper < rows[0].profitPerDayCopper)
+    assert.ok(row.profitPerDayCopper * row.liquidity.orderWeight < rows[0].profitPerDayCopper * rows[0].liquidity.orderWeight)
   }
 })
 
@@ -293,6 +293,8 @@ test('flat total supply cannot erase actual sales, and repeatable volume respect
   f.sales.push(outcome(101, 'sold', 20))
   f.faction.push(lot(202, 40, 6))
   f.recipes[0].mats = [[202, 2]]
+  assert.equal(f.ranked()[0].liquidity.salesPerDay, 0.71)
+  f.sales.push({...f.sales[0], at: f.sales[0].at - 3600})
   const [row] = f.ranked()
   assert.equal(row.action, 'compare', 'a price comparison below the profit floor is not posting advice')
   assert.equal(row.liquidity.salesBasis, 'own_sales')
@@ -332,7 +334,7 @@ test('a new product can lead at the neutral house on steady churn without any pr
   const [row] = f.ranked()
   assert.deepEqual([row.item, row.source, row.bestHouse, row.previouslySold], [101, 'craft', 'neutral', false])
   assert.equal(row.netPerUnitCopper, 322)
-  assert.equal(row.profitPerDayCopper, 454) // one seller's 20% of the market
+  assert.equal(row.profitPerDayCopper, 508.48) // discounted removals at this house
   if (process.argv.includes('--example')) console.log(JSON.stringify(row))
 })
 
@@ -402,7 +404,7 @@ test('new public quartiles reverse an old flip, using discounted timed removals 
   assert.equal(row.houses.neutral.unitPriceCopper, 990)
   assert.equal(row.liquidity.salesBasis, 'public_removals')
   assert.equal(row.liquidity.dropsPerDay, 48)
-  assert.equal(row.liquidity.salesPerDay, 3, 'limited to the first quartile on the buy side')
+  assert.equal(row.liquidity.salesPerDay, 1.67, 'below the first quartile available on the buy side')
   for (const quote of Object.values(bare(row.houses))) {
     assert.equal(quote.src, 'Blizzard Game Data API')
     assert.equal(quote.ageSeconds, 3600)
@@ -483,13 +485,9 @@ test('first page keeps twenty paying crafts, public prices and a plan across 210
     {region: 'EU', doc: {updatedAt: stamp(now - 3600), items: references}})
   assert.equal(data.counts.recipes, 210)
   assert.ok(data.sellRecommendations.makeList.rows.length >= 12 && data.sellRecommendations.makeList.total === 210)
-  // The bars are the first rows of the table.
-  const [bars] = data.visual.charts
-  assert.deepEqual([bars.as, bars.rows.length, bars.rows.map(row => row[0])], ['bar', 12, data.sellRecommendations.makeList.rows.slice(0, 12).map(row => row[1])])
-  assert.ok(bars.rows.every(row => row[1] > 0 && row[2] > 0 && row[3] > 0) && bars.rows.every((row, i) => !i || bars.rows[i - 1][1] >= row[1]))
-  // ChatGPT draws a chart it reads before the values. Asked to print the whole table, it named three.
-  const keys = Object.keys(data), at = key => keys.indexOf(key)
-  assert.ok(at('visual') >= 0 && at('visual') < at('sellRecommendations') && at('sellRecommendations') < at('plans'), keys.join())
+  assert.equal(data.visual, undefined, 'no competing craft chart')
+  assert.equal(Object.keys(data.sellRecommendations)[0], 'capitalPlan')
+  assert.ok(Object.keys(data).indexOf('sellRecommendations') < Object.keys(data).indexOf('plans'))
   assert.ok(data.sellRecommendations.items.length >= 1)
   assert.ok(data.plans[0].shoppingList.items.length === 3 && data.page.nextOffset === data.plans.length)
   assert.deepEqual(data.sellRecommendations.makeList.rows.slice(0, 5).map(row => row[0]), [1210, 1209, 1208, 1207, 1206])
@@ -498,7 +496,7 @@ test('first page keeps twenty paying crafts, public prices and a plan across 210
   assert.equal(top.masterChef.rank, 1)
   assert.equal(top.item, 1210)
   assert.ok(top.reagents.every(r => r.unitCopper === 40))
-  assert.equal(top.liquidity.salesPerDay, 4) // 48 leaving a day, half sold, one of six sellers
+  assert.equal(top.liquidity.salesPerDay, 1.67) // 48 removals, 40 listed, six sellers
   assert.equal(data.regionReference.source, 'TradeSkillMaster')
   assert.equal(top.reagents[0].ageSeconds, 3600)
   assert.equal(top.reagents[0].src, 'Blizzard Game Data API')
@@ -540,7 +538,7 @@ test('public removals alone can establish turnover for an observed cross-house i
     publicHouse('neutral', {101: publicLot(350)})])
   const [row] = data.sellRecommendations.items
   assert.equal(row.source, 'flip')
-  assert.equal(row.liquidity.salesPerDay, 4)
+  assert.equal(row.liquidity.salesPerDay, 1.67)
   assert.equal(row.liquidity.salesBasis, 'public_removals')
 })
 
@@ -721,7 +719,7 @@ test('a filtered plan says why its rate is lower than the report’s', () => {
   f.series.faction[101] = history(200, [8000, 6000, 4000, 2000])
   f.faction[0] = lot(101, 200, 2000)
   const filtered = f.read({recipe: 'Recipe 101'})
-  assert.equal(filtered.plans[0].salesPerDay, 3)
+  assert.equal(filtered.plans[0].salesPerDay, 22.36)
   assert.match(filtered.salesPerDayNote, /no count of competing listings.*unfiltered craft report/)
   assert.equal(f.read().salesPerDayNote, undefined)
   f.sales.push(outcome(101, 'sold', 21))
@@ -819,7 +817,7 @@ test('a price spike at one house does not hide a craft that pays at the other', 
   assert.equal(row[3], 'faction')
 })
 
-test('what hardly sells never comes before a steady seller, whatever it earns apiece', () => {
+test('a large margin can outrank steady sales but cannot inflate the quantity', () => {
   const f = fixture()
   f.recipes.push(recipe(130))
   f.vendor[130] = [1, null, 0]
@@ -828,13 +826,13 @@ test('what hardly sells never comes before a steady seller, whatever it earns ap
   f.series.faction[130] = history(900_000, [10, 9, 8, 8])
   const {makeList: list, stable, opportunities} = f.read().sellRecommendations
   const at = name => list.columns.indexOf(name), row = list.rows.find(r => r[0] === 130), steady = list.rows.find(r => r[0] === 101)
-  assert.match(row.at(-1), /slow_market/)
+  assert.match(row.at(-1), /heavy_supply/)
   assert.doesNotMatch(row.at(-1), /steady/)
   assert.doesNotMatch(steady.at(-1), /slow_market/)
   assert.equal(row[at('make')], 1)
-  assert.ok(list.rows.indexOf(steady) < list.rows.indexOf(row))
+  assert.ok(list.rows.indexOf(steady) > list.rows.indexOf(row))
   for (const ranked of [stable, opportunities]) {
     const ids = ranked.map(r => r.item)
-    if (ids.includes(130) && ids.includes(101)) assert.ok(ids.indexOf(101) < ids.indexOf(130))
+    if (ids.includes(130) && ids.includes(101)) assert.ok(ids.indexOf(101) > ids.indexOf(130))
   }
 })

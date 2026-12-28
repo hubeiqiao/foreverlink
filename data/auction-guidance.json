@@ -1,0 +1,62 @@
+{
+  "flips": {
+    "en": {
+      "no_units": "The newest view of the buying house has no units for sale.",
+      "no_sell_price": "The newest view of the selling house has no listing to price against.",
+      "stale_price": "One side has not been seen recently enough.",
+      "source_disagreement": "The two prices, or two sources for one house, are over three times apart.",
+      "region_rate_only": "Only a region-wide rate exists. Nothing shows sales at the selling house.",
+      "no_sales_evidence": "Nothing shows sales at the selling house.",
+      "slow_market": "Fewer than 5 estimated sales a day at the selling house.",
+      "oversupplied": "Over 3 days of supply at the selling house.",
+      "falling_price_rising_supply": "The price is falling while supply grows.",
+      "watch_falling_price": "The price is falling. Supply is shrinking too, so watch it.",
+      "thin_margin": "Less than 15% net on the buy price, using the lower of the current price and the 7-day median.",
+      "no_safety_margin": "A 15% price drop would turn it into a loss.",
+      "official_change": "An official change to it or its materials is under 72 hours old.",
+      "thin_buy_depth": "Too few units at the buy price.",
+      "over_budget": "The remaining purse or item limit cannot cover the purchase and deposit.",
+      "category_budget": "Better consumable flips already use the 20% of gold for that group.",
+      "slow_for_you": "The expected share would take over 3 days to sell."
+    },
+    "zh": {
+      "no_units": "买入拍卖行的最新记录中没有在售物品。",
+      "no_sell_price": "卖出拍卖行的最新记录中没有可参考的挂价。",
+      "stale_price": "至少有一端的价格已过时。",
+      "source_disagreement": "两端价格或同一拍卖行的两个来源相差超过三倍。",
+      "region_rate_only": "只有区域销量，无法确认卖出拍卖行的成交情况。",
+      "no_sales_evidence": "卖出拍卖行缺少成交证据。",
+      "slow_market": "卖出拍卖行的日销量估计少于五件。",
+      "oversupplied": "在售量估计超过三天的需求。",
+      "falling_price_rising_supply": "价格下跌，在售量增加。",
+      "watch_falling_price": "价格和在售量都下降了，先观察。",
+      "thin_margin": "按现价和七天中位价中较低的价格计算，净收益不到买价的15%。",
+      "no_safety_margin": "价格下跌15%就会亏损。",
+      "official_change": "过去72小时内，官方改动了该物品或它的材料。",
+      "thin_buy_depth": "当前买价能买到的数量太少。",
+      "over_budget": "扣除其他计划后，余额或单品限额不够支付买价和押金。",
+      "category_budget": "其他更划算的消耗品已用完这类物品的限额。",
+      "slow_for_you": "按预计能卖出的份额，需要三天以上才能售完。"
+    }
+  },
+  "crafts": {
+    "en": {
+      "no_turnover": "No sales were counted for some crafts. A full scan on another day can show changes in supply.",
+      "no_sell_quote": "Some crafts have no dated price with a quantity. That needs a full scan of the auction house.",
+      "stale_scan": "The prices of some crafts are over a day old. Scan again.",
+      "missing_cost": "Some materials have no price, so the cost is unknown. A full scan of the auction house can add them.",
+      "no_product": "Some recipes, such as most enchants, make no item to sell.",
+      "nonpositive_margin": "Some crafts sell for no more than their materials cost.",
+      "no_sales": "Some crafts show no evidence of sales."
+    },
+    "zh": {
+      "no_turnover": "部分配方缺少成交记录。另一天再完整扫描拍卖行，可比较在售量变化。",
+      "no_sell_quote": "部分成品缺少带有时间和数量的报价，请完整扫描拍卖行。",
+      "stale_scan": "部分报价已超过一天，请重新扫描。",
+      "missing_cost": "部分材料缺少价格，成本未知。请完整扫描拍卖行。",
+      "no_product": "部分配方没有可出售的成品，例如多数附魔。",
+      "nonpositive_margin": "部分成品的售价不够支付材料费。",
+      "no_sales": "部分物品暂无成交迹象。"
+    }
+  }
+}

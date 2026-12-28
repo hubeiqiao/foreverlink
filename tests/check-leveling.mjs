@@ -78,6 +78,7 @@ test('one existing public lookup can fill a missing quote for the detected facti
     return [{region: 'us', house: 'faction', selection: 'detected from your scan', label: 'Normal',
       observedAt: (now - 60) * 1000, fetchedAt: now * 1000, current: {2589: [90, 95, 100, 100, 10, 1, false]}}]
   }, now * 1000)
+  assert.ok(result.structuredContent.leveling.steps.length, 'keep the bound leveling route')
   assert.equal(result.structuredContent.shoppingList?.totalCopper, 400)
   assert.equal(result.structuredContent.shoppingList.items[0].ageSeconds, 60)
 })

@@ -1,3 +1,4 @@
+import {stationOf} from './stations.mjs'
 import {callTool} from './mcp-core.mjs'
 import {scanMarks} from './addon-hints.mjs'
 import {briefSteps, withoutSteps, withPlayerSteps} from './player-steps.mjs'
@@ -32,7 +33,7 @@ const mismatchNote = ' ownScanAgrees false means the public quotes differ from t
 const historyColumns = ['observedAtMs', 'minUnitPrice', 'p25', 'median', 'totalQuantity', 'listingCount', 'removedQuantity', 'commodity']
 const encoder = new TextEncoder()
 
-function resultItems(name, args, out, live, char) {
+function resultItems(name, args, out) {
   if (['ambiguous', 'not_in_forever', 'truncated'].includes(out.status)) return []
   const reagents = row => (row?.reagents ?? []).map(reagent => reagent.item)
   const items = name === 'craft_plan'
@@ -41,17 +42,25 @@ function resultItems(name, args, out, live, char) {
       ? [...(out.buyAndVendor?.items ?? []), ...(out.buyAtNeutralAndVendor?.items ?? []), ...(out.crossHouse ?? [])]
         .map(row => row.item).concat((out.craftAndVendor ?? []).flatMap(reagents))
       : [out.item ?? (/^\d{1,9}$/.test(String(args.item)) ? Number(args.item) : null), ...reagents(out.foreverRecipe)]
-  // The compact cost result intentionally omits its reagent rows.
-  if (name === 'craft_plan' && args.focus === 'cost' && out.product?.item) {
-    for (const set of Object.values(recipeSets(live, char))) {
-      for (const recipe of set.data.recipes ?? []) {
-        if (recipe.item === out.product.item && (recipe.id ?? recipe.spell ?? null) === out.recipeId) {
-          items.push(...(recipe.mats ?? []).map(([item]) => item))
-        }
-      }
-    }
-  }
   return [...new Set(items.filter(validAuctionItem))].slice(0, AUCTION_ITEM_LIMIT)
+}
+
+// Keep the displayed sources small, but price the entire graph before sorting or paging.
+function ownerCraftItems(out, args, live, char) {
+  if (out.foreverRecipe || out.forever_verified != null || out.leveling) return
+  const roots = (out.plans ?? [out]).filter(p => p.product?.item && p.reagentsComplete != null)
+  if (!roots.length) return
+  const recipes = Object.values(recipeSets(live, char)).flatMap(set => set.data.recipes ?? [])
+  const makers = Map.groupBy(recipes, recipe => recipe.item)
+  const ids = new Set(roots.map(p => p.product.item).filter(item => makers.has(item)))
+  if (!ids.size) return
+  if (!args.recipe && args.item == null) for (const item of makers.keys()) ids.add(item)
+  for (const item of ids) for (const recipe of makers.get(item) ?? []) {
+    const station = stationOf(recipe)
+    if (station?.item) ids.add(station.item)
+    for (const [id] of [...recipe.mats ?? [], ...station?.mats ?? []]) ids.add(id)
+  }
+  return [...ids].filter(validAuctionItem).slice(0, SELL_ITEM_LIMIT)
 }
 
 const scanSteps = ['auction_scan', 'scan_detail', 'install:Auctionator']
@@ -87,7 +96,7 @@ function addBlock(result, block, lang) {
   const answered = [data, result.structuredContent].map(out => block.houses.some(house => house.items?.length) ? withoutScanHint(out, lang) : out)
   const next = {...result, structuredContent: withPlayerSteps({...answered[1], ...(data.sourceTable ? {sourceTable: data.sourceTable} : {}), publicMarket: block}, lang),
     content: [{...content, text: JSON.stringify(withPlayerSteps({...answered[0], publicMarket: block}, lang))}]}
-  const fits = page => encoder.encode(JSON.stringify(page)).byteLength + 1024 <= 48 * 1024
+  const fits = page => encoder.encode(JSON.stringify(page)).byteLength + (data.plans || data.shoppingList ? 4096 : 1024) <= 48 * 1024
   if (fits(next)) return next
   if (!next.structuredContent.playerSteps) return null
   const brief = {...next, structuredContent: briefSteps(next.structuredContent), content: [{...content, text: JSON.stringify(briefSteps(JSON.parse(next.content[0].text)))}]}
@@ -251,7 +260,7 @@ async function marketAnswer(result, name, args, input, armory, load, now, inspec
   }
   const plan = priceRequest(result)
   let items = plan ? plan.ids.filter(validAuctionItem).slice(0, AUCTION_ITEM_LIMIT)
-    : resultItems(name, args, result.structuredContent, live, char)
+    : resultItems(name, args, result.structuredContent)
   if (plan && !items.length) return result
   if (region?.toLowerCase?.() === 'cn') return withWuxianMarket(result, args, input, load, char, live, faction, items, now)
   const keys = auctionDemand(region, faction)
@@ -262,10 +271,12 @@ async function marketAnswer(result, name, args, input, armory, load, now, inspec
   const scans = Object.fromEntries(['faction', 'neutral'].map(house => [house, fullScan(live, input.snapshot, char, house)]))
   // Rank every eligible item before selecting the small public display block.
   const flips = name === 'vendor_flips'
+  const craft = name === 'craft_plan' && !query && !plan && ownerCraftItems(result.structuredContent, args, live, char)
+  const requested = query?.ids ?? (flips ? flipItems(input.live, input.snapshot, {...args, id: args.id ?? input.owner}, now / 1000) : craft || items)
   let quotes
   try {
-    quotes = await load({keys, items: query?.ids ?? (flips ? flipItems(input.live, input.snapshot, {...args, id: args.id ?? input.owner}, now / 1000) : items), days, owner: input.owner, market: char?.auctionMarket,
-      ...(query || flips ? {sell: true} : {}),
+    quotes = await load({keys, items: requested, days, owner: input.owner, market: char?.auctionMarket,
+      ...(query || flips || craft?.length > AUCTION_ITEM_LIMIT ? {sell: true} : {}),
       scans: Object.fromEntries(Object.entries(scans).map(([house, scan]) => [house, auctionScanSample(scan, now)]))})
   } catch (error) {
     if (!query && !flips) throw error
@@ -274,9 +285,9 @@ async function marketAnswer(result, name, args, input, armory, load, now, inspec
   const {late} = quotes
   quotes = Object.assign(quotes.map(market => matchOwnScan(market, scans[market.house])), late ? {late} : {})
   // The first answer used saved scans only. Check every candidate again against the newest view of each house.
-  if (flips) {
-    result = callTool(name, args, {...input, auctionMarkets: quotes}, now / 1000, options)
-    items = resultItems(name, args, result.structuredContent, live, char)
+  if (flips || (craft && quotes.length)) {
+    result = callTool(name, args, {...input, auctionMarkets: quotes, ...(craft ? {auctionQuoteIds: new Set(craft)} : {})}, now / 1000, options)
+    items = args.focus === 'cost' && craft ? craft.slice(0, AUCTION_ITEM_LIMIT) : resultItems(name, args, result.structuredContent)
   }
   const sell = query ? await query.rank(quotes, now, {...research, requested: true, late}) : null
   if (sell) items = [...new Set([...sell.items.map(row => row.item), ...items])].slice(0, AUCTION_ITEM_LIMIT)

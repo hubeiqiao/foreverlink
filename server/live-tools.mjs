@@ -25,7 +25,7 @@ import {currencyVendors} from './vendors.mjs'
 import {auctionBids, completedSummary, lockoutDetails, newerCounts, questDetails} from './journals.mjs'
 import {legacyChallengeProgress} from './legacy-challenges.mjs'
 import {auctionDeposit, depositNote, saleCutPercent} from './auction-deposits.mjs'
-import {attributeResults, atRecentPrice, dailyDrops, expectedSales, listingUnitPrice, openListings, ownOutcomes, paceTier, recentChange, recentOutcomes, round2, salesPace, UNCOUNTED_DAILY_CAP, weekStats} from './auction-economics.mjs'
+import {attributeResults, atRecentPrice, dailyDrops, expectedSales, listingUnitPrice, openListings, ownOutcomes, recentChange, round2, salesPace, UNCOUNTED_DAILY_CAP, weekStats} from './auction-economics.mjs'
 import {dailySeries, depthPrice, market as houseMarket, masterChef, newestQuotes, priceSources, sellRecommendations, weeklyOutcomes} from './sell-recommendations.mjs'
 import {canTrade, cooldownKey, craftLimit} from './feasibility.mjs'
 import {spellEstimates} from './spell-damage.mjs'
@@ -697,7 +697,7 @@ const today = now => iso(dayOf(now) * DAY)?.slice(0, 10)
 const fullSource = 'DungeonsForeverProf full scan'
 export const siblingScanner = 'another of your characters'
 const unknownHouse = 'house-unknown'
-const sellGuidance = 'For what to sell next, use economy craft without filters and compare sellRecommendations, including items with no recorded sales.'
+const sellGuidance = 'Use the unfiltered craft capitalPlan for the available balance.'
 
 const scanKey = house => house === 'neutral' ? 'ahScanNeutral' : 'ahScan'
 const savedFullScan = (snapshot, char, house) =>
@@ -932,39 +932,9 @@ export function auctionCost(p, need) {
   return null
 }
 
-// The Auctions tab shows a sale up to an hour before its mail, and another addon may empty the mailbox first.
-// A sale seen there without its mail is still a sale. Mail of the same item from those hours takes it off, so none counts twice.
-const SOLD_SEEN_SLACK = 2 * 3600
-function salesWithoutMail(c, records, now) {
-  const seen = (c?.sections?.auctionPending?.data?.owned ?? []).filter(r => r.item != null && r.quantity > 0 && r.seenAt >= now - 30 * DAY && r.seenAt <= now)
-    .sort((a, b) => a.seenAt - b.seenAt)
-  const mails = records.filter(r => r.status === 'sold' && r.quantity > 0).map(r => ({item: r.item, house: r.house, at: r.deliveredAt ?? r.at, gross: r.gross, quantity: r.quantity, left: r.quantity}))
-  const left = seen.map(r => r.quantity)
-  for (const exact of [true, false]) seen.forEach((row, i) => {
-    for (const mail of mails) {
-      if (!left[i]) break
-      if (!mail.left || mail.item !== row.item || mail.at < row.seenAt - SOLD_SEEN_SLACK || mail.at > row.seenAt + SOLD_SEEN_SLACK) continue
-      if (exact && (mail.quantity !== row.quantity || mail.gross !== row.gross)) continue
-      const units = Math.min(left[i], mail.left)
-      left[i] -= units
-      mail.left -= units
-    }
-  })
-  return seen.flatMap((row, i) => {
-    if (!left[i]) return []
-    const gross = row.gross > 0 ? Math.round(row.gross * left[i] / row.quantity) : null
-    return [{status: 'sold', item: row.item, name: row.name, quantity: left[i], house: row.house ?? unknownHouse, at: row.seenAt, basis: 'seen_sold',
-      ...(gross && saleCutPercent[row.house] ? {gross, net: gross - Math.floor(gross * saleCutPercent[row.house] / 100)} : {})}]
-  })
-}
-
 export function ownAuctionData(live, id, c, snapshot, snapChar, now) {
-  const since = now - 30 * DAY
-  const records = (c?.sections?.auctionResults?.data?.items || []).filter(r => r.status !== 'bought' && r.at >= since && r.at <= now)
-  const postings = snapshot?.auctionPostings?.[snapChar?.postingAccount] || {}
-  const mailed = attributeResults(records, c?.sections?.auctions?.data?.houses, c?.sections?.auctionPending?.data?.lots, postings)
-  const houses = openListings(c?.sections?.auctions?.data?.houses, mailed)
-  const results = [...mailed, ...salesWithoutMail(c, mailed, now)]
+  const {results, postings, since, rows, closures = results} = auctionLedger(c, snapshot, snapChar, now)
+  const houses = openListings(c?.sections?.auctions?.data?.houses, closures)
   const byHouse = {faction: {}, neutral: {}, [unknownHouse]: {}}
   const metrics = (house, item, name) => byHouse[house][item ?? `name:${name}`] ??= {
     house, item: item ?? null, name, listed: 0, open: 0, sold: 0, expired: 0, cancelled: 0, netCopper: null, unknownProceeds: 0,
@@ -1009,10 +979,7 @@ export function ownAuctionData(live, id, c, snapshot, snapChar, now) {
     delete m.times
     m.marketUnitsDropped = marketDrops(live, id, m.house, m.item, since, now)?.units ?? null
   }
-  // Own outcomes are counted from the first recorded outcome (at most 30 days), so a new install is not diluted.
-  const first = results.length ? Math.min(...results.map(r => r.at)) : null
-  const observedDays = first === null ? null : Math.max(1, (now - first) / DAY)
-  return {houses, results, byHouse, postings, since, observedDays, live, id}
+  return {houses, results, byHouse, postings, since, pending: rows, live, id}
 }
 
 // Resolve each own stack to a unit price and a whole-lot price. Unknown stays null with its basis, never a guess.
@@ -1056,29 +1023,24 @@ function regionShown(row, item, reference) {
   delete row.regionSoldPerDay
   row.regionWithheld = true
 }
-// Sales-per-day evidence for one item at one house, best source first: the player's own outcomes there, then units
-// leaving that house's listings (discounted for cancellations and competing sellers), then TradeSkillMaster's region-wide soldPerDay. Unknown stays null.
+// Use house outcomes and removals before the region-wide reference.
 export function turnoverFor(own, item, house, now, regionSoldPerDay = null, quote = null) {
   const m = own?.byHouse?.[house]?.[item]
-  const outcomes = own ? ownOutcomes(own, house, item, now) : null
+  const outcomes = own ? ownOutcomes(own, house, item, now, quote?.listCopper ?? quote?.copper) : null
   const drops = house === unknownHouse ? null : dailyDrops(own?.live?.priceHistory?.[own.id]?.[house]?.[item], now)
   const marketUnitsDroppedPerDay = drops ? round2(drops.dropsPerDay) : null
   // The region rate says nothing about the small neutral house.
   const region = house !== 'neutral' && Number.isFinite(regionSoldPerDay) && regionSoldPerDay >= 0 ? regionSoldPerDay : null
-  const estimate = expectedSales({own: outcomes, dropsPerDay: drops?.dropsPerDay, scans: drops?.scans, regionPerDay: region,
+  const estimate = expectedSales({own: outcomes, dropsPerDay: drops?.dropsPerDay, scans: drops?.scans, regionPerDay: region, regionCap: regionSoldPerDay,
     units: quote?.totalUnits ?? null, priceLevels: quote?.depth?.length || null})
   const {marketSalesPerDay, marketSalesCap, ...shown} = estimate
   const {salesPerDay, salesBasis} = estimate
   const ownSoldPerDay = salesBasis === 'own_sales' ? salesPerDay : null
-  // Flat fields, spread into each plan or row. salesPerDay is the rate named by salesBasis; the other known rates sit
-  // beside it, and unknown ones are left out to keep answers within the response budget.
   const others = {ownSoldPerDay, ownSellThrough: m?.sellThroughRate ?? null, medianTimeToSellSeconds: m?.medianTimeToSellSeconds ?? null,
     marketUnitsDroppedPerDay, regionSoldPerDay: region}
-  // The raw market and region rates stay visible: salesPerDay is only this player's expected part of them.
   const used = salesBasis === 'own_sales' ? 'ownSoldPerDay' : salesBasis === 'region_reference' && region === salesPerDay ? 'regionSoldPerDay' : null
-  return {...shown, ...salesPace({...outcomes, ...estimate, recent: own ? recentOutcomes(own.results, house, item, now) : null}, quote?.totalUnits), ...Object.fromEntries(Object.entries(others).filter(([k, v]) => v !== null && k !== used))}
+  return {...shown, ...salesPace({...outcomes, ...estimate}, quote?.totalUnits), ...Object.fromEntries(Object.entries(others).filter(([k, v]) => v !== null && k !== used))}
 }
-// Profit per day at a sales rate, within what the recipe's cooldown and the reagents on sale allow. Null when unknown.
 function planPerDay({profitPerUnitCopper, dailyLimit, cooldown, product}, salesPerDay) {
   if (salesPerDay === 0) return 0
   if (profitPerUnitCopper == null || salesPerDay == null) return null
@@ -1087,17 +1049,14 @@ function planPerDay({profitPerUnitCopper, dailyLimit, cooldown, product}, salesP
   return Math.round(units * (dailyLimit?.profitPerUnitCopper ?? profitPerUnitCopper))
 }
 
-// Which house earns more a day, with how fast each one sells. Only the player's own sales decide
-// it here: a few scans days apart miss most of what sells. The list of paying crafts compares the hourly snapshots.
+// A house comparison needs a measured personal rate.
 function houseChoice(plan, neutralUnitProfit, neutral) {
-  const expected = plan.product.expectedPerCraft ?? plan.product.perCraft
-  const share = plan.stationCostCopper > 0 && neutral.salesPerDay > 0 ? stationShare(plan.stationCostCopper, neutral.salesPerDay, expected) : 0
-  const unit = round2(neutralUnitProfit - share)
+  const unit = round2(neutralUnitProfit)
   const perDay = {faction: planPerDay(plan, plan.salesPerDay), neutral: planPerDay({...plan, dailyLimit: plan.dailyLimit && {units: plan.dailyLimit.units}, profitPerUnitCopper: unit}, neutral.salesPerDay)}
   const best = Math.max(perDay.faction ?? 0, perDay.neutral ?? 0), known = [plan.salesBasis, neutral.salesBasis].includes('own_sales')
   return {better: known && best > 0 ? perDay.faction === best ? 'faction' : 'neutral' : null, profitPerDayCopper: perDay,
     salesPerDay: {faction: plan.salesPerDay ?? null, neutral: neutral.salesPerDay}, neutralSalesBasis: neutral.salesBasis, neutralProfitPerUnitCopper: unit,
-    hint: 'Sell at better. A higher price at the other house does not make up for slower sales. null: no own sales to judge by. Go by house in makeList (economy craft), else test one or two.'}
+    hint: 'Comparison by daily profit. A missing verdict means no proven winner.'}
 }
 
 // The planned batch can use up the only cheap listing. Reprice the reagents for a day of sales and keep the most
@@ -1124,34 +1083,41 @@ const SALE_MAIL_OVERDUE = DAY // starting value: a day after the sale its mail w
 const INVOICE_TIME_TOLERANCE = 120 // inbox expiry is itself an estimate of delivery time
 const positiveCopper = value => Number.isSafeInteger(value) && value > 0
 
-export function pendingAuctionSales(c, snapshot, snapChar, args, now, db, live = null, id = snapChar?.id) {
-  const capture = c?.sections?.auctionPending
-  if (!capture?.data) return null
-  const {notices = [], owned = [], lots = []} = capture.data
-  const inbox = c.sections.auctionResults?.data
-  const names = itemNames(c, snapChar, args, db, {...snapshot?.auctionItems?.itemNames,
-    ...(zh(args) ? snapshot?.auctionItems?.itemNamesZh : {})})
+function saleMatcher(c, snapshot, char) {
+  const en = itemNames(c, char, {}, null, snapshot?.auctionItems?.itemNames)
+  const cn = itemNames(c, char, {lang: 'zh'}, null, snapshot?.auctionItems?.itemNamesZh)
+  const matches = (row, name) => name && [row.name, en[row.item], cn[row.item],
+    snapshot?.auctionItems?.itemNamesZh?.[row.item], snapshot?.auctionItems?.itemNames?.[row.item]].includes(name)
+  return (a, b) => a.item != null && b.item != null ? a.item === b.item : matches(a, b.name) || matches(b, a.name)
+}
+
+// Reconcile tab sales, chat notices and delivered invoices once, independent of display language.
+function auctionLedger(c, snapshot, snapChar, now) {
+  const since = now - 30 * DAY
+  const {notices = [], owned = [], lots = []} = c?.sections?.auctionPending?.data ?? {}
+  const inbox = c?.sections?.auctionResults?.data
+  const postings = snapshot?.auctionPostings?.[snapChar?.postingAccount] ?? {}
+  const results = attributeResults((inbox?.items ?? []).filter(r => r.status !== 'bought' && r.at >= since && r.at <= now),
+    c?.sections?.auctions?.data?.houses, lots, postings)
+  if (!owned.length && !notices.length) return {results, postings, since, rows: []}
+  const sameHouse = (a, b) => !saleCutPercent[a.house] || !saleCutPercent[b.house] || a.house === b.house
   const inRange = at => Number.isFinite(at) && at >= now - 30 * DAY && at <= now
-  const itemMatches = (a, b) => {
-    if (a.item != null && b.item != null) return a.item === b.item
-    const aName = a.name || names[a.item]
-    return Boolean(aName && aName === (b.name || names[b.item]))
-  }
+  const itemMatches = saleMatcher(c, snapshot, snapChar)
 
   // Each notice and each owned row can describe one sale. Associate the two observations in time order.
   const unpaired = notices.filter(r => r.name && inRange(r.at)).sort((a, b) => a.at - b.at)
   const rows = owned.filter(r => r.item != null && r.quantity > 0 && inRange(r.seenAt)).sort((a, b) => a.seenAt - b.seenAt)
     .map(row => {
-      const i = unpaired.findIndex(n => n.at <= row.seenAt + 2 && n.at >= row.seenAt - DELIVERY_DELAY && itemMatches(n, row))
+      const i = unpaired.findIndex(n => n.at <= row.seenAt + 2 && n.at >= row.seenAt - DELIVERY_DELAY && sameHouse(n, row) && itemMatches(n, row))
       const notice = i >= 0 ? unpaired.splice(i, 1)[0] : null
       return {...row, name: row.name || notice?.name, saleAt: notice?.at}
     })
-  for (const notice of unpaired) rows.push({item: notice.item, name: notice.name, saleAt: notice.at})
+  for (const notice of unpaired) rows.push({item: notice.item, house: notice.house, name: notice.name, saleAt: notice.at})
 
   const matchesInvoice = (row, invoice) => itemMatches(row, invoice) &&
     (!row.quantity || !invoice.quantity || row.quantity === invoice.quantity) &&
     (!positiveCopper(row.gross) || !positiveCopper(invoice.gross) || row.gross === invoice.gross) &&
-    (!row.house || !invoice.house || invoice.house === unknownHouse || row.house === invoice.house)
+    sameHouse(row, invoice)
   const closest = (candidates, score) => candidates.reduce((best, row) => !best || score(row) < score(best) ? row : best, null)
 
   const deposits = new Map()
@@ -1164,20 +1130,61 @@ export function pendingAuctionSales(c, snapshot, snapChar, args, now, db, live =
     if (match) deposits.set(match, invoice.depositReturned)
   }
 
-  const received = new Set()
-  for (const invoice of inbox?.items || []) {
-    if (invoice.status !== 'sold' || !Number.isFinite(invoice.at) || invoice.at > now) continue
+  const invoices = results.filter(r => r.status === 'sold').map(r => ({...r, left: r.quantity ?? 1}))
+  for (const row of rows) row.left = row.quantity ?? 1
+  // Notice order need not match the tab. Reserve timely matches globally before relaxing time
+  // for exact lots. Old clients stamp the mailbox read, which can be arbitrarily late.
+  for (const pass of ['timely', 'lot', 'split']) for (const invoice of invoices) {
     const delivered = invoice.deliveredAt ?? invoice.at
-    const candidates = rows.filter(row => !received.has(row) && invoice.at >= (row.seenAt ?? row.saleAt) && matchesInvoice(row, invoice) &&
-      (row.saleAt != null ? Math.abs(delivered - row.saleAt - DELIVERY_DELAY) <= INVOICE_TIME_TOLERANCE
-        : delivered >= row.seenAt - INVOICE_TIME_TOLERANCE && delivered <= row.seenAt + DELIVERY_DELAY + INVOICE_TIME_TOLERANCE))
-    const match = closest(candidates, row => row.saleAt != null ? Math.abs(delivered - row.saleAt - DELIVERY_DELAY)
-      : INVOICE_TIME_TOLERANCE + 1 + Math.abs(delivered - row.seenAt))
-    if (match) received.add(match)
+    const distance = row => Math.abs(delivered - row.saleAt - DELIVERY_DELAY)
+    const nearTab = row => delivered >= row.seenAt &&
+      delivered <= row.seenAt + DELIVERY_DELAY + INVOICE_TIME_TOLERANCE
+    while (invoice.left > 0) {
+      const match = closest(rows.filter(row => {
+        if (!row.left || !sameHouse(row, invoice) || !itemMatches(row, invoice) || invoice.at < (row.seenAt ?? row.saleAt)) return false
+        if (pass === 'lot') return row.quantity === invoice.quantity && positiveCopper(row.gross) && row.gross === invoice.gross &&
+          (invoice.deliveredAt == null || nearTab(row))
+        if (!(row.saleAt != null ? distance(row) <= INVOICE_TIME_TOLERANCE : nearTab(row))) return false
+        return pass === 'timely' ? matchesInvoice(row, invoice) : !!row.quantity
+      }), row => row.saleAt != null ? distance(row) : INVOICE_TIME_TOLERANCE + 1 + Math.abs(delivered - row.seenAt))
+      if (!match) break
+      const units = match.quantity ? Math.min(match.left, invoice.left) : invoice.left
+      if (match.quantity) invoice.matched = (invoice.matched ?? 0) + units
+      match.left = Math.max(0, match.left - units)
+      invoice.left -= units
+    }
   }
+  // Retire the original lot at the tab sighting, even if its invoice was split or arrived after a relist.
+  const closures = results.filter(r => r.status !== 'sold')
+  for (const row of rows) if (row.quantity) closures.push({...row, status: 'sold', at: row.seenAt})
+  for (const invoice of invoices) {
+    if (!invoice.matched) closures.push(invoice)
+    else if (invoice.left) closures.push({...invoice, quantity: invoice.left, gross: invoice.gross * invoice.left / invoice.quantity})
+  }
+  const pending = rows.filter(row => row.left)
+  for (const row of pending) {
+    if (row.left === (row.quantity ?? 1)) row.deposit = deposits.get(row)
+    if (!row.quantity || !row.item) continue
+    if (row.gross > 0) row.gross = Math.round(row.gross * row.left / row.quantity)
+    row.quantity = row.left
+    const {item, name, gross, quantity, house = unknownHouse} = row
+    results.push({item, name, quantity, house, status: 'sold', basis: 'seen_sold', at: row.seenAt,
+      ...(gross > 0 && saleCutPercent[house] ? {gross, net: gross - Math.floor(gross * saleCutPercent[house] / 100)} : {})})
+  }
+  return {results, postings, since, rows: pending, closures}
+}
+
+export function pendingAuctionSales(c, snapshot, snapChar, args, now, db, live = null, id = snapChar?.id, pending) {
+  const capture = c?.sections?.auctionPending
+  if (!capture?.data) return null
+  const {lots = []} = capture.data
+  const rows = pending ?? auctionLedger(c, snapshot, snapChar, now).rows
+  const names = itemNames(c, snapChar, args, db, {...snapshot?.auctionItems?.itemNames,
+    ...(zh(args) ? snapshot?.auctionItems?.itemNamesZh : {})})
+  const itemMatches = saleMatcher(c, snapshot, snapChar)
 
   const unitPrice = ownListingPricer(live, id, c, snapshot, snapChar, now)
-  const all = rows.filter(row => !received.has(row)).sort((a, b) => (b.saleAt ?? b.seenAt) - (a.saleAt ?? a.seenAt)).map(row => {
+  const all = rows.sort((a, b) => (b.saleAt ?? b.seenAt) - (a.saleAt ?? a.seenAt)).map(row => {
     const at = row.saleAt ?? row.seenAt
     const candidates = lots.filter(lot => lot.item != null && lot.quantity > 0 && lot.at <= at && (lot.lastSeenAt ?? lot.at) >= at - 2 * DAY &&
       itemMatches(row, lot) && (!row.quantity || row.quantity === lot.quantity) && (!row.house || row.house === lot.house))
@@ -1191,7 +1198,7 @@ export function pendingAuctionSales(c, snapshot, snapChar, args, now, db, live =
     const cut = saleCutPercent[house] ?? saleCutPercent.neutral
     const proceeds = percent => grossCopper == null ? null
       : grossCopper - Math.floor(grossCopper * percent / 100) + (depositReturnedCopper ?? 0)
-    const depositReturnedCopper = deposits.get(row) ?? null
+    const depositReturnedCopper = row.deposit ?? null
     const item = row.item ?? lot?.item ?? null
     return {item, name: (zh(args) ? names[item] || row.name : englishItem(db, item, names[item], row.name)) ?? null,
       quantity: row.quantity ?? lot?.quantity ?? null, house, grossCopper,
@@ -1242,7 +1249,7 @@ function myAuctions(live, snapshot, args, now, db) {
   const term = String(args.item ?? '').trim()
   const filter = term && term !== '0' ? auctionItemFilter(term, inventoryNames(snapshot, snapChar, owner, db, zh(args) ? 'zh' : 'en')) : null
   const c = filter ? filter.apply(owner) : owner
-  const {houses, results, byHouse, postings: allPostings, since} = ownAuctionData(live, id, c, snapshot, snapChar, now)
+  const {houses, results, byHouse, postings: allPostings, since, pending} = ownAuctionData(live, id, c, snapshot, snapChar, now)
   const postings = filter ? Object.fromEntries(Object.entries(allPostings).filter(([item]) => filter.ids.has(Number(item)))) : allPostings
   const names = itemNames(c, snapChar, args, null, {...snapshot?.auctionItems?.itemNames, ...(zh(args) ? snapshot?.auctionItems?.itemNamesZh : {})})
   const name = (item, fallback) => zh(args) ? names[item] || fallback : englishItem(db, item, names[item], fallback, snapshot?.auctionItems?.itemNamesZh?.[item])
@@ -1273,7 +1280,7 @@ function myAuctions(live, snapshot, args, now, db) {
       why: 'Your auctions have not been read yet. Open your Auctions tab in the auction house. No other addon is needed.' + steps('own_auctions')}),
     ...bids,
     listingsAsOf: Object.fromEntries(Object.entries(houses).map(([house, {at}]) => [house, iso(at)])),
-    pendingSales: pendingAuctionSales(c, snapshot, snapChar, args, now, db, live, id),
+    pendingSales: pendingAuctionSales(c, snapshot, snapChar, args, now, db, live, id, pending),
     inbox: sectionMeta(c?.sections?.auctionResults, now),
     // A sale without its mail is already listed under pendingSales.
     recentResults: results.filter(r => r.basis !== 'seen_sold').concat(auctionPurchases(c, snapChar, now).filter(r => !filter || filter.keep(r)))
@@ -1938,7 +1945,7 @@ const flipBooks = (c, snapshot, snapChar, now, wanted) => {
   return {books, scans}
 }
 
-// Public item IDs worth reading for the flips view: everything seen at both houses first, then the rest with a known vendor price.
+// Prioritize items seen at both houses.
 export function flipItems(live, snapshot, args, now) {
   const [, c] = pickCharacter(live, args, snapshot)
   const snapChar = snapshot?.characters?.find(x => x.id === args.id) ?? snapshot?.characters?.[0]
@@ -1965,11 +1972,9 @@ function vendorFlips(live, snapshot, args, now, db, reference, news, context) {
     return [...Object.keys(scan?.prices || {}), ...(scan?.items || []).map(([id]) => id)]
   })]
   const {books, scans} = flipBooks(c, snapshot, snapChar, now, wanted)
-  // Set by the public market reader, which runs this view again once the shared snapshots have arrived.
   const markets = context?.auctionMarkets ?? [], nowMs = now * 1000
   const {byHouse, price} = newestQuotes(scans, markets, nowMs)
   const rank = rows => rows.sort((a, b) => Number(b.recommendBuy) - Number(a.recommendBuy) || b.profitEach - a.profitEach).slice(0, 60)
-  // A newer snapshot of the player's own house replaces an old scan row, or shows that the listing is gone.
   const newest = (item, p, house) => {
     const market = byHouse.get(house)
     if (!market || market.selection === 'assumed' || (p && Date.parse(p.seen ?? p.day) >= market.observedAt)) return p
@@ -2033,7 +2038,11 @@ function vendorFlips(live, snapshot, args, now, db, reference, news, context) {
     const name = englishName(item) ?? ''
     return herbs.has(itemNameKey(name)) || /\b(potion|elixir|flask)\b/i.test(name)
   }
-  const flips = crossHouseFlips({items, quotes, assess, facts, cash: characterCash(snapshot, snapChar, c)[0], changedOn, consumable, name: itemName, now,
+  // Spend the same unfiltered craft plan first, even on a later flip page.
+  const plan = craftPlan(live, snapshot, {id, lang: args.lang}, now, db, reference, news, context)
+  const budget = plan.sellRecommendations.capitalPlan
+  const reserved = new Set(budget.rows.flatMap(r => [r.item, ...r.materialsToBuy.map(m => m.item)]))
+  const flips = crossHouseFlips({zh: zh(args), items: items.filter(i => !reserved.has(i)), quotes, assess, facts, cash: budget.remainingCopper == null ? null : budget.remainingCopper - budget.trialReserveCopper, changedOn, consumable, name: itemName, now,
     regionPerDay: item => reference?.soldPerDay(item, true)})
   // A capped rate is the region's own number, so count it as shown and cite it.
   for (const row of flips.crossHouse) if (row.marketSalesCap && reference.soldPerDay(row.item) != null) row.regionSales = reference.stamp(row.item)
@@ -2041,15 +2050,42 @@ function vendorFlips(live, snapshot, args, now, db, reference, news, context) {
   const unpriced = ['faction', 'neutral'].filter(house => !Object.keys(scans.books[house]).length && !byHouse.has(house))
   if (unpriced.length) Object.assign(flips, {crossHouse: null, byDirection: undefined,
     crossHouseResult: `Unknown. A cross-house flip needs prices from both houses. No prices for: ${unpriced.join(', ')}.` + scanMarks(c, unpriced)})
-  const plan = craftPlan(live, snapshot, {...args, sort: 'vendor'}, now, db, null, news)
+  const vendorWarnings = p => {
+    const flags = p.warnings.filter(w => !['sell_through_unknown', 'sell_through_low', 'return_house_unknown', 'loses_at_recent_price'].includes(w.code))
+    if (!p.product.vendorObserved && !flags.some(w => w.code === 'vendor_price_unconfirmed'))
+      flags.push({code: 'vendor_price_unconfirmed', item: p.product.item})
+    return flags
+  }
   const crafts = plan.plans.filter(p => p.copper?.vendorProfitBuyingAll > 0).map(p => ({
     profession: p.profession, recipe: p.recipe, product: p.product.name, perCraft: p.product.perCraft,
     reagentCost: p.copper.allReagentsCost, vendorReturn: p.copper.vendorProductsNet, profitPerCraft: p.copper.vendorProfitBuyingAll,
     reagents: p.reagents, ...(p.stations ? {stations: p.stations, stationCostCopper: p.stationCostCopper, breakEvenCrafts: p.breakEvenCrafts ?? null} : {}),
-    warnings: p.warnings, recommendBuy: p.warnings.length === 0}))
+    warnings: vendorWarnings(p), recommendBuy: !vendorWarnings(p).length && !!p.product.vendorObserved && !reserved.has(p.product.item)}))
+  const buyAndVendor = list(books.faction, 'faction'), buyAtNeutralAndVendor = list(books.neutral, 'neutral')
+  for (const row of flips.crossHouse ?? []) if (row.recommendBuy) reserved.add(row.item)
+  const consumed = new Map()
+  for (const row of [...buyAndVendor.items, ...buyAtNeutralAndVendor.items, ...crafts]) {
+    if (!row.recommendBuy) continue
+    const inputs = row.reagents ?? [{item: row.item, need: 1}]
+    const cost = row.buyPrice ?? row.reagentCost + (row.stationCostCopper ?? 0)
+    if (inputs.some(r => reserved.has(r.item) ||
+      (r.unitCost?.source === 'auction' && auctionCost(books.faction[r.item], (consumed.get(r.item) ?? 0) + r.need) == null)) || (flips.remainingCopper != null && cost > flips.remainingCopper)) {
+      row.recommendBuy = false
+      row.warnings = [...row.warnings, {code: 'budget_reserved'}]
+    } else if (flips.remainingCopper == null) {
+      row.goldCheck = (zh(args) ? '余额未知。打开背包核对金币，够付进价再买。' :
+        'Balance unknown. Open your bags and check your gold covers the cost before buying.') + readAgain(c)
+    } else {
+      row.unitsToBuy = 1
+      flips.remainingCopper -= cost
+      if (row.reagents) for (const r of inputs) consumed.set(r.item, (consumed.get(r.item) ?? 0) + r.need)
+      else reserved.add(row.item)
+    }
+  }
   // A recipe held back for a changed ingredient was checked. One without a single cost was not.
   const uncosted = plan.plans.length > 0 && plan.plans.every(p => !p.copper && !p.warnings.some(w => w.code.startsWith('recipe_')))
-  return {character: id, buyAndVendor: list(books.faction, 'faction'), buyAtNeutralAndVendor: list(books.neutral, 'neutral'),
+  return {character: id, buyAndVendor, buyAtNeutralAndVendor, craftReserveCopper: budget.totalCashCopper == null ? null :
+      budget.totalCashCopper + budget.depositCopper + budget.trialReserveCopper + (budget.repairCopper ?? 0),
     sellGuidance, priceSources: priceSources(markets, {...scans, scanProblem: scanProblem(c), scanSteps: scanMarks(c)}, nowMs, {requested: !!context?.auctionMarkets, late: markets.late}),
     ...flips, craftAndVendor: uncosted ? null : crafts,
     ...((news?.checkedAt || news?.marketCheckedAt) && !news.marketUnavailable ? {} : {officialChanges: 'Official change notes were not available, so the 72-hour check did not run.'}),
@@ -2287,45 +2323,85 @@ const boundPlace = (x, ...namers) => LOCATION_BOUND.find(b => b.ids.includes(x.i
 // Every hourly price and first sale carries these. They ask for a second look and do not make a craft unprofitable.
 const ordinaryWarnings = new Set(['stale_price', 'sell_through_unknown', 'sell_through_low', 'insufficient_at_lowest', 'unknown_depth'])
 const RANKS = {
-  turnover: p => p.profitPerDayCopper,
+  turnover: p => p.profitPerDayCopper == null ? null : p.profitPerDayCopper * (p.orderWeight ?? 1),
   profit: p => p.copper?.bestProfitBuyingAll,
   own_mats: p => (p.canCraftNow > 0 ? 1e12 : 0) + (p.copper?.profitVsSellingReagents ?? -1e12),
   vendor: p => p.copper?.vendorProfitBuyingAll,
   neutral: p => p.copper?.neutralProfitBuyingAll,
 }
 
-// Turnover: positive profit per day with sales evidence first, then crafts with no evidence (by unit profit),
-// then those whose evidence shows no profitable sales.
+// Only local evidence can put a plan in the first turnover group.
 function rankPlans(plans, rank) {
-  const score = p => (RANKS[rank](p) ?? -Infinity) * (rank === 'turnover' ? p.orderWeight ?? 1 : 1)
+  const score = p => RANKS[rank](p) ?? -Infinity
   const recommends = p => !p.warnings.length && score(p) > 0
   const tier = p => rank !== 'turnover' || !p.copper || p.atRecentPrice?.profitPerUnitCopper <= 0 ? 0
-    // A vendor buys at once. By profit a day it stands beside the slowest measured sellers.
-    : p.profitPerDayCopper > 0 ? 4 - paceTier(p.pace ?? 'slow_market')
+    : p.profitPerDayCopper > 0 && p.salesBasis !== 'region_reference' ? 2
     : p.profitPerDayCopper == null && p.profitPerUnitCopper > 0 ? 1 : 0
   const secondary = p => (rank === 'turnover' ? p.profitPerUnitCopper : null) ?? -Infinity
   return plans.sort((a, b) => Number(recommends(b)) - Number(recommends(a)) || tier(b) - tier(a) || score(b) - score(a) ||
     secondary(b) - secondary(a))
 }
 
-// sellRecommendations is ranked again once the public snapshot arrives. Give the plans the same sales estimate, so one
-// answer never shows two rates for an item. Order only within a page: the next page is built without the snapshot.
-export function withPlanRates(plans, rates = {}, house = 'faction') {
+const vendorMargin = (net, cost, station = 0) =>
+  net == null || cost == null || station == null ? null : net - cost - station
+
+// One quantity and quote per comparison. The cash cart already deducted stock.
+function applyQuote(plan, unit, rates) {
+  if (unit.reagentCostCopper == null && plan.reagentCostCopper != null) return plan
+  Object.assign(plan, unit)
+  const totals = plan.copper
+  if (!totals || !plan.product || !plan.reagentsComplete) return plan
+  const item = plan.product.item, qty = plan.quantity * (plan.product.expectedPerCraft ?? plan.product.perCraft)
+  const value = h => rates[h]?.[item]?.recipes?.[plan.recipeId]
+  const faction = value('faction'), neutral = value('neutral')
+  const total = plan.reagentCostCopper = totals.allReagentsCost = unit.reagentCostCopper
+  totals.buyMissingReagents = plan.missingReagentCostCopper = plan.shoppingList.totalCopper
+  if (unit.profitPerUnitCopper == null && total != null && plan.product.vendorSellEach == null) {
+    totals.basis = 'before_unknown_deposit'
+    plan.verdict = 'verify_prices'
+    return plan
+  }
+  const profit = q => q?.profitPerUnitCopper == null ? null : Math.round(q.profitPerUnitCopper * qty)
+  const proceeds = q => profit(q) == null ? null : Math.round((q.unitCostCopper + q.profitPerUnitCopper) * qty)
+  totals.sellProductsNet = proceeds(faction)
+  totals.profitIfBuyingAllReagents = profit(faction)
+  if (neutral || plan.product.neutralAuction) {
+    totals.neutralProductsNet = proceeds(neutral)
+    totals.neutralProfitBuyingAll = profit(neutral)
+  }
+  totals.vendorProfitBuyingAll = vendorMargin(totals.vendorProductsNet, total, plan.stationCostCopper)
+  const vendor = totals.vendorProfitBuyingAll != null && totals.vendorProfitBuyingAll > (profit(faction) ?? -Infinity)
+  totals.bestOutlet = vendor ? 'vendor' : profit(faction) != null ? 'auction' : null
+  totals.bestProfitBuyingAll = vendor ? totals.vendorProfitBuyingAll : profit(faction)
+  const best = vendor ? totals.vendorProductsNet : totals.sellProductsNet
+  totals.profitVsSellingReagents = best == null || totals.sellReagentsInsteadNet == null ? null : best - totals.sellReagentsInsteadNet
+  if (unit.profitPerUnitCopper == null || unit.profitPerUnitCopper <= 0 || unit.atRecentPrice?.profitPerUnitCopper <= 0)
+    plan.verdict = 'verify_prices'
+  if (plan.houseChoice && neutral?.profitPerUnitCopper != null)
+    plan.houseChoice = houseChoice(plan, neutral.profitPerUnitCopper, rates.neutral[item])
+  if (!unit.atRecentPrice) delete plan.atRecentPrice
+  return plan
+}
+
+// Apply the economic record on every route. Only a market ranking replaces observed rates.
+export function withPlanRates(plans, rates = {}, house = 'faction', market = true) {
+  if (market && rates.refresh) plans = rates.refresh(plans)
   return plans.map(plan => {
     const rate = rates[house]?.[plan.product?.item]
     const unit = rate?.recipes?.[plan.recipeId]
     if (unit && plan.salesBasis !== 'vendor_sale') {
-      plan = {...plan, ...unit}
-      if (plan.dailyLimit) plan.dailyLimit = {...plan.dailyLimit, profitPerUnitCopper: Math.min(plan.dailyLimit.profitPerUnitCopper, unit.profitPerUnitCopper)}
+      plan = applyQuote({...plan, copper: plan.copper && {...plan.copper}}, unit, rates)
+      if (!market && plan.copper) plan.profitPerDayCopper = planPerDay(plan, plan.salesPerDay)
+      if (plan.dailyLimit && unit.profitPerUnitCopper != null) plan.dailyLimit = {...plan.dailyLimit, profitPerUnitCopper: Math.min(plan.dailyLimit.profitPerUnitCopper, unit.profitPerUnitCopper)}
     }
-    if (!plan.copper || plan.salesBasis === 'vendor_sale' || rate?.salesPerDay == null) return plan
-    const {ownSoldPerDay, marketUnitsDroppedPerDay, sharePercent, shareBasis, orderWeight, ...rest} = plan
-    return {...rest, salesPerDay: rate.salesPerDay, salesBasis: rate.salesBasis, pace: rate.pace, ...(rate.orderWeight ? {orderWeight: rate.orderWeight} : {}), profitPerDayCopper: planPerDay(plan, rate.salesPerDay),
+    if (!market || !plan.copper || plan.salesBasis === 'vendor_sale' || rate?.salesPerDay == null) return plan
+    const {ownSoldPerDay, marketUnitsDroppedPerDay, sharePercent, shareBasis, ...rest} = plan
+    return {...rest, salesPerDay: rate.salesPerDay, salesBasis: rate.salesBasis, pace: rate.pace, orderWeight: rate.orderWeight, profitPerDayCopper: planPerDay(plan, rate.salesPerDay),
       ...(rate.sharePercent != null ? {sharePercent: rate.sharePercent, shareBasis: rate.shareBasis} : {}),
       ...(rate.dropsPerDay != null ? {marketUnitsDroppedPerDay: rate.dropsPerDay} : {})}
   })
 }
-export const rankPlanPage = plans => rankPlans([...plans], 'turnover')
+export const rankPlanPage = (plans, rank) => rankPlans([...plans], rank)
 
 const exactName = (term, ...names) => names.some(name => typeof name === 'string' && name.trim().toLowerCase() === term)
 
@@ -2340,23 +2416,18 @@ function compactCraftCost({x, r, recipe, qty, limit, makes, onlyAt, mats, incomp
     if (discount && !paid) observe(discount.src, discount.as_of)
   }
   const flags = new Set()
-  for (const row of [...all.raw, ...missing.raw]) {
-    const price = row.auction
-    if (price) {
-      observe(price.source, price.seen ?? price.day ?? null)
-      for (const {code} of warnings(row.item, price, row.need, false)) flags.add(code)
-      if (price.stale) flags.add('stale_price')
-    } else if (row.unitCost.source === 'vendor') observeVendor(row.item)
-  }
-  for (const row of shopping.shoppingList.items) {
-    if (row.source === 'vendor') {
-      observeVendor(row.item)
-      continue
-    }
-    const price = book[row.item]
+  const observePrice = (item, price, count) => {
     observe(price.source, price.seen ?? price.day ?? null)
-    for (const {code} of warnings(row.item, price, row.quantity, false)) flags.add(code)
+    for (const {code} of warnings(item, price, count, false)) flags.add(code)
     if (price.stale) flags.add('stale_price')
+  }
+  for (const {item, auction, need, unitCost} of [...all.raw, ...missing.raw]) {
+    if (auction) observePrice(item, auction, need)
+    else if (unitCost.source === 'vendor') observeVendor(item)
+  }
+  for (const {item, source, quantity} of shopping.shoppingList.items) {
+    if (source === 'vendor') observeVendor(item)
+    else observePrice(item, book[item], quantity)
   }
   const observeRecipes = order => {
     if (!order?.parts) return
@@ -2369,8 +2440,8 @@ function compactCraftCost({x, r, recipe, qty, limit, makes, onlyAt, mats, incomp
   const fullCost = incomplete ? null : all.total
   const missingCost = incomplete ? null : missing.total
   if (limit && qty > limit.max) flags.add(limit.max ? 'cooldown_limits_quantity' : 'on_cooldown')
-  const missingDepth = !incomplete && fullCost === null && mats.some(([item, n], index) =>
-    !orders[index] && n * qty > 1 && book[item]?.kind === 'lowest' && !book[item].depth?.length)
+  const missingDepth = !incomplete && mats.some(([item, n], index) =>
+    n * qty > 1 && book[item]?.kind === 'lowest' && (book[item].estimate || (!orders[index] && !book[item].depth?.length)))
   if (incomplete) flags.add('unreadable_reagent_quantity')
   if (excludedRecipes.size) flags.add('intermediate_recipe_changed')
   if (missingCost === null || fullCost === null || shopping.shoppingList.totalCopper === null) flags.add('cost_unknown')
@@ -2379,6 +2450,7 @@ function compactCraftCost({x, r, recipe, qty, limit, makes, onlyAt, mats, incomp
   const estimated = [...all.raw, ...missing.raw].some(row => row.auction?.estimate) ||
     shopping.shoppingList.items.some(row => row.source !== 'vendor' && book[row.item]?.estimate)
   const note = 'Collect bank and mail stock.' +
+    (flags.has('stale_price') ? ' Refresh stale auction prices.' + steps('auction_scan:faction') : '') +
     (estimated ? ' Costs from a quick scan assume every unit is listed at the lowest price, so expect to pay more.' : '') +
     (flags.has('stock_incomplete') ? ' Stock may be incomplete.' + steps(!bank && 'bank', (!mail || mail.uncertain) && 'mailbox', !bags && 'reload') : '')
   return {status: flags.size ? 'partial' : 'known', recipe, recipeId: x.id ?? x.spell ?? null, quantity: qty,
@@ -2394,14 +2466,11 @@ function compactCraftCost({x, r, recipe, qty, limit, makes, onlyAt, mats, incomp
     ...(onlyAt ? {onlyAt} : {})}
 }
 
-// Match the first-page recommendation path before loading optional caches.
-// A question about one profession, or sorted by profit, gets the table of paying crafts without the market report.
+// Choose the same first-page scope before loading public quotes.
 export const craftReportRequested = args => !args.recipe && args.item == null &&
   args.focus !== 'cost' && !['own_mats', 'vendor'].includes(args.sort) && !(args.offset > 0)
 
-// Both addon rosters contain learned recipes. A retained window can outlive
-// its profession, so reconcile it with the current profession list before
-// building plans, including every intermediate in the replacement basket.
+// Reconcile saved and current professions before resolving any intermediate.
 function learnedCraftSets(c, saved) {
   const skills = c?.sections?.skills?.data?.skills ?? []
   const roster = skills.some(s => s.kind === 'profession')
@@ -2471,6 +2540,14 @@ function levelingInventory(id, bags, bank, altStock, region, facts, now, job) {
     }}
 }
 
+// Without a recipe nothing was compared, so zero would read as a result.
+export function craftCounts(plans) {
+  const priced = plans.filter(p => p.copper)
+  return {recipes: plans.length, priced: priced.length, ...(plans.length ? {
+      profitableBuyingAll: priced.filter(p => p.warnings.every(w => ordinaryWarnings.has(w.code)) && Math.max(p.copper.bestProfitBuyingAll, p.copper.neutralProfitBuyingAll ?? -Infinity) > 0).length,
+      vendorFlips: priced.filter(p => !p.warnings.length && p.product.vendorObserved && p.copper.vendorProfitBuyingAll > 0).length} : {profitableBuyingAll: null, vendorFlips: null})}
+}
+
 function craftPlan(live, snapshot, args, now, db, reference, news, context) {
   const [id, c] = pickCharacter(live, args, snapshot)
   const snapChar = snapshot?.characters?.find(x => x.id === id) || null
@@ -2509,8 +2586,6 @@ function craftPlan(live, snapshot, args, now, db, reference, news, context) {
   const book = priceBook(c, snapshot, snapChar, now, 'faction', wanted, scans)
   const nbook = leveling ? null : priceBook(c, snapshot, snapChar, now, 'neutral', wanted, scans)
   const facts = vendorFacts(c, snapChar, snapshot)
-  const costs = costBook(book, facts)
-  const vendorBuy = item => vendorPrice(facts[item], book[item])
   const names = itemNames(c, snapChar, args, null, {...snapshot?.auctionItems?.itemNames, ...(zh(args) ? snapshot?.auctionItems?.itemNamesZh : {})})
   const itemName = item => zh(args) ? names[item] : englishItem(db, item, names[item], snapshot?.auctionItems?.itemNamesZh?.[item])
   const rname = recipeNamer(snapChar, args, db)
@@ -2564,330 +2639,372 @@ function craftPlan(live, snapshot, args, now, db, reference, news, context) {
       book, publicPrices: context?.planPrices, facts, makers, itemName, recipeName: rname,
       recipeStamp: r => ({src: r.source, as_of: iso(r.eventTime)}), auctionCost, now})}
   }
-  const excludedRecipes = new Set()
-  // Cost a requested quantity at each step, including whole intermediate crafts.
-  const purchase = (item, need, depth = 0, path = new Set()) => {
-    if (!need) return {total: 0}
-    const ah = costs[item], vbuy = vendorBuy(item)
-    const total = auctionCost(ah, need)
-    let best = total === null ? null : {item, need, total, source: 'auction'}
-    if (vbuy && (!best || vbuy * need <= best.total)) best = {item, need, total: vbuy * need, source: 'vendor'}
-    if (depth < 4 && !path.has(item)) {
-      if (compact && outdated.has(item)) excludedRecipes.add(outdated.get(item))
-      const next = new Set(path).add(item)
-      for (const m of makers[item] || []) {
-        const count = Math.ceil(need / m.makes)
-        if (m.limit && (count > m.limit.max || path.has(m.limit.key))) continue
-        const inner = m.limit ? new Set(next).add(m.limit.key) : next
-        const parts = m.mats.map(([mid, n]) => purchase(mid, n * count, depth + 1, inner))
-        if (parts.some(p => !p)) continue
-        const sum = parts.reduce((s, p) => s + p.total, 0)
-        if (!best || sum < best.total) best = {total: sum, source: 'craft', via: rname(m.x), parts, ...(m.station ? {station: m.station} : {}),
-          perDay: Math.min(m.limit?.perDay ?? Infinity, ...parts.map(p => p.perDay ?? Infinity)),
-          ...(compact ? {recipeSource: m.r.source, recipeAsOf: iso(m.r.eventTime)} : {})}
-      }
-    }
-    return best
-  }
-  // Every object the product and its self-made materials need, each once: a batch pays for it no matter how much it makes.
-  const stationsFor = (x, orders) => {
-    const found = new Map()
-    const add = station => { if (station) found.set(station.name, station) }
-    const walk = order => { add(order?.station); order?.parts?.forEach(walk) }
-    add(stationOf(x, zh(args)))
-    orders.forEach(walk)
-    return [...found.values()].map(station => pricedStation(station, (item, need) => purchase(item, need)?.total ?? null))
-  }
-  // Reprice the combined basket so two intermediate recipes cannot buy the same cheapest units.
-  const basket = orders => {
-    const acc = {}
-    const add = p => {
-      if (p?.parts) p.parts.forEach(add)
-      else if (p?.need) {
-        const a = acc[p.item + ':' + p.source] ||= {...p, need: 0}
-        a.need += p.need
-      }
-    }
-    orders.forEach(add)
-    const raw = Object.values(acc).map(p => {
-      const ah = p.source === 'auction' ? costs[p.item] : null
-      const cost = ah ? auctionCost(ah, p.need) : facts[p.item].buy * p.need
-      return {item: p.item, name: itemName(p.item), need: p.need, costForNeed: cost,
-        unitCost: {source: p.source, copper: cost === null ? null : cost / p.need},
-        ...(ah ? {auction: priceOf(book[p.item])} : {})}
-    })
-    return {raw, total: orders.some(p => !p) || raw.some(p => p.costForNeed === null)
-      ? null : raw.reduce((sum, p) => sum + p.costForNeed, 0)}
-  }
-  const vendorUpside = ({raw, total}) => unconfirmedVendor(raw.filter(row => row.unitCost.source === 'auction')
-    .map(row => [row.item, row.need, row.costForNeed]), total, facts, book)
-  const plans = [], matches = [], historical = new Map(), planStations = new Map()
+  const matches = [], historical = new Map(), planStations = new Map()
   const planKey = (recipeId, item) => recipeId + ':' + item
   const chef = masterChef(c?.sections?.legacy)
   const discount = vendorDiscount(c) ? {src: (c.sections.legacy.source || 'ForeverLink') + '/legacy',
     as_of: iso(c.sections.legacy.eventTime)} : null
-  for (const [prof, r] of Object.entries(sets)) {
-    if (profTerm && ![prof, r.data.profession].some(name => name?.toLowerCase().includes(profTerm)) && !String(profName(prof, {lang: 'zh'})).includes(profTerm) &&
-        !String(profName(prof, {lang: 'en'}, db, r.data.skillLine)).toLowerCase().includes(profTerm)) continue
-    for (const x of r.data.recipes) {
-      if (compact ? !exactProduct(x) : itemFilter != null && x.item !== itemFilter) continue
-      const aliases = [x.name, chineseRecipe(x), englishRecipe(x), String(x.id ?? x.spell ?? '')]
-      if (filter && !(compact || /^\d+$/.test(filter.trim()) ? exactName(filter.trim(), ...aliases)
-        : [...aliases, itemName(x.item), names[x.item], snapshot?.auctionItems?.itemNames?.[x.item], snapshot?.auctionItems?.itemNamesZh?.[x.item],
-          db?.items?.[x.item]?.n, db?.items?.[x.item]?.zn].some(n => itemNameKey(String(n ?? '')).includes(filterKey)))) continue
-      planStations.set(planKey(x.id ?? x.spell ?? null, x.item), stationOf(x, zh(args)))
-      const bound = boundPlace(x, chineseRecipe, englishRecipe)
-      const onlyAt = bound?.[zh(args) ? 'zh' : 'en']
-      if (compact) matches.push({item: x.item, recipe: rname(x), recipeId: x.id ?? x.spell ?? null, src: r.source,
-        as_of: iso(r.eventTime), ...(onlyAt ? {onlyAt} : {})})
-      if (bound && !withBound) continue
-      const rows = (x.mats || []).filter(m => Array.isArray(m) && m[0] > 0)
-      const mats = rows.filter(m => reagentQuantity(m) !== null)
-      if (!rows.length) continue
-      const incomplete = mats.length !== rows.length
-      const makes = yieldOf(x)
-      const change = outdated.get(recipeKey(x))
-      if (change) {
-        // Keep the captured identity so an exact lookup never becomes an
-        // external miss. Historical comparisons still need the old counts.
-        const invalid = {recipe:rname(x), recipeId:x.id ?? x.spell ?? null, quantity:qty, as_of:iso(r.eventTime),
-          product:{item:x.item, name:itemName(x.item), perCraft:makes}, reagentsComplete:false,
-          reagentCostCopper:null, missingReagentCostCopper:null, shoppingList:{totalCopper:null, items:[]}, decisions:[],
-          why:(zh(args) ? '配方已变更，请重新打开专业窗口核对材料。' : 'Recipe changed. Reopen the profession to verify reagents.') + steps('recipes')}
-        // A spell title alone cannot establish which unmapped input changed.
-        // Allow a requested capture comparison, never a cart, margin or maker.
-        if (change.titleOnly && (itemFilter != null || filter) && !incomplete) {
-          const cart = basket(mats.map(([item,n]) => purchase(item,n * qty)))
-          invalid.reagentCostCopper = cart.total
-          invalid.priceSources = cart.raw.map(({auction}) => auction ? {src:auction.source, as_of:auction.seen ?? auction.day}
-            : {src:'DungeonsForeverProf vendor catalog (unverified for Forever)', as_of:null, why:'Catalog price has no capture time.'})
-          invalid.why = zh(args) ? '仅配方名称匹配。费用按已记录的材料计算，请先核对配方。' :
-            'Only the recipe title matched. Cost is for the captured inputs only. Verify the recipe before buying.'
-        }
-        if (compact) plans.push({...invalid, status:'partial', src:r.source, warnings:['recipe_changed'], change,
-          canCraftFromBags:null, canCraftFromObservedStock:null})
-        else {
-          const plan = {...invalid, profession:profName(prof,args,db,r.data.skillLine), recipeSource:r.source, ...(onlyAt ? {onlyAt} : {}),
-            warnings:[{code:'recipe_changed', ...change}], confidence:'low', verdict:'verify_recipe', reagents:[],
-            craftSteps:[], canCraftNow:null, profitPerDayCopper:null, profitPerUnitCopper:null}
-          plans.push(plan)
-          if (recommend) historical.set(plan, {...plan, reagentsComplete:!incomplete,
-            reagents:mats.map(([item, n]) => ({item, name:itemName(item), need:n * qty}))})
-        }
+  // Sale prices use the credible low. Purchases walk the depth at or above p25.
+  const output = p => p?.listCopper ? {...p, copper: p.listCopper} : p
+  const prepare = (source, house, price) => {
+    const view = {...source}
+    for (const item of new Set(wanted)) {
+      const quote = price(item, house)
+      if (!quote) {
+        if (source[item]?.kind === 'lowest' && source[item].ageSeconds != null) delete view[item]
         continue
       }
-      const limit = limitOf(x, prof), clock = new Set(limit ? [limit.key] : [])
-      const shopping = craftShopping({mats, quantity: qty, limit, product: x.item, recipe: rname(x), makes: x.min > 0 ? x.min : null,
-        onlyAt, station: stationOf(x, zh(args)), incomplete,
-        stockIncomplete: !bags || !bank || !mail || mail.uncertain, makers, stock, itemName, recipeName: rname,
-        recipeStamp: maker => ({src: maker.source, as_of: iso(maker.eventTime)}),
-        book: costs, vendorPrice: vendorBuy,
-        vendorStamp: item => facts[item].buyStamp ??
-          {src: 'DungeonsForeverProf vendor catalog (unverified for Forever)', as_of: null, ...(discount ? {discount} : {})}, auctionCost, compact})
-      const bonus = makes && prof === 'Cooking' ? chef : null
-      const expected = bonus ? makes + bonus.chancePercent / 100 : makes
-      if (compact) {
-        const full = mats.map(([mid, n]) => purchase(mid, n * qty, 0, clock))
-        const rest = mats.map(([mid, n]) => {
-          const available = stock(mid).total
-          return available === null ? null : purchase(mid, Math.max(0, n * qty - available), 0, clock)
-        })
-        const all = basket(full)
-        const stations = stationsFor(x, full)
-        const cost = compactCraftCost({x, r, recipe: rname(x), qty, limit, makes, onlyAt, mats, incomplete, bags, bank, mail, excludedRecipes,
-          all, missing: basket(rest), orders: [...full, ...rest], stock, discount, shopping, book, facts})
-        const upside = !incomplete && vendorUpside(all)
-        if (upside) cost.unconfirmedVendor = upside
-        Object.assign(cost, requiredNames(x))
-        if (stations.length) {
-          Object.assign(cost, {stations, stationCostCopper: stationTotal(stations), stationNote: stationNote(zh(args))})
-          if (cost.stationCostCopper == null) cost.warnings.push('station_cost_unknown')
+      const {hourly, left, removals, ...fields} = quote
+      view[item] = source[item]?.seen === fields.seen ? {...source[item], ...fields} : fields
+    }
+    return view
+  }
+  function priceRecipes(book, nbook, only) {
+    const plans = [], costs = costBook(book, facts)
+    const vendorBuy = item => vendorPrice(facts[item], book[item])
+    const excludedRecipes = new Set()
+    // Cost a requested quantity at each step, including whole intermediate crafts.
+    const purchase = (item, need, depth = 0, path = new Set()) => {
+      if (!need) return {total: 0}
+      const ah = costs[item], vbuy = vendorBuy(item)
+      const total = auctionCost(ah, need)
+      let best = total === null ? null : {item, need, total, source: 'auction'}
+      if (vbuy && (!best || vbuy * need <= best.total)) best = {item, need, total: vbuy * need, source: 'vendor'}
+      if (depth < 4 && !path.has(item)) {
+        if (compact && outdated.has(item)) excludedRecipes.add(outdated.get(item))
+        const next = new Set(path).add(item)
+        for (const m of makers[item] || []) {
+          const count = Math.ceil(need / m.makes)
+          if (m.limit && (count > m.limit.max || path.has(m.limit.key))) continue
+          const inner = m.limit ? new Set(next).add(m.limit.key) : next
+          const parts = m.mats.map(([mid, n]) => purchase(mid, n * count, depth + 1, inner))
+          if (parts.some(p => !p)) continue
+          const sum = parts.reduce((s, p) => s + p.total, 0)
+          if (!best || sum < best.total) best = {total: sum, source: 'craft', via: rname(m.x), parts, ...(m.station ? {station: m.station} : {}),
+            perDay: Math.min(m.limit?.perDay ?? Infinity, ...parts.map(p => p.perDay ?? Infinity)),
+            ...(compact ? {recipeSource: m.r.source, recipeAsOf: iso(m.r.eventTime)} : {})}
         }
-        if (news?.marketUnavailable) {
-          cost.status = 'partial'
-          cost.warnings.push('recipe_unverified')
-        }
-        cost.expectedYield = expected
-        if (bonus) cost.masterChef = bonus
-        cost.unitCostCopper = expected && all.total != null && !incomplete && cost.stationCostCopper !== null && !cost.stationCostCopper ? round2(all.total / (qty * expected)) : null
-        cost.profitPerUnitCopper = null
-        historical.set(cost, {...cost, recipeSource: r.source, product: {item: x.item, perCraft: makes, expectedPerCraft: expected},
-          profession: prof, reagents: mats.map(([item, n]) => ({item, need: n * qty}))})
-        plans.push(cost)
-        continue
       }
-      const reagents = rows.map(([mid, n]) => {
-        const have = stock(mid), ah = book[mid]
-        // An unreadable count stays listed with an unknown need; it is never costed as one.
-        if (reagentQuantity([mid, n]) === null) return {item: mid, name: itemName(mid), need: null, quantityKnown: false,
-          have: {...have, ...stockStamp}, toBuy: null, unitCost: null, auction: priceOf(ah), costForNeed: null, costForMissing: null,
-          resaleEach: null}
-        const need = n * qty
-        const toBuy = have.total === null ? null : Math.max(0, need - have.total)
-        const full = purchase(mid, need, 0, clock), missing = toBuy === null ? null : purchase(mid, toBuy, 0, clock)
-        const cost = full ? {copper: full.total / need, source: full.source, ...(full.via ? {craftWith: full.via} : {})} : null
-        return {item: mid, name: itemName(mid), need, have: {...have, ...stockStamp}, toBuy, unitCost: cost, auction: priceOf(ah),
-          costForNeed: full?.total ?? null, costForMissing: missing?.total ?? null,
-          resaleEach: ah?.kind === 'lowest' ? ah.copper : facts[mid]?.sell ?? null, _full: full, _missing: missing}
+      return best
+    }
+    // Every object the product and its self-made materials need, each once: a batch pays for it no matter how much it makes.
+    const stationsFor = (x, orders) => {
+      const found = new Map()
+      const add = station => { if (station) found.set(station.name, station) }
+      const walk = order => { add(order?.station); order?.parts?.forEach(walk) }
+      add(stationOf(x, zh(args)))
+      orders.forEach(walk)
+      return [...found.values()].map(station => pricedStation(station, (item, need) => purchase(item, need)?.total ?? null))
+    }
+    // Reprice the combined basket so two intermediate recipes cannot buy the same cheapest units.
+    const basket = orders => {
+      const acc = {}
+      const add = p => {
+        if (p?.parts) p.parts.forEach(add)
+        else if (p?.need) {
+          const a = acc[p.item + ':' + p.source] ||= {...p, need: 0}
+          a.need += p.need
+        }
+      }
+      orders.forEach(add)
+      const raw = Object.values(acc).map(p => {
+        const ah = p.source === 'auction' ? costs[p.item] : null
+        const cost = ah ? auctionCost(ah, p.need) : facts[p.item].buy * p.need
+        return {item: p.item, name: itemName(p.item), need: p.need, costForNeed: cost,
+          unitCost: {source: p.source, copper: cost === null ? null : cost / p.need},
+          ...(ah ? {auction: priceOf(book[p.item])} : {})}
       })
-      const known = reagents.filter(m => m.need !== null)
-      const stations = stationsFor(x, known.map(m => m._full))
-      const all = basket(known.map(m => m._full)), missing = basket(known.map(m => m._missing))
-      const out = book[x.item], nout = nbook[x.item], f = facts[x.item] || {}
-      const sellThrough = Object.fromEntries(['faction', 'neutral'].flatMap(house => {
-        const m = byHouse[house][x.item]
-        return m?.sellThroughRate != null ? [[house, m]] : []
-      }))
-      const tradable = canTrade(f)
-      const product = {item: x.item, name: itemName(x.item), perCraft: makes, total: makes == null ? null : makes * qty, auction: priceOf(out),
-        ...(bonus ? {masterChef: bonus, expectedPerCraft: expected} : {}),
-        ...(nout ? {neutralAuction: priceOf(nout)} : {}), ...(f.sellObserved ? {vendorObserved:true} : {}), ...(f.sellStamp ? {vendorSource:f.sellStamp} : {}), vendorSellEach: f.sell ?? null, bindOnPickup: f.bind == null ? null : f.bop,
-        ...(Object.keys(sellThrough).length ? {sellThrough} : {})}
-      const missingPrices = [...new Set([...known.filter(m => !m.unitCost).map(m => m.item),
-        ...all.raw.filter(m => m.costForNeed === null).map(m => m.item), ...(out || nout || f.sell != null ? [] : [x.item])])]
-      const raw = all.raw
-      const flags = [...[...raw, ...missing.raw].flatMap(m => warnings(m.item, m.auction, m.need)),
-        ...known.flatMap(m => warnings(m.item, m.auction, !m.unitCost ? m.need : 1, false)),
-        ...(tradable !== false ? [out, nout].flatMap(p => warnings(x.item, p)) : [])]
-      if (news?.marketUnavailable) flags.push({code:'recipe_unverified'})
-      if (limit && qty > limit.max) flags.push({code: limit.max ? 'cooldown_limits_quantity' : 'on_cooldown', item: x.item})
-      if (tradable !== false && rank !== 'vendor') {
-        const house = rank === 'neutral' ? 'neutral' : 'faction'
-        const rate = sellThrough[house]?.sellThroughRate
-        if (sellThrough[house]?.unassignedFailures) flags.push({code: 'return_house_unknown', item: x.item, house})
-        if (rate == null || rate < 0.5) flags.push({code: rate == null ? 'sell_through_unknown' : 'sell_through_low', item: x.item, house})
-      }
-      const cautions = [...new Map(flags.map(w => [`${w.code}:${w.item}:${w.house}`, w])).values()]
-      const stalePrices = [...new Set(cautions.filter(w => w.code === 'stale_price').map(w => w.item))]
-      for (const m of reagents) { delete m._full; delete m._missing }
-      const plan = {profession: profName(prof, args, db, r.data.skillLine), recipe: rname(x), recipeSource: r.source,
-        recipeId: x.id ?? x.spell ?? null, quantity: qty, as_of: iso(r.eventTime),
-        ...recipeEffect(x, prof), product, ...(filter || itemFilter != null ? requiredNames(x) : {}), ...(stations.length ? {stations, stationCostCopper: stationTotal(stations)} : {}), ...(limit ? {cooldown: limit.shown} : {}), reagents,
-        reagentsComplete: !incomplete, reagentCostCopper: incomplete ? null : all.total,
-        missingReagentCostCopper: incomplete ? null : missing.total,
-        ...shopping,
-        ...(raw.length !== reagents.length || reagents.some(m => m.unitCost?.source === 'craft') ? {rawMaterials: raw} : {}),
-        ...(bound ? {onlyAt: bound[zh(args) ? 'zh' : 'en']} : {}),
-        canCraftNow: stockKnown && !incomplete ? Math.min(limit?.max ?? Infinity, ...mats.map(([mid, n]) => Math.floor(stock(mid).total / n))) : null,
-        missingPrices, stalePrices, warnings: cautions, confidence: cautions.length ? 'low' : 'high', ...(incomplete ? {warning: 'Some reagent counts were unreadable (need null). No total is given; do not assume one of each.' + steps('recipes')} : {})}
-      if (plan.stations && plan.stationCostCopper === null) {
-        plan.warnings.push({code: 'station_cost_unknown', item: x.item})
-        plan.confidence = 'low'
-      }
-      if (all.total !== null && !incomplete && makes !== null) {
-        const sellReagentsNet = reagents.every(m => m.resaleEach != null)
-          ? Math.floor(reagents.reduce((s, m) => s + m.resaleEach * m.need, 0) * (1 - AH_CUT)) : null
-        const ahNet = out && tradable ? Math.floor(out.copper * expected * qty * (1 - AH_CUT)) : null
-        const vendorNet = typeof f.sell === 'number' ? Math.floor(f.sell * expected * qty) : null
-        const neutralNet = nout && tradable ? Math.floor(nout.copper * expected * qty * (1 - NEUTRAL_AH_CUT)) : null
-        const comparableAH = out?.kind === 'lowest' ? ahNet : null
-        const outlet = comparableAH !== null && comparableAH >= (vendorNet ?? -Infinity) ? 'auction' : vendorNet !== null ? 'vendor' : null
-        const best = outlet === 'auction' ? comparableAH : vendorNet
-        const profit = best === null ? null : best - all.total
-        plan.copper = {buyMissingReagents: missing.total, allReagentsCost: all.total, sellReagentsInsteadNet: sellReagentsNet,
-          sellProductsNet: ahNet, vendorProductsNet: vendorNet, bestOutlet: outlet,
-          profitVsSellingReagents: best === null || sellReagentsNet === null ? null : best - sellReagentsNet, bestProfitBuyingAll: profit,
-          profitIfBuyingAllReagents: comparableAH === null ? null : comparableAH - all.total,
-          vendorProfitBuyingAll: vendorNet === null ? null : vendorNet - all.total,
-          ...(neutralNet !== null ? {neutralProductsNet: neutralNet, neutralProfitBuyingAll: nout.kind === 'lowest' ? neutralNet - all.total : null} : {})}
-        plan.verdict = news?.marketUnavailable ? 'verify_recipe' : limit && qty > limit.max ? 'wait_for_cooldown' : cautions.length ? 'verify_prices'
-          : profit > 0 ? (outlet === 'vendor' ? 'buy_craft_vendor' : 'buy_craft_auction')
-          : best > sellReagentsNet ? 'craft_own_mats_only' : outlet ? 'sell_reagents_instead' : 'unknown'
-        const soldToVendor = rank === 'vendor' ? vendorNet > all.total : outlet === 'vendor' && (profit > 0 || best > sellReagentsNet)
-        if (soldToVendor && !f.sellObserved) {
-          plan.warnings.push({code: 'vendor_price_unconfirmed', item: x.item})
+      return {raw, total: orders.some(p => !p) || raw.some(p => p.costForNeed === null)
+        ? null : raw.reduce((sum, p) => sum + p.costForNeed, 0)}
+    }
+    const vendorUpside = ({raw, total}) => unconfirmedVendor(raw.filter(row => row.unitCost.source === 'auction')
+      .map(row => [row.item, row.need, row.costForNeed]), total, facts, book)
+    for (const [prof, r] of Object.entries(sets)) {
+      if (profTerm && ![prof, r.data.profession].some(name => name?.toLowerCase().includes(profTerm)) && !String(profName(prof, {lang: 'zh'})).includes(profTerm) &&
+          !String(profName(prof, {lang: 'en'}, db, r.data.skillLine)).toLowerCase().includes(profTerm)) continue
+      for (const x of r.data.recipes) {
+        if (only && !only.has(planKey(x.id ?? x.spell ?? null, x.item))) continue
+        if (compact ? !exactProduct(x) : itemFilter != null && x.item !== itemFilter) continue
+        const aliases = [x.name, chineseRecipe(x), englishRecipe(x), String(x.id ?? x.spell ?? '')]
+        if (filter && !(compact || /^\d+$/.test(filter.trim()) ? exactName(filter.trim(), ...aliases)
+          : [...aliases, itemName(x.item), names[x.item], snapshot?.auctionItems?.itemNames?.[x.item], snapshot?.auctionItems?.itemNamesZh?.[x.item],
+            db?.items?.[x.item]?.n, db?.items?.[x.item]?.zn].some(n => itemNameKey(String(n ?? '')).includes(filterKey)))) continue
+        planStations.set(planKey(x.id ?? x.spell ?? null, x.item), stationOf(x, zh(args)))
+        const bound = boundPlace(x, chineseRecipe, englishRecipe)
+        const onlyAt = bound?.[zh(args) ? 'zh' : 'en']
+        if (compact) matches.push({item: x.item, recipe: rname(x), recipeId: x.id ?? x.spell ?? null, src: r.source,
+          as_of: iso(r.eventTime), ...(onlyAt ? {onlyAt} : {})})
+        if (bound && !withBound) continue
+        const rows = (x.mats || []).filter(m => Array.isArray(m) && m[0] > 0)
+        const mats = rows.filter(m => reagentQuantity(m) !== null)
+        if (!rows.length) continue
+        const incomplete = mats.length !== rows.length
+        const makes = yieldOf(x)
+        const change = outdated.get(recipeKey(x))
+        if (change) {
+          // Keep the captured identity so an exact lookup never becomes an
+          // external miss. Historical comparisons still need the old counts.
+          const invalid = {recipe:rname(x), recipeId:x.id ?? x.spell ?? null, quantity:qty, as_of:iso(r.eventTime),
+            product:{item:x.item, name:itemName(x.item), perCraft:makes}, reagentsComplete:false,
+            reagentCostCopper:null, missingReagentCostCopper:null, shoppingList:{totalCopper:null, items:[]}, decisions:[],
+            why:(zh(args) ? '配方已变更，请重新打开专业窗口核对材料。' : 'Recipe changed. Reopen the profession to verify reagents.') + steps('recipes')}
+          // A spell title alone cannot establish which unmapped input changed.
+          // Allow a requested capture comparison, never a cart, margin or maker.
+          if (change.titleOnly && (itemFilter != null || filter) && !incomplete) {
+            const cart = basket(mats.map(([item,n]) => purchase(item,n * qty)))
+            invalid.reagentCostCopper = cart.total
+            invalid.priceSources = cart.raw.map(({auction}) => auction ? {src:auction.source, as_of:auction.seen ?? auction.day}
+              : {src:'DungeonsForeverProf vendor catalog (unverified for Forever)', as_of:null, why:'Catalog price has no capture time.'})
+            invalid.why = zh(args) ? '仅配方名称匹配。费用按已记录的材料计算，请先核对配方。' :
+              'Only the recipe title matched. Cost is for the captured inputs only. Verify the recipe before buying.'
+          }
+          if (compact) plans.push({...invalid, status:'partial', src:r.source, warnings:['recipe_changed'], change,
+            canCraftFromBags:null, canCraftFromObservedStock:null})
+          else {
+            const plan = {...invalid, profession:profName(prof,args,db,r.data.skillLine), recipeSource:r.source, ...(onlyAt ? {onlyAt} : {}),
+              warnings:[{code:'recipe_changed', ...change}], confidence:'low', verdict:'verify_recipe', reagents:[],
+              craftSteps:[], canCraftNow:null, profitPerDayCopper:null, profitPerUnitCopper:null}
+            plans.push(plan)
+            if (recommend) historical.set(plan, {...plan, reagentsComplete:!incomplete,
+              reagents:mats.map(([item, n]) => ({item, name:itemName(item), need:n * qty}))})
+          }
+          continue
+        }
+        const limit = limitOf(x, prof), clock = new Set(limit ? [limit.key] : [])
+        const shopping = craftShopping({mats, quantity: qty, limit, product: x.item, recipe: rname(x), makes: x.min > 0 ? x.min : null,
+          onlyAt, station: stationOf(x, zh(args)), incomplete,
+          stockIncomplete: !bags || !bank || !mail || mail.uncertain, makers, stock, itemName, recipeName: rname,
+          recipeStamp: maker => ({src: maker.source, as_of: iso(maker.eventTime)}),
+          book: costs, vendorPrice: vendorBuy,
+          vendorStamp: item => facts[item].buyStamp ??
+            {src: 'DungeonsForeverProf vendor catalog (unverified for Forever)', as_of: null, ...(discount ? {discount} : {})}, auctionCost, compact})
+        const bonus = makes && prof === 'Cooking' ? chef : null
+        const expected = bonus ? makes + bonus.chancePercent / 100 : makes
+        if (compact) {
+          const full = mats.map(([mid, n]) => purchase(mid, n * qty, 0, clock))
+          const rest = mats.map(([mid, n]) => {
+            const available = stock(mid).total
+            return available === null ? null : purchase(mid, Math.max(0, n * qty - available), 0, clock)
+          })
+          const all = basket(full)
+          const stations = stationsFor(x, full)
+          const cost = compactCraftCost({x, r, recipe: rname(x), qty, limit, makes, onlyAt, mats, incomplete, bags, bank, mail, excludedRecipes,
+            all, missing: basket(rest), orders: [...full, ...rest], stock, discount, shopping, book, facts})
+          const upside = !incomplete && vendorUpside(all)
+          if (upside) cost.unconfirmedVendor = upside
+          Object.assign(cost, requiredNames(x))
+          if (stations.length) {
+            Object.assign(cost, {stations, stationCostCopper: stationTotal(stations), stationNote: stationNote(zh(args))})
+            if (cost.stationCostCopper == null) cost.warnings.push('station_cost_unknown')
+          }
+          if (news?.marketUnavailable) {
+            cost.status = 'partial'
+            cost.warnings.push('recipe_unverified')
+          }
+          cost.expectedYield = expected
+          if (bonus) cost.masterChef = bonus
+          cost.unitCostCopper = expected && all.total != null && !incomplete && cost.stationCostCopper !== null && !cost.stationCostCopper ? round2(all.total / (qty * expected)) : null
+          cost.profitPerUnitCopper = null
+          historical.set(cost, {...cost, recipeSource: r.source, product: {item: x.item, perCraft: makes, expectedPerCraft: expected},
+            profession: prof, reagents: mats.map(([item, n]) => ({item, need: n * qty}))})
+          plans.push(cost)
+          continue
+        }
+        const reagents = rows.map(([mid, n]) => {
+          const have = stock(mid), ah = book[mid]
+          // An unreadable count stays listed with an unknown need; it is never costed as one.
+          if (reagentQuantity([mid, n]) === null) return {item: mid, name: itemName(mid), need: null, quantityKnown: false,
+            have: {...have, ...stockStamp}, toBuy: null, unitCost: null, auction: priceOf(ah), costForNeed: null, costForMissing: null,
+            resaleEach: null}
+          const need = n * qty
+          const toBuy = have.total === null ? null : Math.max(0, need - have.total)
+          const full = purchase(mid, need, 0, clock), missing = toBuy === null ? null : purchase(mid, toBuy, 0, clock)
+          const cost = full ? {copper: full.total / need, source: full.source, ...(full.via ? {craftWith: full.via} : {})} : null
+          return {item: mid, name: itemName(mid), need, have: {...have, ...stockStamp}, toBuy, unitCost: cost, auction: priceOf(ah),
+            costForNeed: full?.total ?? null, costForMissing: missing?.total ?? null,
+            resaleEach: ah?.kind === 'lowest' ? ah.copper : facts[mid]?.sell ?? null, _full: full, _missing: missing}
+        })
+        const known = reagents.filter(m => m.need !== null)
+        const stations = stationsFor(x, known.map(m => m._full))
+        const all = basket(known.map(m => m._full)), missing = basket(known.map(m => m._missing))
+        const out = output(book[x.item]), nout = output(nbook[x.item]), f = facts[x.item] || {}
+        const sellThrough = Object.fromEntries(['faction', 'neutral'].flatMap(house => {
+          const m = byHouse[house][x.item]
+          return m?.sellThroughRate != null ? [[house, m]] : []
+        }))
+        const tradable = canTrade(f)
+        const product = {item: x.item, name: itemName(x.item), perCraft: makes, total: makes == null ? null : makes * qty, auction: priceOf(out),
+          ...(bonus ? {masterChef: bonus, expectedPerCraft: expected} : {}),
+          ...(nout ? {neutralAuction: priceOf(nout)} : {}), ...(f.sellObserved ? {vendorObserved:true} : {}), ...(f.sellStamp ? {vendorSource:f.sellStamp} : {}), vendorSellEach: f.sell ?? null, bindOnPickup: f.bind == null ? null : f.bop,
+          ...(Object.keys(sellThrough).length ? {sellThrough} : {})}
+        const missingPrices = [...new Set([...known.filter(m => !m.unitCost).map(m => m.item),
+          ...all.raw.filter(m => m.costForNeed === null).map(m => m.item), ...(out || nout || f.sell != null ? [] : [x.item])])]
+        const raw = all.raw
+        const flags = [...[...raw, ...missing.raw].flatMap(m => warnings(m.item, m.auction, m.need)),
+          ...known.flatMap(m => warnings(m.item, m.auction, !m.unitCost ? m.need : 1, false)),
+          ...(tradable !== false ? [out, nout].flatMap(p => warnings(x.item, p)) : [])]
+        if (news?.marketUnavailable) flags.push({code:'recipe_unverified'})
+        if (limit && qty > limit.max) flags.push({code: limit.max ? 'cooldown_limits_quantity' : 'on_cooldown', item: x.item})
+        if (tradable !== false && rank !== 'vendor') {
+          const house = rank === 'neutral' ? 'neutral' : 'faction'
+          const rate = sellThrough[house]?.sellThroughRate
+          if (sellThrough[house]?.unassignedFailures) flags.push({code: 'return_house_unknown', item: x.item, house})
+          if (rate == null || rate < 0.5) flags.push({code: rate == null ? 'sell_through_unknown' : 'sell_through_low', item: x.item, house})
+        }
+        const cautions = [...new Map(flags.map(w => [`${w.code}:${w.item}:${w.house}`, w])).values()]
+        const stalePrices = [...new Set(cautions.filter(w => w.code === 'stale_price').map(w => w.item))]
+        for (const m of reagents) { delete m._full; delete m._missing }
+        const plan = {profession: profName(prof, args, db, r.data.skillLine), recipe: rname(x), recipeSource: r.source,
+          recipeId: x.id ?? x.spell ?? null, quantity: qty, as_of: iso(r.eventTime),
+          ...recipeEffect(x, prof), product, ...(filter || itemFilter != null ? requiredNames(x) : {}), ...(stations.length ? {stations, stationCostCopper: stationTotal(stations)} : {}), ...(limit ? {cooldown: limit.shown} : {}), reagents,
+          reagentsComplete: !incomplete, reagentCostCopper: incomplete ? null : all.total,
+          missingReagentCostCopper: incomplete ? null : missing.total,
+          ...shopping,
+          ...(raw.length !== reagents.length || reagents.some(m => m.unitCost?.source === 'craft') ? {rawMaterials: raw} : {}),
+          ...(bound ? {onlyAt: bound[zh(args) ? 'zh' : 'en']} : {}),
+          canCraftNow: stockKnown && !incomplete ? Math.min(limit?.max ?? Infinity, ...mats.map(([mid, n]) => Math.floor(stock(mid).total / n))) : null,
+          missingPrices, stalePrices, warnings: cautions, confidence: cautions.length ? 'low' : 'high', ...(incomplete ? {warning: 'Some reagent counts were unreadable (need null). No total is given; do not assume one of each.' + steps('recipes')} : {})}
+        if (plan.stations && plan.stationCostCopper === null) {
+          plan.warnings.push({code: 'station_cost_unknown', item: x.item})
           plan.confidence = 'low'
-          if (/^(buy_craft|craft_own)/.test(plan.verdict)) plan.verdict = 'verify_prices'
         }
-        if (vendorNet !== null) plan.vendorBreakEven = vendorNet >= all.total
-      }
-      // Sales rate at the house this ranking sells to; the region rate is only peeked here and shown for listed plans.
-      // Sell-through and timing already sit in product.sellThrough, so plans carry only the rates.
-      const {ownSellThrough, medianTimeToSellSeconds, ...turnover} = tradable === false ? {} : turnoverFor(own, x.item,
-        rank === 'neutral' ? 'neutral' : 'faction', now, reference?.soldPerDay(x.item, true), rank === 'neutral' ? nout : out)
-      if (plan.copper) {
-        const neutralSale = rank === 'neutral', vendorSale = !neutralSale && plan.copper.bestOutlet === 'vendor'
-        const profit = neutralSale ? plan.copper.neutralProfitBuyingAll ?? null
-          : plan.copper.bestOutlet === 'auction' ? plan.copper.bestProfitBuyingAll : null
-        plan.profitPerUnitCopper = profit === null ? null : Math.round(profit / (expected * qty))
-        const upside = vendorUpside(all)
-        if (upside) plan.unconfirmedVendor = {...upside,
-          profitPerUnitCopper: profit === null ? null : Math.round((profit + all.total - upside.costCopper) / (expected * qty))}
-        const sale = neutralSale ? nout : out, house = neutralSale ? 'neutral' : 'faction'
-        const {days} = dailySeries(own, null, x.item, house, sale)
-        const recent = atRecentPrice(weekStats(days, {observedDay: dayOf(Date.parse(sale?.seen) / 1000), now}), sale?.copper,
-          plan.profitPerUnitCopper, saleCutPercent[house])
-        if (recent) plan.atRecentPrice = recent
-        if (recent?.profitPerUnitCopper <= 0) {
-          plan.warnings.push({code: 'loses_at_recent_price', item: x.item, house})
-          Object.assign(plan, {confidence: 'low', verdict: 'verify_prices'})
+        if (all.total !== null && !incomplete && makes !== null) {
+          const sellReagentsNet = reagents.every(m => m.resaleEach != null)
+            ? Math.floor(reagents.reduce((s, m) => s + m.resaleEach * m.need, 0) * (1 - AH_CUT)) : null
+          const ahNet = out && tradable ? Math.floor(out.copper * expected * qty * (1 - AH_CUT)) : null
+          const vendorNet = typeof f.sell === 'number' ? Math.floor(f.sell * expected * qty) : null
+          const neutralNet = nout && tradable ? Math.floor(nout.copper * expected * qty * (1 - NEUTRAL_AH_CUT)) : null
+          const comparableAH = out?.kind === 'lowest' ? ahNet : null
+          const outlet = comparableAH !== null && comparableAH >= (vendorNet ?? -Infinity) ? 'auction' : vendorNet !== null ? 'vendor' : null
+          const best = outlet === 'auction' ? comparableAH : vendorNet
+          const vendorProfit = vendorMargin(vendorNet, all.total, plan.stationCostCopper)
+          const profit = outlet === 'vendor' ? vendorProfit : best === null ? null : best - all.total
+          plan.copper = {buyMissingReagents: missing.total, allReagentsCost: all.total, sellReagentsInsteadNet: sellReagentsNet,
+            sellProductsNet: ahNet, vendorProductsNet: vendorNet, bestOutlet: outlet,
+            profitVsSellingReagents: best === null || sellReagentsNet === null ? null : best - sellReagentsNet, bestProfitBuyingAll: profit,
+            profitIfBuyingAllReagents: comparableAH === null ? null : comparableAH - all.total,
+            vendorProfitBuyingAll: vendorProfit,
+            ...(neutralNet !== null ? {neutralProductsNet: neutralNet, neutralProfitBuyingAll: nout.kind === 'lowest' ? neutralNet - all.total : null} : {})}
+          plan.verdict = news?.marketUnavailable ? 'verify_recipe' : limit && qty > limit.max ? 'wait_for_cooldown' : cautions.length ? 'verify_prices'
+            : profit > 0 ? (outlet === 'vendor' ? 'buy_craft_vendor' : 'buy_craft_auction')
+            : best > sellReagentsNet ? 'craft_own_mats_only' : outlet ? 'sell_reagents_instead' : 'unknown'
+          const soldToVendor = rank === 'vendor' ? vendorProfit > 0 : outlet === 'vendor' && (profit > 0 || best > sellReagentsNet)
+          if (soldToVendor && !f.sellObserved) {
+            plan.warnings.push({code: 'vendor_price_unconfirmed', item: x.item})
+            plan.confidence = 'low'
+            if (/^(buy_craft|craft_own)/.test(plan.verdict)) plan.verdict = 'verify_prices'
+          }
+          if (vendorNet !== null) plan.vendorBreakEven = vendorProfit == null ? null : vendorProfit >= 0
         }
-        // A vendor buys any amount at once, so the planned batch is realised the same day.
-        const daily = vendorSale || !(plan.profitPerUnitCopper > 0) ? null : dailyLimit({expected, qty, unitProfit: plan.profitPerUnitCopper,
-          total: all.total, rate: Math.min(turnover.salesPerDay ?? UNCOUNTED_DAILY_CAP, (limit?.perDay ?? Infinity) * expected), order: n => {
-            const orders = mats.map(([mid, each]) => purchase(mid, each * n, 0, clock))
-            return {...basket(orders), perDay: Math.min(...orders.map(p => p?.perDay ?? Infinity))}
-          }})
-        if (daily) plan.dailyLimit = daily
-        plan.profitPerDayCopper = vendorSale ? Math.round(plan.copper.bestProfitBuyingAll * Math.min(1, (limit?.perDay ?? Infinity) / qty))
-          : planPerDay(plan, turnover.salesPerDay)
-        if (vendorSale) {
-          // Auction evidence stays listed beside the vendor basis.
-          if (turnover.salesBasis === 'own_sales') turnover.ownSoldPerDay = turnover.salesPerDay
-          Object.assign(turnover, {salesPerDay: null, salesBasis: 'vendor_sale'})
-          delete turnover.pace
-          delete turnover.orderWeight
-        }
-        if (plan.stationCostCopper > 0) {
-          const fixed = plan.stationCostCopper, revenue = {neutral: plan.copper.neutralProductsNet, vendor: plan.copper.vendorProductsNet,
-            auction: plan.copper.sellProductsNet}[neutralSale ? 'neutral' : plan.copper.bestOutlet]
-          const batch = n => {
-            const {total} = basket(mats.map(([mid, each]) => purchase(mid, each * n, 0, clock)))
-            return revenue == null || total === null ? null : Math.round(revenue / qty * n - total - fixed)
-          }
-          const each = batch(1) + fixed
-          let pays = null
-          if (batch(1) !== null && each > 0) for (let n = Math.ceil(fixed / each), last = n + 20; n <= last && pays === null; n++) {
-            if (batch(n) >= 0) pays = n
-          }
-          plan.breakEvenCrafts = pays
-          if (filter || itemFilter != null) plan.batches = [...new Set([qty, 5, 10, 20])].sort((a, b) => a - b)
-            .map(crafts => ({crafts, profitCopper: batch(crafts)})).filter(row => row.profitCopper !== null)
-          const sold = !vendorSale && turnover.salesBasis !== 'region_reference' && turnover.salesPerDay > 0
-          if (vendorSale) plan.profitPerDayCopper -= fixed
-          else if (sold && plan.profitPerUnitCopper !== null) {
-            const share = stationShare(fixed, turnover.salesPerDay, expected)
-            // Arrows earn a few copper each, so whole copper would round the object away.
-            plan.profitPerUnitCopper = round2(profit / (expected * qty) - share)
-            plan.stationPerUnitCopper = round2(share)
-            if (plan.dailyLimit) plan.dailyLimit = {...plan.dailyLimit, profitPerUnitCopper: round2(plan.dailyLimit.profitPerUnitCopper - share)}
-            plan.profitPerDayCopper = planPerDay(plan, turnover.salesPerDay)
-          }
-          const problem = !vendorSale && !sold ? 'station_batch_unproven' :
-            (vendorSale ? plan.profitPerDayCopper : plan.profitPerUnitCopper) <= 0 ? 'station_not_paid_back' : null
-          if (problem) {
-            plan.warnings.push({code: problem, item: x.item})
+        const {ownSellThrough, medianTimeToSellSeconds, ...turnover} = tradable === false ? {} : turnoverFor(own, x.item,
+          rank === 'neutral' ? 'neutral' : 'faction', now, reference?.soldPerDay(x.item, true), rank === 'neutral' ? nout : out)
+        if (plan.copper) {
+          const neutralSale = rank === 'neutral', vendorSale = !neutralSale && plan.copper.bestOutlet === 'vendor'
+          const profit = neutralSale ? plan.copper.neutralProfitBuyingAll ?? null
+            : plan.copper.bestOutlet === 'auction' ? plan.copper.bestProfitBuyingAll : null
+          plan.profitPerUnitCopper = profit === null ? null : Math.round(profit / (expected * qty))
+          const upside = vendorUpside(all)
+          if (upside) plan.unconfirmedVendor = {...upside,
+            profitPerUnitCopper: profit === null ? null : Math.round((profit + all.total - upside.costCopper) / (expected * qty))}
+          const sale = neutralSale ? nout : out, house = neutralSale ? 'neutral' : 'faction'
+          const {days} = dailySeries(own, null, x.item, house, sale)
+          const recent = atRecentPrice(weekStats(days, {observedDay: dayOf(Date.parse(sale?.seen) / 1000), now}), sale?.copper,
+            plan.profitPerUnitCopper, saleCutPercent[house])
+          if (recent) plan.atRecentPrice = recent
+          if (recent?.profitPerUnitCopper <= 0) {
+            plan.warnings.push({code: 'loses_at_recent_price', item: x.item, house})
             Object.assign(plan, {confidence: 'low', verdict: 'verify_prices'})
           }
+          const daily = vendorSale || !(plan.profitPerUnitCopper > 0) ? null : dailyLimit({expected, qty, unitProfit: plan.profitPerUnitCopper,
+            total: all.total, rate: Math.min(turnover.salesPerDay ?? UNCOUNTED_DAILY_CAP, (limit?.perDay ?? Infinity) * expected), order: n => {
+              const orders = mats.map(([mid, each]) => purchase(mid, each * n, 0, clock))
+              return {...basket(orders), perDay: Math.min(...orders.map(p => p?.perDay ?? Infinity))}
+            }})
+          if (daily) plan.dailyLimit = daily
+          plan.profitPerDayCopper = vendorSale && plan.copper.bestProfitBuyingAll != null ? Math.round(plan.copper.bestProfitBuyingAll * Math.min(1, (limit?.perDay ?? Infinity) / qty))
+            : planPerDay(plan, turnover.salesPerDay)
+          if (vendorSale) {
+            if (turnover.salesBasis === 'own_sales') turnover.ownSoldPerDay = turnover.salesPerDay
+            Object.assign(turnover, {salesPerDay: null, salesBasis: 'vendor_sale'})
+            delete turnover.pace
+            delete turnover.orderWeight
+          }
+          if (plan.stationCostCopper > 0) {
+            const fixed = plan.stationCostCopper, revenue = {neutral: plan.copper.neutralProductsNet, vendor: plan.copper.vendorProductsNet,
+              auction: plan.copper.sellProductsNet}[neutralSale ? 'neutral' : plan.copper.bestOutlet]
+            const batch = n => {
+              const {total} = basket(mats.map(([mid, each]) => purchase(mid, each * n, 0, clock)))
+              return revenue == null || total === null ? null : Math.round(revenue / qty * n - total - fixed)
+            }
+            const each = batch(1) + fixed
+            let pays = null
+            if (batch(1) !== null && each > 0) for (let n = Math.ceil(fixed / each), last = n + 20; n <= last && pays === null; n++) {
+              if (batch(n) >= 0) pays = n
+            }
+            plan.breakEvenCrafts = pays
+            if (filter || itemFilter != null) plan.batches = [...new Set([qty, 5, 10, 20])].sort((a, b) => a - b)
+              .map(crafts => ({crafts, profitCopper: batch(crafts)})).filter(row => row.profitCopper !== null)
+            const sold = !vendorSale && turnover.salesBasis !== 'region_reference' && turnover.salesPerDay > 0
+            if (sold && plan.profitPerUnitCopper !== null) {
+              const share = stationShare(fixed, turnover.salesPerDay, expected)
+              // Arrows earn a few copper each, so whole copper would round the object away.
+              plan.profitPerUnitCopper = round2(profit / (expected * qty) - share)
+              plan.stationPerUnitCopper = round2(share)
+              if (plan.dailyLimit) plan.dailyLimit = {...plan.dailyLimit, profitPerUnitCopper: round2(plan.dailyLimit.profitPerUnitCopper - share)}
+              plan.profitPerDayCopper = planPerDay(plan, turnover.salesPerDay)
+            }
+            const problem = !vendorSale && !sold ? 'station_batch_unproven' :
+              (vendorSale ? plan.profitPerDayCopper : plan.profitPerUnitCopper) <= 0 ? 'station_not_paid_back' : null
+            if (problem) {
+              plan.warnings.push({code: problem, item: x.item})
+              Object.assign(plan, {confidence: 'low', verdict: 'verify_prices'})
+            }
+          }
         }
+        // The neutral price alone says nothing about how many buyers it has. makeList says it for whole lists.
+        if ((filter || itemFilter != null) && rank !== 'neutral' && plan.copper?.neutralProfitBuyingAll != null && plan.copper.bestOutlet === 'auction' && tradable !== false) {
+          const {salesPerDay, salesBasis} = turnoverFor(own, x.item, 'neutral', now, reference?.soldPerDay(x.item, true), nout)
+          plan.houseChoice = houseChoice({...plan, salesPerDay: turnover.salesPerDay, salesBasis: turnover.salesBasis}, plan.copper.neutralProfitBuyingAll / (expected * qty), {salesPerDay, salesBasis})
+        }
+        plan.unitCostCopper = plan.reagentCostCopper == null || !expected || plan.stationCostCopper === null ||
+          (plan.stationCostCopper > 0 && plan.stationPerUnitCopper == null) ? null :
+          round2(plan.reagentCostCopper / (expected * qty) + (plan.stationPerUnitCopper ?? 0))
+        plans.push({...plan, profitPerDayCopper: plan.profitPerDayCopper ?? null,
+          profitPerUnitCopper: plan.profitPerUnitCopper ?? null, ...turnover})
       }
-      // The neutral price alone says nothing about how many buyers it has. makeList says it for whole lists.
-      if ((filter || itemFilter != null) && rank !== 'neutral' && plan.copper?.neutralProfitBuyingAll != null && plan.copper.bestOutlet === 'auction' && tradable !== false) {
-        const {salesPerDay, salesBasis} = turnoverFor(own, x.item, 'neutral', now, null, nout)
-        plan.houseChoice = houseChoice({...plan, salesPerDay: turnover.salesPerDay, salesBasis: turnover.salesBasis}, plan.copper.neutralProfitBuyingAll / (expected * qty), {salesPerDay, salesBasis})
-      }
-      plan.unitCostCopper = plan.reagentCostCopper == null || !expected || plan.stationCostCopper === null ||
-        (plan.stationCostCopper > 0 && plan.stationPerUnitCopper == null) ? null :
-        round2(plan.reagentCostCopper / (expected * qty) + (plan.stationPerUnitCopper ?? 0))
-      plans.push({...plan, profitPerDayCopper: plan.profitPerDayCopper ?? null,
-        profitPerUnitCopper: plan.profitPerUnitCopper ?? null, ...turnover})
     }
+    return {plans, purchase}
   }
-  const report = sellRecommendations({plans: plans.map(p => historical.get(p) ?? p).filter(p => p.reagents), captured, news, db,
+  const price = newestQuotes(scans, context?.auctionMarkets ?? [], now * 1000, context?.auctionQuoteIds).price
+  for (const x of captured) {
+    const s = stationOf(x, zh(args))
+    if (s?.item) wanted.push(s.item, ...s.mats.map(([item]) => item))
+  }
+  const {plans, purchase} = priceRecipes(prepare(book, 'faction', price), prepare(nbook, 'neutral', price))
+  const refresh = (saved, price) => {
+    const keys = saved.map(p => planKey(p.recipeId, p.product.item))
+    const updated = priceRecipes(prepare(book, 'faction', price), prepare(nbook, 'neutral', price), new Set(keys))
+    const index = new Map(updated.plans.map(p => [planKey(p.recipeId, p.product.item), p]))
+    return keys.map((key, i) => index.get(key) ?? saved[i])
+  }
+  const unmatched = zh(args) ? '没有符合筛选条件的配方。' : 'No recipe matched.'
+  const emptyReason = !plans.length && (noProfessions(c, zh(args)) ||
+    ((profTerm || !Object.keys(sets).length) && recipeStep(c, sets, args, db, !profTerm ? undefined
+      : name => [name, profName(name, {lang: 'zh'}), profName(name, {lang: 'en'}, db)].some(n => n.toLowerCase().includes(profTerm)))) ||
+    (Object.keys(sets).length ? unmatched :
+      (zh(args) ? '在游戏中打开各专业窗口，记录配方。' : 'Open each profession window once in game to capture its recipes.') + steps('recipes')))
+  const report = sellRecommendations({
+      emptyReason: emptyReason === unmatched
+        ? (zh(args) ? '没有匹配的配方。清除专业筛选后再查。' : 'No recipe matched. Clear the profession filter and ask again.') : emptyReason,
+      balanceStep: readAgain(c), refresh: recommend && refresh, markets: context?.auctionMarkets, requestedIds: context?.auctionQuoteIds,
+      plans: plans.map(p => historical.get(p) ?? p).filter(p => p.reagents), captured, news, db,
       eventRecipes: Object.values(learnedCraftSets(c)).flatMap(row => row.data.recipes), eventNames: snapshot?.auctionItems?.itemNames, ...scans, scanProblem: scanProblem(c), scanSteps: scanMarks(c),
-      captures: {bags, bank, mail}, saved: snapChar, facts, own, itemName, makers:allMakers, recipeName: rname,
+      captures: {bags, bank, mail}, saved: snapChar, facts, own, itemName, makers, recipeName: rname,
       stationOf: plan => planStations.get(planKey(plan.recipeId, plan.product.item)) ?? null,
-      stationPrice: station => pricedStation(station, (item, need) => purchase(item, need)?.total ?? null), stationNote: stationNote(zh(args)),
+      stationPrices: (price, named) => {
+        const buy = price ? priceRecipes(prepare(book, 'faction', price), {}, new Set()).purchase : purchase
+        return new Map([...named].map(([name, s]) => [name, pricedStation(s, (item, need) => buy(item, need)?.total ?? null)]))
+      }, stationNote: stationNote(zh(args)),
       equipped: new Set([...(c?.sections?.equip?.data?.items ?? []).map(([, id]) => id),
         ...(snapChar?.readiness?.equip?.data?.items ?? []).map(([, id]) => id),
         ...(snapChar?.equipment ?? []).map(slot => slot.id)]),
@@ -2899,53 +3016,41 @@ function craftPlan(live, snapshot, args, now, db, reference, news, context) {
       region, englishName, recipeNames, spellNames, outdated, scoped: !!profTerm || rank !== 'turnover',
       cash: characterCashObservation(snapshot, snapChar, c), repair: c?.sections?.repair, side: c?.sections?.player?.data?.faction ?? snapChar?.faction ?? null}, !recommend)
   const house = rank === 'neutral' ? 'neutral' : 'faction'
-  for (const plan of plans) {
-    const unit = report.planRates[house]?.[plan.product?.item]?.recipes?.[plan.recipeId]
-    if (unit && plan.salesBasis !== 'vendor_sale') {
-      Object.assign(plan, unit)
-      if (plan.dailyLimit) plan.dailyLimit.profitPerUnitCopper = Math.min(plan.dailyLimit.profitPerUnitCopper, unit.profitPerUnitCopper)
-      if (!compact && plan.copper) plan.profitPerDayCopper = planPerDay(plan, plan.salesPerDay)
-    }
-  }
+  const ranked = withPlanRates(plans, report.planRates, house, !recommend && !compact && !!context?.auctionMarkets)
   if (compact) {
     if (matches.length > 1) return {status: 'ambiguous', candidates: matches, why: 'Pass one product ID and, if needed, its recipe ID as recipe.'}
-    if (plans.length) return plans[0]
+    if (ranked.length) return ranked[0]
     return {status: 'unknown', reagentCostCopper: null, missingReagentCostCopper: null,
       ...(matches[0] ?? {src: null, as_of: null}), why: !matches.length
         ? 'No captured recipe for this product. Open its profession window in game or check the exact product name or ID.' + (args.profession ? openWindow(canonProf(args.profession)) : steps('recipes'))
         : matches[0].onlyAt && !withBound ? 'Pass includeLocationBound: true to estimate the cost for this location-bound recipe.'
           : 'The learned recipe has no captured reagent list.'}
   }
-  rankPlans(plans, rank)
-  const priced = plans.filter(p => p.copper)
+  rankPlans(ranked, rank)
   return {character: id, feed, quantity: qty, rankedBy: rank,
     ...(recommend ? {sellRecommendations: report} : {}),
-    // Without a recipe nothing was compared, so zero would read as a result.
-    counts: {recipes: plans.length, priced: priced.length, ...(plans.length ? {
-      profitableBuyingAll: priced.filter(p => p.warnings.every(w => ordinaryWarnings.has(w.code)) && Math.max(p.copper.bestProfitBuyingAll, p.copper.neutralProfitBuyingAll ?? -Infinity) > 0).length,
-      vendorFlips: priced.filter(p => !p.warnings.length && p.product.vendorObserved && p.copper.vendorProfitBuyingAll > 0).length} : {profitableBuyingAll: null, vendorFlips: null})},
+    counts: craftCounts(ranked),
     bags: bags ? {...bags.meta, ...bags.freshness} : missing(c, 'bags', 'No bag contents received yet.'),
     bank: bank?.meta ?? {...missing(c, 'bank', 'No bank contents received yet.'), as_of: null},
     ...(mail ? {mail: mail.meta} : {}), // omitted when never read: craft answers sit near the response budget
     assumptions: {
       merchantDiscount: (d => d ? `${Math.round(d.fraction * 1000) / 10}% off merchant prices from ${d.from} ${d.rank}/${d.maxRank} (legacy tree), applied to vendor-bought reagents` : 'none detected')(vendorDiscount(c, db, args)),
       auctionHouseCut: `${saleCutPercent.faction}% of the sale price at the faction house`,
-      neutralAuctionHouse: 'Neutral prices use that house only. The sale cut is 15%. Reagents use the faction price book.',
-      deposit: 'Unit profit includes estimated deposit losses where known. Batch totals exclude deposits.',
-      prices: 'Lowest prices are observed listings. Reference-only selling estimates carry low confidence and are excluded from profit comparisons.',
-      reagents: 'reagentCostCopper sums each reagent need (quantity per craft times crafts) at its cost. Costs use the observed depth, merchant prices, or known recipes up to four levels deep. Multi-unit auction costs require enough observed depth.',
-      shoppingList: 'Cash purchases after shared stock, using minimum recipe yields. Decision unit prices average the quantity being compared. Savings compare the remaining carts for buying and crafting.',
+      neutralAuctionHouse: 'Neutral cut 15%. Faction reagent prices.',
+      deposit: 'Includes estimated lost deposits and station share.',
+      prices: 'Listed lows. Reference prices excluded from profit.',
+      reagents: 'Full quantity at market depth, merchant prices or learned recipes up to four levels.',
+      shoppingList: 'Cash after stock at minimum yield. Unit averages compare buying and crafting.',
       bank: bank?.meta.savedAt ? `BagBrother bank cache saved at ${bank.meta.savedAt}. Retrieve banked reagents before crafting.`
         : bank?.meta.as_of ? `Bank last seen at ${bank.meta.as_of}. Retrieve banked reagents before crafting.`
         : bank ? 'The bank capture has no recorded timestamp.' : 'No bank capture is available.',
       ...(mail ? {mail: `have.mail counts mailbox items seen at ${mail.meta.as_of}, included in have.total. Collect them from a mailbox before crafting. COD items are not counted.${mail.uncertain ? ' Open the mailbox again to verify current availability.' + steps('mailbox') : ''}`} : {})},
-    plans, ...(plans.some(p => p.stations?.some(s => s.usedUp)) ? {stationNote: stationNote(zh(args))} : {}),
-    ...(!recommend && plans.some(p => p.salesPerDay === UNCOUNTED_DAILY_CAP && p.salesBasis !== 'own_sales') ? {salesPerDayNote:
-      `Capped at ${UNCOUNTED_DAILY_CAP} a day: this view has no count of competing listings. The unfiltered craft report counts them, so prefer its rate.`} : {}),
+    plans: ranked, ...(plans.some(p => p.stations?.some(s => s.usedUp)) ? {stationNote: stationNote(zh(args))} : {}),
+    ...(!recommend && plans.some(p => p.shareBasis === 'price_levels' || p.salesBasis === 'region_reference') ? {salesPerDayNote:
+      zh(args) ? '这个视图没有竞争者的挂单数。请查看未筛选的制作报告，核对本服的销量估计。' :
+        'This view has no count of competing listings. Check the unfiltered craft report for a local estimate.'} : {}),
     ...recipeGaps(c, sets, args, db),
-    ...(plans.length ? {} : {status: 'unknown', reason: (profTerm || !Object.keys(sets).length) && recipeStep(c, sets, args, db, !profTerm ? undefined
-      : name => [name, profName(name, {lang: 'zh'}), profName(name, {lang: 'en'}, db)].some(n => n.toLowerCase().includes(profTerm))) ||
-      (Object.keys(sets).length ? 'No recipe matched.' : noProfessions(c, zh(args)) ?? 'Open each profession window once in game to capture its recipes.' + steps('recipes'))})}
+    ...(emptyReason ? {status: 'unknown', reason: emptyReason} : {})}
 }
 
 export function craftPageReferences(plans, reference) {

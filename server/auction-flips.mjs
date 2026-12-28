@@ -1,3 +1,4 @@
+import guidance from '../data/auction-guidance.json' with {type: 'json'}
 // Buy at one house, sell at the other. Every check below must pass. A gap that fails one is reported with its code,
 // so the assistant can say why it is bait. Fees were measured on Forever; the thresholds are starting values.
 import {auctionDeposit, saleCutPercent} from './auction-deposits.mjs'
@@ -19,29 +20,9 @@ const DIRECTION_ROWS = 10
 const NEAR_MARGIN = 0.05 // net over the buy price that still makes a rejected flip worth naming
 const NEAR_CODES = new Set(['oversupplied', 'thin_margin', 'slow_market', 'no_safety_margin', 'watch_falling_price', 'thin_buy_depth', 'slow_for_you'])
 
-const reasons = {
-  no_units: 'The newest view of the buying house has no units for sale.',
-  no_sell_price: 'The newest view of the selling house has no listing to price against.',
-  stale_price: 'One side has not been seen recently enough.',
-  source_disagreement: 'The two prices, or two sources for one house, are over three times apart.',
-  region_rate_only: 'Only a region-wide rate exists. Nothing shows sales at the selling house.',
-  no_sales_evidence: 'Nothing shows sales at the selling house.',
-  slow_market: 'Fewer than 5 estimated sales a day at the selling house.',
-  oversupplied: 'Over 3 days of supply at the selling house.',
-  falling_price_rising_supply: 'The price is falling while supply grows.',
-  watch_falling_price: 'The price is falling. Supply is shrinking too, so watch it.',
-  thin_margin: 'Less than 15% net on the buy price, using the lower of the current price and the 7-day median.',
-  no_safety_margin: 'A 15% price drop would turn it into a loss.',
-  official_change: 'An official change to it or its materials is under 72 hours old.',
-  thin_buy_depth: 'Too few units at the buy price.',
-  over_budget: 'One unit costs more than 5% of the gold on hand.',
-  category_budget: 'Better consumable flips already use the 20% of gold for that group.',
-  slow_for_you: 'The expected share would take over 3 days to sell.',
-}
-
 // quotes(item, house) gives {buy, sell, own, days, dropped, disagreement}: the newest trusted view and the older own view.
 // assess(item, quote) gives the shared turnover and deposit estimate at the selling house.
-export function crossHouseFlips({items, quotes, assess, facts, cash, regionPerDay, changedOn, consumable, name, now}) {
+export function crossHouseFlips({items, quotes, assess, facts, cash, regionPerDay, changedOn, consumable, name, now, zh = false}) {
   const passed = [], rejected = []
   const evaluate = (item, buyHouse, sellHouse) => {
     const from = quotes(item, buyHouse), to = quotes(item, sellHouse)
@@ -62,8 +43,8 @@ export function crossHouseFlips({items, quotes, assess, facts, cash, regionPerDa
     const stats = weekStats(to.days, {price: to.dailyLows ? sell.low : sell.copper, units: sell.totalUnits, observedDay: to.day, now})
     // Without a listing count, the units still bound it.
     const thin = (sell.listings ?? sell.totalUnits) < THIN_LISTINGS
-    const sellPrice = Math.round(Math.min(sell.copper, stats.medianCopper ?? Infinity, (thin ? stats.previousCopper : null) ?? Infinity))
     const {quote, liquidity} = assess(item, sell)
+    const sellPrice = Math.round(Math.min(sell.copper, quote.unitPriceCopper ?? Infinity, stats.medianCopper ?? Infinity, (thin ? stats.previousCopper : null) ?? Infinity))
     const {salesPerDay, salesBasis} = liquidity
     const loss = quote.expectedDepositLossCopper ?? 0
     const net = copper => afterCut(copper) - loss - buy.copper
@@ -96,30 +77,38 @@ export function crossHouseFlips({items, quotes, assess, facts, cash, regionPerDa
     const view = q => ({copper: q.copper, lowest: q.low, house: q.house, kind: 'lowest', totalUnits: q.totalUnits, source: q.source, seen: q.seen, ageSeconds: q.ageSeconds})
     passed.push({row: {item, name: name(item), direction: buyHouse + '_to_' + sellHouse, buyHouse, sellHouse, buyPrice: buy.copper, sellPrice,
       saleCutPercent: cut, saleCutCopper, profitEach: sellPrice - saleCutCopper - buy.copper, netProfitEach,
-      deposit: auctionDeposit(facts[item]?.sell, sellHouse, 1, buy.copper), expectedDepositLossCopper: quote.expectedDepositLossCopper,
+      depositCopper: quote.depositCopper, deposit: auctionDeposit(facts[item]?.sell, sellHouse, 1, buy.copper), expectedDepositLossCopper: quote.expectedDepositLossCopper,
       unitsToBuy, unitsAtBuyPrice: buy.accessible, breakEvenCopper: Math.ceil((buy.copper + loss) / (1 - cut / 100)), stopCopper, daysToSell,
       daysOfSupply: round2(daysOfSupply), profitPerDayCopper: Math.round(netProfitEach * salesPerDay), salesPerDay, salesBasis,
       ...(vendorCheaper ? {vendorBuy: {copper: vendorCopper, status: buyStamp ? 'player_paid' : 'unconfirmed'}} : {}),
       ...(liquidity.marketSalesCap ? {marketSalesCap: liquidity.marketSalesCap} : {}),
       ...(liquidity.sharePercent ? {marketSalesPerDay: liquidity.marketSalesPerDay, sharePercent: liquidity.sharePercent, shareBasis: liquidity.shareBasis} : {}),
       reason: `${salesBasis === 'own_sales' ? '~' : 'At most ~'}${round2(marketSales)} sales/day ${liquidity.pace === 'region_best_case' ? 'in the whole region, so fewer ' : ''}at ${sellHouse}, ${round2(daysOfSupply)} days of supply, ${Math.round(100 * netProfitEach / buy.copper)}% net after the ${cut}% cut.`,
-      buy: view(buy), sell: view(sell), warnings, recommendBuy: warnings.every(w => w.code === 'volatile' || w.code === 'gold_unknown')},
+      buy: view(buy), sell: view(sell), warnings, recommendBuy: warnings.every(w => w.code === 'volatile')},
     stats, marketSales, score: netProfitEach * salesPerDay * EVIDENCE_WEIGHT[salesBasis], reject})
   }
   for (const item of items) for (const [from, to] of [['neutral', 'faction'], ['faction', 'neutral']]) evaluate(item, from, to)
   passed.sort((a, b) => Number(b.row.recommendBuy) - Number(a.row.recommendBuy) || b.score - a.score || a.row.item - b.row.item)
-  let consumableGold = cash == null ? Infinity : cash * CONSUMABLE_GOLD_SHARE
-  const flips = passed.filter(({row, reject}) => {
-    if (!consumable(row.item)) return true
-    row.unitsToBuy = Math.min(row.unitsToBuy, Math.floor(consumableGold / row.buyPrice))
-    if (row.unitsToBuy < 1) {
-      reject('category_budget')
-      return false
+  let remaining = cash, consumableGold = cash == null ? Infinity : cash * CONSUMABLE_GOLD_SHARE
+  const flips = []
+  for (const candidate of passed) {
+    const {row, reject} = candidate
+    if (row.recommendBuy) {
+      const each = row.buyPrice + row.depositCopper
+      const grouped = consumable(row.item)
+      const units = Math.min(row.unitsToBuy, Math.floor(remaining / each), grouped ? Math.floor(consumableGold / row.buyPrice) : Infinity)
+      if (units < 1) {
+        reject(remaining < each ? 'over_budget' : 'category_budget')
+        continue
+      }
+      row.unitsToBuy = units
+      row.daysToSell = round2(units / row.salesPerDay)
+      remaining -= units * each
+      if (grouped) consumableGold -= units * row.buyPrice
     }
-    row.daysToSell = round2(row.unitsToBuy / row.salesPerDay)
-    consumableGold -= row.unitsToBuy * row.buyPrice
-    return true
-  }).slice(0, 30)
+    flips.push(candidate)
+    if (flips.length === 30) break
+  }
   // A gap with a real price and real sales behind it teaches more than the widest wish.
   const unreal = r => Number(['source_disagreement', 'region_rate_only', 'no_sales_evidence', 'no_units', 'no_sell_price'].includes(r.code))
   rejected.sort((a, b) => unreal(a) - unreal(b) || b.gapCopper - a.gapCopper || a.item - b.item)
@@ -149,12 +138,12 @@ export function crossHouseFlips({items, quotes, assess, facts, cash, regionPerDa
       unitsOnSale: quote?.totalUnits, marketSalesPerDay: liquidity?.marketSalesPerDay, salesPerDay: liquidity?.salesPerDay, netCopper: null, units: 0,
       action: row.code === 'watch_falling_price' ? 'watch' : 'avoid', reasons: [row.code, stats.volatile && 'volatile']}))
   }
-  return {crossHouse: flips.map(f => f.row), byDirection, rejected: shown, rejectedCounts,
-    rejectedCodes: Object.fromEntries([...new Set(shown.map(r => r.code))].map(code => [code, reasons[code]])),
-    ...(flips.length ? {} : {crossHouseResult: 'No cross-house flip passes every check now. That is a complete answer: do not suggest one of the rejected gaps.'}),
+  return {remainingCopper: remaining, crossHouse: flips.map(f => f.row), byDirection, rejected: shown, rejectedCounts,
+    rejectedCodes: Object.fromEntries([...new Set(shown.map(r => r.code))].map(code => [code, guidance.flips[zh ? 'zh' : 'en'][code]])),
+    ...(flips.length ? {} : {crossHouseResult: zh ? '目前没有值得跨行倒卖的物品。' : 'No cross-house flip passes every check now. An empty list is a complete answer.'}),
     flipRules: `sellPrice is the lower of the current p25 and the 7-day median, and of the last earlier day when under ${THIN_LISTINGS} listings are up. ` +
       `Market sales are half of the units that left the house, as cancelled listings leave too, and never above the region’s daily sales. region_best_case: that cap applied, so nobody knows this house’s own sales. Check first. unitsToBuy is the smallest of ${SIZE_OF_SALES * 100}% of ${SIZE_DAYS} days of sales, ${SIZE_DAYS} days of your expected share, ` +
-      `the units at that price and ${GOLD_SHARE * 100}% of your gold (${CONSUMABLE_GOLD_SHARE * 100}% for all herbs and potions together). Stop at stopCopper (a ${EXIT_DROP * 100}% fall), after ${HOLD_DAYS} days unsold, or when an official change ` +
+      `the units at that price and ${GOLD_SHARE * 100}% of the balance after crafts and repairs (${CONSUMABLE_GOLD_SHARE * 100}% for all herbs and potions together). Stop at stopCopper (a ${EXIT_DROP * 100}% fall), after ${HOLD_DAYS} days unsold, or when an official change ` +
       `touches the item. No new buys within ${CHANGE_COOLDOWN_HOURS} hours of such a change. Ranked by net profit per day weighted by evidence.`,
     ...(flips.some(({row}) => !(facts[row.item]?.buy > 0)) ? {vendorCheck: 'Before buying, check that no vendor sells it cheaper. The catalog lists no vendor for rows without vendorBuy.'} : {}),
     board: board(rows)}

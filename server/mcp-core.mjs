@@ -46,8 +46,8 @@ const shortcutEntries = new Set(['summary', 'whoami', 'craft_plan', 'next_steps'
 const lifetimeHint = 'Lifetime counts such as boss kills, deaths or gold: character {"view":"detail","section":"statistics"}.'
 const playbooks = {
   summary: growthPointer + ' ' + lifetimeHint, whoami: growthPointer + ' ' + lifetimeHint,
-  craft_plan: 'Show capitalPlan, total cash and limits. Use given quantities. Compare effectGroups. Print makeList and board, stable picks (7-day), opportunities, risks. Cite source/as_of or flag missing. Check journal {"view":"news"} (Blizzard), community web search if available (no player data). Ask for a scan only if indicated.',
-  vendor_flips: 'Next: journal {"view":"news"} for changes that move demand. Print board as a table, or the byDirection list if asked for one direction, near misses too. For each flip: units, buy price, sell price, break-even, stop price, days to sell. Explain rejected gaps in a line. No good flip is a valid answer. Prices swing: call these odds, never a promise.',
+  craft_plan: 'Lead with capitalPlan only. Give whole crafts, output, house, price each, cash plus deposit, stock used, profit range if sold, loss if none sell, days and limit. Explain unknowns and next step. Use recipe details for exact lookups. Check journal {"view":"news"} for Blizzard changes and WoW Forever community web search if available. Send no player data. Cite source, as_of and missing facts.',
+  vendor_flips: 'Use only approved buys from the remaining balance. Give direction, quantity, buy and sell prices, stop, days and risk. For goldCheck show the trade conditionally and ask the player to check their balance. If none pass, say so.',
   my_combat: 'Next: character {"view":"detail","section":"actionbars"} for keys → search Forever guides, spell pages, videos for the spec in several languages (Chinese: 无限服, not 怀旧服). Lead with review; first name any newer unrecorded fight. Table: best practice + source, what I did, gap, key. Check opener, casts against cooldown limits, burst timing, debuffs, pet. Say what is already right. Kiting is not idling. Compare only pulls with the same build. Top 3 changes.',
   raid_combat: 'Lead with the first death and its cause, then what repeats across attempts. At most 3 changes for the next pull, each with its number and how to tell it worked. Search Forever boss tactics if able. Judge causes, not people.',
   gear_upgrades: 'Print bis as a table, then compare each slot with a current Forever BiS guide: quests, crafting, reputation, vendors, dungeons, raids, auction house. Bank items first. Say what to do now and what to aim for. Check set bonuses, hit cap and zoneItems for the raid. Then readiness {"view":"raid"} for enchants, food, potions; price with economy {"view":"history","days":1}. One table: change, source, gain, gold, once or per raid, with totals. In Chinese search 无限服, not 怀旧服.',
@@ -528,6 +528,8 @@ export function callTool(name, args, input, now = Date.now() / 1000, {renderCard
   // Only the raid card is an entry point. The plain readiness view resolves to the same tool.
   if (shortcutEntries.has(name) || (name === 'raid_ready' && renderCard)) followUp.guide = shortcutGuide
   if (playbooks[name] && !(name === 'raid_combat' && input.groupBlock)) followUp.how = playbooks[name]
+  if (args.lang === 'zh' && name === 'craft_plan') followUp.how = '先只看 capitalPlan。说明制作次数、产量、拍卖行、单价、花费和押金、消耗的库存、售出后的利润范围、全没卖掉的损失、预计天数和停止原因。说明未知项及下一步。查询具体配方时用配方明细。用 journal {"view":"news"} 核对暴雪公告，可联网时再查魔兽世界：无限社区。不得发送玩家数据。注明来源、时间和缺失信息。'
+  if (args.lang === 'zh' && name === 'vendor_flips') followUp.how = '只列剩余金币能买且通过检查的商品，注明买卖方向、数量、进价、售价、止损价、天数和风险。有 goldCheck 时只说明机会，提醒先核对余额。没有合适的就直说。'
   // The card is a picture already.
   const {charts, ...answer} = out
   const visual = renderCard ? undefined : charts ? charts.length ? {hint: HINT, charts} : undefined

@@ -134,9 +134,13 @@ test('a shopping list buys what a cooldown recipe cannot make in time', () => {
 test('daily profit reprices the reagents once the cheap listing is gone', () => {
   const f = world()
   f.live.characters.x.sections.auctionResults = capture({items: Array.from({length: 7}, (_, i) =>
-    ({item: THIN, status: 'sold', quantity: 20, house: 'faction', at: now - 86400 * i - 5}))})
+    ({item: THIN, status: 'sold', quantity: 20, house: 'faction', seenListedAt: now - 86400 * (i + 1), at: now - 86400 * (i + 0.5)}))})
+  const [withinDepth] = craft(f, {item: THIN})
+  assert.ok(withinDepth.salesPerDay > 18 && withinDepth.salesPerDay < 20)
+  assert.equal(withinDepth.dailyLimit, undefined)
+  for (const mail of f.live.characters.x.sections.auctionResults.data.items) mail.quantity = 25
   const [plan] = craft(f, {item: THIN})
-  assert.ok(plan.salesPerDay >= 20)
+  assert.ok(plan.salesPerDay > 20 && plan.salesPerDay < 25)
   assert.equal(plan.profitPerUnitCopper, 50, 'exclude the single 1c bait listing from replacement cost')
   assert.ok(plan.dailyLimit.profitPerUnitCopper < 300)
   assert.ok(plan.profitPerDayCopper < 2000, 'not 20 sales at the price of one 1c reagent')

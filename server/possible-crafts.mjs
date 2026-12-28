@@ -144,7 +144,7 @@ export function bindPossibleCrafts(result, call, args, input, request, plan, now
 }
 
 const encoder = new TextEncoder()
-const fits = result => encoder.encode(JSON.stringify(result)).byteLength + 1024 <= 48 * 1024
+const fits = result => encoder.encode(JSON.stringify(result)).byteLength + 4096 <= 48 * 1024
 // The rest of the answer stays as it was. Rows of this block give way first, and the block last.
 function attach(result, block) {
   const [content] = result.content, text = JSON.parse(content.text)

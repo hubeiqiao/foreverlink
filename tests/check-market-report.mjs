@@ -59,7 +59,7 @@ function fixture(region = 'US') {
       return markets
     }, now * 1000)
     assert.equal(calls, 1)
-    assert.ok(Buffer.byteLength(JSON.stringify(enriched)) + 1024 <= 48 * 1024,
+    assert.ok(Buffer.byteLength(JSON.stringify(enriched)) + 4096 <= 48 * 1024,
       'oversized ' + Buffer.byteLength(JSON.stringify(enriched)) + ' bytes, ' + enriched.structuredContent.plans?.length + ' plans')
     assert.deepEqual(JSON.parse(enriched.content[0].text), enriched.structuredContent)
     assertTraceable(enriched.structuredContent, 'craft')
@@ -140,7 +140,9 @@ test('only five positive net days in the last week qualify, using one item-scope
   assert.equal(find((await f.report()).stable, flask), undefined)
   f.sections.auctionResults.data.items.push({item: flask, house: 'faction', quantity: 10, at: now - 8 * DAY, status: 'sold'})
   assert.equal(find((await f.report()).stable, flask), undefined)
-  f.sections.auctionResults.data.items[0].at = now - DAY
+  Object.assign(f.sections.auctionResults.data.items[0], {seenListedAt: now - 2 * DAY, at: now - DAY})
+  assert.equal(find((await f.report()).items, flask).liquidity.salesBasis, 'own_sales')
+  f.sections.auctionResults.data.items.push({...f.sections.auctionResults.data.items[0], at: now - DAY / 2})
   assert.equal(find((await f.report()).stable, flask).turnover, 'own_sales')
 })
 
@@ -324,7 +326,7 @@ async function checkChangedIntermediate(f, lang = 'en', db = null) {
   f.items[0] = lot(flask,2600,10)
   f.items[1] = lot(herb,100)
   f.items[3] = lot(elixir,1000)
-  f.sections.auctionResults.data.items.push({item:flask,house:'faction',quantity:3,at:now-DAY,status:'sold'})
+  f.sections.auctionResults.data.items.push({item:flask,house:'faction',quantity:3,seenListedAt:now-DAY,at:now-DAY/2,status:'sold'})
   const news = {market:[change(elixir,herb,2,10)]}
   let requests = 0
   const read = async args => {
@@ -348,10 +350,10 @@ async function checkChangedIntermediate(f, lang = 'en', db = null) {
     const chain = find(report.impactChains,elixir)
     assert.deepEqual([chain.cost.oldCopper,chain.cost.newCopper],[200,1000])
     const row = find(out.sellRecommendations.items,flask)
-    assert.deepEqual([row.unitCostCopper,row.profitPerDayCopper,row.action],[3150,-2040,'avoid'])
+    assert.deepEqual([row.unitCostCopper,row.profitPerDayCopper,row.action],[3150,-666.4,'avoid'])
     const p = out.plans.find(p=>p.product.item===flask)
     checkCost(p)
-    assert.deepEqual([p.copper.allReagentsCost,p.copper.bestProfitBuyingAll,p.profitPerDayCopper],[3150,-680,-2040])
+    assert.deepEqual([p.copper.allReagentsCost,p.copper.bestProfitBuyingAll,p.profitPerDayCopper],[3150,-680,-666])
     assert.ok(!p.verdict?.startsWith('buy_craft'))
     const stale = out.plans.find(p=>p.product.item===elixir)
     assert.equal(stale.reagentCostCopper,null)
@@ -418,6 +420,7 @@ test('unavailable notes keep market estimates visible without endorsing a craft 
   clearMarketNewsCache()
   const f = fixture(), start = now*1000
   sellsAt(f,oil,40)
+  f.sections.player = capture({money: 100000})
   const missing = await cachedMarketNews('US',async () => '{invalid',start)
   const empty = await cachedMarketNews('US',async () => ({market:[]}),start+1000)
   for (const lang of ['en','zh']) {
@@ -429,7 +432,7 @@ test('unavailable notes keep market estimates visible without endorsing a craft 
     assert.match(pick.verdict,lang==='en' ? /verify.*recipe/i : /核对配方/)
     const checked = (await f.wire([],empty,{lang})).sellRecommendations
     assert.equal(checked.changesBasis,'cached_official_notes')
-    assert.match(find(checked.stable,flask).verdict,lang==='en' ? /test a batch/i : /少量试做/)
+    assert.match(find(checked.stable,flask).verdict,lang==='en' ? /comparison only/i : /仅供比较/)
     const flips = callTool('vendor_flips',{lang},f.state(missing),now).structuredContent
     assert.equal(find(flips.buyAndVendor.items,oil).recommendBuy,true,'direct vendor trades use no recipe')
   }
@@ -503,6 +506,7 @@ test('serialized crowded flips retain the delayed correction warning on every pa
   clearMarketNewsCache()
   t.mock.timers.enable({apis:['setTimeout']})
   const f = crowdedFlips(10,3), start = now*1000
+  f.sections.player = capture({money: 100000})
   const note = {...change(elixir,herb,1,30),item:f.recipes[0].name,reagent:'Fixture herb 95000'}
   const pending = cachedMarketNews('US',() => new Promise(resolve => setTimeout(resolve,2100,{market:[note]})),start)
   await Promise.resolve()
@@ -573,7 +577,7 @@ test('craft and flips agree on corrected losses and profitable recaptures in bot
   f.recipes.length = 1
   f.items[1] = lot(herb,100)
   sellsAt(f,flask,3000)
-  f.sections.auctionResults.data.items.push({item:flask,house:'faction',quantity:3,at:now-DAY,status:'sold'})
+  f.sections.auctionResults.data.items.push({item:flask,house:'faction',quantity:3,seenListedAt:now-DAY,at:now-DAY/2,status:'sold'})
   for (const lang of ['en','zh']) for (const [have,need,profit] of [[20,40,null],[40,40,-1150],[15,15,1350]]) {
     f.recipes[0].mats[0][1] = have
     const input = f.state({market:[change(flask,herb,20,need)]})
@@ -591,7 +595,11 @@ test('craft and flips agree on corrected losses and profitable recaptures in bot
     } else assert.equal(plan.copper.vendorProfitBuyingAll,profit)
     assert.equal(craft.counts.vendorFlips,Number(profit>0))
     assert.deepEqual(flips.craftAndVendor.map(row=>[row.reagentCost,row.profitPerCraft,row.recommendBuy]),
-      profit>0 ? [[1650,1350,true]] : [],'flips must apply the same official requirements as craft')
+      profit>0 ? [[1650,1350,true]] : [],'retain the verified vendor trade')
+    for (const row of flips.craftAndVendor) {
+      assert.ok(row.goldCheck)
+      assert.equal(row.unitsToBuy, undefined, 'never allocate purchases without a balance')
+    }
   }
 })
 
@@ -1105,19 +1113,19 @@ test('learned recipes only, no ingredient-only craft advice or untrained interme
   assert.ok(r.risks.some(row => row.kind === 'holding' && row.item === herb))
 })
 
-test('S3 retained coverage keeps one weekly sale below the floor despite unrelated expirations', async () => {
+test('S3 one observed day excludes stale sales and unrelated expirations', async () => {
   const f = tradingFixture()
   f.items[0] = lot(flask,6000,10)
   const results = f.sections.auctionResults.data.items
   results.push({item:flask,house:'faction',status:'sold',quantity:200,at:now-9*DAY},
-    {item:flask,house:'faction',status:'sold',quantity:1,at:now-30})
+    {item:flask,house:'faction',status:'sold',quantity:1,seenListedAt:now-DAY,at:now-DAY/2})
   for (const extra of [false,true]) {
     if (extra) results.push({item:elixir,house:'faction',status:'expired',quantity:1,at:now-6*DAY})
     const r = await f.report({news:{market:[]}})
-    assert.ok(!find([...r.stable,...r.opportunities],flask))
+    assert.equal(find(r.stable,flask),undefined, 'one receipt falls below the daily profit screen')
     const line = find(r.items,flask)
     assert.equal(line.liquidity.sold,1)
-    assert.equal(line.liquidity.salesPerDay,0.15) // one sale since the start of a seven-day UTC window
+    assert.equal(line.liquidity.salesPerDay,0.46)
   }
 })
 
@@ -1127,15 +1135,17 @@ test('S4 a liquid neutral craft beats an unsupported high faction listing', asyn
   f.snapshot.auctionItems.vendor[vial][1] = 380
   f.prices[flask][4] = 0
   f.sections.ahScanNeutral = capture({market:'neutral',at:now-30,items:[lot(flask,12000,10)]})
-  f.sections.auctionResults.data.items.push({item:flask,house:'neutral',quantity:1,status:'sold',at:now-DAY})
+  f.sections.auctionResults.data.items.push({item:flask,house:'neutral',quantity:1,status:'sold',seenListedAt:now-DAY,at:now-DAY/2})
   const read = async () => f.report({news:{market:[]}})
+  assert.equal(find((await read()).items,flask).bestHouse,'neutral')
+  f.sections.auctionResults.data.items.push({item:flask,house:'neutral',quantity:1,status:'sold',at:now-3600})
   const r = await read()
   const pick = find(r.stable,flask)
   assert.equal(pick?.current.house,'neutral')
-  assert.deepEqual([pick.turnover,pick.profitPerDayCopper],['own_sales',9500])
+  assert.deepEqual([pick.turnover,pick.profitPerDayCopper],['own_sales',Math.round(9500*pick.evidence.turnoverPerDay)])
   assert.equal(find(r.risks,flask),undefined)
   // A high-turnover but unprofitable week with falling output also loses.
-  f.sections.auctionResults.data.items.push({item:flask,house:'faction',quantity:30,status:'sold',at:now-DAY})
+  f.sections.auctionResults.data.items.push({item:flask,house:'faction',quantity:30,status:'sold',seenListedAt:now-DAY,at:now-DAY/2})
   f.live.priceHistory.sample.faction[flask] = daily([600,550,500])
   assert.equal(find((await read()).stable,flask)?.current.house,'neutral')
   f.sections.bags.data.items.push([flask,1])
@@ -1152,7 +1162,8 @@ test('uniform stale TSM volume cannot displace a profitable flask from the 64-it
       f.history.set(item,series(Array(7).fill(price)).slice(0,-2))
     }
     f.items[0] = lot(flask,6000,10)
-    f.sections.auctionResults.data.items.push({item:flask,house:'faction',quantity:1,status:'sold',at:now-DAY})
+    f.sections.auctionResults.data.items.push({item:flask,house:'faction',quantity:1,status:'sold',seenListedAt:now-DAY,at:now-DAY/2})
+    f.sections.auctionResults.data.items.push({item:flask,house:'faction',quantity:1,status:'sold',at:now-3600})
     for (let i=0; i<90; i++) {
       const item = 95500+i
       f.recipes.push(recipe(item,[[herb,1]]))
@@ -1160,7 +1171,7 @@ test('uniform stale TSM volume cannot displace a profitable flask from the 64-it
       f.snapshot.auctionItems.vendor[item] = [0,null,0]
       f.prices[item] = [80000,70000,80000,0.2,3,...(skew ? [(at-skew)*1000] : [])]
       // Fill the five legacy comparisons so they cannot rescue the flask.
-      if (i<5) f.sections.auctionResults.data.items.push({item,house:'faction',quantity:10,status:'sold',at:now-DAY})
+      if (i<5) f.sections.auctionResults.data.items.push({item,house:'faction',quantity:10,status:'sold',seenListedAt:now-DAY,at:now-DAY/2})
     }
     const out = await f.wire([],{market:[]})
     assert.equal(f.reads.length,1)
@@ -1168,7 +1179,7 @@ test('uniform stale TSM volume cannot displace a profitable flask from the 64-it
     assert.ok(f.reads[0].ids.includes(flask),'stale competitors consumed the history batch')
     const pick = find(out.sellRecommendations.stable,flask)
     assert.ok(pick,'the dated flask and its inputs must qualify from real sales')
-    assert.deepEqual([pick.basis,pick.positiveDays,pick.turnover,pick.profitPerDayCopper],['7d',5,'own_sales',5350])
+    assert.deepEqual([pick.basis,pick.positiveDays,pick.turnover,pick.profitPerDayCopper],['7d',5,'own_sales',Math.round(5350*pick.evidence.turnoverPerDay)])
     assert.ok(!out.plans.some(p=>p.salesBasis==='region_reference'))
     const reader = referenceLookup(f.referencePrices,now)
     assert.equal(reader.regionTrend(95500).stale,true)
@@ -1269,10 +1280,16 @@ test('money-ranked top fives keep the entire report under 20 KB and never serial
 
 test('market withdrawals do not project hundreds of daily sales for one crafter, and conflicting verdicts identify the winner', async () => {
   const f = tradingFixture()
-  f.live.priceHistory.sample.faction[flask] = daily([1000,1200,1500]).map((r, i) => [...r.slice(0,3), 60000 - i * 20000])
+  const drops = n => daily([1000,1200,1500]).map((r, i) => [...r.slice(0,3), 200 + (2 - i) * n])
+  f.live.priceHistory.sample.faction[flask] = drops(20000)
+  const extreme = await f.report({lang:'en',news:{market:[]}})
+  const rate = find(extreme.items,flask).liquidity.salesPerDay
+  assert.ok(rate > 0 && rate <= 3, 'extreme churn stays distinct from a measured zero')
+  assert.ok(!find(extreme.opportunities,flask))
+  f.live.priceHistory.sample.faction[flask] = drops(500)
   f.prices[flask][1] = 9000
   const pick = find((await f.report({lang:'en',news:{market:[]}})).opportunities,flask)
-  assert.ok(pick.evidence.turnoverPerDay <= 3)
+  assert.ok(pick.evidence.turnoverPerDay <= rate)
   assert.match(pick.verdict,/local/i)
   assert.match(pick.verdict,/region/i)
 })
@@ -1388,7 +1405,10 @@ test('low-level products require demonstrated personal demand, and are not resur
   const slow=await read()
   assert.ok(!find(slow.stable,flask) && !find(slow.opportunities,flask))
   assert.ok(!slow.items.some(r=>r.item===flask && ['post','test_batch'].includes(r.action)))
-  f.sections.auctionResults.data.items.push({item:flask,house:'faction',quantity:20,at:now-DAY,status:'sold'})
+  f.sections.auctionResults.data.items.push({item:flask,house:'faction',quantity:20,seenListedAt:now-DAY,at:now-DAY/2,status:'sold'})
+  assert.ok(!find((await read()).stable,flask))
+  f.prices[flask][4] = 30
+  f.sections.auctionResults.data.items.push({item:flask,house:'faction',quantity:20,at:now-60,status:'sold'})
   const pick=find((await read()).stable,flask)
   assert.equal(pick.levelRelevance,'low_level')
   assert.equal(pick.turnover,'own_sales')

@@ -1,7 +1,7 @@
 // Own listing prices, sale proceeds, market share and price statistics. Synthetic numbers only.
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {dayOf, expectedSales, listingUnitPrice, money, weekStats} from '../server/auction-economics.mjs'
+import {dayOf, expectedSales, listingUnitPrice, money, ownOutcomes, weekStats} from '../server/auction-economics.mjs'
 import {crossHouseFlips} from '../server/auction-flips.mjs'
 import {trialUnits} from '../server/sell-recommendations.mjs'
 import {contextQuery} from '../server/context-tools.mjs'
@@ -89,21 +89,21 @@ test('pending sales use the cut of the selling house, a range when it is unknown
 test('a market estimate is one seller’s discounted share, and the player’s own rate wins', () => {
   // 2567 units leaving a day is not 2567 sales for one player.
   const cooking = expectedSales({dropsPerDay: 2567, scans: 4, units: 3000, listings: 60})
-  assert.deepEqual([cooking.salesPerDay, cooking.sharePercent, cooking.shareBasis], [21.04, 1.64, 'listings'])
-  assert.equal(expectedSales({dropsPerDay: 100, units: 500, listings: 0}).salesPerDay, 10, '20% of 50 sales')
-  assert.equal(expectedSales({dropsPerDay: 100, units: 500, priceLevels: 5}).salesPerDay, 3, 'nobody counted the listings')
+  assert.deepEqual([cooking.salesPerDay, cooking.sharePercent, cooking.shareBasis], [12.15, 1.64, 'listings'])
+  assert.equal(expectedSales({dropsPerDay: 100, units: 500, listings: 0}).salesPerDay, 11.18, 'depth bound discounted for recycled listings')
+  assert.equal(expectedSales({dropsPerDay: 100, units: 500, priceLevels: 5}).salesPerDay, 8.01, 'five competing price levels')
   assert.equal(expectedSales({dropsPerDay: 100, units: 500, listings: 0, scans: 1}).salesPerDay, 0)
-  assert.equal(expectedSales({dropsPerDay: 400, units: 40, listings: 0}).salesPerDay, 10, 'a quarter of the units on sale')
+  assert.equal(expectedSales({dropsPerDay: 400, units: 40, listings: 0}).salesPerDay, 3.16, 'the depth bound saturates even at ten rotations')
   const own = expectedSales({own: {sold: 14, expired: 6, cancelled: 0, days: 7}, dropsPerDay: 100, regionPerDay: 9})
-  assert.deepEqual([own.salesPerDay, own.salesBasis, own.marketSalesPerDay], [2, 'own_sales', 9])
+  assert.deepEqual([own.salesPerDay, own.salesBasis, own.marketSalesPerDay], [2.94, 'own_sales', 9])
   assert.deepEqual(expectedSales({regionPerDay: 900}), {salesPerDay: 3, salesBasis: 'region_reference'})
   assert.deepEqual(expectedSales({}), {salesPerDay: null, salesBasis: 'none'})
 })
 
 test('one house never sells more than the whole region, and the cap is named', () => {
   const {marketSalesPerDay, salesPerDay, marketSalesCap} = expectedSales({dropsPerDay: 900, units: 400, listings: 1, regionPerDay: 60})
-  assert.deepEqual([marketSalesPerDay, salesPerDay, marketSalesCap], [60, 12, 'region_reference'])
-  assert.equal(expectedSales({dropsPerDay: 900, units: 400, listings: 9, regionPerDay: 5}).salesPerDay, 3, 'the region rate alone would give 3')
+  assert.deepEqual([marketSalesPerDay, salesPerDay, marketSalesCap], [60, 10, 'region_reference'])
+  assert.equal(expectedSales({dropsPerDay: 900, units: 400, listings: 9, regionPerDay: 5}).salesPerDay, 0.5, 'one of ten shares of five regional sales')
   const free = expectedSales({dropsPerDay: 100, units: 400, listings: 1, regionPerDay: 60})
   assert.deepEqual([free.marketSalesPerDay, free.marketSalesCap], [50, undefined])
   assert.equal(expectedSales({dropsPerDay: 100, units: 400, listings: 1, regionPerDay: 0}).marketSalesPerDay, 50, 'a region rate of zero is a gap')
@@ -192,12 +192,11 @@ test('herbs and potions share one budget', () => {
   assert.deepEqual(rejected.map(r => [r.item, r.code]), [[5, 'category_budget']])
 })
 
-test('a first listing of cheap stackables is worth listing, and dear or slow items stay at a few units', () => {
-  assert.equal(trialUnits(3, 9000, 5), 450) // arrows: 5% of a day's sales
-  assert.equal(trialUnits(3, 9_000_000, 5), 2000) // never over one gold
-  assert.equal(trialUnits(3, 9000, 6505), 3)
-  assert.equal(trialUnits(0.2, 4, 5), 2)
-  assert.equal(trialUnits(3, 9000, null), 3)
+test('existing stock follows personal pace even with millions of removals', () => {
+  assert.equal(trialUnits(3, 9_000_000, 5), 3)
+  assert.equal(trialUnits(0.2, 4, 5), 1)
+  assert.equal(trialUnits(0, 4, 5), 0)
+  assert.equal(trialUnits(null, 4, 5), 1)
 })
 
 test('the flips view says when official changes were not read, and only then', () => {
@@ -326,11 +325,14 @@ test('a goal is reached only by cash, vendor value and what recent sales support
   assert.deepEqual([net.goal.percent, net.goal.remaining_copper, net.goal.lower_bound], [0.4, 14947000, true])
   assert.notEqual(net.goal.eta_days, 0)
   // Two sold in the last day support what the window holds, at the lower price and after the cut.
-  const sold = {status: 'sold', item: FISH, name: 'Fish', quantity: 1, gross: 100, net: 95, house: 'faction', at: now - 3600}
+  const sold = {status: 'sold', item: FISH, name: 'Fish', quantity: 1, gross: 100, net: 95, house: 'faction', seenListedAt: now - 86400, at: now - 43200}
   const some = worth({listings: [pile], results: [sold, sold], goal: 100000}).net
-  assert.equal(some.proven.auction_copper, 14 * 95)
-  assert.equal(some.proven.copper, 5000 + 14 * 95)
-  const plenty = worth({listings: [pile], results: Array(60).fill(sold), goal: 14500}).net
+  assert.equal(some.proven.auction_copper, 6 * 95)
+  assert.equal(some.proven.copper, 5000 + 6 * 95)
+  const oneReceipt = worth({listings: [pile], results: Array(60).fill(sold), goal: 14500}).net
+  assert.ok(oneReceipt.goal.remaining_copper > 0)
+  const distinct = Array.from({length: 60}, (_, i) => ({...sold, at: sold.at - i * 60}))
+  const plenty = worth({listings: [pile], results: distinct, goal: 14500}).net
   assert.deepEqual([plenty.proven.copper, plenty.goal.percent, plenty.goal.remaining_copper], [14500, 100, 0])
 })
 
@@ -340,4 +342,32 @@ test('the Syndicator file date never dates cash that a character record also hol
   assert.equal(cash({player: at({money: 50000}, now - 5000)}).cash_copper, 50000)
   assert.equal(cash({}, {copper: 600, cashSource: 'SavedVariables:ForeverLink identity', cashAt: iso(now - 9000)}).cash_copper, 600)
   assert.equal(cash({}).cash_copper, 777)
+})
+
+test('region caps speculative volume without overriding covered personal sales', () => {
+  const own = {sold: 120, sales: 80, days: 6, exposure: 4, receipts: 4, repeat: 60}
+  const estimate = regionPerDay => expectedSales({own, regionPerDay, dropsPerDay: 480, scans: 8, units: 200, listings: 8})
+  assert.equal(estimate(1).salesPerDay, estimate(null).salesPerDay)
+  assert.equal(expectedSales({own: {...own, exposure: 3}, regionPerDay: 1}).salesPerDay, 20)
+  assert.equal(estimate(1).marketSalesPerDay, 1)
+  assert.ok(estimate(0).salesPerDay > 0)
+  assert.ok(estimate(null).salesPerDay > 0)
+  assert.equal(expectedSales({own: {...own, sold: 3, sales: 3}, regionCap: 0.71, dropsPerDay: 100}).salesPerDay, 0.71)
+})
+
+test('future delivery timestamps never give mail more weight than a sale just now', () => {
+  const sale = deliveredAt => ownOutcomes({results: [{item: 1, house: 'faction', status: 'sold', quantity: 1,
+    at: now, deliveredAt}]}, 'faction', 1, now)
+  assert.deepEqual(sale(now + 3600), sale(now))
+})
+
+test('removal churn widens uncertainty', () => {
+  let rate = 0, width = 0
+  for (const dropsPerDay of [120, 1000, 5000]) {
+    const r = expectedSales({dropsPerDay, units: 20, listings: 5})
+    assert.ok(r.salesPerDay >= rate && r.salesPerDay > 0)
+    assert.ok(r.dailyRange[1] - r.dailyRange[0] > width)
+    rate = r.salesPerDay
+    width = r.dailyRange[1] - r.dailyRange[0]
+  }
 })

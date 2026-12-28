@@ -20,7 +20,10 @@ test('flips expose the chosen buy and sell sides and apply the selling house cut
   const snapshot = {characters: [{id, savedRecipes: {vendor: {21: [120, null, 0], 23: [800, null, 0]}}}]}
   const sections = {ahScan: scan('faction', [[21, 198], [22, 100], [23, 100]]),
     ahScanNeutral: scan('neutral', [[21, 100], [22, 199], [23, 300]]),
-    auctionResults: sec({items: [['faction', 21], ['neutral', 22]].map(([house, item]) => ({house, item, status: 'sold', quantity: 40, at: now - 86400}))})}
+    auctionResults: sec({items: [['faction', 21], ['neutral', 22]].map(([house, item]) => ({house, item, status: 'sold', quantity: 40, seenListedAt: now - 2 * 86400, at: now - 86400}))})}
+  assert.equal(call('economy', {view: 'flips'}, snapshot, state(sections)).crossHouse.length, 0)
+  const sales = sections.auctionResults.data
+  sales.items = sales.items.flatMap(r => Array.from({length: 4}, (_, i) => ({...r, quantity: 10, at: r.at + i * 3600})))
   const data = call('economy', {view: 'flips'}, snapshot, state(sections))
   const buyNeutral = data.crossHouse.find(row => row.item === 21)
   const buyFaction = data.crossHouse.find(row => row.item === 22)

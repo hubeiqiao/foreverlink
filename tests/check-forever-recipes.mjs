@@ -344,6 +344,9 @@ for (const product of ['standard','missing','scroll']) test(`outdated external r
     const out = enriched.structuredContent
     assert.deepEqual(JSON.parse(enriched.content[0].text),JSON.parse(JSON.stringify(out)))
     const detail = out.foreverRecipe ?? out.plans?.[0] ?? out
+    const original = result.structuredContent
+    const resolved = original.foreverRecipe ?? original.plans?.[0] ?? original
+    assert.deepEqual(detail.change, resolved.change, 'public quotes must preserve external recipe evidence')
     assert.equal(detail.forever_verified,false)
     assert.equal(detail.reagentCostCopper,null)
     assert.equal(detail.missingReagentCostCopper,null)

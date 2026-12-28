@@ -4,16 +4,23 @@ The addon and the helper update by hand. ForeverLink Cloud updates by itself, so
 
 ## Cloud, December 28, 2026
 
+- Selling a stack minutes after you checked the auction house won’t make the plan treat that as your usual pace. Mail alone can still help estimate sales, including part of a stack.
+- Every batch now shows what you could lose if nothing sells. One sale alone can’t justify risking most of your gold. If only a few items are listed, check the lowest price before buying materials.
+- 就算刚查看拍卖行就卖掉一组，也不会按这几分钟的速度建议你大量补货。只有邮件或只卖掉一部分，也能估算销量。每批都会告诉你一件都没卖掉可能亏多少。不会因为一笔成交就让你冒险押上大半金币。在售很少时，买料前先核对最低价。
+- Opening the mailbox late or reading the game in Chinese should no longer count the same sale twice.
+- Later pages and recipe lookups check the same prices for parts and crafting stations. If your stock is nearly enough, the plan skips a batch that would leave you with too many extras.
+
+- Before suggesting a test batch, the plan checks how much gold you could lose, what you could get back, your repair bill and what you still have for sale. A bigger purse alone won’t make it tell you to craft more.
+- Recent sales count more. When a stack keeps coming back, the plan allows for the chance that it was the same stack each time. Each lost deposit still counts.
+- Your craft list now shows whole batches, where to sell, the price per item, what comes from your bags, the deposit and what you could earn if it sells. If one recipe costs too much, the plan checks alternatives. It tells you when to sell stock first and leaves only the remaining gold for flips. No addon or helper update needed.
+- Sales seen in your Auctions tab stop counting as unsold stock. Your shopping list and profit estimate now use the same prices, even when a newer auction update arrives.
 - Crafting advice now shows how much gold you have, what to buy, how much to make and where to sell it. The total depends on your sales, returns, supplies, unsold stock and available gold. If you already have enough, sell that first.
 - Compare foods and elixirs that give the same bonus. The plan picks one for the same buyers. Unit costs include expected extra servings and the share of a placed crafting station.
 - A crowded auction house now reduces the suggested batch even after good sales. Returned auctions still count when the mailbox leaves their house unclear.
 - Past sales without a recorded auction house now count. The fee in the sale mail shows whether the faction house (5%) or the neutral house (15%) sold the item. No addon update needed.
-- The crafting plan leaves out profits too small to matter for your gold, and names the three facts that decided its size.
-- Goods you sell every day keep a full day’s batch in a crowded auction house. Dishes cooked together share the cost of one Forge.
+- Dishes cooked together share the cost of one Forge.
 - Expected sales now use a whole day of auction house records. Before, a few quiet hours could hide an item that sells every day.
-- The crafting plan is longer and starts with goods you have sold before.
 - A sale you saw in your Auctions tab now counts as a sale, even when its mail was never read. Each sale counts once.
-- What sold in the last two days now outweighs returns from earlier in the week.
 - A test craft now counts your own materials as part of the risk, and the plan names what it takes from your bags and bank.
 - Asking about one recipe or one profession now prices the materials of its parts too, so the cost matches the full list.
 

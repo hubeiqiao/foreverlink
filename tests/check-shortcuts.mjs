@@ -78,7 +78,10 @@ test('whole-message shortcuts point to real views and keep market research in ev
   assert.match(guide, /craft.*no filters/i)
   assert.match(how, /journal \{"view":"news"\}.*Blizzard.*community web search.*if available/i)
   assert.match(how, /no player data/i)
-  assert.match(how, /stable picks.*7-day.*opportunities.*risks/i)
+  assert.match(how, /capitalPlan only.*whole crafts.*WoW Forever community/i)
+  assert.doesNotMatch(how, /stable picks|opportunities/i)
+  const cn = (await read('economy', {view: 'craft', lang: 'zh'})).followUp.how
+  assert.match(cn, /capitalPlan.*暴雪公告.*社区.*不得发送玩家数据/)
   assert.match(how, /source.*as_of.*missing/i)
   const news = await read('journal', {view: 'news'})
   assert.equal(news.followUp.guide, guide)

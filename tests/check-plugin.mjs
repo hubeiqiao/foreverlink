@@ -134,6 +134,10 @@ for (const name of expected.filter(f => f.startsWith('skills/'))) {
   }
 }
 const auctionSkill = files.get('skills/auction-house-plan/SKILL.md').toString('utf8')
+assert.match(auctionSkill, /only the funded rows of .sellRecommendations.capitalPlan/)
+assert.match(auctionSkill, /Check the lowest price before buying.*loss if nothing sells/)
+assert.match(auctionSkill, /official changes.*WoW Forever community.*Never send player data/)
+assert.doesNotMatch(auctionSkill, /sellRecommendations.stable|test batch of/)
 for (const basis of ['own_sales', 'market_drops', 'region_reference', 'vendor_sale', 'none']) assert.ok(auctionSkill.includes(`\`${basis}\``), basis)
 assert.match(read('server/live-tools.mjs'), /sort: \{type: 'string', enum: \['turnover'/, 'craft plan still ranks by turnover by default')
 const fightSkill = files.get('skills/personal-fight-review/SKILL.md').toString('utf8')

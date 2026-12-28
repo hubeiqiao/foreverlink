@@ -16,7 +16,7 @@ function ask(args = {}, {recipes = [arrow], smelting = false, bench = 3000, sold
   const items = Object.entries(p).map(([id, price]) => lot(Number(id), price, 4000))
   const vendor = Object.fromEntries(Object.keys(p).map(id => [id, [0, null, 0]]))
   const sections = {ahScan: capture({market: 'faction', at: now - 120, items}),
-    auctionResults: capture({items: sold ? Array.from({length: 7}, (_, i) => ({item: ARROW, house: 'faction', status: 'sold', quantity: sold, at: now - i * 86400 - 60})) : []})}
+    auctionResults: capture({items: sold ? Array.from({length: 7}, (_, i) => ({item: ARROW, house: 'faction', status: 'sold', quantity: sold, seenListedAt: now - (i + 1) * 86400, at: now - i * 86400 - 60})) : []})}
   const live = {currentCharacter: 'fixture', characters: {fixture: {sections, recipes: {Engineering: capture({profession: 'Engineering', recipes}),
     ...(smelting ? {Smelting: capture({profession: 'Smelting', recipes: [smelt]})} : {})}}},
     priceHistory: {fixture: {faction: {[ARROW]: [4, 3, 2, 1].map((n, i) => [day - n, 4, 4000 + i])}, neutral: {}}}}
@@ -45,7 +45,7 @@ test('the short cost answer names the object too', () => {
 
 test('own sales spread the object over a week, and too few sales make the craft a loss', () => {
   const busy = ask({recipe: 'Swiftfeather Arrow'}, {sold: 2000}).plans[0]
-  assert.ok(busy.salesPerDay >= 2000)
+  assert.ok(busy.salesPerDay === 1988.5)
   assert.ok(!busy.warnings.some(w => w.code.startsWith('station')), JSON.stringify(busy.warnings))
   const free = ask({recipe: 'Swiftfeather Arrow'}, {sold: 2000, recipes: [{...arrow, requires: []}]}).plans[0]
   assert.equal(free.stations, undefined, 'the game listed no requirement')
