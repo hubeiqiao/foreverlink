@@ -254,3 +254,16 @@ test('a house passed over with more a day on paper always has its reason in the 
   }
   assert.ok(passed > 0, 'the case came up')
 })
+
+test('a craft that sold this morning is not called unsold because the last hours were quiet', async () => {
+  const quiet = house('neutral', {101: quote(15000, 44, 0, 6)})
+  const p = () => player({recipes: [recipe(101)], neutral: [lot(101, 19898, 46)], age: 2 * HOUR})
+  const before = await ask(p(), 'craft_plan', {}, {markets: [quiet], prices: null})
+  assert.equal(makes(before).length, 0)
+  assert.equal(before.sellRecommendations.makeList.notListed.no_sales, 1)
+  // 54 units left over the day, all of them before the last three snapshots.
+  quiet.history[101].left = [54, 18 * HOUR * 1000, 18]
+  const [row] = makes(await ask(p(), 'craft_plan', {}, {markets: [quiet], prices: null}))
+  assert.equal(row.item, 101)
+  assert.ok(row.make > 1 && row.unitsPerDay > 1, JSON.stringify(row))
+})

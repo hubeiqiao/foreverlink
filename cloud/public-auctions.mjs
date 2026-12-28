@@ -1,6 +1,6 @@
 import {DurableObject} from 'cloudflare:workers'
 import {
-  AUCTION_DAY, AUCTION_HOUR, AUCTION_ITEM_LIMIT, AUCTION_MATCH_LIMIT, AUCTION_MAX_AGE, AUCTION_RETRY, AUCTION_STALE, SELL_ITEM_LIMIT,
+  AUCTION_DAY, AUCTION_HOUR, AUCTION_ITEM_LIMIT, AUCTION_MATCH_LIMIT, AUCTION_MAX_AGE, AUCTION_RETRY, AUCTION_STALE, SELL_ITEM_LIMIT, addRemoval,
   auctionCandidateKeys, auctionClient, auctionFailure, auctionSlot, auctionTargets,
   fetchAuctionData, hasAuctionCredentials, packAuctionRows, parseAuctionIndex,
   summarizeAuctions, validAuctionItem,
@@ -27,6 +27,7 @@ export class PublicAuctionMarket extends DurableObject {
   #cn
   #recipes
   #historySql
+  #dayLeft
 
   #wuxian() { return this.#cn ??= new WuxianAuctionCache(this.ctx.storage.kv) }
 
@@ -255,6 +256,7 @@ export class PublicAuctionMarket extends DurableObject {
       const summary = packAuctionRows([...items].sort(([a], [b]) => a - b), 256)
       const diff = packAuctionRows(diffRows, 12_000)
       if (await storage.getAlarm() === null) await storage.setAlarm(fetched + AUCTION_DAY)
+      this.#dayLeft = null
       storage.transactionSync(() => {
         this.#prune(fetched)
         sql.exec('UPDATE auction_snapshots SET daily = 0 WHERE observed >= ? AND daily = 1', slot)
@@ -284,6 +286,25 @@ export class PublicAuctionMarket extends DurableObject {
     return {observedAt: snapshot.observedAt, prices: Object.entries(snapshot.current).map(([id, values]) => [Number(id), values[0]])}
   }
 
+  // What left the house over the last day, per item: [units, measured time, snapshots]. Three intervals called whatever
+  // nobody bought in those hours unsold. Counted once per snapshot, so a question reads no more than before.
+  #leftToday(observed) {
+    if (this.#dayLeft?.observed === observed) return this.#dayLeft.items
+    const items = new Map()
+    for (const row of this.#historySql.exec('SELECT observed, data FROM auction_summaries WHERE observed > ? ORDER BY observed', observed - historyHours * AUCTION_HOUR)) {
+      for (const [id, summary] of JSON.parse(row.data)) {
+        const removed = summary[5], entry = items.get(id)
+        if (!entry) items.set(id, {at: row.observed, left: [0, 0, 1]})
+        else {
+          addRemoval(entry.left, row.observed - entry.at, removed)
+          entry.at = row.observed
+        }
+      }
+    }
+    this.#dayLeft = {observed, items}
+    return items
+  }
+
   #quotes(items, days, now, limit, mode = false) {
     const sql = this.#initHistory()
     const latest = sql.exec('SELECT * FROM auction_snapshots ORDER BY observed DESC LIMIT 1').toArray()[0]
@@ -304,7 +325,7 @@ export class PublicAuctionMarket extends DurableObject {
     if (mode) {
       // A whole recipe book would otherwise issue a SQL query per product and
       // reagent. Read each cached shard once for the last three hourly intervals
-      // and the closing snapshot of each of the previous seven days.
+      // (the whole day only as a count) and the closing snapshot of each of the previous seven days.
       const ids = new Set(wanted)
       const recent = sql.exec('SELECT observed FROM auction_snapshots ORDER BY observed DESC LIMIT 4').toArray().at(-1).observed
       const today = Math.floor(now / AUCTION_DAY)
@@ -320,6 +341,11 @@ export class PublicAuctionMarket extends DurableObject {
           // The wide read crosses two object calls. Send only the day, p25 and units.
           if (daily && summary[1] > 0) series.daily.push([Math.floor(observed / AUCTION_DAY), summary[1], summary[3]])
         }
+      }
+      const left = this.#leftToday(latest.observed)
+      for (const [id, series] of Object.entries(history)) {
+        const entry = left.get(Number(id))
+        if (entry?.left[1]) series.left = entry.left
       }
       return {observedAt, fetchedAt: latest.fetched, current, history, complete: true}
     }

@@ -299,7 +299,7 @@ async function marketAnswer(result, name, args, input, armory, load, now, inspec
       if (!summary && !history) continue
       const values = summary ? unpackAuctionSummary(summary) : null
       // Only this house's own hourly record counts. Divided by the sales of the whole region, a slow item looked sold out within a day.
-      const removed = removalRate(market.history?.[item]?.hourly ?? [])
+      const removed = removalRate(market.history?.[item]?.hourly ?? [], market.history?.[item]?.left)
       const sales = removed && removalSales(removed.dropsPerDay, removed.scans)
       // One house cannot sell more than its region.
       const region = market.region.toUpperCase() === input.referencePrices?.region ? tsm.soldPerDay(item, true) : null

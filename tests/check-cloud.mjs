@@ -126,6 +126,21 @@ const options = {
         fixtureAuctionDemand() {
           return JSON.stringify(Object.fromEntries([...this.ctx.storage.kv.list({prefix: 'd:'})].map(([key, value]) => [key.slice(2), value])))
         }
+        // Quiet hours after an earlier sale: only the first of these intervals saw anything leave.
+        fixtureAuctionQuiet() {
+          const {sql} = this.ctx.storage, hour = 3600000
+          const [{observed}] = sql.exec('SELECT observed FROM auction_snapshots ORDER BY observed LIMIT 1').toArray()
+          for (let ago = 8; ago > 0; ago--) {
+            const at = observed - ago * hour
+            sql.exec('INSERT INTO auction_snapshots VALUES (?, ?, NULL, 0)', at, at)
+            sql.exec('INSERT INTO auction_summaries VALUES (?, 7777, 7777, ?)', at, JSON.stringify([[7777, [500, 500, 500, 20, 4, ago === 7 ? 12 : 0, true]]]))
+          }
+        }
+        fixtureAuctionForget() {
+          const {sql} = this.ctx.storage
+          sql.exec('DELETE FROM auction_snapshots WHERE observed IN (SELECT observed FROM auction_summaries WHERE first = 7777)')
+          sql.exec('DELETE FROM auction_summaries WHERE first = 7777')
+        }
         fixtureAuctionRetention(now) {
           const {sql} = this.ctx.storage
           const day = 86400000
@@ -1542,15 +1557,24 @@ await runtime(async f => {
     next.history.daily.map(row => [Math.floor(row[0] / day), row[2], row[4]]), 'the wide read sends only the day, p25 and units')
   assert.equal(next.history.hourly[1].at(-1), true)
   assert.equal((await call('price', {item: '4'})).publicMarket.houses[0].items[0].commodity, false)
+  assert.deepEqual(wide.history[2].left.filter((_, i) => i !== 1), [6, 2], 'the day is counted beside the last intervals')
   const updated = await readStorage()
   await cron(tick + 4 * 3600_000)
   assert.deepEqual(await readStorage(), updated, '304 keeps timestamps and history intact')
+  await house.fixtureAuctionQuiet()
+  brokenAuctionShape = false
+  auctionObserved = new Date(Date.now() - 60_000).toUTCString()
+  await cron(tick + 5 * 3600_000)
+  const quiet = (await house.quotes([2, 7777], 0, Date.now(), true)).history[7777]
+  // The retention check below counts only real snapshots.
+  await house.fixtureAuctionForget()
+  assert.deepEqual(quiet?.left, [12, 7 * 3600_000, 8], 'a sale early in the day still counts')
   const retentionAt = Date.now()
   await house.fixtureAuctionRetention(retentionAt)
   const retained = await readStorage()
   assert.ok(retained.snapshots.some(row => row.observed === retentionAt - 8 * day + 1))
   assert.ok(!retained.snapshots.some(row => row.observed === retentionAt - 8 * day || row.observed === retentionAt - 30 * day + 1))
-  assert.equal(retained.summary.length, 3)
+  assert.equal(retained.summary.length, 4)
 }, {BLIZZARD_CLIENT_ID: 'id-fixture', BLIZZARD_CLIENT_SECRET: 'secret-fixture'}, {
   durableObjects: auctionBindings,
   outboundService: (request) => fakeBlizzard(request),

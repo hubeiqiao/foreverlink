@@ -13,7 +13,7 @@ import {impactGraph, marketImpacts, priceEvents} from './market-impact.mjs'
 import {referenceScope, REFERENCE_SOURCE, REFERENCE_LINK, REFERENCE_CREDIT, REFERENCE_HISTORY_DAYS,
   referenceLookup, withReferenceHistory} from './reference-prices.mjs'
 import {AUCTION_DAY, AUCTION_HOUR, AUCTION_MAX_AGE, AUCTION_STALE, PUBLIC_AUCTION_SOURCE,
-  SELL_ITEM_LIMIT, validAuctionItem} from './public-auctions.mjs'
+  SELL_ITEM_LIMIT, addRemoval, validAuctionItem} from './public-auctions.mjs'
 import {plain, steps} from './player-steps.mjs'
 
 const DAY = 86400
@@ -85,20 +85,16 @@ export function publicPrice(market, item, now) {
   return {house, copper, low: low > 0 ? low : copper, listCopper: bait || !(low > 0) ? copper : low, totalUnits, listings, accessible, kind: 'lowest', depth: [[copper, accessible]],
     seen: new Date(observedAt).toISOString(), source: PUBLIC_AUCTION_SOURCE,
     ageSeconds: Math.round((now - observedAt) / 1000), stale, bait, warnings,
-    hourly: history?.[item]?.hourly ?? []}
+    hourly: history?.[item]?.hourly ?? [], left: history?.[item]?.left}
 }
 
 // Removed units can include cancellations. Count only measured intervals that
 // the collector can compare. The first row has no start time in this window.
-export function removalRate(rows) {
-  let units = 0, elapsed = 0, scans = 1
-  for (let i = 1; i < rows.length; i++) {
-    const gap = rows[i][0] - rows[i - 1][0], removed = rows[i][6]
-    if (!(gap > 0 && gap <= 2 * AUCTION_HOUR && Number.isFinite(removed) && removed >= 0)) continue
-    units += removed
-    elapsed += gap
-    scans++
-  }
+// `left` is the same count over a whole day, made where the snapshots are kept.
+export function removalRate(rows, left) {
+  const total = left?.[1] > 0 ? left : [0, 0, 1]
+  if (total !== left) for (let i = 1; i < rows.length; i++) addRemoval(total, rows[i][0] - rows[i - 1][0], rows[i][6])
+  const [units, elapsed, scans] = total
   return elapsed ? {scans, dropsPerDay: units * AUCTION_DAY / elapsed} : null
 }
 
@@ -149,7 +145,7 @@ export function market(item, p, own, vendorSell, inbox, regionCap = null, vendor
   const history = own.live?.priceHistory?.[own.id]?.[house]?.[item]
   const daily = historyFor(p, history)
   const {trend} = daily
-  const removals = p.hourly && removalRate(p.hourly)
+  const removals = p.hourly && removalRate(p.hourly, p.left)
   const {scans, dropsPerDay} = removals ?? daily
   const outcomes = ownOutcomes(own.all, house, item, own.now)
   const {sold = 0, expired = 0, cancelled = 0, unassignedFailures = 0} = outcomes ?? {}
@@ -638,9 +634,9 @@ export function sellRecommendations(ctx, unitsOnly = false) {
 
 // A newer scan by hand has the better price. It has no hourly record of what sold, so it keeps the snapshot's, with its own date.
 function withRemovals(price, market, item) {
-  const hourly = market.history?.[item]?.hourly, listings = market.current[item]?.[4]
-  if (!price || market.selection === 'assumed' || !hourly || !removalRate(hourly)) return price
-  return {...price, hourly, ...(listings > 0 ? {listings} : {}), removals: {src: PUBLIC_AUCTION_SOURCE, as_of: new Date(market.observedAt).toISOString()}}
+  const {hourly, left} = market.history?.[item] ?? {}, listings = market.current[item]?.[4]
+  if (!price || market.selection === 'assumed' || !hourly || !removalRate(hourly, left)) return price
+  return {...price, hourly, left, ...(listings > 0 ? {listings} : {}), removals: {src: PUBLIC_AUCTION_SOURCE, as_of: new Date(market.observedAt).toISOString()}}
 }
 
 // The newest trustworthy view of an item at a house wins, the player's own scan included.

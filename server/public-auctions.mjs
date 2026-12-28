@@ -6,6 +6,13 @@ export const AUCTION_STALE = 3 * AUCTION_HOUR
 export const AUCTION_MAX_AGE = 48 * AUCTION_HOUR
 export const AUCTION_ROW_BYTES = 1_800_000
 export const AUCTION_ITEM_LIMIT = 16
+// Adds one measured interval to [units, measured time, snapshots]. An interval the collector could not compare says nothing.
+export function addRemoval(total, gap, removed) {
+  if (!(gap > 0 && gap <= 2 * AUCTION_HOUR && Number.isFinite(removed) && removed >= 0)) return
+  total[0] += removed
+  total[1] += gap
+  total[2]++
+}
 // Only the internal sell comparison reads a wider set of cached summaries.
 export const SELL_ITEM_LIMIT = 4096
 export const AUCTION_MATCH_LIMIT = 96
