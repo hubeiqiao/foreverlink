@@ -156,7 +156,7 @@ export function expectedSales({own = null, dropsPerDay = null, dropsBasis = 'mar
 const RECENT_SECONDS = 2 * DAY
 export function recentOutcomes(results, house, item, now) {
   let sold = 0, failed = 0
-  for (const r of results) {
+  for (const r of results ?? []) {
     if (r.item !== item || (r.deliveredAt ?? r.at) < now - RECENT_SECONDS) continue
     if (r.house === house && r.status === 'sold') sold += r.quantity ?? 0
     else if (['expired', 'cancelled'].includes(r.status)) {
