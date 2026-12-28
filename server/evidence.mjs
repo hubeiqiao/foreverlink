@@ -654,11 +654,16 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
       if (normalized.assumptions) {
         const {prices, reagents, shoppingList, ...required} = normalized.assumptions
         normalized.assumptions = {...required, auctionHouseCut: 'Faction 5%', neutralAuctionHouse: 'Neutral 15%. Faction reagent prices.',
-          deposit: 'Loss counted in sell recommendations only.'}
+          deposit: 'Unit profit includes known deposit risk.'}
         if (normalized.bank?.as_of) normalized.assumptions.bank = 'Retrieve banked reagents.'
       }
       normalized.sellRecommendations = compactSell({...sellRecommendations, items: []}, 19_900, true)
       const focused = normalized.sellRecommendations
+      // A chart repeats makeList. Keep the actual comparisons and the reconciled cash plan first.
+      if (focused.effectColumns) {
+        chartsOptional = true
+        while (focused.makeList.rows.length > 3 && !fits(buildPage(1, trimmed))) focused.makeList.rows.pop()
+      }
       for (;;) {
         const result = buildPage(1, trimmed)
         if (fits(result)) return result

@@ -73,6 +73,9 @@ def find(ids, read):
     return {}, None
 
 
+# A shared stat alone can hide another aura on one elixir. Compare the whole buff,
+# ignoring its duration and required level, which are shown beside each item.
+groups = defaultdict(list)
 items = []
 for row in rows('ItemSparse'):
     kind = {'2': 'elixir', '5': 'food'}.get(kinds.get(row['ID']))
@@ -85,10 +88,21 @@ for row in rows('ItemSparse'):
         continue
     stats = {key: int(value) if value == int(value) else value for key, value in stats.items() if value > 0}
     if stats:
+        signatures = []
+        for spell in spells[row['ID']]:
+            if kind == 'food':
+                signatures.extend(effect['EffectTriggerSpell'] for effect in effects[spell] if effect['EffectAura'] == '227')
+            else:
+                signatures.extend(tuple(effect[key] for key in ('Effect', 'EffectAura', 'EffectMiscValue_0',
+                                  'EffectMiscValue_1', 'EffectBasePointsF', 'EffectTriggerSpell')) for effect in effects[spell])
+        if signatures:
+            groups[kind, tuple(sorted(stats.items())), tuple(sorted(signatures))].append(int(row['ID']))
         items.append([int(row['ID']), kind, level, length // 60, stats, row['Display_lang'], chinese.get(row['ID']) or row['Display_lang']])
 items.sort(key=lambda row: (row[1], row[2], row[0]))
 xp = float(effects[FOOD_XP_SPELL][0]['EffectBasePointsF'])
 out = Path(__file__).resolve().parent.parent / 'data/leveling-boosts.json'
 head = json.dumps({'source': f'WoW Forever client {build} (wago.tools)', 'foodXpPercent': xp}, ensure_ascii=False)[:-1]
+same = [sorted(ids) for ids in groups.values() if len(ids) > 1]
+head += ',\n"sameEffect": ' + json.dumps(sorted(same), separators=(',', ':'))
 out.write_text(head + ',\n"items": [\n' + ',\n'.join(json.dumps(row, ensure_ascii=False, separators=(',', ':')) for row in items) + '\n]}\n', encoding='utf-8')
 print(len(items), 'items, food experience', xp)

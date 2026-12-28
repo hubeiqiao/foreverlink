@@ -192,13 +192,13 @@ const outcomes = (item, sold, expired = 0) => ({auctionResults: capture({items: 
 const packed = house('faction', {101: quote(20000, 5000, 20, 40), 102: quote(3000, 60, 10, 12)}, {101: week(Array(6).fill(20000)), 102: week(Array(6).fill(3000))})
 const own = (...sales) => player({faction: [lot(101, 20000, 5000), lot(102, 3000, 60)], age: 5 * HOUR, sections: outcomes(101, ...sales)})
 
-test('what the player sells every day is steady, however many are on sale', async () => {
+test('own sales do not hide heavy supply', async () => {
   const out = await ask(own(140), 'craft_plan', {}, {markets: [packed], prices: null}), [first] = makes(out)
   assert.equal(first.item, 101)
-  assert.doesNotMatch(first.note, /heavy_supply|slow_market|region_best_case/)
+  assert.match(first.note, /heavy_supply/)
   assert.ok(first.make > 0)
   assert.equal(out.plans[0].product.item, 101)
-  assert.equal(out.plans[0].pace, 'steady')
+  assert.equal(out.plans[0].pace, 'heavy_supply')
   // More of them and a falling price limit the quantity, not the row.
   const falling = {...packed, history: {...packed.history, 101: {...packed.history[101], daily: week([30000, 29000, 28000, 27000, 26000, 25000])}}}
   const still = find(makes(await ask(own(140), 'craft_plan', {}, {markets: [falling], prices: null})), 101)

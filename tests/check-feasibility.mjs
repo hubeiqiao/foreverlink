@@ -137,7 +137,7 @@ test('daily profit reprices the reagents once the cheap listing is gone', () => 
     ({item: THIN, status: 'sold', quantity: 20, house: 'faction', at: now - 86400 * i - 5}))})
   const [plan] = craft(f, {item: THIN})
   assert.ok(plan.salesPerDay >= 20)
-  assert.equal(plan.profitPerUnitCopper, 949)
+  assert.equal(plan.profitPerUnitCopper, 50, 'exclude the single 1c bait listing from replacement cost')
   assert.ok(plan.dailyLimit.profitPerUnitCopper < 300)
   assert.ok(plan.profitPerDayCopper < 2000, 'not 20 sales at the price of one 1c reagent')
   const [good] = craft(f, {item: GOOD})

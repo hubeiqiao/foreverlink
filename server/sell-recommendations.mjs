@@ -1,5 +1,6 @@
 // Read-only estimates from saved full scans and cached public summaries. Keep the original
 // price books intact for the craft plan, shopping list and exact-price reads.
+import {capitalPlan, demand, effectGroups, effectSource} from './auction-capital.mjs'
 import {stationShare, stationTotal} from './stations.mjs'
 import {auctionDeposit, saleCutPercent} from './auction-deposits.mjs'
 import {MAX_GAP} from './auction-flips.mjs'
@@ -151,17 +152,19 @@ export function market(item, p, own, vendorSell, inbox, regionCap = null, vendor
   const removals = p.hourly && removalRate(p.hourly)
   const {scans, dropsPerDay} = removals ?? daily
   const outcomes = ownOutcomes(own.all, house, item, own.now)
-  const {sold = 0, expired = 0, cancelled = 0} = outcomes ?? {}
-  const resolved = sold + expired + cancelled
+  const {sold = 0, expired = 0, cancelled = 0, unassignedFailures = 0} = outcomes ?? {}
+  const resolved = sold + expired + cancelled + unassignedFailures
   const {salesPerDay, salesBasis, ...estimate} = expectedSales({own: outcomes, dropsPerDay, scans, units: totalUnits,
     dropsBasis: removals ? 'public_removals' : 'market_drops', listings: p.listings ?? null, priceLevels: p.levels, regionCap})
   const warnings = [...p.warnings]
+  if (unassignedFailures) warnings.push('return_house_unknown')
   // New listings can replace every sale between two scans. Confirmed owner
   // sales are a floor on movement even when the net change is zero.
   const movement = Math.max(dropsPerDay ?? 0, resolved ? salesPerDay : 0)
   if (totalUnits < THIN_UNITS || (!resolved && scans < 2)) warnings.push('thin_market')
   if (salesPerDay !== null && totalUnits > FLOODED_DAYS * movement) warnings.push('flooded_market')
-  const liquidity = {salesBasis, salesPerDay, ...salesPace({salesBasis, salesPerDay, ...estimate, sold, expired, cancelled}, totalUnits), ...estimate, scans, sold, expired, cancelled,
+  const liquidity = {salesBasis, salesPerDay, ...salesPace({salesBasis, salesPerDay, ...estimate, sold, expired, cancelled, unassignedFailures}, totalUnits), ...estimate, scans, sold, expired, cancelled,
+    ...(unassignedFailures ? {unassignedFailures} : {}),
     ...(dropsPerDay != null ? {dropsPerDay: round(dropsPerDay)} : {}),
     src: resolved ? 'ForeverLink/auctionResults' : removals ? p.removals?.src ?? p.source : dropsPerDay == null ? p.source : 'Saved daily units',
     as_of: resolved ? iso(inbox?.eventTime) : removals ? p.removals?.as_of ?? p.seen : daily.as_of}
@@ -187,11 +190,11 @@ export function market(item, p, own, vendorSell, inbox, regionCap = null, vendor
 
 // Price the whole replacement cart, even when stock covers the cash purchase.
 // Hotfix comparisons run the same shared-depth solver for one craft in each scenario.
-function replacement(plan, ctx, book, mats, quantity) {
+function replacement(plan, ctx, book, mats, quantity, inventory) {
   const {facts, makers, itemName, recipeName, auctionCost} = ctx
   return craftShopping({mats, quantity, product: plan.product.item, recipe: plan.recipe,
     makes: plan.product.perCraft, station: ctx.stationOf(plan), incomplete: !plan.reagentsComplete,
-    makers, stock: () => ({total: 0}), itemName, recipeName, book, auctionCost,
+    makers, basketOnly: !!inventory, stock: item => ({total: inventory?.get(item) ?? 0}), itemName, recipeName, book, auctionCost,
     recipeStamp: r => ({src: r.source, as_of: iso(r.eventTime)}),
     vendorPrice: id => vendorPrice(facts[id], book[id]),
     vendorStamp: id => facts[id].buyStamp ?? {src: 'DungeonsForeverProf vendor catalog (unverified for Forever)', as_of: null}})
@@ -216,19 +219,19 @@ function craftCost(plan, ctx, book) {
   if (!expectedYield) warnings.add('unknown_yield')
   if (shoppingList.comparisonLimitReached) warnings.add('craft_comparison_limit')
   if (limit && !limit.max) warnings.add('on_cooldown')
-  let batches = limit ? limit.perDay / plan.quantity : Infinity
+  let crafts = limit?.perDay ?? Infinity
   const reagents = shoppingList.items.map(({item, name, quantity, totalCopper, source, src, as_of}) => {
     const line = {item, name, quantity, unitCopper: round(totalCopper / quantity), source, src, as_of}
     if (source === 'vendor') return as_of ? line : {...line, why: 'Catalog price with no capture time.', ...(discount ? {discount} : {})}
     const p = book[item]
-    // The priced cart already fits once. Beyond it, only count whole repeats
-    // at the same price, never assume the cheapest supply refills all day.
-    batches = Math.min(batches, Math.max(1, Math.floor(p.accessible / quantity)))
+    // Count whole crafts at the observed price. Rounding to multiples of the requested
+    // batch would change the station share even when the unit price never moves.
+    crafts = Math.min(crafts, Math.max(plan.quantity, Math.floor(p.accessible * plan.quantity / quantity)))
     for (const warning of p.warnings) warnings.add(warning)
     return {...line, house: p.house, ageSeconds: p.ageSeconds, stale: p.stale, bait: p.bait,
       trend: historyFor(p, own.live?.priceHistory?.[own.id]?.[p.house]?.[item]).trend}
   })
-  const unitCostCopper = shoppingList.totalCopper == null || !expectedYield ? null :
+  const unitCostCopper = shoppingList.totalCopper == null || stationCostCopper === null || !expectedYield ? null :
     round(shoppingList.totalCopper / (expectedYield * plan.quantity))
   const upside = unconfirmedVendor(shoppingList.items.filter(line => line.source === 'auction')
     .map(line => [line.item, line.quantity, line.totalCopper]), unitCostCopper == null ? null : shoppingList.totalCopper, facts, book)
@@ -239,7 +242,7 @@ function craftCost(plan, ctx, book) {
     made.reduce((sum, [id, need]) => sum + need * (book[id].copper - Math.floor(book[id].copper * saleCutPercent.faction / 100)), 0)) / expectedYield)
   const intermediates = craftSteps.filter(step => step.item !== item).map(({item, crafts, src, as_of}) => ({item, crafts, src, as_of}))
   return {source: 'craft', unitCostCopper, expectedYield, ...(masterChef ? {masterChef} : {}), ...(limit ? {cooldown: limit.shown} : {}),
-    ...(Number.isFinite(batches) && expectedYield ? {availableUnits: round(batches * expectedYield * plan.quantity)} : {}),
+    ...(Number.isFinite(crafts) && expectedYield ? {availableUnits: round(crafts * expectedYield)} : {}),
     recipe, ...(stations.length ? {stations, stationCostCopper} : {}), ...(materialsSoldCopper == null ? {} : {materialsSoldCopper, soldAsMade: made.map(([id]) => id)}),
     reagents, ...(intermediates.length ? {intermediates} : {}),
     ...(shoppingList.unpriced ? {unpriced: shoppingList.unpriced} : {}),
@@ -363,7 +366,7 @@ export function compactSell(block, limit = 19_900, lean = false) {
   // conservative key length, retaining timestamps in the estimate.
   const size = row => encoder.encode(JSON.stringify(inherit(row), (k,v) => k === 'src' ? 's99999' : typeof v === 'string' ? plain(v) : v)).byteLength
   const sections = ['stable', 'opportunities', 'risks', 'impactChains', 'researchHints']
-  const {planRates, board: table, makeList, ...rest} = block
+  const {planRates, board: table, makeList, effectGroups, ...rest} = block
   const compact = {...rest, marketEvents: [], items: []}
   if (lean) {
     compact.guidance = 'Estimates. Stable: 5/7 profitable days or a 60d proxy.'
@@ -372,6 +375,30 @@ export function compactSell(block, limit = 19_900, lean = false) {
   }
   for (const key of sections) compact[key] = []
   let remaining = limit - size(compact) - 32
+  if (effectGroups?.length) {
+    let groups = effectGroups
+    if (size(groups) > 4000) {
+      const fields = ['priceCopper', 'unitCostCopper', 'netCopper', 'salesPerDay', 'supply', 'listed', 'sold', 'expired', 'cancelled', 'unassignedFailures']
+      const house = row => row.priceCopper == null && !row.listed && !row.sold && !row.expired && !row.cancelled && !row.unassignedFailures
+        ? null : fields.map(key => row[key] ?? null)
+      compact.effectColumns = {bestBy: 'Daily profit weighted by demand, supply and returns. Check holds.', members: ['item', 'name', 'minLevel', 'minutes', 'held', 'faction', 'neutral'], house: fields}
+      remaining -= size(compact.effectColumns) + 30
+      groups = groups.map(({stats, bestItem, bestHouse, members, why}) => ({stats, bestItem, bestHouse,
+        ...(!bestItem ? {why} : {}),
+        members: members.map(m => [m.item, m.name, m.minLevel, m.minutes, m.held, house(m.houses.faction), house(m.houses.neutral)])}))
+    }
+    compact.effectGroups = []
+    remaining -= 24
+    for (const group of groups) {
+      const bytes = size(group) + 1
+      if (remaining - bytes < Math.min(3600, limit / 3)) {
+        compact.effectGroupsTotal = groups.length
+        break
+      }
+      compact.effectGroups.push(group)
+      remaining -= bytes
+    }
+  }
   // The printable board is the short answer to the whole report. Crowded reports keep its first rows.
   if (table) {
     compact.board = {...table, rows: table.rows.slice(0, lean ? LEAN_BOARD_ROWS : BOARD_ROWS), ...(lean ? {hint: SHORT_HINT} : {})}
@@ -491,8 +518,12 @@ export function weeklyOutcomes(own, now) {
   // own.observedDays starts at the earliest retained outcome. Filtering
   // first would turn every quiet week into a new install on its last sale.
   const observedDays = Math.min(7, own.observedDays ?? 1)
-  const results = own.results.filter(r => dayOf(r.at) >= dayOf(now) - 6)
+  const results = own.results.filter(r => dayOf(r.deliveredAt ?? r.at) >= dayOf(now) - 6)
   for (const r of results) {
+    if (r.possibleHouses && ['expired', 'cancelled'].includes(r.status)) for (const house of r.possibleHouses) {
+      const totals = byHouse[house][r.item] ??= {sold: 0, expired: 0, cancelled: 0}
+      totals.unassignedFailures = (totals.unassignedFailures ?? 0) + (r.quantity ?? 0) / r.possibleHouses.length
+    }
     if (!houses.includes(r.house) || !['sold', 'expired', 'cancelled'].includes(r.status)) continue
     const totals = byHouse[r.house][r.item] ??= {sold: 0, expired: 0, cancelled: 0}
     totals[r.status] += r.quantity ?? 0
@@ -500,7 +531,7 @@ export function weeklyOutcomes(own, now) {
   return {...own, results, byHouse, observedDays, now, all: own}
 }
 
-export function sellRecommendations(ctx) {
+export function sellRecommendations(ctx, unitsOnly = false) {
   const {plans, facts, captures, saved, stationOf: stationOfPlan} = ctx
   const own = weeklyOutcomes(ctx.own, ctx.now / 1000)
   const stock = stockCosts(captures, saved, facts)
@@ -558,6 +589,7 @@ export function sellRecommendations(ctx) {
     return priced.get(name)
   }
   ctx = {...ctx, stationNamed, makers, own, holdings, stock, recipes, excluded, reserve}
+  if (unitsOnly) return rank({ctx, stock: new Map(), recipes, sold, items: new Set(recipes.keys()), materials})
   const region = ctx.region?.toUpperCase() || 'US'
   const graph = impactGraph(ctx, region, ctx.news)
   // The traded item has no recipe of its own, so the graph does not know it.
@@ -669,7 +701,7 @@ function rank({ctx, stock, recipes, sold, items, materials}, snapshots = [], now
           warnings: buy.stale === sell.stale ? buy.warnings : [...buy.warnings, 'mixed_age']})
       }
     }
-    if (recipes.has(item)) for (const house of houses) if (markets[house]) planRates[house][item] = markets[house].liquidity
+    if (recipes.has(item)) for (const house of houses) if (markets[house]) planRates[house][item] = {...markets[house].liquidity}
     let best, bestCraft, bestHeld
     for (const cost of costs) for (const market of Object.values(markets)) {
       if (cost.buyHouse === market.house) continue
@@ -677,6 +709,14 @@ function rank({ctx, stock, recipes, sold, items, materials}, snapshots = [], now
       if (!best || compare(row, best) < 0) best = row
       if (cost.source === 'own_stock' && (!bestHeld || (row.netPerUnitCopper ?? -Infinity) > (bestHeld.netPerUnitCopper ?? -Infinity))) bestHeld = row
       if (cost.source === 'craft') {
+        const rates = planRates[market.house][item]
+        rates.recipes ??= {}
+        const prior = rates.recipes[row.recipe.id]
+        if (!prior || row.unitCostCopper != null && (prior.unitCostCopper == null || row.unitCostCopper < prior.unitCostCopper)) {
+          rates.recipes[row.recipe.id] = {unitCostCopper: row.warnings.includes('station_cost_unknown') ? null : row.unitCostCopper,
+            profitPerUnitCopper: row.warnings.includes('station_cost_unknown') ? null : row.profitPerUnitCopper,
+            ...(row.stationPerUnitCopper != null ? {stationPerUnitCopper: row.stationPerUnitCopper} : {})}
+        }
         if (!routes.has(item)) routes.set(item, [])
         routes.get(item).push(row)
         // One provisional output per item for the bounded history request.
@@ -1024,23 +1064,27 @@ function sellBoard(ctx, {items, routes, held}, picks, judged, listed) {
   const rows = new Map()
   const add = row => { if (row && row.source !== 'flip' && !rows.has(row.item)) rows.set(row.item, row) }
   held.slice(0, BOARD_HELD).forEach(add)
-  for (const pick of picks) add(routes.get(pick.item)?.find(r => r.bestHouse === pick.current.house && r.unitCostCopper === pick.cost.unitCostCopper))
+  for (const pick of picks) add(listed.get(pick.item)?.row ?? routes.get(pick.item)?.find(r => r.bestHouse === pick.current.house && r.unitCostCopper === pick.cost.unitCostCopper))
   // A craft in the list of paying crafts keeps its house and quantity here.
   items.forEach(row => add(row.source === 'craft' && listed.get(row.item)?.row || row))
   held.forEach(add)
   const chosen = [...rows.values()].slice(0, 8).map(row => ({row, ...judged(row)}))
-  return board(chosen.sort((a, b) => boardOrder[a.action] - boardOrder[b.action]).map(({row, stats, saved, dailyLows, changed, marketSalesPerDay, action, reason, waits}) => {
+  const result = board(chosen.sort((a, b) => boardOrder[a.action] - boardOrder[b.action]).map(({row, stats, saved, dailyLows, changed, marketSalesPerDay, action, reason, waits}) => {
     const {item, bestHouse: house, liquidity} = row, quote = row.houses[house]
     const daily = liquidity.salesPerDay ?? 0
     // One craft is ready even where the daily rate is below one unit.
     const units = Math.min(row.cooldown ? row.expectedYield : row.availableUnits ?? Infinity, liquidity.sold > 0 ? Math.max(1, Math.ceil(daily))
       : trialUnits(daily, marketSalesPerDay, row.profitPerUnitCopper ?? row.netPerUnitCopper))
-    return boardRow({item, name: row.name, house, copper: quote.unitPriceCopper, stats, unitsOnSale: quote.totalUnits, marketSalesPerDay,
+    const craft = row.source === 'craft' && listed.get(item)
+    const cells = boardRow({item, name: row.name, house, copper: quote.unitPriceCopper, stats, unitsOnSale: quote.totalUnits, marketSalesPerDay,
       salesPerDay: liquidity.salesPerDay, netCopper: row.profitPerUnitCopper ?? row.netPerUnitCopper,
-      units: waits ? 0 : listed.get(item)?.row === row ? listed.get(item).make : Math.floor(units), action,
-      reasons: [reason, liquidity.pace === 'region_best_case' && liquidity.pace, changed && 'official_change_' + changed, stats.volatile && 'volatile', weekdayPattern(saved, ctx.now / 1000), row.profitPerUnitCopper == null && 'cost_unknown',
+      units: waits ? 0 : craft ? craft.make : row.source === 'craft' ? 0 : Math.floor(units),
+      action: !waits && row.source === 'craft' && !craft?.make ? 'hold' : action,
+      reasons: [craft && !craft.make && (craft.stop || craft.stock && 'sell_stock_first'), reason, liquidity.pace === 'region_best_case' && liquidity.pace, changed && 'official_change_' + changed, stats.volatile && 'volatile', weekdayPattern(saved, ctx.now / 1000), row.profitPerUnitCopper == null && 'cost_unknown',
         ctx.reserve.has(item) && row.source === 'own_stock' && 'keep_what_you_use', dailyLows && 'daily_lows']})
+    return [...cells, row.source === 'craft' ? moneyText(row.unitCostCopper) : null]
   }))
+  return {...result, columns: [...result.columns, 'cost']}
 }
 
 // Every craft that pays, one short row each. The ranked sections above it hold few entries on purpose, so without this
@@ -1048,8 +1092,7 @@ function sellBoard(ctx, {items, routes, held}, picks, judged, listed) {
 export const MAKE_ROWS = 20
 export const MAKE_RESERVED = 12
 const makeColumns = ['item', 'name', 'profession', 'house', 'price', 'cost', 'netPerUnit', 'otherHouseNet', 'unitsPerDay', 'profitPerDay', 'otherHousePerDay', 'make', 'materialsPerCraft', 'note']
-const makeHint = 'Every craft that pays now, best first. Compare profitPerDay with otherHousePerDay (? or empty: nobody counted sales there), never netPerUnit alone. steady: sells. region_best_case, uncounted: sales are a guess, at best that many. ' +
-  'heavy_supply: days of stock to outsell, ranked lower. slow_market: hardly sells, never the first pick. make 0: wait, the note says why. other_house_X: why the other house is not chosen. test_one: try one. usual_price_X: today is far above X, so profitPerDay uses X. unproven_price: one house asks over 3 times the other.'
+const makeHint = 'Show capitalPlan and total cash. Use its quantities. Compare effectGroups as substitutes. Sell stock first at make 0 for stock. Compare profitPerDay with otherHousePerDay. Costs include expected yield and the station share. heavy_supply: much competition. uncounted and region_best_case: guesses. test_one: try one. usual_price_X: daily profit uses X. unproven_price: wait.'
 // What the stricter screens say about a craft that still pays today. Anything else keeps it off the list.
 const makeNotes = {unproven_price: 'unproven_price', below_profit_floor: 'small_profit', holding_at_risk: 'price_falling', below_60d_baseline: 'below_60d_price', insufficient_history: 'short_history',
   three_loss_days: 'lost_money_some_days', under_five_positive_days: 'lost_money_some_days', low_level_slow: 'slow_seller',
@@ -1082,18 +1125,17 @@ function makeRow(ctx, option, options, plan) {
   const passed = !test && other?.money?.profitPerDayCopper > money.profitPerDayCopper &&
     (other.judged.waits ? other.judged.reason : other.row.warnings.includes('unproven_price') ? 'unproven_price' : other.row.liquidity.pace !== 'steady' ? other.row.liquidity.pace : other.reject ?? 'less_certain')
   const sold = liquidity.sold > 0, unproven = row.warnings.includes('unproven_price')
-  const slow = test || unproven || pace === 'slow_market' || pace === 'uncounted'
-  const wanted = slow ? 1 : sold ? Math.max(1, Math.ceil(daily)) : daily < 1 ? 1 : trialUnits(daily, liquidity.marketSalesPerDay ?? 0, row.profitPerUnitCopper)
-  // An object that is used up needs a whole batch before it pays.
-  const batch = Math.max(pace === 'heavy_supply' ? Math.min(TEST_UNITS[0], wanted) : wanted, Math.ceil((row.breakEvenCrafts ?? 0) * (row.expectedYield ?? 1)))
-  const lines = row.reagents.map(r => r.quantity + ' ' + (r.name ?? r.item) + ' @' + moneyText(r.unitCopper))
-  const make = judged.waits ? 0 : Math.floor(Math.min(batch, row.availableUnits ?? Infinity))
-  return {row, make, test, order: orderOf(option), unit: row.profitPerUnitCopper, profit: unproven || test ? 0 : weighted(option), cells: [item, row.name ? [...row.name].slice(0, 40).join('') : null, plan?.profession ?? null, house,
+  const needs = demand(ctx, row, daily, test || unproven || reject === 'low_level_slow')
+  const lines = row.reagents.map(r => round(r.quantity / row.recipe.crafts) + ' ' + (r.name ?? r.item) + ' @' + moneyText(r.unitCopper))
+  const make = judged.waits || unproven ? 0 : needs.make
+  return {row, ...needs, make, test, unproven, order: orderOf(option), unit: row.profitPerUnitCopper, profit: unproven || test ? 0 : weighted(option), cells: [item, row.name ? [...row.name].slice(0, 40).join('') : null, plan?.profession ?? null, house,
     moneyText(row.houses[house].unitPriceCopper), moneyText(row.unitCostCopper), moneyText(row.profitPerUnitCopper), other ? moneyText(other.row.profitPerUnitCopper) : null,
     test ? null : round(daily), moneyText(unproven ? null : money.profitPerDayCopper), other?.money?.profitPerDayCopper != null ? moneyText(other.money.profitPerDayCopper) : null,
     make,
     lines.slice(0, 5).join(', ') + (lines.length > 5 ? ', +' + (lines.length - 5) : ''),
     [...new Set([unproven && 'unproven_price', !test && makeNotes[reject], (pace !== 'steady' || (!reject && !judged.waits)) && pace, test && 'test_one',
+      !make && needs.stock && 'hold, sell_stock_first', needs.stock && 'held_' + (ctx.stock.get(item)?.availableUnits ?? 0) + '_listed_' + (ctx.own.all.byHouse[house][item]?.open ?? 0),
+      needs.failures && needs.failures >= liquidity.sold && 'hold, frequent_returns', liquidity.unassignedFailures && 'return_house_unknown',
       judged.waits && judged.action, judged.waits && judged.reason, sold && 'you_sold_' + liquidity.sold + '_in_7d', row.atRecentPrice && 'usual_price_' + moneyText(row.atRecentPrice.priceCopper),
       row.stations?.length && 'needs_' + row.stations.map(s => s.name).join('+'), row.cooldown && 'cooldown', passed && 'other_house_' + passed, plan?.exchange?.[ctx.zh ? 'zh' : 'en']])].filter(Boolean).join(', ')]}
 }
@@ -1178,7 +1220,9 @@ function report(ctx, current, graph, region, listingTrends, inspectCandidate, so
     if (ctx.recipes.has(item)) {
       const plan = row?.recipe && ctx.recipes.get(item).find(p => p.recipeId === row.recipe.id)
       // A wild price at one house must not hide a craft that pays at the other.
-      const made = (best.eligible && makeRow(ctx, best, options, plan)) || (options ?? []).map(o => makeRow(ctx, o, options, plan)).filter(Boolean).sort(steadier)[0]
+      const choices = (options ?? []).map(o => makeRow(ctx, o, options, plan)).filter(Boolean)
+      const preferred = best.eligible && choices.find(m => m.row === best.row) || choices.sort(steadier)[0]
+      const made = preferred?.stock && !preferred.make ? choices.find(m => m.make && !m.trial) ?? preferred : preferred
       const code = reject === 'no_turnover' && row.liquidity.salesPerDay === 0 ? 'no_sales' : reject ?? 'other'
       if (!made || made.test) missing[code] = (missing[code] ?? 0) + 1
       if (made) makes.push(made)
@@ -1308,15 +1352,33 @@ function report(ctx, current, graph, region, listingTrends, inspectCandidate, so
     itemNames: {...ctx.eventNames, ...ctx.recipeNames}, cache: graph.cache, region, now: ctx.now, days: 30, limit: 5})
   makes.sort((a, b) => steadier(a, b) || a.cells[0] - b.cells[0])
   const tests = makes.filter(m => m.test).slice(TEST_ROWS)
-  const listed = withWaits(makes.filter(m => !tests.includes(m)))
+  const compared = makes.filter(m => !tests.includes(m))
+  const groups = effectGroups(ctx, routes, compared)
+  const plan = capitalPlan(ctx, current, compared, (recipe, mats, crafts, stock) => replacement(recipe, ctx, inputs, mats, crafts, stock))
+  const unknown = ctx.own.results.filter(r => r.possibleHouses && r.status !== 'sold').reduce((sum, r) => sum + (r.quantity ?? 0), 0)
+  const advice = {capitalPlan: plan, ...(groups.length ? {effectGroups: groups, effectSource} : {}),
+    ...(unknown ? {unknownReturns: {units: unknown, why: say('House unknown. Each return counts once, split across possible houses.', '退货来自哪个拍卖行尚不确定，每件只计一次，在可能的拍卖行之间均分。')}} : {})}
+  for (const m of compared) {
+    m.cells[11] = m.make
+    if (m.stop) m.cells[13] += ', hold, ' + m.stop
+    if (!m.make && m.order < WAITS) m.order += WAITS
+  }
+  const listed = withWaits(compared.sort(steadier))
+  for (const pick of [...topStable, ...topOpportunities]) {
+    const m = listed.find(m => m.row.item === pick.item)
+    if (m && !m.make && (m.stop || m.stock)) {
+      pick.recommendBuy = false
+      pick.verdict = m.stock ? say('Sell stock first.', '先卖库存。') : say('Wait. See makeList.', '先别做，见制作清单。')
+    }
+  }
   const productless = ctx.plans.filter(plan => !positive(plan.product.item)).length
   if (productless) missing.no_product = productless
   const makeList = {columns: makeColumns, rows: listed.slice(0, MAKE_ROWS).map(m => m.cells), total: listed.length, hint: makeHint, ...notListed(missing, listed.filter(m => m.test).length, ctx),
     ...(losing.length ? {soldAtALoss: {columns: ['item', 'name', 'bestHouse', 'price', 'cost', 'netPerUnit'],
       rows: losing.sort((a, b) => b.lost - a.lost).slice(0, 5).map(r => r.cells), hint: 'The player sold these this week, but buying the materials costs more than they bring in. Say so.'}} : {})}
-  if (ctx.scoped) return {src: 'ForeverLink/saved sell estimates', as_of, priceSources: sources, planRates: current.planRates, makeList, marketEvents: [],
+  if (ctx.scoped) return {src: 'ForeverLink/saved sell estimates', as_of, priceSources: sources, planRates: current.planRates, ...advice, makeList, marketEvents: [],
     ...(!as_of ? {why: 'No dated market observations.'} : {}), stable: [], opportunities: [], risks: [], impactChains: [], researchHints: [], items: []}
-  return {src: 'ForeverLink/saved sell estimates', as_of, priceSources: sources, planRates: current.planRates, makeList,
+  return {src: 'ForeverLink/saved sell estimates', as_of, priceSources: sources, planRates: current.planRates, ...advice, makeList,
     board: sellBoard(ctx, current, [...topStable, ...topOpportunities], judged, new Map(listed.map(m => [m.cells[0], m]))), marketEvents, ...(eventsTruncated ? {eventsTruncated} : {}), ...(!as_of ? {why: 'No dated market observations.'} : {}),
     guidance: 'Stable requires 5 positive days in 7 or an explicit current vs 60-day proxy. Check prices before posting. Expected effects are hypotheses. Observed changes do not establish causation.',
     basis: 'Copper per unit after cut and deposit risk. Minimum 50 silver/day. Local daily lows first, current inputs for missing days, then regional history. Recheck saved scans over 12h. Exclude at 24h.',

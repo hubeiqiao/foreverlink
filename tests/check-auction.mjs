@@ -165,11 +165,11 @@ const checks = {
     // Own sales: 180 of the 300 units fall in the last seven UTC days, 6.04 days so far.
     assert.deepEqual([byItem[21].salesPerDay, byItem[21].salesBasis, byItem[21].profitPerUnitCopper, byItem[21].profitPerDayCopper], [29.79, 'own_sales', 180, 5362])
     assert.equal(byItem[21].product.sellThrough.faction.sellThroughRate, 1)
-    assert.deepEqual([byItem[22].salesPerDay, byItem[22].salesBasis, byItem[22].profitPerUnitCopper, byItem[22].profitPerDayCopper], [0.17, 'own_sales', 47490, 8073])
+    assert.deepEqual([byItem[22].salesPerDay, byItem[22].salesBasis, byItem[22].profitPerUnitCopper, byItem[22].profitPerDayCopper], [0.17, 'own_sales', 47487, 8073])
     // Market drops: 5 units left a day. Half count as sales, one comparison counts a third, one seller gets 20%.
-    assert.deepEqual([byItem[24].salesPerDay, byItem[24].salesBasis, byItem[24].profitPerDayCopper], [0.17, 'market_drops', 321])
+    assert.deepEqual([byItem[24].salesPerDay, byItem[24].salesBasis, byItem[24].profitPerDayCopper], [0.17, 'market_drops', 317])
     // No evidence: unknown stays null and labelled; per-item profit is still shown.
-    assert.deepEqual([byItem[23].salesPerDay, byItem[23].salesBasis, byItem[23].profitPerDayCopper, byItem[23].profitPerUnitCopper], [null, 'none', null, 94990])
+    assert.deepEqual([byItem[23].salesPerDay, byItem[23].salesBasis, byItem[23].profitPerDayCopper, byItem[23].profitPerUnitCopper], [null, 'none', null, 94989])
     // A vendor buys the whole batch at once.
     assert.deepEqual([byItem[25].salesPerDay, byItem[25].salesBasis, byItem[25].profitPerDayCopper], [null, 'vendor_sale', 4990])
     // The neutral house asks twice as much for the fast seller, but hardly anyone buys there.

@@ -34,12 +34,58 @@ export function listingUnitPrice({quantity, buyout, unitBuyout}, {posts = [], qu
   return {unitCopper: null, basis: 'unknown'}
 }
 
+// Mail carries no listing ID. Match each own sighting at most once. A historical lot and the
+// Auctions tab can describe the same stack, so use the tab as the newer sighting for that house.
+export function attributeResults(records, houses, lots = [], postings = {}) {
+  const seen = Object.entries(houses ?? {}).flatMap(([house, {at, items}]) => (items ?? []).map(row => ({...row, house, at})))
+  for (const lot of lots) {
+    if (!['faction', 'neutral'].includes(lot.house)) continue
+    const at = lot.lastSeenAt ?? lot.at
+    if (!seen.some(row => row.house === lot.house && row.item === lot.item && row.quantity === lot.quantity && row.at === at))
+      seen.push({...lot, at})
+  }
+  const posted = new Map()
+  for (const row of [...seen, ...records]) {
+    if (!['faction', 'neutral'].includes(row.house)) continue
+    if (!posted.has(row.item)) posted.set(row.item, new Set())
+    posted.get(row.item).add(row.house)
+  }
+  const attributed = new Map()
+  for (const r of [...records].sort((a, b) => (a.deliveredAt ?? a.at) - (b.deliveredAt ?? b.at))) {
+    const when = r.deliveredAt ?? r.at
+    const known = ['faction', 'neutral'].includes(r.house)
+    let matches = seen.filter(lot => (!known || r.house === lot.house) && r.item && lot.item === r.item &&
+      lot.quantity === r.quantity && lot.at <= when && lot.at >= when - POST_WINDOW &&
+      (!r.seenListedAt || r.seenListedAt === lot.at) && (!positive(r.gross) ||
+        [lot.buyout, lot.buyout * lot.quantity, lot.unitBuyout * lot.quantity].includes(r.gross)))
+    // A post log has no house. Only a matching own sighting can place a uniquely priced post.
+    if (!known && !r.gross && matches.length > 1) {
+      const posts = (postings[r.item] ?? []).filter(([at, , quantity]) => quantity === r.quantity && at <= when && at >= when - POST_WINDOW)
+      if (posts.length === 1) {
+        const [[at, price]] = posts
+        const priced = matches.filter(lot => lot.at >= at && (lot.unitBuyout === price ||
+          lot.buyout === price || lot.buyout === price * lot.quantity))
+        if (priced.length) matches = priced
+      }
+    }
+    const choices = [...new Set(matches.map(lot => lot.house))]
+    if (choices.length === 1) {
+      seen.splice(seen.indexOf(matches[0]), 1)
+      if (!known) attributed.set(r, {...r, house: choices[0], seenListedAt: matches[0].at, houseBasis: 'own_listing'})
+    } else if (!known) {
+      const possibleHouses = choices.length ? choices : [...posted.get(r.item) ?? ['faction', 'neutral']]
+      attributed.set(r, {...r, house: 'house-unknown', possibleHouses})
+    }
+  }
+  return records.map(r => attributed.get(r) ?? r)
+}
+
 // Listings stay as last seen until the player opens the Auctions tab again. A later sale, expiry or cancellation from the
 // mailbox ends one of them. A sale is dated by its mail, which arrives up to an hour after it.
 export function openListings(houses, results = []) {
   const open = Object.fromEntries(Object.entries(houses ?? {}).map(([house, read]) => [house, {...read, items: [...read.items ?? []]}]))
   for (const r of results) {
-    if (!['sold', 'expired', 'cancelled'].includes(r.status) || r.item == null || !(r.quantity > 0)) continue
+    if (r.possibleHouses || !['sold', 'expired', 'cancelled'].includes(r.status) || r.item == null || !(r.quantity > 0)) continue
     const ends = ({buyout, unitBuyout, quantity}) => quantity === r.quantity && (r.status !== 'sold' || !positive(r.gross) || !(buyout > 0 || unitBuyout > 0) ||
       [buyout, buyout * quantity, unitBuyout * quantity].includes(r.gross))
     const found = Object.entries(open).filter(([house, {at}]) => (r.house === house || !['faction', 'neutral'].includes(r.house)) &&
@@ -67,7 +113,7 @@ export const removalSales = (dropsPerDay, scans = FULL_SCANS) =>
 // scan has no count, and then the estimate also has an absolute cap. The one estimate behind craft plans, flips and sell recommendations.
 export function expectedSales({own = null, dropsPerDay = null, dropsBasis = 'market_drops', scans = FULL_SCANS,
   units = null, listings = null, priceLevels = null, regionPerDay = null, regionCap = regionPerDay}) {
-  const resolved = own ? own.sold + own.expired + own.cancelled : 0
+  const resolved = own ? own.sold + own.expired + own.cancelled + (own.unassignedFailures ?? 0) : 0
   const removed = removalSales(dropsPerDay, scans)
   // Cancelled listings leave too, so the guess above can exceed the sales of the whole region. One house cannot. A region rate of zero is a gap.
   const capped = regionCap > 0 && removed > regionCap
@@ -98,20 +144,21 @@ export function expectedSales({own = null, dropsPerDay = null, dropsBasis = 'mar
 export const MIN_SALES_PER_DAY = 5
 export const MAX_SUPPLY_DAYS = 3
 // At least one a day, and most of what was listed: reached against the very stock that is on sale.
-export const sellsDaily = ({salesBasis, salesPerDay, sold = 0, expired = 0, cancelled = 0}) =>
-  salesBasis === 'own_sales' && salesPerDay >= 1 && sold > expired + cancelled
+export const sellsDaily = ({salesBasis, salesPerDay, sold = 0, expired = 0, cancelled = 0, unassignedFailures = 0}) =>
+  salesBasis === 'own_sales' && salesPerDay >= 1 && sold > expired + cancelled + unassignedFailures
 // orderWeight is the part of the daily profit to rank by, given only when stock or a region-wide rate stands in the way.
 export function salesPace(rates, units) {
   const {salesBasis, salesPerDay, marketSalesPerDay, marketSalesCap} = rates
   if (salesPerDay == null || salesBasis === 'none' || salesBasis === 'region_reference') return {pace: 'uncounted'}
-  if (sellsDaily(rates)) return {pace: 'steady'}
   const own = salesBasis === 'own_sales' ? salesPerDay : 0
   const market = Math.max(marketSalesPerDay ?? 0, own)
   // One sale in a week proves no market, one a day does.
   if (!(salesPerDay > 0) || (market < MIN_SALES_PER_DAY && own < 1)) return {pace: 'slow_market'}
   const days = units / market, capped = marketSalesCap && own < 1
-  const weight = Math.min(1, days > 0 ? MAX_SUPPLY_DAYS / days : 1) * (capped ? 0.5 : 1)
-  return {pace: days > MAX_SUPPLY_DAYS ? 'heavy_supply' : capped ? 'region_best_case' : 'steady', ...(weight < 1 ? {orderWeight: Math.round(weight * 1000) / 1000} : {})}
+  const returns = (rates.expired ?? 0) + (rates.cancelled ?? 0) + (rates.unassignedFailures ?? 0)
+  const success = rates.sold ? rates.sold / (rates.sold + returns) : 1
+  const weight = Math.min(1, days > 0 ? MAX_SUPPLY_DAYS / days : 1) * (capped ? 0.5 : 1) * success
+  return {pace: days > MAX_SUPPLY_DAYS ? 'heavy_supply' : salesBasis === 'own_sales' && !sellsDaily(rates) ? 'slow_market' : capped ? 'region_best_case' : 'steady', ...(weight < 1 ? {orderWeight: Math.round(weight * 1000) / 1000} : {})}
 }
 // Counted sales first, compared by weighted profit. Then a slow market, then what nobody counted.
 export const paceTier = pace => pace === 'uncounted' ? 2 : pace === 'slow_market' ? 1 : 0
@@ -121,9 +168,12 @@ export function ownOutcomes(own, house, item, now) {
   const start = dayOf(now) - 6
   const week = {sold: 0, expired: 0, cancelled: 0, days: Math.min(Math.max(1, now / DAY - start), own?.observedDays ?? 1)}
   for (const r of own?.results ?? []) {
-    if (r.item === item && r.house === house && dayOf(r.at) >= start && ['sold', 'expired', 'cancelled'].includes(r.status)) week[r.status] += r.quantity ?? 0
+    if (r.item !== item || dayOf(r.deliveredAt ?? r.at) < start) continue
+    if (r.possibleHouses?.includes(house) && ['expired', 'cancelled'].includes(r.status))
+      week.unassignedFailures = (week.unassignedFailures ?? 0) + (r.quantity ?? 0) / r.possibleHouses.length
+    if (r.house === house && ['sold', 'expired', 'cancelled'].includes(r.status)) week[r.status] += r.quantity ?? 0
   }
-  return week.sold + week.expired + week.cancelled ? week : null
+  return week.sold + week.expired + week.cancelled || week.unassignedFailures ? week : null
 }
 
 // Units that left between daily observations [day, low, reference, units] in the last week.
