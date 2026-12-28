@@ -146,7 +146,7 @@ test('returns without a house lower weekly confidence, quantity and net even aft
   const {plans: [plan], sellRecommendations: report} = f.read()
   assert.equal(plan.confidence, 'low')
   assert.equal(plan.product.sellThrough.faction.sellThroughRate, 255 / 295)
-  assert.equal(report.unknownReturns.units, 40)
+  assert.equal(report.unknownReturns, undefined, 'only the faction house ever sold it')
   assert.equal(report.items[0].liquidity.unassignedFailures, 40)
   assert.ok(report.items[0].liquidity.orderWeight < 1)
   assert.ok(plan.profitPerUnitCopper < before.plans[0].profitPerUnitCopper)
@@ -299,4 +299,39 @@ test('foods the player trades come first, and the material margin shows without 
   const {effectGroups} = f.wire().structuredContent.sellRecommendations
   assert.ok(effectGroups.length <= 8)
   assert.deepEqual(effectGroups[0].stats, {strength: 20})
+})
+
+test('own sales in a crowded house still fill a batch that pays for the forge', () => {
+  const f = kitchen({sold: 90, station: true, failures: [mail(food, 'expired', 40)]})
+  f.sections.auctionResults.data.items[0] = {...mail(food, 'sold', 90), at: now - 6 * day}
+  f.sections.ahScan.data.items[0] = lot(food, 30000, 900)
+  const {capitalPlan: plan, makeList} = f.read().sellRecommendations, [row] = table(makeList)
+  assert.match(row.note, /heavy_supply/)
+  assert.ok(row.make >= 7 && row.make <= 14, String(row.make))
+  assert.equal(plan.rows.length, 1)
+})
+
+test('two dishes cooked together pay for one forge', () => {
+  const f = kitchen({station: true})
+  f.live.characters.fixture.recipes.Cooking.data.recipes.push({id: 9003, item: 999, min: 1, name: 'Pie', requires: [[0, 'Master Forge']], mats: [[venison, 1]]})
+  f.sections.ahScan.data.items.push(lot(999, 35000, 20))
+  f.sections.auctionResults.data.items.push(mail(999, 'sold', 20))
+  f.snapshot.auctionItems.vendor[999] = [100, null, 0]
+  const {rows} = f.read().sellRecommendations.capitalPlan
+  assert.equal(rows.length, 2)
+  assert.equal(rows.flatMap(r => r.materialsToBuy).filter(m => m.item === forge).length, 1)
+  assert.equal(rows.filter(r => r.sharesStation).length, 1)
+})
+
+test('effect groups, makeList and the plan give the same quantity', () => {
+  for (const options of [{pair: true}, {pair: true, stock: [[steak, 50]]}, {pair: true, gold: 1}]) {
+    const {effectGroups: [group], makeList, capitalPlan: plan} = kitchen(options).read().sellRecommendations
+    assert.equal(group.make, table(makeList).find(r => r.item === group.bestItem)?.make ?? 0)
+    assert.equal(group.make, plan.rows.find(r => r.item === group.bestItem)?.quantity ?? 0)
+  }
+})
+
+test('a purse that never ran short is not named as the limit', () => {
+  assert.match(kitchen({sold: 2}).read().sellRecommendations.capitalPlan.reason, /gold enough/)
+  assert.doesNotMatch(kitchen({gold: 3}).read().sellRecommendations.capitalPlan.reason, /gold enough/)
 })

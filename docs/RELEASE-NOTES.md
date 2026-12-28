@@ -9,6 +9,7 @@ The addon and the helper update by hand. ForeverLink Cloud updates by itself, so
 - A crowded auction house now reduces the suggested batch even after good sales. Returned auctions still count when the mailbox leaves their house unclear.
 - Past sales without a recorded auction house now count. The fee in the sale mail shows whether the faction house (5%) or the neutral house (15%) sold the item. No addon update needed.
 - The crafting plan leaves out profits too small to matter for your gold, and names the three facts that decided its size.
+- Goods you sell every day keep a full day’s batch in a crowded auction house. Dishes cooked together share the cost of one Forge.
 
 - Your GearScore, computed from the items you wear with the formula TacoTip uses. No addon update needed.
 - A class without a pet is no longer asked to summon one.

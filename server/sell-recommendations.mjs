@@ -1,6 +1,6 @@
 // Read-only estimates from saved full scans and cached public summaries. Keep the original
 // price books intact for the craft plan, shopping list and exact-price reads.
-import {capitalPlan, demand, effectGroups, effectSource} from './auction-capital.mjs'
+import {capitalPlan, demand, effectGroups, effectSource, settleGroups} from './auction-capital.mjs'
 import {stationShare, stationTotal} from './stations.mjs'
 import {auctionDeposit, saleCutPercent} from './auction-deposits.mjs'
 import {MAX_GAP} from './auction-flips.mjs'
@@ -1136,7 +1136,7 @@ function makeRow(ctx, option, options, plan) {
     make,
     lines.slice(0, 5).join(', ') + (lines.length > 5 ? ', +' + (lines.length - 5) : ''),
     [...new Set([unproven && 'unproven_price', !test && makeNotes[reject], (pace !== 'steady' || (!reject && !judged.waits)) && pace, test && 'test_one',
-      !make && needs.stock && 'hold, sell_stock_first', needs.stock && 'held_' + (ctx.stock.get(item)?.availableUnits ?? 0) + '_listed_' + (ctx.own.all.byHouse[house][item]?.open ?? 0),
+      !make && needs.stock && (needs.ownStock ? 'hold, sell_stock_first' : 'hold, same_effect_in_stock'), needs.ownStock && 'held_' + (ctx.stock.get(item)?.availableUnits ?? 0) + '_listed_' + (ctx.own.all.byHouse[house][item]?.open ?? 0),
       needs.failures && needs.failures >= liquidity.sold && 'hold, frequent_returns', liquidity.unassignedFailures && 'return_house_unknown',
       judged.waits && judged.action, judged.waits && judged.reason, sold && 'you_sold_' + liquidity.sold + '_in_7d', row.atRecentPrice && 'usual_price_' + moneyText(row.atRecentPrice.priceCopper),
       row.stations?.length && 'needs_' + row.stations.map(s => s.name).join('+'), row.cooldown && 'cooldown', passed && 'other_house_' + passed, plan?.exchange?.[ctx.zh ? 'zh' : 'en']])].filter(Boolean).join(', ')]}
@@ -1357,8 +1357,8 @@ function report(ctx, current, graph, region, listingTrends, inspectCandidate, so
   const compared = makes.filter(m => !tests.includes(m))
   const groups = effectGroups(ctx, routes, compared)
   const plan = capitalPlan(ctx, current, compared, (recipe, mats, crafts, stock) => replacement(recipe, ctx, inputs, mats, crafts, stock))
-  const unknown = ctx.own.results.filter(r => r.possibleHouses && r.status !== 'sold').reduce((sum, r) => sum + (r.quantity ?? 0), 0)
-  const advice = {capitalPlan: plan, ...(groups.length ? {effectGroups: groups, effectSource} : {}),
+  const unknown = ctx.own.results.filter(r => r.possibleHouses?.length > 1 && r.status !== 'sold').reduce((sum, r) => sum + (r.quantity ?? 0), 0)
+  const advice = {capitalPlan: plan, ...(groups.length ? {effectGroups: settleGroups(groups), effectSource} : {}),
     ...(unknown ? {unknownReturns: {units: unknown, why: say('House unknown. Each return counts once, split across possible houses.', '退货来自哪个拍卖行尚不确定，每件只计一次，在可能的拍卖行之间均分。')}} : {})}
   for (const m of compared) {
     m.cells[11] = Math.floor(m.make)
