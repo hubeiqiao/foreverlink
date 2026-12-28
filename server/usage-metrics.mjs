@@ -75,8 +75,9 @@ export function startMetric(name, args, client, write, waitUntil) {
   return {
     // The helper missed the deadline. With a saved capture the player still got a dated answer.
     timedOut(saved = false) { timeout = saved ? 'saved' : 'timeout' },
-    pull({outcome, waitMs}) {
-      pull = {outcome, waited: waitMs !== undefined, bucket: waitMs === undefined ? 0 : latencyBucket(waitMs)}
+    // The version shows whether late answers come from one helper release. It is counted without the account.
+    pull({outcome, waitMs, helper}) {
+      pull = {outcome, ...(helper && waitMs !== undefined && ['fresh', 'late', 'timeout'].includes(outcome) ? {helper} : {}), waited: waitMs !== undefined, bucket: waitMs === undefined ? 0 : latencyBucket(waitMs)}
     },
     finish(outcome, resultBytes = 0, message) {
       const row = {day, ...metricRoute(name, args), outcome: timeout && outcome === 'ok' ? timeout : outcome,

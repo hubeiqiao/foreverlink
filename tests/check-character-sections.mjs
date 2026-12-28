@@ -47,7 +47,7 @@ test('a section that was not captured says what makes it read, and never answers
   }
   const failed = read('collections', only, {unavailable: {collections: {eventTime: now, source: 'general.log', reason: 'no collection counts'}}})
   assert.equal(failed.collections.status, 'unknown')
-  assert.match(failed.collections.reason, /^Addon reported/)
+  assert.match(failed.collections.reason, /^The addon could not read this/)
 })
 
 test('the companion count of an older addon is hidden when the pet journal answered', () => {

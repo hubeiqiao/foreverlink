@@ -48,7 +48,7 @@ export function aggregateReport(metrics, accounts, feedback, first, last, client
   const daily = new Map()
   for (let day = first; day <= last; day++) daily.set(day, {day, accounts: 0, calls: 0, errors: 0, savedAnswers: 0,
     quota429: emptyQuota(), questionLimitedAccounts: 0, global503: 0, sampledQuota: false,
-    toolViews: new Map(), buckets: new Map(), stats: new Map(), refreshes: new Map(), refused: new Map()})
+    toolViews: new Map(), buckets: new Map(), stats: new Map(), refreshes: new Map(), refused: new Map(), helpers: new Map()})
   for (const {day, accounts: count, questionLimitedAccounts = 0} of accounts) {
     if (daily.has(day)) Object.assign(daily.get(day), {accounts: count, questionLimitedAccounts})
   }
@@ -90,6 +90,12 @@ export function aggregateReport(metrics, accounts, feedback, first, last, client
     const [outcome, reason = 'unknown'] = storedOutcome.split(':', 2)
     if (daily.has(day)) increment(daily.get(day).refreshes, outcome, calls)
     if (daily.has(day) && outcome === 'rejected') increment(daily.get(day).refused, reason, calls)
+    if (daily.has(day) && reason !== 'unknown' && ['fresh', 'late', 'timeout'].includes(outcome)) {
+      const {helpers} = daily.get(day)
+      if (!helpers.has(reason)) helpers.set(reason, {version: reason, asked: 0, late: 0, timeout: 0})
+      helpers.get(reason).asked += calls
+      if (outcome !== 'fresh') helpers.get(reason)[outcome] += calls
+    }
     const stat = daily.get(day)?.stats.get(route(tool, view))
     // The helper answered, but the account refused the capture (another character, outdated, quota).
     if (stat && outcome === 'rejected') stat.pullRejected += calls
@@ -101,7 +107,7 @@ export function aggregateReport(metrics, accounts, feedback, first, last, client
     const stat = daily.get(day)?.stats.get(route(tool, view))
     if (stat) increment(stat.invalidReasons, reason, calls)
   }
-  return {daily: [...daily.values()].map(({buckets, toolViews, stats, refreshes, refused, ...row}) => ({...row, toolViews: ranked(toolViews), refreshes: ranked(refreshes), refused: ranked(refused),
+  return {daily: [...daily.values()].map(({buckets, toolViews, stats, refreshes, refused, helpers, ...row}) => ({...row, helpers: [...helpers.values()].sort((a, b) => b.asked - a.asked || a.version.localeCompare(b.version)), toolViews: ranked(toolViews), refreshes: ranked(refreshes), refused: ranked(refused),
     ...timing({buckets, calls: row.calls}),
     viewStats: [...stats.values()].map(({buckets, invalidReasons, ...stat}) => ({
       ...stat, ...timing({buckets, calls: stat.calls}), invalidReasons: ranked(invalidReasons),
@@ -158,7 +164,7 @@ export function formatReport({daily, outcomes, refusedApps = [], feedback, clien
   if (daily.some(row => row.sampledQuota)) {
     lines.push('Edge and protocol-only quota refusals are sampled per account per minute. Repeated refusals are omitted from call and error totals.', '')
   }
-  for (const {day, accounts, calls, errors, savedAnswers = 0, p50, p95, p99, toolViews, refreshes = [], refused = [], viewStats = [], quota429 = emptyQuota(), questionLimitedAccounts = 0, global503 = 0, uploads, pullAccounts} of daily) {
+  for (const {day, accounts, calls, errors, savedAnswers = 0, p50, p95, p99, toolViews, refreshes = [], refused = [], helpers = [], viewStats = [], quota429 = emptyQuota(), questionLimitedAccounts = 0, global503 = 0, uploads, pullAccounts} of daily) {
     const rate = calls ? `${(100 * errors / calls).toFixed(1)}%` : '0.0%'
     lines.push(`${date(day)}  ${accounts} distinct accounts  ${calls} calls  ${rate} errors  p50 ${duration(p50)}  p95 ${duration(p95)}  p99 ${duration(p99)}`)
     if (Object.values(quota429).some(Boolean)) {
@@ -172,6 +178,7 @@ export function formatReport({daily, outcomes, refusedApps = [], feedback, clien
     // fresh ≤600 ms or already current, late over 600 ms, silent and backoff answered without waiting.
     if (refreshes.length) lines.push('  Live refreshes: ' + refreshes.map(([outcome, count]) => `${outcome} ${count}`).join(', '))
     if (refused.length) lines.push('  Refused refreshes: ' + refused.map(([reason, count]) => `${plain(reason)} ${count}`).join(', '))
+    if (helpers.length) lines.push('  Helpers that had to answer, by version: ' + helpers.map(row => `${plain(row.version)} ${row.asked} asked, ${row.late} late, ${row.timeout} timed out`).join('; '))
     if (savedAnswers) lines.push(`  ${savedAnswers} answered from the saved capture after the helper did not reply in time`)
     if (pullAccounts) lines.push(`  Helpers asked: ${pullAccounts.asked} accounts, ${pullAccounts.late} answered late at least once, ` +
       `${pullAccounts.timedOut} timed out at least once, ${pullAccounts.onlyTimedOut} never answered in time`)

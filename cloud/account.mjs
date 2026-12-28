@@ -11,6 +11,7 @@ import {reserveFeedback} from '../server/usage-store.mjs'
 import {earlierHelperBytes, recordHints, recordReturns, recordUpload, usageStub, usageWriter} from './usage.mjs'
 import {needsLivePull} from './live-pull.mjs'
 import {helperDelay, helperKind, recordHelperUpload, refusalDelay} from './helper-budget.mjs'
+import {companionReleaseVersion} from '../server/live-schema.mjs'
 import {auctionCoordinator, cnAuctionCoordinator, cnAuctionsEnabled, publicAuctionsEnabled} from './public-auctions.mjs'
 import {auctionSlot, detectAuctionHouse} from '../server/public-auctions.mjs'
 import {marketDeadline, marketWithin} from '../server/public-market-results.mjs'
@@ -1184,7 +1185,7 @@ export class CloudAccount extends DurableObject {
     // A new authenticated session may still be preparing its first capture. An old close
     // cannot establish that the game is closed now, even if the handshake already succeeded.
     const syncing = status === 'timeout' && (interrupted || this.#live().get(false)?.heartbeat?.gameRunning === false)
-    return {outcome, waitMs, timedOut: status === 'timeout',
+    return {outcome, waitMs, helper: companionReleaseVersion(this.#live().get(false)?.heartbeat?.companionVersion), timedOut: status === 'timeout',
       saved: Boolean(this.#account()?.saved || this.#live().get(false)),
       reconnecting: (status === 'no_socket' || syncing) && this.#recentContact()}
   }

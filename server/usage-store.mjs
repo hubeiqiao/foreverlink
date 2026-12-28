@@ -59,9 +59,9 @@ export class UsageStore {
           row.day, row.tool, row.view, row.invalidReason)
       }
       if (row.pull) {
-        const {waited, outcome, bucket} = row.pull
+        const {waited, outcome, bucket, helper} = row.pull
         this.sql.exec('INSERT INTO daily_pulls VALUES (?, ?, ?, ?, ?, ?, 1) ON CONFLICT DO UPDATE SET calls = calls + 1',
-          row.day, row.tool, row.view, Number(waited), outcome, bucket)
+          row.day, row.tool, row.view, Number(waited), helper ? `${outcome}:${helper}` : outcome, bucket)
         if (hash && waited) {
           this.sql.exec('INSERT INTO daily_pull_accounts VALUES (?, ?, ?) ON CONFLICT DO NOTHING', row.day, hash, outcome)
         }

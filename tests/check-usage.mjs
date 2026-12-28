@@ -444,3 +444,35 @@ test('metrics add less than 2 ms locally, including result sizing and scheduling
   console.log(`Metrics overhead p95 ${p95.toFixed(3)} ms (250 paired calls, 48 KB synthetic results).`)
   assert.ok(p95 < 2)
 })
+
+test('late and missed refreshes are counted by helper version, without an account', () => {
+  const db = new DatabaseSync(':memory:')
+  const sql = {exec(statement, ...params) {
+    const query = db.prepare(statement)
+    if (statement.startsWith('PRAGMA')) return {toArray: () => query.all(...params)}
+    query.run(...params)
+  }}
+  try {
+    const store = new UsageStore({sql, transactionSync: work => work()})
+    const rows = []
+    const pull = (outcome, helper, asked = true) => {
+      const metric = startMetric('character', {view: 'detail'}, 'other', row => rows.push(row))
+      metric.pull({outcome, helper, ...(asked ? {waitMs: 700} : {})})
+      metric.finish('ok')
+    }
+    pull('fresh', '0.4.79'); pull('late', '0.4.79'); pull('timeout', '0.4.61'); pull('timeout', undefined)
+    pull('fresh', '0.4.79', false) // Already current, so no helper was asked.
+    pull('rejected:identity_conflict', '0.4.79')
+    return Promise.resolve().then(() => Promise.resolve()).then(() => {
+      assert.equal(rows.length, 6)
+      for (const row of rows) store.record({...row, day}, 'a')
+      const pulls = db.prepare('SELECT day, tool, view, outcome, SUM(calls) AS calls FROM daily_pulls GROUP BY day, tool, view, outcome').all()
+      const report = aggregateReport([], [], [], day, day, [], pulls), [total] = report.daily
+      assert.deepEqual(total.helpers, [{version: '0.4.79', asked: 2, late: 1, timeout: 0}, {version: '0.4.61', asked: 1, late: 0, timeout: 1}])
+      assert.deepEqual([total.refreshes.find(([name]) => name === 'timeout')[1], total.refused], [2, [['identity_conflict', 1]]])
+      assert.match(formatReport(report), /0\.4\.61 1 asked, 0 late, 1 timed out/)
+      assert.deepEqual(db.prepare('SELECT DISTINCT outcome FROM daily_pull_accounts ORDER BY outcome').all().map(row => row.outcome),
+        ['fresh', 'late', 'rejected:identity_conflict', 'timeout'])
+    }).finally(() => db.close())
+  } catch (error) { db.close(); throw error }
+})

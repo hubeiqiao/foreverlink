@@ -3,7 +3,7 @@ import {panelNeeds, unread} from './character-panels.mjs'
 import {byKey, english, placeName, spellName} from './name-catalog.mjs'
 import {blockedInstance, classicOrigin, foreverRaids, gateBeforeOpen, instanceInfo, raidSummary, unavailableInstance} from './forever-content.mjs'
 import {loadedBefore, meterCause, meterUnreported} from './causes.mjs'
-import { characterCashObservation, characterLevelObservation, characterExperience, characterState, defaultCharacter, feedStatus, fullScanSources, itemNames, loadedAddonVersion, observedCharacterName, placedFight, profName, sectionFreshness } from './live-tools.mjs'
+import { NO_PET, petless, unreadMeaning, characterCashObservation, characterLevelObservation, characterExperience, characterState, defaultCharacter, feedStatus, fullScanSources, itemNames, loadedAddonVersion, observedCharacterName, placedFight, profName, sectionFreshness } from './live-tools.mjs'
 import {enchantGaps, equipmentLoadout, IN_GAME_GEAR, shootsAmmo} from './gear-tools.mjs'
 import {ENCHANT_RULE} from './enchant-effects.mjs'
 import {activeGearAdvice, closestEncounter} from './live-schema.mjs'
@@ -140,7 +140,7 @@ function onboarding({live, snapshot, char, id, c, base, tools, db, gear, histori
   }
   for (const [name, u] of Object.entries(c?.unavailable || {})) {
     if (!c.sections?.[name] || u.eventTime >= c.sections[name].eventTime) {
-      liveSections[name] = {as_of: iso(u.eventTime), status: 'unavailable', reason: u.reason}
+      liveSections[name] = {as_of: iso(u.eventTime), status: 'unavailable', reason: u.reason, meaning: unreadMeaning(c, name)}
     }
   }
   const [cash, cashAt, cashSource] = characterCashObservation(snapshot, char, c)
@@ -446,8 +446,9 @@ function raidReady({snapshot, live, c, char, id, args, now, base, names, db, gea
   }
 
   // The level and the attunement have their own reasons.
+  const noPet = !pet && petless(c?.sections?.player?.data?.class ?? char?.job)
   const unread = [!durability && 'durability', ammo?.usesAmmo !== false && ammo?.count == null && shootsAmmo(c?.sections?.player?.data?.class ?? char?.job) && 'ammunition',
-    !pet && 'pet', (!hit || hit.unknown) && 'hit'].filter(Boolean)
+    !pet && !noPet && 'pet', (!hit || hit.unknown) && 'hit'].filter(Boolean)
   return {...base, status: 'known', raids, upcoming, raid: selected,
     ...(unread.length ? {checklistNeeds: `Not read yet: ${unread.join(', ')}.` + steps(unread.includes('pet') && 'pet') +
       (unread.some(check => check !== 'pet') ? readAgain(c) : '')} : {}), instance: selected?.name ?? null,
@@ -455,7 +456,7 @@ function raidReady({snapshot, live, c, char, id, args, now, base, names, db, gea
     level, meets_level: meetsLevel, attunement, ammo, hit,
     durability: durability && {...durability, as_of: durability.asOf,
       repairQuote: state?.repair?.copper != null ? state.repair : null},
-    pet: pet && withPetRoster({...pet, ...(abilities?.length ? {possibleAbilities: abilities.slice(0, 8).map(a => ({name: a.name, ...classicOrigin}))} : {})}, c, args.lang === 'en' ? db : null),
+    pet: noPet ? {...NO_PET} : pet && withPetRoster({...pet, ...(abilities?.length ? {possibleAbilities: abilities.slice(0, 8).map(a => ({name: a.name, ...classicOrigin}))} : {})}, c, args.lang === 'en' ? db : null),
     as_of: latest([asOf(c, 'bags', 'auras', 'rep', 'lockouts'), durability?.asOf, pet?.asOf, hit?.asOf, stats?.asOf]),
     resistances: stats?.resistances ?? null, buffs: state?.auras?.buffs ?? null,
     ...(state?.auras?.reason || state?.auras?.state === 'as_of' && state.auras.explain ? {buffsNote: state.auras.reason ?? state.auras.explain} : {}),
@@ -465,7 +466,7 @@ function raidReady({snapshot, live, c, char, id, args, now, base, names, db, gea
       {check: 'durability', status: durability ? (durability.low.length ? 'repair' : 'ready') : 'unknown'},
       {check: 'ammo', status: ammo?.usesAmmo === false || ammo?.count == null && !shootsAmmo(c?.sections?.player?.data?.class ?? char?.job) ? 'not_applicable' :
         ammo?.count == null ? 'unknown' : ammo.count > 0 ? 'observed' : 'empty'},
-      {check: 'pet', status: pet?.present === false ? 'call_pet' :
+      {check: 'pet', status: noPet ? 'not_applicable' : pet?.present === false ? 'call_pet' :
         pet?.happiness == null ? pet ? 'observed' : 'unknown' : pet.happiness < 3 ? 'feed_pet' : 'ready'},
       {check: 'hit', status: !hit || hit.unknown?.length === attacks.length ? 'unknown' : hit.unknown ? 'partial' : 'observed'},
     ],

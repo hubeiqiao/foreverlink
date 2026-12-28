@@ -114,3 +114,24 @@ test('a malformed record never passes, in whole or in part', () => {
     assert.equal(stored({...training, ...bad}), undefined, JSON.stringify(bad))
   }
 })
+
+test('a class without a pet is never asked to summon one', () => {
+  // The addon reports "hunter or warlock only", and every helper cuts that down to collector_unavailable.
+  const petless = (job, reported = true) => {
+    const state = live({}, {job, petData: null})
+    if (reported) state.characters[id].unavailable = {pet: {...meta, reason: 'collector_unavailable'}}
+    return state
+  }
+  for (const reported of [true, false]) {
+    for (const [name, [tool, args]] of Object.entries(views)) {
+      const out = ask(tool, args, petless('MAGE', reported)), text = JSON.stringify(out)
+      assert.ok(!stepIds(out).includes('pet'), name)
+      assert.doesNotMatch(text, /collector_unavailable|Not read yet: [^."]*\bpet\b/, name)
+      const {pet: found} = views[name][2](out)?.status ? {pet: views[name][2](out)} : out
+      if (found) assert.deepEqual([found.status, /Hunters and Warlocks/.test(found.reason)], ['not_applicable', true], name)
+    }
+    const raid = ask('readiness', {view: 'raid'}, petless('MAGE', reported))
+    assert.equal(raid.checklist.find(row => row.check === 'pet').status, 'not_applicable')
+    assert.ok(stepIds(ask('readiness', {view: 'raid'}, petless('WARLOCK', reported))).includes('pet'), 'a warlock is still asked')
+  }
+})

@@ -485,6 +485,7 @@ export function characterState(live, id, now = Date.now() / 1000, includeLoadout
       if (kind === 'stats') {
         const notRead = unreadStats(c, sec.data)
         if (notRead) out.stats.notRead = notRead
+        if (sec.data?.itemLevel) out.stats.itemLevelNote = 'The game’s average item levels. This is not a GearScore: GearScore addons use their own formula, which ForeverLink does not read.'
       }
       if (kind === 'spellbook') out.spellbook = spellbookPanel(c, out.spellbook)
       // Addons before 0.4.66 also counted companions the old way, which is always 0 beside a pet journal.
@@ -647,13 +648,26 @@ export function characterExperience(c) {
 
 // Sections that need more than the read at login.
 const SECTION_STEPS = {bank: 'bank', pet: 'pet'}
+// The addon reads a pet for two classes only. An unknown class is still asked.
+export const petless = job => typeof job === 'string' && job !== '' && !['HUNTER', 'WARLOCK'].includes(job.toUpperCase())
+export const NO_PET = {status: 'not_applicable', reason: 'Only Hunters and Warlocks have a pet that ForeverLink reads.'}
+// Every helper replaces the addon's own reason with one word. Only what that word can mean for the section is said.
+export function unreadMeaning(c, kind) {
+  if (kind === 'pet' && petless(c?.sections?.player?.data?.class)) return NO_PET.reason
+  return {recipes: 'No profession window was open, or its list was still loading. Recipe lists that were read before are kept.',
+    prices: 'The addon got no prices from Auctionator, for example because Auctionator is not enabled.',
+    repair: 'The last merchant gave no repair price.'}[kind] ?? 'The addon could not read this at its last attempt. The reason is not known here.'
+}
+const RECENT_ERRORS_NOTE = 'collector_failed stands for any addon error, also a harmless one: an auction window that was closed before the scan ended, or a wipe for which the game gave no boss health. ' +
+  'It is no proof that data is missing or the addon is broken. Judge by the times in sections.'
 function missing(c, kind, hint) {
   const u = c?.unavailable?.[kind]
+  if (kind === 'pet' && petless(c?.sections?.player?.data?.class)) return {...NO_PET}
   if (u && kind === 'auras') return {status: 'unknown', reason: 'The game did not let addons read buffs at that moment. It hides them in combat, boss fights and PvP matches. ' +
     'ForeverLink reads them again when combat ends or a buff changes.'}
   const min = sectionAddonVersion[kind], version = loadedAddonVersion(c)
   if (min && version && versionOrder(version, min) < 0) return {status: 'unknown', reason: `${hint} It needs ${newerAddon(version, min)}`}
-  return {status: 'unknown', reason: (u ? `Addon reported: ${u.reason}` : hint) + (SECTION_STEPS[kind] ? steps(SECTION_STEPS[kind]) : readAgain(c))}
+  return {status: 'unknown', reason: (u ? unreadMeaning(c, kind) : hint) + (SECTION_STEPS[kind] ? steps(SECTION_STEPS[kind]) : readAgain(c))}
 }
 
 export function itemNames(c, snapChar, args = {}, questdb = null, base = {}) {
@@ -1831,7 +1845,8 @@ function professions(live, snapshot, args, now, db, reference, news, armory) {
       return Object.keys(status).length ? {recipeStatus: status} : {}
     })(),
     ...recipeGaps(c, sets, args, db),
-    ...(Object.keys(recipes).length ? {reagentCost: 'reagentCostCopper is the sum of quantity times unit price. Unit price is the vendor price or the current lowest faction listing, whichever is lower; null when a quantity or price is unknown.'} : {}),
+    ...(Object.keys(recipes).length ? {coverage: 'Learned recipes only. ForeverLink has no full list of unlearned recipes and where they come from. ' +
+      'For one recipe by its exact name, economy craft with recipe reads the public guide, learned or not.', reagentCost: 'reagentCostCopper is the sum of quantity times unit price. Unit price is the vendor price or the current lowest faction listing, whichever is lower; null when a quantity or price is unknown.'} : {}),
     ...(reference?.used ? {regionReference: reference.summary()} : {})}
 }
 
@@ -2903,8 +2918,8 @@ export function liveQuery(snapshot, live, name, args = {}, now = Date.now() / 10
     for (const [k, r] of Object.entries(c?.recipes || {})) if (k.trim()) sections['recipes:' + (zh(args) ? k : profName(k, args, questdb, r.data?.skillLine))] = sectionMeta(r, now)
     const characterName = observedCharacterName(c, snapChar)
     return {character: cid, ...(characterName ? {characterName} : {}), feed, ...(c ? {group: groupObservation(c, now)} : {}),
-      sections, unavailable: c?.unavailable || {},
-      recentErrors: (c?.errors || []).slice(-5), client: c?.client?.data || null, probe: live?.probe || null,
+      sections, unavailable: Object.fromEntries(Object.entries(c?.unavailable || {}).map(([k, u]) => [k, {...u, meaning: unreadMeaning(c, k)}])),
+      recentErrors: (c?.errors || []).slice(-5), ...(c?.errors?.length ? {recentErrorsNote: RECENT_ERRORS_NOTE} : {}), client: c?.client?.data || null, probe: live?.probe || null,
       characters: Object.keys(live?.characters || {})}
   }
   if (name === 'quests') return quests(live, snapshot, snapChar, {...args, id}, now, questdb)

@@ -6,7 +6,7 @@ import {guardForever} from './forever-content.mjs'
 import {bindSellPage} from './sell-recommendations.mjs'
 import {alternativeItems} from './plan-prices.mjs'
 import {relevantNews} from './forever-news.mjs'
-import {itemEvents, priceHistory, liveTools, liveToolNames, liveQuery, defaultCharacter, characterCashObservation, characterLevelObservation, vendorFacts, characterCurrencies, characterExperience, characterState, groupObservation, feedStatus, hearthstoneObservation, locationObservation, flightObservation, travelObservations, inventoryNames, inventoryCapture, inventoryStamp, mailboxCapture, observedCharacterName, nameSuggestionWhy, priceHistoryPointer, sectionFreshness, loadedAddonVersion, MAIL_UNREAD} from './live-tools.mjs'
+import {NO_PET, petless, itemEvents, priceHistory, liveTools, liveToolNames, liveQuery, defaultCharacter, characterCashObservation, characterLevelObservation, vendorFacts, characterCurrencies, characterExperience, characterState, groupObservation, feedStatus, hearthstoneObservation, locationObservation, flightObservation, travelObservations, inventoryNames, inventoryCapture, inventoryStamp, mailboxCapture, observedCharacterName, nameSuggestionWhy, priceHistoryPointer, sectionFreshness, loadedAddonVersion, MAIL_UNREAD} from './live-tools.mjs'
 import {inventoryLookup, itemSlots, selectedStat} from './compact-reads.mjs'
 import {guildBankDetail} from './guild-bank.mjs'
 import {questTools, questChain} from './quest-tools.mjs'
@@ -610,6 +610,7 @@ function queryTool(name, args, input, now, reference = null) {
         return {id, meta: {...meta, currencies}}
       }
       if (state?.[kind]) return {id, [kind]: state[kind]}
+      if (kind === 'pet' && petless(liveChar?.sections?.player?.data?.class ?? cached?.job)) return {id, pet: {...NO_PET}}
       if (!Object.hasOwn(raw, field)) return {id, status: 'unknown', value: null, why: LIVE_UNREAD[kind] + (LIVE_STEPS[kind] ? steps(LIVE_STEPS[kind]) : readAgain(liveChar))}
     }
     if (field) return typeof field === 'string' && Object.hasOwn(raw, field) ? {id, [field]: raw[field]}

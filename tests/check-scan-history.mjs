@@ -283,3 +283,20 @@ test('public market prices leave the scan points and their next step in place', 
   assert.ok(full.publicMarket)
   for (const house of ['faction', 'neutral']) assert.equal(full.series[house].scans.rows.length, 168)
 })
+
+test('a scan that waits for its login goes after seven days too, also when nothing arrives any more', async () => {
+  const f = account(), start = T0 - 9 * DAY
+  const waiting = async at => (await f.run({sql: "SELECT count(*) AS n FROM live WHERE k GLOB 'w*' AND v <> ''", at}))[0][0].n
+  await f.live(playA(start, start + 60))
+  assert.deepEqual(await f.market(upload(start + 1001, scan(start + 1000, [quick(ORE, 210, 1)])), start + 1005), {held: true})
+  assert.deepEqual(await f.market(upload(start + 3 * DAY + 1, scan(start + 3 * DAY, [quick(ORE, 220, 2)], 'neutral')), start + 3 * DAY + 5), {held: true})
+  await f.run({ask: 'live_status', at: start + 6 * DAY, restart: true})
+  assert.ok(await waiting(start + 6 * DAY))
+  // The second scan must not extend the life of the first.
+  await f.run({ask: 'live_status', at: start + 7.5 * DAY, restart: true})
+  const [rows] = await f.run({sql: "SELECT v FROM live WHERE k GLOB 'w*' ORDER BY k", at: start + 7.5 * DAY})
+  const kept = JSON.parse(rows.map(row => row.v).join(''))
+  assert.deepEqual(Object.values(kept.doc.scans).map(Object.keys), [['ahScanNeutral']])
+  await f.run({ask: 'live_status', at: start + 10.5 * DAY, restart: true})
+  assert.equal(await waiting(start + 10.5 * DAY), 0)
+})

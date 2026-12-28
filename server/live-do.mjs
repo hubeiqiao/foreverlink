@@ -203,7 +203,7 @@ export class LiveState extends DurableObject {
     return expires
   }
 
-  pruneExpired() { return Math.min(this.pruneRaids(), this.pruneArmory(), this.#scans.prune()) }
+  pruneExpired() { return Math.min(this.pruneRaids(), this.pruneArmory(), this.#scans.prune(), this.#pruneHeld()) }
 
   async #wakeAt(next) {
     if (!Number.isFinite(next)) return
@@ -696,7 +696,20 @@ export class LiveState extends DurableObject {
     // The same scans again are no news.
     if (same && JSON.stringify([same.doc.scans, same.doc.priceHistory]) === JSON.stringify([next.scans, next.priceHistory])) return
     this.#saveHeld({base, received: Date.now(), doc: next})
+    this.#scanExpiry = Math.min(this.#scanExpiry ?? Infinity, this.#pruneHeld())
     return {held: true}
+  }
+
+  // The privacy page promises seven days for a scan. A player who never comes back sends nothing that would file it,
+  // and a newer scan of the other house must not extend its life.
+  #pruneHeld() {
+    const held = this.#held()
+    if (!held) return Infinity
+    const until = scan => Math.min(scan?.data?.at * 1000 || Infinity, held.received) + heldFor
+    const rows = Object.entries(held.doc.scans[held.base] ?? {}), kept = rows.filter(([, scan]) => until(scan) > Date.now())
+    if (kept.length < rows.length || !rows.length) this.ctx.storage.transactionSync(() => this.#saveHeld(kept.length
+      ? {...held, doc: {...held.doc, scans: {[held.base]: Object.fromEntries(kept)}}} : null))
+    return Math.min(Infinity, ...kept.map(([, scan]) => until(scan)))
   }
 
   // Keeps the prices of each accepted full scan (server/scan-history.mjs). With a stamp the scan still waits for its owner.
