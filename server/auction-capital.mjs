@@ -168,8 +168,10 @@ export function capitalPlan(ctx, current, makes, cartFor) {
           ((bought.get(line.item) ?? 0) + line.quantity > current.inputs[line.item].accessible || current.inputs[line.item].stale))) return null
       const stations = (row.stations ?? []).filter(s => s.usedUp && !placed.has(s.item) && !(stock.get(s.item) > 0))
       const cashNeededCopper = list.totalCopper + stations.reduce((sum, s) => sum + s.costCopper, 0)
-      if (cashNeededCopper > budget) return {overBudget: true}
-      return {cart, stations, cashNeededCopper, crafts}
+      // A test also risks the player's own materials, not only the cash still to spend.
+      const atRisk = risky ? Math.max(cashNeededCopper, perCraft * crafts) : cashNeededCopper
+      if (atRisk > budget) return {overBudget: true}
+      return {cart, stations, cashNeededCopper, atRisk, crafts}
     }
     let lo = 1, hi = Math.floor(m.make / expectedYield), selected, gold = false
     // One craft of a dish that yields 1.5 is the smallest batch there is.
@@ -191,7 +193,7 @@ export function capitalPlan(ctx, current, makes, cartFor) {
       stop(m, gold ? 'gold_limit' : 'batch_too_large')
       continue
     }
-    const {cart, crafts, stations, cashNeededCopper} = selected
+    const {cart, crafts, stations, cashNeededCopper, atRisk} = selected
     const expectedUnits = round2(crafts * expectedYield), quantity = Math.floor(expectedUnits)
     const margin = row.atRecentPrice?.profitPerUnitCopper ?? row.profitPerUnitCopper
     const expectedProfitCopper = Math.round(expectedUnits * (margin + (row.stationPerUnitCopper ?? 0)) - fixed)
@@ -210,7 +212,8 @@ export function capitalPlan(ctx, current, makes, cartFor) {
     const materialsToBuy = cart.shoppingList.items.map(({item, name, quantity, source, totalCopper}) => ({item, name, quantity, source, totalCopper}))
     for (const s of stations) materialsToBuy.push({item: s.item, name: s.name, quantity: 1, source: s.costBasis ?? 'station', totalCopper: s.costCopper})
     const entry = {item, name: row.name, house, crafts, quantity, ...(expectedUnits !== quantity ? {expectedUnits} : {}), priceCopper: row.houses[house].unitPriceCopper,
-      materialsToBuy, cashNeededCopper, expectedProfitCopper, daysToSell: daily > 0 ? round2((expectedUnits + existing) / daily) : null,
+      materialsToBuy, ...(cart.stockUsed.length ? {fromStock: cart.stockUsed.map(r => ({item: r.item, name: ctx.itemName(r.item), quantity: r.quantity}))} : {}),
+      cashNeededCopper, expectedProfitCopper, daysToSell: daily > 0 ? round2((expectedUnits + existing) / daily) : null,
       ...(shared ? {sharesStation: row.stations.map(s => s.name).join('+')} : {}), sold: liquidity.sold, failures, ...(usual ? {usualLot: usual} : {}), ...(liquidity.unassignedFailures ? {confidence: 'low'} : {}), ...(trial ? {trial: true} : {})}
     bytes += new TextEncoder().encode(JSON.stringify(entry)).length
     if (bytes > PLAN_BYTES) {
@@ -225,7 +228,7 @@ export function capitalPlan(ctx, current, makes, cartFor) {
     for (const line of materialsToBuy) if (line.source === 'auction') bought.set(line.item, (bought.get(line.item) ?? 0) + line.quantity)
     rows.push(entry)
     totalCashCopper += cashNeededCopper
-    if (risky) trialSpent += cashNeededCopper
+    if (risky) trialSpent += atRisk
     m.make = quantity
     if (!trial) limits.add(clock ? say('cooldown', '冷却时间') : row.availableUnits <= 2 * daily ? say('material supply', '材料供应') :
       failures ? say('sales and returns', '成交与退货') : liquidity.sold ? say('own sales and two days of demand', '个人销量与两天需求') : say('estimated demand', '预估需求'), weight)

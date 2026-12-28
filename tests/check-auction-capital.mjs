@@ -403,3 +403,16 @@ test('one recipe alone costs the same as in the full list when its part is made'
   assert.equal(cost({recipe: 'Toy'}), cost({}))
   assert.equal(cost({}), 80000)
 })
+
+test('a test craft never uses up a costly item the player owns, and the plan names what it takes from stock', () => {
+  const costly = gadget()
+  costly.sections.bags.data.items = [[602, 2]]
+  // Nobody was seen buying the toy. Two owned parts are worth 8g, the whole test budget is 5% of 250g or less.
+  costly.sections.ahScan.data.items[2] = lot(603, 60000, 200)
+  assert.ok(!costly.read().sellRecommendations.capitalPlan.rows.some(r => r.item === costly.toy))
+  const cheap = gadget({results: [outcome('sold', 30), outcome('sold', 5)]})
+  cheap.sections.bags.data.items = [[603, 4]]
+  const [row] = cheap.read().sellRecommendations.capitalPlan.rows
+  assert.equal(row.item, cheap.toy)
+  assert.deepEqual(row.fromStock.map(r => [r.item, r.quantity]), [[603, 4]])
+})

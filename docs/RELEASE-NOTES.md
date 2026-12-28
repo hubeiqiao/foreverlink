@@ -14,6 +14,7 @@ The addon and the helper update by hand. ForeverLink Cloud updates by itself, so
 - The crafting plan is longer and starts with goods you have sold before.
 - A sale you saw in your Auctions tab now counts as a sale, even when its mail was never read. Each sale counts once.
 - What sold in the last two days now outweighs returns from earlier in the week.
+- A test craft now counts your own materials as part of the risk, and the plan names what it takes from your bags and bank.
 - Asking about one recipe or one profession now prices the materials of its parts too, so the cost matches the full list.
 
 - Your GearScore, computed from the items you wear with the formula TacoTip uses. No addon update needed.
