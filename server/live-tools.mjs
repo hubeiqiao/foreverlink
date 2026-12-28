@@ -25,7 +25,7 @@ import {currencyVendors} from './vendors.mjs'
 import {auctionBids, completedSummary, lockoutDetails, newerCounts, questDetails} from './journals.mjs'
 import {legacyChallengeProgress} from './legacy-challenges.mjs'
 import {auctionDeposit, depositNote, saleCutPercent} from './auction-deposits.mjs'
-import {attributeResults, atRecentPrice, dailyDrops, expectedSales, listingUnitPrice, openListings, ownOutcomes, paceTier, recentChange, round2, salesPace, UNCOUNTED_DAILY_CAP, weekStats} from './auction-economics.mjs'
+import {attributeResults, atRecentPrice, dailyDrops, expectedSales, listingUnitPrice, openListings, ownOutcomes, paceTier, recentChange, recentOutcomes, round2, salesPace, UNCOUNTED_DAILY_CAP, weekStats} from './auction-economics.mjs'
 import {dailySeries, depthPrice, market as houseMarket, masterChef, newestQuotes, priceSources, sellRecommendations, weeklyOutcomes} from './sell-recommendations.mjs'
 import {canTrade, cooldownKey, craftLimit} from './feasibility.mjs'
 import {spellEstimates} from './spell-damage.mjs'
@@ -932,12 +932,39 @@ export function auctionCost(p, need) {
   return null
 }
 
+// The Auctions tab shows a sale up to an hour before its mail, and another addon may empty the mailbox first.
+// A sale seen there without its mail is still a sale. Mail of the same item from those hours takes it off, so none counts twice.
+const SOLD_SEEN_SLACK = 2 * 3600
+function salesWithoutMail(c, records, now) {
+  const seen = (c?.sections?.auctionPending?.data?.owned ?? []).filter(r => r.item != null && r.quantity > 0 && r.seenAt >= now - 30 * DAY && r.seenAt <= now)
+    .sort((a, b) => a.seenAt - b.seenAt)
+  const mails = records.filter(r => r.status === 'sold' && r.quantity > 0).map(r => ({item: r.item, house: r.house, at: r.deliveredAt ?? r.at, gross: r.gross, quantity: r.quantity, left: r.quantity}))
+  const left = seen.map(r => r.quantity)
+  for (const exact of [true, false]) seen.forEach((row, i) => {
+    for (const mail of mails) {
+      if (!left[i]) break
+      if (!mail.left || mail.item !== row.item || mail.at < row.seenAt - SOLD_SEEN_SLACK || mail.at > row.seenAt + SOLD_SEEN_SLACK) continue
+      if (exact && (mail.quantity !== row.quantity || mail.gross !== row.gross)) continue
+      const units = Math.min(left[i], mail.left)
+      left[i] -= units
+      mail.left -= units
+    }
+  })
+  return seen.flatMap((row, i) => {
+    if (!left[i]) return []
+    const gross = row.gross > 0 ? Math.round(row.gross * left[i] / row.quantity) : null
+    return [{status: 'sold', item: row.item, name: row.name, quantity: left[i], house: row.house ?? unknownHouse, at: row.seenAt, basis: 'seen_sold',
+      ...(gross && saleCutPercent[row.house] ? {gross, net: gross - Math.floor(gross * saleCutPercent[row.house] / 100)} : {})}]
+  })
+}
+
 export function ownAuctionData(live, id, c, snapshot, snapChar, now) {
   const since = now - 30 * DAY
   const records = (c?.sections?.auctionResults?.data?.items || []).filter(r => r.status !== 'bought' && r.at >= since && r.at <= now)
   const postings = snapshot?.auctionPostings?.[snapChar?.postingAccount] || {}
-  const results = attributeResults(records, c?.sections?.auctions?.data?.houses, c?.sections?.auctionPending?.data?.lots, postings)
-  const houses = openListings(c?.sections?.auctions?.data?.houses, results)
+  const mailed = attributeResults(records, c?.sections?.auctions?.data?.houses, c?.sections?.auctionPending?.data?.lots, postings)
+  const houses = openListings(c?.sections?.auctions?.data?.houses, mailed)
+  const results = [...mailed, ...salesWithoutMail(c, mailed, now)]
   const byHouse = {faction: {}, neutral: {}, [unknownHouse]: {}}
   const metrics = (house, item, name) => byHouse[house][item ?? `name:${name}`] ??= {
     house, item: item ?? null, name, listed: 0, open: 0, sold: 0, expired: 0, cancelled: 0, netCopper: null, unknownProceeds: 0,
@@ -1049,7 +1076,7 @@ export function turnoverFor(own, item, house, now, regionSoldPerDay = null, quot
     marketUnitsDroppedPerDay, regionSoldPerDay: region}
   // The raw market and region rates stay visible: salesPerDay is only this player's expected part of them.
   const used = salesBasis === 'own_sales' ? 'ownSoldPerDay' : salesBasis === 'region_reference' && region === salesPerDay ? 'regionSoldPerDay' : null
-  return {...shown, ...salesPace({...outcomes, ...estimate}, quote?.totalUnits), ...Object.fromEntries(Object.entries(others).filter(([k, v]) => v !== null && k !== used))}
+  return {...shown, ...salesPace({...outcomes, ...estimate, recent: own ? recentOutcomes(own.results, house, item, now) : null}, quote?.totalUnits), ...Object.fromEntries(Object.entries(others).filter(([k, v]) => v !== null && k !== used))}
 }
 // Profit per day at a sales rate, within what the recipe's cooldown and the reagents on sale allow. Null when unknown.
 function planPerDay({profitPerUnitCopper, dailyLimit, cooldown, product}, salesPerDay) {
@@ -1248,7 +1275,8 @@ function myAuctions(live, snapshot, args, now, db) {
     listingsAsOf: Object.fromEntries(Object.entries(houses).map(([house, {at}]) => [house, iso(at)])),
     pendingSales: pendingAuctionSales(c, snapshot, snapChar, args, now, db, live, id),
     inbox: sectionMeta(c?.sections?.auctionResults, now),
-    recentResults: results.concat(auctionPurchases(c, snapChar, now).filter(r => !filter || filter.keep(r)))
+    // A sale without its mail is already listed under pendingSales.
+    recentResults: results.filter(r => r.basis !== 'seen_sold').concat(auctionPurchases(c, snapChar, now).filter(r => !filter || filter.keep(r)))
       .reverse().sort((a, b) => b.at - a.at)
       .slice(0, 50).map(r => ({...r, name: name(r.item, r.name)})),
     sellThrough: Object.values(byHouse).flatMap(house => Object.values(house).map(m => ({...m, name: name(m.item, m.name)}))),

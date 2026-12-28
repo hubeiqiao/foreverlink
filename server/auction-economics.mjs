@@ -151,6 +151,22 @@ export function expectedSales({own = null, dropsPerDay = null, dropsBasis = 'mar
   return {salesPerDay: null, salesBasis: 'none'}
 }
 
+// What sold in the last two days says more than returns from days before: supply and price have changed since, and a
+// returned item costs its deposit, not the goods. Two sales or more, and more than came back, prove a market now.
+const RECENT_SECONDS = 2 * DAY
+export function recentOutcomes(results, house, item, now) {
+  let sold = 0, failed = 0
+  for (const r of results) {
+    if (r.item !== item || (r.deliveredAt ?? r.at) < now - RECENT_SECONDS) continue
+    if (r.house === house && r.status === 'sold') sold += r.quantity ?? 0
+    else if (['expired', 'cancelled'].includes(r.status)) {
+      if (r.house === house) failed += r.quantity ?? 0
+      else if (r.possibleHouses?.includes(house)) failed += (r.quantity ?? 0) / r.possibleHouses.length
+    }
+  }
+  return sold >= 2 && sold > failed ? {sold, failed, perDay: sold * DAY / RECENT_SECONDS} : null
+}
+
 // The one judgement of how an item sells at one house. Every table labels and orders by it. The region's rate, alone or
 // as the cap of what left the house, belongs to all houses together: a best case, never a measurement.
 export const MIN_SALES_PER_DAY = 5
@@ -162,15 +178,17 @@ export const sellsDaily = ({salesBasis, salesPerDay, sold = 0, expired = 0, canc
 export function salesPace(rates, units) {
   const {salesBasis, salesPerDay, marketSalesPerDay, marketSalesCap} = rates
   if (salesPerDay == null || salesBasis === 'none' || salesBasis === 'region_reference') return {pace: 'uncounted'}
-  const own = salesBasis === 'own_sales' ? salesPerDay : 0
+  const {recent} = rates
+  const own = salesBasis === 'own_sales' ? Math.max(salesPerDay, recent?.perDay ?? 0) : 0
   const market = Math.max(marketSalesPerDay ?? 0, own)
   // One sale in a week proves no market, one a day does.
   if (!(salesPerDay > 0) || (market < MIN_SALES_PER_DAY && own < 1)) return {pace: 'slow_market'}
   const days = units / market, capped = marketSalesCap && own < 1
-  const returns = (rates.expired ?? 0) + (rates.cancelled ?? 0) + (rates.unassignedFailures ?? 0)
-  const success = rates.sold ? rates.sold / (rates.sold + returns) : 1
+  const returns = recent ? recent.failed : (rates.expired ?? 0) + (rates.cancelled ?? 0) + (rates.unassignedFailures ?? 0)
+  const sold = recent?.sold ?? rates.sold
+  const success = sold ? sold / (sold + returns) : 1
   const weight = Math.min(1, days > 0 ? MAX_SUPPLY_DAYS / days : 1) * (capped ? 0.5 : 1) * success
-  return {pace: days > MAX_SUPPLY_DAYS ? 'heavy_supply' : salesBasis === 'own_sales' && returns >= (rates.sold ?? 0) ? 'slow_market' : capped ? 'region_best_case' : 'steady', ...(weight < 1 ? {orderWeight: Math.round(weight * 1000) / 1000} : {})}
+  return {pace: days > MAX_SUPPLY_DAYS ? 'heavy_supply' : salesBasis === 'own_sales' && returns >= (sold ?? 0) ? 'slow_market' : capped ? 'region_best_case' : 'steady', ...(weight < 1 ? {orderWeight: Math.round(weight * 1000) / 1000} : {})}
 }
 // Counted sales first, compared by weighted profit. Then a slow market, then what nobody counted.
 export const paceTier = pace => pace === 'uncounted' ? 2 : pace === 'slow_market' ? 1 : 0

@@ -4,7 +4,7 @@ import {capitalPlan, demand, effectGroups, effectSource, settleGroups} from './a
 import {stationShare, stationTotal} from './stations.mjs'
 import {auctionDeposit, saleCutPercent} from './auction-deposits.mjs'
 import {MAX_GAP} from './auction-flips.mjs'
-import {SHORT_HINT, BOARD_ROWS, atRecentPrice, money as moneyText, board, boardRow, dailyDrops, recentChange, salesPace, sellsDaily, paceTier, MAX_SUPPLY_DAYS, weekdayPattern, weekStats, expectedSales, FLOODED_DAYS, ownOutcomes, removalSales, THIN_UNITS, UNCOUNTED_DAILY_CAP} from './auction-economics.mjs'
+import {SHORT_HINT, BOARD_ROWS, atRecentPrice, money as moneyText, board, boardRow, dailyDrops, recentChange, salesPace, sellsDaily, paceTier, MAX_SUPPLY_DAYS, weekdayPattern, weekStats, expectedSales, FLOODED_DAYS, ownOutcomes, recentOutcomes, removalSales, THIN_UNITS, UNCOUNTED_DAILY_CAP} from './auction-economics.mjs'
 import {canTrade, isOneOffTool} from './feasibility.mjs'
 import {costBook, priceLevels, siblingScanner, unconfirmedVendor, vendorPrice} from './live-tools.mjs'
 import {craftShopping} from './craft-shopping.mjs'
@@ -152,6 +152,7 @@ export function market(item, p, own, vendorSell, inbox, regionCap = null, vendor
   const resolved = sold + expired + cancelled + unassignedFailures
   const {salesPerDay, salesBasis, ...estimate} = expectedSales({own: outcomes, dropsPerDay, scans, units: totalUnits,
     dropsBasis: removals ? 'public_removals' : 'market_drops', listings: p.listings ?? null, priceLevels: p.levels, regionCap})
+  const recent = recentOutcomes(own.all.results, house, item, own.now)
   const warnings = [...p.warnings]
   if (unassignedFailures) warnings.push('return_house_unknown')
   // New listings can replace every sale between two scans. Confirmed owner
@@ -159,7 +160,7 @@ export function market(item, p, own, vendorSell, inbox, regionCap = null, vendor
   const movement = Math.max(dropsPerDay ?? 0, resolved ? salesPerDay : 0)
   if (totalUnits < THIN_UNITS || (!resolved && scans < 2)) warnings.push('thin_market')
   if (salesPerDay !== null && totalUnits > FLOODED_DAYS * movement) warnings.push('flooded_market')
-  const liquidity = {salesBasis, salesPerDay, ...salesPace({salesBasis, salesPerDay, ...estimate, sold, expired, cancelled, unassignedFailures}, totalUnits), ...estimate, scans, sold, expired, cancelled,
+  const liquidity = {salesBasis, salesPerDay, ...salesPace({salesBasis, salesPerDay, ...estimate, sold, expired, cancelled, unassignedFailures, recent}, totalUnits), ...estimate, ...(recent ? {recent} : {}), scans, sold, expired, cancelled,
     ...(unassignedFailures ? {unassignedFailures} : {}),
     ...(dropsPerDay != null ? {dropsPerDay: round(dropsPerDay)} : {}),
     src: resolved ? 'ForeverLink/auctionResults' : removals ? p.removals?.src ?? p.source : dropsPerDay == null ? p.source : 'Saved daily units',
@@ -579,6 +580,9 @@ export function sellRecommendations(ctx, unitsOnly = false) {
   for (const h of Object.values(own.houses)) for (const r of h.items) hold(r.item, r.quantity, iso(h.at))
   // One use of a cooldown cannot supply a daily rate, so these comparisons buy what such a recipe would make.
   const makers = Object.fromEntries(Object.entries(ctx.makers).map(([item, rows]) => [item, rows.filter(maker => !maker.limit)]))
+  // A set grows while it is read, so this also prices what goes into a part of a part. Without it, one profession or one
+  // recipe on its own looked dearer to make than in the full list.
+  for (const item of materials) for (const {mats} of makers[item] ?? []) for (const [part] of mats) materials.add(part)
   const named = new Map(), priced = new Map()
   for (const rows of Object.values(makers)) for (const {station} of rows) if (station) named.set(station.name, station)
   for (const plan of plans) if (ctx.stationOf(plan)) named.set(ctx.stationOf(plan).name, ctx.stationOf(plan))
@@ -1133,8 +1137,8 @@ function makeRow(ctx, option, options, plan) {
     lines.slice(0, 5).join(', ') + (lines.length > 5 ? ', +' + (lines.length - 5) : ''),
     [...new Set([unproven && 'unproven_price', !test && makeNotes[reject], (pace !== 'steady' || (!reject && !judged.waits)) && pace, test && 'test_one',
       !make && needs.stock && (needs.ownStock ? 'hold, sell_stock_first' : 'hold, same_effect_in_stock'), needs.ownStock && 'held_' + (ctx.stock.get(item)?.availableUnits ?? 0) + '_listed_' + (ctx.own.all.byHouse[house][item]?.open ?? 0),
-      needs.failures && needs.failures >= liquidity.sold && 'hold, frequent_returns', liquidity.unassignedFailures && 'return_house_unknown',
-      judged.waits && judged.action, judged.waits && judged.reason, sold && 'you_sold_' + liquidity.sold + '_in_7d', row.atRecentPrice && 'usual_price_' + moneyText(row.atRecentPrice.priceCopper),
+      needs.returning && 'hold, frequent_returns', liquidity.unassignedFailures && 'return_house_unknown',
+      judged.waits && judged.action, judged.waits && judged.reason, sold && 'you_sold_' + liquidity.sold + '_in_7d', liquidity.recent && 'you_sold_' + liquidity.recent.sold + '_in_2d', row.atRecentPrice && 'usual_price_' + moneyText(row.atRecentPrice.priceCopper),
       row.stations?.length && 'needs_' + row.stations.map(s => s.name).join('+'), row.cooldown && 'cooldown', passed && 'other_house_' + passed, plan?.exchange?.[ctx.zh ? 'zh' : 'en']])].filter(Boolean).join(', ')]}
 }
 

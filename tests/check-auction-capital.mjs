@@ -352,3 +352,54 @@ test('goods the player has sold enter the plan before better looking estimates, 
   assert.match(JSON.stringify(makeList), /answer_size/)
   assert.ok(JSON.stringify(plan).length < 8000)
 })
+
+// One gadget sold one at a time. Its part is cheaper to make than to buy.
+function gadget({results = [], owned = []} = {}) {
+  const f = kitchen({sold: 0, gold: 250})
+  const toy = 601, part = 602, ore = 603
+  const book = f.live.characters.fixture.recipes
+  book.Cooking.data.recipes = []
+  book.Engineering = capture({profession: 'Engineering', recipes: [
+    {id: 9601, name: 'Toy', item: toy, min: 1, max: 1, mats: [[part, 2]]}, {id: 9602, name: 'Part', item: part, min: 1, max: 1, mats: [[ore, 2]]}]})
+  f.sections.ahScan.data.items = [lot(toy, 270000, 5), lot(part, 90000, 90), lot(ore, 20000, 200)]
+  f.sections.auctionResults.data.items = results
+  f.sections.auctionPending = capture({notices: [], owned, lots: []})
+  f.snapshot.auctionItems.vendor = {[toy]: [100, null, 0], [part]: [1, null, 0], [ore]: [1, null, 0]}
+  const row = args => table(f.read(args).sellRecommendations.makeList).find(r => r.item === toy)
+  return {...f, toy, row}
+}
+const hour = 3600
+const outcome = (status, ago, extra = {}) => ({item: 601, status, quantity: 1, house: 'faction', at: now - ago * hour, ...extra})
+const seenSold = (ago, gross = 270000) => ({item: 601, name: 'Toy', quantity: 1, gross, house: 'faction', seenAt: now - ago * hour})
+const returned = [150, 140, 130, 120, 110, 100].map(ago => outcome('expired', ago))
+
+test('sales of the last two days outweigh earlier returns, and later returns still stop a craft', () => {
+  const selling = gadget({results: [...returned, outcome('sold', 30), outcome('sold', 5)]})
+  assert.ok(selling.row().make >= 1, JSON.stringify(selling.row()))
+  assert.match(selling.row().note, /you_sold_2_in_2d/)
+  assert.equal(selling.read().sellRecommendations.capitalPlan.rows[0].item, selling.toy)
+  const old = gadget({results: [...returned, outcome('sold', 90), outcome('sold', 80)]})
+  assert.equal(old.row().make, 0)
+  assert.match(old.row().note, /frequent_returns/)
+  const turned = gadget({results: [outcome('sold', 40), outcome('sold', 38), ...[20, 15, 10].map(ago => outcome('expired', ago))]})
+  assert.equal(turned.row().make, 0)
+})
+
+test('a sale seen in the Auctions tab counts without its mail, and once with it', () => {
+  const sold = options => ownAuctionData(gadget(options).live, 'fixture', gadget(options).live.characters.fixture, null, null, now).byHouse.faction[601]
+  assert.equal(sold({owned: [seenSold(3), seenSold(1)]}).sold, 2)
+  assert.equal(sold({owned: [seenSold(3)]}).netCopper, 256500)
+  const mailed = outcome('sold', 2, {gross: 270000, cut: 13500, net: 256500, deliveredAt: now - 2 * hour})
+  assert.equal(sold({owned: [seenSold(3)], results: [mailed]}).sold, 1)
+  assert.equal(sold({owned: [seenSold(3), seenSold(2.5)], results: [mailed]}).sold, 2)
+  // A mail that reports another amount is still the same sale.
+  assert.equal(sold({owned: [seenSold(3)], results: [{...mailed, gross: 260000}]}).sold, 1)
+  assert.ok(gadget({results: returned, owned: [seenSold(5), seenSold(2)]}).row().make >= 1)
+})
+
+test('one recipe alone costs the same as in the full list when its part is made', () => {
+  const f = gadget({results: [outcome('sold', 30), outcome('sold', 5)]})
+  const cost = args => f.read(args).plans.find(p => p.product.item === f.toy).unitCostCopper
+  assert.equal(cost({recipe: 'Toy'}), cost({}))
+  assert.equal(cost({}), 80000)
+})

@@ -12,6 +12,9 @@ The addon and the helper update by hand. ForeverLink Cloud updates by itself, so
 - Goods you sell every day keep a full day’s batch in a crowded auction house. Dishes cooked together share the cost of one Forge.
 - Expected sales now use a whole day of auction house records. Before, a few quiet hours could hide an item that sells every day.
 - The crafting plan is longer and starts with goods you have sold before.
+- A sale you saw in your Auctions tab now counts as a sale, even when its mail was never read. Each sale counts once.
+- What sold in the last two days now outweighs returns from earlier in the week.
+- Asking about one recipe or one profession now prices the materials of its parts too, so the cost matches the full list.
 
 - Your GearScore, computed from the items you wear with the formula TacoTip uses. No addon update needed.
 - A class without a pet is no longer asked to summon one.

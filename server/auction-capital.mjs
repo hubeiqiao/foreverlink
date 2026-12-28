@@ -20,21 +20,25 @@ export function demand(ctx, row, daily, test) {
   const lots = ctx.own.results.filter(r => r.house === house && r.item === item && r.quantity > 0).map(r => r.quantity)
   for (const lot of ctx.own.houses[house]?.items ?? []) if (lot.item === item) lots.push(lot.quantity)
   lots.sort((a, b) => a - b)
-  const usual = lots[Math.floor((lots.length - 1) / 2)]
+  // Goods sold one at a time have no stack size, so a lot of one limits nothing.
+  const middle = lots[Math.floor((lots.length - 1) / 2)], usual = middle > 1 ? middle : undefined
   const failures = l.expired + l.cancelled + (l.unassignedFailures ?? 0)
   // The player's own rate was reached against the competition, so a crowded house shortens the batch to a day
   // and returns shrink it. An estimated rate takes the whole supply discount.
   const days = l.sold && l.pace !== 'heavy_supply' ? 2 : 1
+  const returning = failures > 0 && failures >= l.sold && !l.recent
   const share = l.sold ? l.sold / (l.sold + failures) : l.orderWeight ?? 1
   const limit = Math.min(days * daily, usual ? daily + usual : Infinity)
   // Under one sale in two days, or a crowded market the player never sold in: a test, not a batch.
-  const trial = test || l.pace === 'uncounted' || l.pace === 'slow_market' || daily < 0.5
+  const trial = test || l.pace === 'uncounted' || l.pace === 'slow_market' || (daily < 0.5 && !l.recent)
   const unproven = trial || (l.pace === 'heavy_supply' && !l.sold)
-  const units = trial ? 1 : Math.max(Math.min(row.expectedYield, limit), 1, Math.floor(limit * share))
+  const units = trial ? 1 : Math.max(Math.min(row.expectedYield, limit), 1, Math.floor(limit * share),
+    // What sold in the last two days can sell once more, up to a usual lot.
+    l.recent ? Math.floor(Math.min(l.recent.sold, usual ? daily + usual : Infinity)) : 0)
   const remaining = Math.max(0, units - stock)
-  const make = failures && failures >= l.sold ? 0 : Math.min(remaining,
+  const make = returning ? 0 : Math.min(remaining,
     row.cooldown ? row.expectedYield : row.availableUnits ?? Infinity)
-  return {make, stock, ownStock: held(ctx, item) + listed(ctx, item, house), usual, failures, daily, trial, risky: unproven}
+  return {make, stock, ownStock: held(ctx, item) + listed(ctx, item, house), usual, failures, returning, daily, trial, risky: unproven}
 }
 
 export function effectGroups(ctx, routes, makes) {
@@ -131,7 +135,7 @@ export function capitalPlan(ctx, current, makes, cartFor) {
     if (trial && !liquidity.sold) limits.add(say('no reliable sales history', '缺少可靠销量'), weight)
     if (usual && usual < daily) limits.add(say('usual stack size', '平时每组数量'), weight)
     if (liquidity.pace === 'heavy_supply') limits.add(say('heavy supply', '在售量过多'), weight)
-    if (failures >= liquidity.sold && failures > 0) continue
+    if (m.returning) continue
     if (row.sellInstead && m.make) stop(m, 'sell_materials_instead')
     if (!m.make || m.unproven || ctx.news?.marketUnavailable || row.sellInstead) {
       if (existing) limits.add(say('sell stock first', '先卖库存'), weight)
