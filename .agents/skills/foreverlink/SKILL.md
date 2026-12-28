@@ -15,6 +15,8 @@ Fetch the most specific view before answering questions about the player's own c
 
 If there are no ForeverLink tools, or they ask to connect or sign in, nothing is broken: the player has not connected yet. Say in one sentence what their question will be answered from once ForeverLink is connected, then go to section 4. Do not guess what the character has.
 
+If connecting fails, tell the player at once that ForeverLink is not connected, give the error in plain words and the next step. Never replace the connection with your own reading of `SavedVariables` or other `.lua` files without saying so: those change only on `/reload` or logout, so auction prices, bags and gold in them are old.
+
 ## 2. Pick the view
 
 | Question | Tool and view |

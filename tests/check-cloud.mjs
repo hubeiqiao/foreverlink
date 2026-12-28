@@ -4466,6 +4466,24 @@ await test('browser link GET previews both characters and only same-origin confi
   assert.equal((await confirm(host)).status, 403)
 }))
 
+await test('an app that is not connected gets a sentence for the player, and a refused app is counted by its host', () => runtime(async f => {
+  const denied = await f.request('/mcp', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'})
+  assert.equal(denied.status, 401)
+  const {error_description: text} = await denied.json()
+  assert.match(text, /NOT connected.*Tell the player this now.*Approve on this computer.*saved game files/)
+  assert.match(text, /^[\x20\x21\x23-\x5B\x5D-\x7E]+$/)
+  for (const uri of ['https://new-app.example/cb?private=1', 'https://new-app.example/cb', 'newapp://x/private']) {
+    assert.equal((await f.register([uri])).status, 400)
+  }
+  const usage = await f.usage()
+  let rows = []
+  for (let i = 0; i < 100 && rows.length < 2; i++) {
+    rows = (await usage.usageRows()).daily_calls.map(row => [row.tool, row.view, row.outcome, row.calls]).sort()
+    if (rows.length < 2) await new Promise(done => setTimeout(done, 10))
+  }
+  assert.deepEqual(rows, [['connect', 'new-app.example', 'refused_app', 1], ['connect', 'newapp:', 'refused_app', 1]])
+}, {}, {durableObjects: {...options.durableObjects, USAGE: {className: 'CloudUsage', useSQLite: true}}}))
+
 const registrationLog = async (f, data, headers) =>
   (await f.post('/__fixture_registration_log', JSON.stringify(data), headers, 'application/json')).json()
 
@@ -4480,8 +4498,9 @@ await test('rejected OAuth registrations log only safe URI components and bounde
   }
   const report = await registrationLog(f, data, {Authorization: 'Bearer synthetic', 'CF-Connecting-IP': '192.0.2.1'})
   assert.equal(report.status, 400)
-  assert.deepEqual(report.error, {error: 'invalid_redirect_uri',
-    error_description: 'Register up to six callbacks for one supported provider (ChatGPT, Claude, Gemini, Grok, Perplexity, Le Chat, Meta AI, Cursor, VS Code, Antigravity, Glama, WorkBuddy, CodeBuddy) or loopback addresses. Loopback addresses can accompany a provider other than Glama.'})
+  assert.equal(report.error.error, 'invalid_redirect_uri')
+  assert.match(report.error.error_description, /^ForeverLink is NOT connected to this app.*Tell the player.*did nothing wrong.*support@wowforeverlink\.com.*For developers: Register up to six callbacks/)
+  assert.match(report.error.error_description, /^[\x20\x21\x23-\x5B\x5D-\x7E]+$/)
   assert.deepEqual(report.messages, [[{client_name: 'Perplexity', count: 6, reason: 'unsupported_redirect_uri',
     redirect_uris: [
       {scheme: 'https', host: 'callback.fixture.example:8443', path: '/path'},

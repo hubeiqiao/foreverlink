@@ -16,7 +16,7 @@ import {auctionSlot, detectAuctionHouse} from '../server/public-auctions.mjs'
 import {marketDeadline, marketWithin} from '../server/public-market-results.mjs'
 import {CN_MATCH_ITEMS} from '../server/wuxian-auctions.mjs'
 import {accessLifetime, accountStub, armoryTTL, boundedBody, browserTTL, byteLimit, codeTTL, computerLimit, computerLinkTTL, day, decodeUpload, digest, exemptAccounts, InputError, json, empty, fail, idleTTL, idleLiveInterval, liveInterval, noStore, onboardingTTL, pairLimit, pairTTL,
-  pairUses, pairWindow, protocolLimit, random, rateLimited, refreshRetryTTL, refreshTTL, registry, reviewAccess, sealComputer, signingKeys, questionLimit, uploadLimit, reviewOnly, scope, socketLiveLimit, uploads} from './protocol.mjs'
+  pairUses, pairWindow, protocolLimit, random, rateLimited, refreshRetryTTL, refreshTTL, registry, reviewAccess, sealComputer, signingKeys, questionLimit, uploadLimit, reviewOnly, scope, signInNeeded, socketLiveLimit, uploads} from './protocol.mjs'
 
 // Tells companions they may send gzip uploads (see data() in worker.mjs).
 const acceptGzip = {'X-ForeverLink-Accept-Encoding': 'gzip'}
@@ -145,7 +145,7 @@ function characterLabel(doc) {
 // Grants keep the origin that issued them. Grants from before multi-origin support have none until their next refresh.
 const issuedBy = (grant, origin) => grant.origin === undefined || grant.origin === origin
 
-const mcpDenied = origin => fail(401, 'invalid_token', 'Connect ForeverLink to continue.', {
+const mcpDenied = origin => fail(401, 'invalid_token', signInNeeded, {
   'WWW-Authenticate': `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource/mcp", scope="${scope}"`,
 })
 export {mcpDenied}

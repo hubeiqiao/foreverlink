@@ -54,10 +54,15 @@ export function aggregateReport(metrics, accounts, feedback, first, last, client
   }
   for (const {day, ...row} of uploads) if (daily.has(day)) daily.get(day).uploads = row
   for (const {day, ...row} of pullAccounts) if (daily.has(day)) daily.get(day).pullAccounts = row
-  const outcomes = new Map()
+  const outcomes = new Map(), refusedApps = new Map()
   for (const {day, tool, view, outcome: storedOutcome, bucket, calls} of metrics) {
     const total = daily.get(day)
     if (!total) continue
+    // An app that may not sign in made no tool call.
+    if (tool === 'connect') {
+      increment(refusedApps, view, calls)
+      continue
+    }
     const [outcome, reason] = storedOutcome.split(':', 2)
     if (outcome === '429') total.quota429[Object.hasOwn(quotaLabels, reason) ? reason : 'unknown'] += calls
     if (outcome === '503' && reason === 'global') total.global503 += calls
@@ -101,7 +106,7 @@ export function aggregateReport(metrics, accounts, feedback, first, last, client
     viewStats: [...stats.values()].map(({buckets, invalidReasons, ...stat}) => ({
       ...stat, ...timing({buckets, calls: stat.calls}), invalidReasons: ranked(invalidReasons),
     })).sort((a, b) => latency(b.p95) - latency(a.p95) || b.calls - a.calls || a.toolView.localeCompare(b.toolView)),
-  })), outcomes: ranked(outcomes).slice(0, 5), feedback, clients: clientTotals(clients, first, last),
+  })), outcomes: ranked(outcomes).slice(0, 5), refusedApps: ranked(refusedApps).slice(0, 20), feedback, clients: clientTotals(clients, first, last),
     hints: hintTotals(hints, first, last), returns: returnTotals(returns, last)}
 }
 
@@ -148,7 +153,7 @@ const date = day => new Date(day * dayMs).toISOString().slice(0, 10)
 const duration = bucket => bucket === null ? '—' : bucket === -1 ? '>30000 ms' : `≤${bucket} ms`
 const plain = value => stripVTControlCharacters(String(value ?? '')).replace(/[\p{Cc}\p{Cf}]/gu, ' ')
 
-export function formatReport({daily, outcomes, feedback, clients = [], hints = [], returns = []}) {
+export function formatReport({daily, outcomes, refusedApps = [], feedback, clients = [], hints = [], returns = []}) {
   const lines = ['ForeverLink Cloud usage (UTC)', '']
   if (daily.some(row => row.sampledQuota)) {
     lines.push('Edge and protocol-only quota refusals are sampled per account per minute. Repeated refusals are omitted from call and error totals.', '')
@@ -189,6 +194,7 @@ export function formatReport({daily, outcomes, feedback, clients = [], hints = [
   if (returns.length) lines.push('', 'New accounts that came back (last 30 days)', ...returns.map(({window, connected, returned}) =>
     `  ${window}: ${returned} of ${connected} (${Math.round(100 * returned / connected)}%)`))
   lines.push('', 'Top error outcomes across the selected UTC days', ...(outcomes.length ? outcomes.map(([outcome, count]) => `  ${outcome}: ${count}`) : ['  None']),
+    ...(refusedApps.length ? ['', 'AI apps refused at sign-in (sampled once a minute)', ...refusedApps.map(([app, count]) => `  ${plain(app)}: ${count}`)] : []),
     '', 'Latest feedback')
   for (const {timestamp, kind, tool, view, message} of feedback) {
     lines.push(`  ${plain(timestamp)}  ${plain(kind)}  ${plain(tool ?? '-')}${view ? `/${plain(view)}` : ''}  ${plain(message)}`)

@@ -399,6 +399,13 @@ test('daily report emits only nonzero quota lines', () => {
   assert.doesNotMatch(formatReport(aggregateReport([], [], [], day, day)), /sampled per account/)
 })
 
+test('apps refused at sign-in are listed apart from tool calls', () => {
+  const day = 20000
+  const report = aggregateReport([{day, tool: 'connect', view: 'new-app.example', outcome: 'refused_app', bucket: 0, calls: 3}], [], [], day, day)
+  assert.deepEqual([report.daily[0].calls, report.daily[0].errors, report.outcomes, report.refusedApps], [0, 0, [], [['new-app.example', 3]]])
+  assert.match(formatReport(report), /AI apps refused at sign-in[^\n]*\n {2}new-app\.example: 3/)
+})
+
 test('daily quota breakdown preserves old 429 rows and actual global 503 outcomes', () => {
   const metrics = [['429', 2], ['429:edge', 14], ['429:daily_read', 9],
     ['429:daily_protocol', 3], ['429:other', 1], ['503:global', 4]].map(([outcome, calls]) =>

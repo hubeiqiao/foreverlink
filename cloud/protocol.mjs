@@ -41,6 +41,15 @@ export const acceptableScope = value => value === null || value === undefined ||
 // The MCP endpoint, written with or without a trailing slash, or the bare origin names the same single resource.
 export const acceptableResource = (value, origin) => value === null || value === undefined ||
   [origin + '/mcp', origin + '/mcp/', origin, origin + '/'].includes(value)
+// An assistant reads these errors, often after a config file edit that the player never sees. Without a plain sentence
+// to pass on, one of them read saved game files instead and asked for /reload each time. OAuth allows only ASCII here.
+export const notConnected = why => 'ForeverLink is NOT connected to this app, so it cannot read the character. Tell the player this now, in their language. ' +
+  why + ' Do not quietly read saved game files (SavedVariables, .lua) instead: they change only on /reload or logout.'
+export const signInNeeded = notConnected('They need to sign in, or sign in again: choose Connect or Authenticate for ForeverLink in this app, ' +
+  'then Approve on this computer. Setup: https://wowforeverlink.com/guide (Chinese: https://wowforeverlink.com/zh/guide).')
+export const appRefused = notConnected('The player did nothing wrong: ForeverLink does not accept the sign-in address of this app yet. ' +
+  'They can send the name of the app to support@wowforeverlink.com, or use another app from https://wowforeverlink.com (Chinese: https://wowforeverlink.com/zh).')
+export const serviceDown = notConnected('The problem is on the ForeverLink server, not on their computer. Try again in a few minutes.')
 const exactRedirects = new Map([
   ['https://chatgpt.com/connector_platform_oauth_redirect', 'ChatGPT'],
   ['https://claude.ai/api/mcp/auth_callback', 'Claude'],

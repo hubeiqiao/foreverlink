@@ -10,7 +10,7 @@ import {mcpDenied, uploadPaused} from './account.mjs'
 import {armoryName, fetchArmory, NOT_FOUND, parseArmoryName} from '../server/armory.mjs'
 import {accountStub, bearer, bodyFields, boundedBody, clientNetwork, codeTTL, computerLimit, computerLinkTTL, connectTTL, credential, digest, empty, fail,
   browserTTL, clientTTL, day, form, identify, InputError, json, linkTTL, liveInterval, mac, noStore, openComputer, ownerProof, pairingCode, pairPage, pairTTL, pairUses, parsePair, random,
-  rateLimited, redirectProvider, registrationProvider, validateRegistrationRedirects, registry, reviewAccess, reviewOnly, sameSecret, scope, acceptableScope, acceptableResource, uploads, verifySignature, sealComputer, sign, signingKeys, allowedOrigins} from './protocol.mjs'
+  rateLimited, appRefused, serviceDown, redirectProvider, registrationProvider, validateRegistrationRedirects, registry, reviewAccess, reviewOnly, sameSecret, scope, acceptableScope, acceptableResource, uploads, verifySignature, sealComputer, sign, signingKeys, allowedOrigins} from './protocol.mjs'
 export {CloudAccount} from './account.mjs'
 export {LiveState} from '../server/live-do.mjs'
 export {CloudRegistry} from './registry.mjs'
@@ -231,7 +231,16 @@ function logRegistrationRejection(data, reason, rejected = data.redirect_uris) {
   } catch { /* Diagnostics must never affect the OAuth response. */ }
 }
 
-async function register(req, env, url) {
+// Which app was refused, for the daily report. Only the host or scheme of its callback, no account and no player.
+function recordRefusedApp(env, ctx, req, [uri]) {
+  const callback = callbackForLog(uri), name = callback?.scheme === 'https' ? callback.host : callback && callback.scheme + ':'
+  const view = /^[a-z0-9.:+-]{1,60}$/.test(name ?? '') ? name : 'unknown'
+  if (!env.USAGE || !allowQuotaSample(registrationSamples, 'app:' + view)) return
+  background(pending => ctx?.waitUntil(pending), () => usageStub(env).recordCall({day: utcDay(), tool: 'connect', view, outcome: 'refused_app',
+    client: clientFamily(req.headers.get('User-Agent')), durationMs: 0, resultBytes: 0}, null))
+}
+
+async function register(req, env, url, ctx) {
   const retry = await rate(req, env, 'register')
   if (retry) return rateLimited('registration_limit', 'Too many registrations. Try again later.', retry)
   const data = await bodyFields(req, 'application/json')
@@ -239,7 +248,8 @@ async function register(req, env, url) {
   const {reason, rejected} = validateRegistrationRedirects(redirectUris)
   if (reason) {
     logRegistrationRejection(data, reason, rejected)
-    return fail(400, 'invalid_redirect_uri',
+    if (rejected) recordRefusedApp(env, ctx, req, rejected)
+    return fail(400, 'invalid_redirect_uri', appRefused + ' For developers: ' +
       'Register up to six callbacks for one supported provider (ChatGPT, Claude, Gemini, Grok, Perplexity, Le Chat, Meta AI, Cursor, VS Code, Antigravity, Glama, WorkBuddy, CodeBuddy) or loopback addresses. Loopback addresses can accompany a provider other than Glama.')
   }
   const method = data.token_endpoint_auth_method ?? 'client_secret_basic'
@@ -1325,7 +1335,7 @@ async function route(req, env, ctx) {
     if (path === '/v1/accounts/me/revoke-connections' && req.method === 'POST') return await revokeConnections(req, env)
     if (path === '/revoke' && req.method === 'POST') return await revoke(req, env, url)
     if (env.CLOUD_ENABLED !== '1') return browserSignIn ? signInPage(req, 503, 'signInUnavailable')
-      : fail(503, 'cloud_paused', 'ForeverLink Cloud is paused.')
+      : fail(503, 'cloud_paused', path === '/mcp' ? serviceDown : 'ForeverLink Cloud is paused.')
     if (connectRoutes.has(path) && (!connectEnabled(env) || req.method !== 'POST')) {
       return browserSignIn ? signInPage(req, 404, 'signInUnavailable') : empty(404)
     }
@@ -1344,7 +1354,7 @@ async function route(req, env, ctx) {
     if (path === '/computer/remove' && ['GET', 'POST'].includes(req.method)) return await computerRemove(req, env, url)
     if (path === '/link' && ['GET', 'POST'].includes(req.method)) return await browserLinkPage(req, env, url)
     if (req.method === 'POST') {
-      if (path === '/register') return await register(req, env, url)
+      if (path === '/register') return await register(req, env, url, ctx)
       if (path === '/token') return await token(req, env, url)
       if (path === '/v1/accounts') return await signup(req, env)
       if (path === '/v1/pairing') return await pair(req, env)
@@ -1356,7 +1366,7 @@ async function route(req, env, ctx) {
     if (browserSignIn) return error instanceof InputError ? signInPage(req, error.status)
       : signInPage(req, 503, 'signInUnavailable')
     if (error instanceof InputError) return fail(error.status, 'invalid_request', 'Check the request format and size.')
-    return fail(503, 'temporarily_unavailable', 'ForeverLink Cloud could not complete the request. Try again later.')
+    return fail(503, 'temporarily_unavailable', path === '/mcp' ? serviceDown : 'ForeverLink Cloud could not complete the request. Try again later.')
   }
 }
 
