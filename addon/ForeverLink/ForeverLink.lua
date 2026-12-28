@@ -2605,10 +2605,11 @@ local function auctionSubject(template, subject)
 end
 
 local function resultHouse(row)
-  local house, listedAt = "house-unknown", nil
+  local house, listedAt = row.house or "house-unknown", nil
   for _, lot in ipairs(chardb.auctionLots or {}) do
     local listed = lot.buyout or lot.unitBuyout * lot.quantity
-    if lot.at >= row.at - LOT_LOOKBACK and lot.item == row.item and lot.quantity == row.quantity
+    if (not row.house or lot.house == row.house) and lot.at >= row.at - LOT_LOOKBACK
+      and lot.item == row.item and lot.quantity == row.quantity
       and (not row.gross or listed == row.gross or (not lot.total and listed * lot.quantity == row.gross)) then
       if listedAt and house ~= lot.house then return "house-unknown" end
       house, listedAt = lot.house, math.max(listedAt or 0, lot.at)
@@ -2656,17 +2657,28 @@ local function readAuctionMail()
   local at, owner, used = time(), characterKey(), {}
   local records = db.auctionResults or {}
   local deposits, usedDeposits = {}, {}
+  -- Forever 1.60.1.71619 AuctionHouse (wago.tools). IDs 109 and 122 share the generic sender.
+  local returnHouses = {
+    ["Blackwater Auction House"] = "neutral", ["黑水拍卖行"] = "neutral",
+    ["Stormwind Auction House"] = "faction", ["暴风城拍卖行"] = "faction",
+    ["Alliance Auction House"] = "faction", ["联盟拍卖行"] = "faction",
+    ["Darnassus Auction House"] = "faction", ["达纳苏斯拍卖行"] = "faction",
+    ["Undercity Auction House"] = "faction", ["幽暗城拍卖行"] = "faction",
+    ["Thunder Bluff Auction House"] = "faction", ["雷霆崖拍卖行"] = "faction",
+    ["Horde Auction House"] = "faction", ["部落拍卖行"] = "faction",
+  }
   for i = 1, GetInboxNumItems() do
-    local _, _, _, subject, money, _, days, _, _, returned, _, canReply, gm = GetInboxHeaderInfo(i)
+    local _, _, sender, subject, money, _, days, _, _, returned, _, canReply, gm = GetInboxHeaderInfo(i)
     if type(days) == "number" and days > 0 and not (returned or canReply or gm) then
       local invoice, name, _, bid, buyout, deposit, cut, _, _, _, count = GetInboxInvoiceInfo(i)
       local row
       local expired = auctionSubject(AUCTION_EXPIRED_MAIL_SUBJECT, subject)
       local cancelled = auctionSubject(AUCTION_REMOVED_MAIL_SUBJECT, subject)
       if (expired or cancelled) and GetInboxItem then
-        local itemName, id, _, quantity = GetInboxItem(i, 1)
+        local id, quantity, itemName = inboxAttachment(i, 1)
         if itemName then
-          row = {status = expired and "expired" or "cancelled", item = id or invoiceItemID(itemName), name = itemName,
+          row = {status = expired and "expired" or "cancelled", item = id, name = itemName,
+            house = type(sender) == "string" and returnHouses[sender:gsub("%s+", " ")] or nil,
             quantity = quantity, depositLost = deposit}
         end
       elseif invoice == "buyer" or auctionSubject(AUCTION_WON_MAIL_SUBJECT, subject) then
@@ -2723,6 +2735,8 @@ local function readAuctionMail()
           else row.house, row.seenListedAt = resultHouse(row) end
           match = {owner = owner, key = key, expires = expires, result = row}
           records[#records + 1] = match
+        elseif row.house and match.result.house == "house-unknown" then
+          match.result.house = row.house
         elseif bought then
           match.result.item = match.result.item or row.item
           match.result.quantity = match.result.quantity or row.quantity

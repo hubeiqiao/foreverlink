@@ -5817,6 +5817,33 @@ if scenario == "owned-prices" then
     assert(r.house == (r.name == "Wrong amount" and "house-unknown" or market), r.name .. " matched " .. r.house)
   end
   assert(found == #letters)
+
+  -- Only specific auction senders identify a house. No player letters or sender names are saved.
+  AUCTION_REMOVED_MAIL_SUBJECT = "Auction cancelled: %s"
+  local returns = {{"Blackwater Auction House", "neutral"}, {"暴风城拍卖行", "faction"},
+    {"黑水拍卖行", "neutral"}, {"Thunder Bluff  Auction House", "faction"},
+    {"Auction House", "house-unknown"}, {"拍卖行", "house-unknown"}, {"Blackwater Auction House", "player"}}
+  function GetInboxNumItems() return #returns end
+  function GetInboxHeaderInfo(i)
+    return nil, nil, returns[i][1], i == 3 and "Auction cancelled: Test" or "Auction expired: Test",
+      0, 0, 29, 1, false, false, false, returns[i][2] == "player"
+  end
+  function GetInboxInvoiceInfo() end
+  function GetInboxItem(i, slot)
+    if slot ~= 1 then return end
+    if i == 2 then return "Test2", 98765, 40, 1, true end -- older attachment format
+    return "Test" .. i, 6000 + i, 98765, 40, 1, true
+  end
+  function GetInboxItemLink(i) return "|Hitem:" .. (6000 + i) .. "|h[Test]|h" end
+  now = now + 60
+  fire("MAIL_INBOX_UPDATE"); fire("MAIL_INBOX_UPDATE"); drain()
+  assert(#ForeverLinkDB.auctionResults == found + #returns - 1)
+  for i = 1, #returns - 1 do
+    local r = ForeverLinkDB.auctionResults[found + i].result
+    assert(r.house == returns[i][2], r.name .. " attributed to " .. r.house)
+    assert(r.item == 6000 + i and r.quantity == 40 and not r.sender)
+    assert(r.status == (i == 3 and "cancelled" or "expired"))
+  end
 end
 if fights then
   local china = arg[3]:sub(1, 2) == "cn"

@@ -80,6 +80,8 @@ The plan ranks by estimated daily profit weighted for competition and returns. I
 
 `unitCostCopper` and `profitPerUnitCopper` in plans and cost lookups use the same expected output and house as the corresponding make list and board rows. The unit estimate spreads a placed station over expected sales within a week, limited by supply. `reagentCostCopper` remains the total for the requested crafts. A weekly sale rate accounts for failed listings even when the addon only supplies `house-unknown`. A unique matching own lot can give `houseBasis: own_listing`. Otherwise `possibleHouses` records the candidates and `unassignedFailures` splits the risk between them. `unknownReturns.units` counts each unresolved unit once. Confirmed house totals remain separate.
 
+For expired and cancelled system mail, an exact localized [AuctionHouse name](https://wago.tools/db2/AuctionHouse?build=1.60.1.71619) can fill the existing `house` field. The addon saves no sender in the result. Generic “Auction House” and “拍卖行” occur at both houses and still require listing evidence.
+
 `effectGroups` compares learned substitutes, including their level, duration, stock, house prices, margins, sales and returns. `bestItem` and `bestHouse` identify the preferred option when there is one. Large comparisons use `effectColumns` to label arrays and report `effectGroupsTotal` if shortened. `effectSource` identifies the [Forever client tables](https://wago.tools/db2/ItemSparse?build=1.60.1.71619). The leveling boost generator derives `sameEffect` from matching food buffs or elixir effects, including the stat amounts.
 
 ## Region reference prices
