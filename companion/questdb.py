@@ -14,7 +14,8 @@ from pathlib import Path
 from optional_cbor import cbor2
 from name_catalog import read_names, zone_translations
 
-ALLIANCE, HORDE = 77, 178  # Questie raceKeys.ALL_ALLIANCE / ALL_HORDE (classic races)
+# Questie raceKeys: the classic races of each side, and its Skyborne at bit 32 or 33.
+ALLIANCE, HORDE = 77 | 1 << 32, 178 | 1 << 33
 
 
 def load_toc(path):
@@ -218,7 +219,7 @@ def build(kv=None, *, addons=None):
 
     for qid in st.ids('Quest'):
         s = st.row(f'Quest-{qid}-S')
-        races = (s.get(6) or 0) & 0xFFFFFFFF
+        races = (s.get(6) or 0) & ((1 << 34) - 1)
         if races and not races & ALLIANCE and not races & HORDE:
             continue
         q = {'n': s.get(1), 'rl': s.get(4), 'l': s.get(5), 'r': races or None, 'c': s.get(7) or None,

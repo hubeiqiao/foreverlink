@@ -1,6 +1,6 @@
 // node tests/check-quests.mjs: quest_chain on a synthetic chain with race/class filtering.
 import assert from 'node:assert/strict'
-import { questChain } from '../server/quest-tools.mjs'
+import { questAllowedFor, questChain } from '../server/quest-tools.mjs'
 import { executeTool, resolveTool } from '../server/tool-query.mjs'
 import { assembleState, callTool } from '../server/mcp-core.mjs'
 
@@ -40,6 +40,19 @@ assert.equal(r.next[0].name, 'Middle')
 assert.equal(r.next[0].turnInTo[0].npc, 'Marshal Windsor')
 assert.equal(r.next[0].progress[0].need, 1)
 assert.ok(!r.steps.some(s => s.name === 'Horde Only' || s.name === 'Mage Side Step'))
+
+// A Skyborne belongs to either side. Older helpers cut its race bit off, and newer ones send it.
+{
+  const quests = {701: {n: 'Alliance step', r: 77}, 702: {n: 'Horde step', r: 178}, 703: {n: 'Night Elf step', r: 8}, 704: {n: 'Open step'},
+    705: {n: 'Alliance step, new helper', r: 77 + 2 ** 32}, 706: {n: 'High Order only', r: 2 ** 32}, 707: {n: 'Windshaper only', r: 2 ** 33},
+    708: {n: 'Night Elf and High Order', r: 8 + 2 ** 32}, 709: {n: 'Horde step, new helper', r: 178 + 2 ** 33}}
+  const open = (race, faction) => Object.keys(quests).filter(questAllowedFor({quests}, {job: 'DRUID', race, faction, level: 60})).map(Number)
+  assert.deepEqual(open('Skyborne', 'Alliance'), [701, 704, 705, 706, 708])
+  assert.deepEqual(open('Skyborne', 'Horde'), [702, 704, 707, 709])
+  assert.deepEqual(open('NightElf', 'Alliance'), [701, 703, 704, 705, 708])
+  assert.deepEqual(open('Tauren', 'Horde'), [702, 704, 709])
+  assert.deepEqual(open('SomeNewRace', 'Alliance'), [701, 704, 705])
+}
 
 // Without the live log, the in-log step reads as available with where to pick it up.
 const s = questChain(db, snapshot, null, {quest: 'onyxia'}, 1796450005, 'aaaa1111-h')

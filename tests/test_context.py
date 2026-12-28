@@ -240,6 +240,13 @@ class ContextTest(unittest.TestCase):
         self.assertNotIn('rp', quests[5102])
 
     @unittest.skipUnless(cbor2, 'needs optional cbor2')
+    def test_questie_export_keeps_the_skyborne_race_bits(self):
+        masks = {101: 77 + (1 << 32), 102: 178 + (1 << 33), 103: 1 << 32, 104: 1 << 33, 105: 8}
+        kv = {'Quest-IDS': toc_value(list(masks), packed=True),
+              **{f'Quest-{i}-S': toc_value({1: f'Quest {i}', 6: mask}) for i, mask in masks.items()}}
+        self.assertEqual({i: q['r'] for i, q in questdb.build(kv)['quests'].items()}, masks)
+
+    @unittest.skipUnless(cbor2, 'needs optional cbor2')
     def test_questie_reward_item_catalog_loads_unreferenced_localized_items(self):
         kv = {
             'Item-IDS': toc_value([10455, 15824, 15825], packed=True),

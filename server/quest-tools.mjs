@@ -116,6 +116,13 @@ export const questToolNames = new Set(questTools.map(t => t.name))
 const bit = n => (n ? 2 ** (n - 1) : 0)
 const has = (mask, b) => !mask || (!!b && Math.floor(mask / b) % 2 === 1)
 
+// Both kinds of Skyborne are "Skyborne" in the game (race 95 for the Alliance, 96 for the Horde), and Questie's bits for them
+// are 2^32 and 2^33. Helpers up to 0.4.79 cut those off, so a quest open to all four old races of a side is open to the whole
+// side. That also keeps the chains of a race this list does not know.
+const SKYBORNE_BIT = {Alliance: 2 ** 32, Horde: 2 ** 33}
+const SIDE_MASK = {Alliance: 77, Horde: 178}
+const raceAllowed = (mask, me) => has(mask, me.raceBit) || mask % 256 === SIDE_MASK[me.faction]
+
 // Quests the game itself showed this character, in the log or in a quest giver's dialog. They override any list.
 export function questsSeen(liveChar) {
   const {quests, offers} = liveChar?.sections ?? {}
@@ -129,17 +136,18 @@ export function questAllowedFor(db, snapChar, liveChar) {
   return q => {
     const d = db?.quests?.[q]
     return !!d && (!closedQuest(q) || seen.has(Number(q))) && !blockedQuest(q, d.n) && !blockedInstance(d.zn) && !blockedInstance(d.z) &&
-      has(d.r, me.raceBit) && has(d.c, me.classBit)
+      raceAllowed(d.r, me) && has(d.c, me.classBit)
   }
 }
 
 function who(snapChar, liveChar) {
   const p = liveChar?.sections?.player?.data
+  const race = String(p?.race ?? snapChar?.race ?? '').replace(/\s/g, ''), faction = p?.faction ?? snapChar?.faction ?? null
   return {
     level: p?.level ?? snapChar?.level ?? null,
-    raceBit: bit(RACE_BIT[String(p?.race ?? snapChar?.race ?? '').replace(/\s/g, '')]),
+    raceBit: (/skyborne$/i.test(race) && SKYBORNE_BIT[faction]) || bit(RACE_BIT[race]),
     classBit: bit(CLASS_BIT[p?.class ?? snapChar?.job]),
-    faction: p?.faction ?? snapChar?.faction ?? null,
+    faction,
   }
 }
 
@@ -217,7 +225,7 @@ export function questChain(db, snapshot, live, args, now = Date.now() / 1000, de
   const proven = new Set([...gameShowed, ...doneIds])
   const closed = new Set(Object.keys(Q).filter(q => closedQuest(q) && !proven.has(Number(q))).map(q => Q[q]))
   const allowed = (q, observed = false) => q && (observed || !closed.has(q)) && ![q.n, q.zn, q.z].some(blockedInstance) &&
-    (observed || (has(q.r, me.raceBit) && has(q.c, me.classBit)))
+    (observed || (raceAllowed(q.r, me) && has(q.c, me.classBit)))
   const useZh = args.lang !== 'en'
   const posSec = liveChar?.sections?.pos
   const L = {zh: useZh, pos: posSec?.data || null, name: e => (useZh && e?.zn) || e?.n || null, zone: z => (z ? (useZh && db?.zonesZh?.[z]) || z : null),
