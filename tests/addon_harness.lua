@@ -2701,6 +2701,9 @@ if scenario == "own-fights" then
     C_DamageMeter = nil; tick(); meterSent('{"available":0,"reason":"no damage meter"}'); C_DamageMeter = meters
   end
   setting = "1"; tick(); meterSent('{"available":1,"setting":1}')
+  -- A record that got lost is written again by /flk sync, and by nothing else while it stays the same.
+  tick(); assert(#s.sent() == 0, "sent twice")
+  SlashCmdList.FOREVERLINK("sync"); drain(); meterSent('{"available":1,"setting":1}', "after /flk sync: ")
   local start = now
   local body = pull(700, 1)
   assert(#body == 1, #body)
@@ -3301,7 +3304,7 @@ if scenario == "gear-listings" or scenario == "gear-quick" or scenario == "gear-
       local r = rows[i + 1]
       if not r or r.nolink then return end
       if r.cold then r.cold = r.cold - 1; if r.cold >= 0 then return end end
-      return link(r.id, r.suffix, i)
+      return r.maker and (link(r.id, r.suffix, i):gsub("|h%[", ":Player-1-0ABCDEF0|h[", 1)) or link(r.id, r.suffix, i)
     end }
   Auctionator = { IncrementalScan = { Events = { ScanComplete = "done" } }, EventBus = { Register = function(_, l) bus[#bus + 1] = l end } }
   local s = ledgerSession("gearListings")
@@ -3350,6 +3353,7 @@ if scenario == "gear-listings" or scenario == "gear-quick" or scenario == "gear-
     local function reload(kind, then_)
       fire("PLAYER_LOGOUT")
       local left, partial = state(), sent()
+      s.savedRows = {}; for i, line in ipairs(ForeverLinkCharDB.gearReading.rows) do s.savedRows[i] = line end
       if then_ then then_() end
       combat = false; s.enter(kind == "reload")
       return left, partial
@@ -3362,11 +3366,13 @@ if scenario == "gear-listings" or scenario == "gear-quick" or scenario == "gear-
     end
     -- Not loaded by the client before the /reload. The rest of the scan is read after it.
     items[50007].wait = 1e9
-    rows = { { id = 50002, suffix = 101, price = 210000, count = 3 }, { id = 50003, price = 30000 }, { id = 50007, price = 500 }, { id = 50010, price = 5 } }
+    rows = { { id = 50002, suffix = 101, price = 210000, count = 3 }, { id = 50003, price = 30000, maker = true }, { id = 50007, price = 500, maker = true }, { id = 50010, price = 5 } }
     scan(); run(4); has('"state":"reading"'); eq(select(2, state()), 1)
     local scanned = field(state(), "at")
     -- The client has the item after the /reload. The same scan is complete, and nothing was asked of the auction house.
     local left, partial = reload("reload", function() items[50007].wait = 0 end)
+    -- The saved list must not name who crafted an item.
+    assert(#s.savedRows > 0); for _, line in ipairs(s.savedRows) do assert(not line:find("Player-", 1, true), line) end
     assert(left:find('"kept":1', 1, true) and left:find('"state":"left"', 1, true), left)
     eq(field(partial, "unread"), "1"); eq(row(partial, 50007), nil)
     local whole, count = sent()

@@ -16,6 +16,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -218,7 +219,7 @@ class State:
         self.history_dirty = False
         self.history_expires = None
         self.history_coverage = {}
-        self.market = self.market_inputs = None
+        self.market = self.market_inputs = self.history_digest = None
         if checkpoint is not None:
             self.restore(checkpoint, combat_streams)
             return
@@ -327,7 +328,7 @@ class State:
         if at > slot.get('latest', {}).get('data', {}).get('at', 0):
             slot['latest'] = sec
             self.history_dirty = True
-            self.market_inputs = None
+            self.market_inputs = self.history_digest = None
         if not int(self.now()) // 86400 - 59 <= at // 86400 <= int(self.now()) // 86400:
             return
         rows = slot['days'].setdefault(str(at // 86400), {})
@@ -339,7 +340,7 @@ class State:
             if at > old[0] or (at == old[0] and low is not None and old[1] is None):
                 rows[k] = [at, low, ref, units]  # last observation per item per UTC day
                 self.history_dirty = True
-                self.market_inputs = None
+                self.market_inputs = self.history_digest = None
 
     def price_history(self, wanted, day_now):
         cutoff = day_now - 59
@@ -352,6 +353,7 @@ class State:
                     if day < cutoff or day > day_now:
                         del slot['days'][key]
                         self.history_dirty = True
+                        self.history_digest = None
                     elif self.history_expires is None or day + 60 < self.history_expires:
                         self.history_expires = day + 60
         out = {}
@@ -392,11 +394,15 @@ class State:
             if market != {k: v for k, v in (self.market or {}).items() if k != 'generation'}:
                 self.market = {**market, 'generation': time.time_ns() // 1_000_000}
             self.market_inputs = inputs
-        if self.history_dirty and self.history_path:
+        write = self.history_dirty and self.history_path
+        if write or self.history_digest is None:
+            history = json.dumps(self.history, separators=(',', ':'))
+            self.history_digest = hashlib.sha256(history.encode()).hexdigest()
+        if write:
             tmp = self.history_path.with_suffix('.tmp')
             try:
                 with gzip.open(tmp, 'wt', compresslevel=3) as f:
-                    json.dump(self.history, f, separators=(',', ':'))
+                    f.write(history)
                 retry_sharing(tmp.replace, self.history_path)
                 self.history_dirty = False
             except OSError as error:
@@ -856,10 +862,44 @@ class Uploader:
         self.attempts = attempts
         self.market_ack = market_ack
         self.open = urllib.request.build_opener(NoRedirect).open
+        self.reopen = False
+        self.while_waiting = None  # called again and again while the network keeps a request waiting
+        self.answered = False      # Cloud got a newer capture during the last upload
         try:
             self.last_market_digest = market_ack.read_text().strip()
         except OSError:
             self.last_market_digest = None
+
+    def request(self, request, timeout):
+        """Only the network call leaves the capture thread, so all state still belongs to that one thread."""
+        if self.reopen:
+            # urllib reads the system proxy when it builds an opener, and that setting may have changed since.
+            self.open, self.reopen = urllib.request.build_opener(NoRedirect).open, False
+        done, result, failure = threading.Event(), None, None
+
+        def call():
+            nonlocal result, failure
+            try:
+                result = self.open(request, timeout=timeout)
+            except BaseException as error:
+                failure = error
+            finally:
+                done.set()
+
+        if self.while_waiting:
+            threading.Thread(target=call, daemon=True).start()
+            try:
+                while not done.wait(0.05):
+                    self.while_waiting()
+            except Exception:
+                done.wait()  # Never leave this upload behind for a second one to overtake.
+                raise
+        else:
+            call()
+        if failure:
+            self.reopen = not isinstance(failure, urllib.error.HTTPError)
+            raise failure
+        return result
 
     def market_changed(self, digest):
         return digest != self.last_market_digest and digest != self.market_failure.rejected
@@ -884,10 +924,11 @@ class Uploader:
         if time.time() - self.last_sent < self.min_interval:
             return False
         if body != self.last_body:
+            sent = fingerprint()  # The state can move on while the upload waits.
             try:
                 self.put('/live', body)
             except (*UPLOAD_ERRORS, OSError, ValueError) as error:
-                self.live_failure.record(error, fingerprint(), self.quiet_until)
+                self.live_failure.record(error, sent, self.quiet_until)
                 raise
             self.live_failure.clear()
             self.last_sent, self.last_body = time.time(), body
@@ -918,13 +959,14 @@ class Uploader:
     def put(self, path, body, *, on_success=None, headers=None, pause=None):
         from sync import send_upload
 
+        self.answered = False
         if not self.token:
             self.token = self.get_token()
         req = urllib.request.Request(self.origin + path, body, {
             'Authorization': 'Bearer ' + self.token, 'Content-Type': 'application/json',
             'User-Agent': 'ForeverLink-live/1.0', **(headers or {})}, method='PUT')
         try:
-            send_upload(self.open, req, timeout=15, attempts=self.attempts, on_success=on_success, pause=pause)
+            send_upload(self.request, req, timeout=15, attempts=self.attempts, on_success=on_success, pause=pause)
         except urllib.error.HTTPError as e:
             if e.code in (401, 403):
                 self.token = None  # rotated token: read the Keychain again next time
@@ -1001,7 +1043,7 @@ class CloudUploader(Uploader):
         request = urllib.request.Request(self.origin + '/live/status', headers={
             'Authorization': 'Bearer ' + token, 'User-Agent': 'ForeverLink-live/1.0', 'Accept': 'application/json'})
         try:
-            with cloud_route.send(self.open, request, timeout=4) as response:
+            with cloud_route.send(self.request, request, timeout=4) as response:
                 status = json.loads(response.read(512))
             self.status_forbidden = 0
             if not isinstance(status, dict):
@@ -1093,10 +1135,13 @@ class CloudUploader(Uploader):
                 self.send_market(market_body, market_digest)
                 return None
         except urllib.error.HTTPError as error:
-            if self.closing and error.code == 409 and error.url == self.origin + '/live':
+            if (self.closing or self.answered) and error.code == 409 and error.url == self.origin + '/live':
                 http_detail(error)
                 if error.cloud_code == 'outdated_upload':
                     error.close()
+                    if not self.closing:
+                        self.live_failure.clear()  # The answer sent meanwhile is newer. The next capture follows it.
+                        return None
                     print('Cloud skipped an outdated game-close capture. Pending history is kept locally.',
                           file=sys.stderr, flush=True)
                     return None
@@ -1404,18 +1449,76 @@ def run(game, origin, state_file, interval=0.5, once=False, *, player=None, toke
             log_fault(error, tail.path)
             return []  # The cursor did not move, so the next pass reads the same lines.
 
+    def read_general():
+        nonlocal checked_identity
+        resets = general.resets
+        lines = read_tail(general)
+        if general.resets != resets:
+            state.reset_sessions()
+            checked_identity = None
+        if general.gaps:
+            state.data['sources'].setdefault('general.log', {})['gaps'] = general.gaps
+        feed(state.feed_general, lines)
+        return lines
+
+    def read_combat():
+        initial = not combat
+        fresh = []
+        for p in logs.glob('WoWCombatLog*.txt'):
+            if p not in combat:
+                try:
+                    fresh.append((p.stat().st_mtime, p))
+                except OSError:
+                    continue
+        for i, (modified, p) in enumerate(sorted(fresh, reverse=True)):
+            combat[p] = Tail(p, from_end=(initial and i > 0) or time.time() - modified > 3600)
+        for p, tail in list(combat.items()):
+            resets = tail.resets
+            lines = read_tail(tail)
+            if tail.resets != resets:
+                state.combat.active.pop(p, None)
+                state.combat.boss_streams.pop(p, None)
+            feed(lambda line: state.feed_combat(line, p), lines)
+        if outbox:
+            outbox.capture(state.farm_events, state.combat.pending)
+
+    def answer_pull():
+        while not live_socket.acks.empty():
+            watermark, checkpoint, excluded = live_socket.acks.get_nowait()
+            outbox.acknowledge(watermark, excluded)
+            uploader.live_failure.clear()
+            if checkpoint:
+                uploader.checkpoint_by = time.monotonic() + 595
+        capture_id = live_socket.requested()
+        if capture_id is not None:
+            capture, watermark = outbox.attach(state.snapshot(include_market=False))
+            # The event outbox carries history deltas. Only the checkpoint needs the full recent ring.
+            capture['characters'] = {cid: {k: v for k, v in rows.items() if k != 'events'}
+                                     for cid, rows in capture['characters'].items()}
+            live_socket.respond(capture_id, project_upload(capture), watermark)
+            uploader.answered = True
+            if capture.get('combat'):
+                # Give this receipt a chance to arrive before spending another upload.
+                uploader.next_combat = time.monotonic() + COMBAT_PUSH_SECONDS
+
+    def while_waiting():
+        """Cloud waits about 2.5 s for an answer, and an upload can hang for much longer."""
+        if live_socket.requests.empty() or stop_capture and stop_capture():
+            return
+        read_general()
+        if general.has_more or state.current != player.id:
+            return  # A backlog or another character: the main loop decides who is playing.
+        read_combat()
+        answer_pull()
+
+    if live_socket:
+        uploader.while_waiting = while_waiting
+
     try:
         while True:
             if stop_capture and stop_capture():
                 return None
-            resets = general.resets
-            lines = read_tail(general)
-            if general.resets != resets:
-                state.reset_sessions()
-                checked_identity = None
-            if general.gaps:
-                state.data['sources'].setdefault('general.log', {})['gaps'] = general.gaps
-            feed(state.feed_general, lines)
+            lines = read_general()
             try:
                 saved_stat = save_info(saved_file)
                 last_save_error = None
@@ -1473,43 +1576,10 @@ def run(game, origin, state_file, interval=0.5, once=False, *, player=None, toke
                 if reason != apply_error:
                     print(f'could not read ForeverLink SavedVariables ({reason})', file=sys.stderr, flush=True)
                     apply_error = reason
-            initial = not combat
-            fresh = []
-            for p in logs.glob('WoWCombatLog*.txt'):
-                if p not in combat:
-                    try:
-                        fresh.append((p.stat().st_mtime, p))
-                    except OSError:
-                        continue
-            for i, (modified, p) in enumerate(sorted(fresh, reverse=True)):
-                combat[p] = Tail(p, from_end=(initial and i > 0) or time.time() - modified > 3600)
-            for p, tail in list(combat.items()):
-                resets = tail.resets
-                lines = read_tail(tail)
-                if tail.resets != resets:
-                    state.combat.active.pop(p, None)
-                    state.combat.boss_streams.pop(p, None)
-                feed(lambda line: state.feed_combat(line, p), lines)
-            if outbox:
-                outbox.capture(state.farm_events, state.combat.pending)
+            read_combat()
             if live_socket:
                 live_socket.set_running(state.data.get('heartbeat', {}).get('gameRunning') is True)
-                while not live_socket.acks.empty():
-                    watermark, checkpoint, excluded = live_socket.acks.get_nowait()
-                    outbox.acknowledge(watermark, excluded)
-                    uploader.live_failure.clear()
-                    if checkpoint:
-                        uploader.checkpoint_by = time.monotonic() + 595
-                capture_id = live_socket.requested()
-                if capture_id is not None:
-                    capture, watermark = outbox.attach(state.snapshot(include_market=False))
-                    # The event outbox carries history deltas. Only the checkpoint needs the full recent ring.
-                    capture['characters'] = {cid: {k: v for k, v in rows.items() if k != 'events'}
-                                             for cid, rows in capture['characters'].items()}
-                    live_socket.respond(capture_id, project_upload(capture), watermark)
-                    if capture.get('combat'):
-                        # Give this receipt a chance to arrive before spending another upload.
-                        uploader.next_combat = time.monotonic() + COMBAT_PUSH_SECONDS
+                answer_pull()
             if state.changed:
                 # An upload that is not due yet must not rewrite unchanged files on every pass.
                 state.changed = False
@@ -1531,7 +1601,10 @@ def run(game, origin, state_file, interval=0.5, once=False, *, player=None, toke
                             pass
                     if body != market_body:
                         market_body, market_unsaved = body, True
-                    market_digest = hashlib.sha256((origin or '').encode() + b'\0' + market_body).hexdigest()
+                    # New bags, recipes or auctions only choose which past prices fit. The local file follows them at
+                    # once. Cloud gets that choice with the next scan, not with this one again.
+                    market_digest = hashlib.sha256('\0'.join(
+                        (origin or '', state.current or '', state.history_digest)).encode()).hexdigest()
                     last_market = market
                 if not uploader:
                     snap = local_history(dict(snap), local_picture, player.id, state.now())
@@ -1570,9 +1643,6 @@ def run(game, origin, state_file, interval=0.5, once=False, *, player=None, toke
                     save_at = time.monotonic() + save_delay
             if upload_due or (outbox and not once):
                 if uploader and time.monotonic() >= backoff:
-                    if backoff and retry and retry.delay:
-                        # urllib captured the system proxy at opener construction, possibly before sign-in finished.
-                        uploader.open = urllib.request.build_opener(NoRedirect).open
                     backoff = 0
                     uploader.quiet_until = retry.until if retry else None
                     try:

@@ -17,6 +17,17 @@ The addon and the helper update by hand. ForeverLink Cloud updates by itself, so
 - `economy` → `history` lists the price of an item at every full auction scan of the last seven days.
 - Skyborne characters see the quests of their faction.
 
+## 0.4.80
+
+- The addon’s saved file now begins with a note that it is not live data. An AI app that opens the file because it is not connected can then tell you so.
+- `/flk sync` sends every record again, so one that got lost can still arrive.
+- The addon no longer saves who crafted an item.
+- The level-up suggestion also asks your AI about city buffs and cheap elixirs and food.
+- Helper: it answers an AI question with current data while an upload hangs. Before, such a question could wait too long and get older data.
+- Helper: new items in your bags no longer upload the same auction scan again.
+- Helper: after a network error it reads the system proxy settings again, however long it has been running.
+- Helper: when a network lets small requests through but blocks uploads, the third upload uses the other ForeverLink address.
+
 ## 0.4.79
 
 - Helper: when a network cuts the main ForeverLink address, a helper that is already set up uses the other address of the same Cloud.

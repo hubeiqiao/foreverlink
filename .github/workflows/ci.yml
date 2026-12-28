@@ -61,7 +61,7 @@ jobs:
       - name: Check setup wizard
         run: node --test tests/check-setup.mjs
       - name: Check Windows companion paths
-        run: python -m unittest tests.test_windows tests.test_helper_survives
+        run: python -m unittest tests.test_windows tests.test_helper_survives tests.test_stalled_upload tests.test_cloud_route
       - name: Preview Windows setup against a synthetic install
         shell: pwsh
         run: |

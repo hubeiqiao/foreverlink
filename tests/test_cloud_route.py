@@ -86,6 +86,55 @@ class RouteTest(Fixture):
                 self.assertEqual(net.hosts, [MAIN, MAIN, LEGACY, LEGACY] if late else [MAIN, LEGACY, LEGACY])
         self.assertNotIn(TOKEN, self.errors.getvalue())
 
+    def swallow(self, *methods):
+        """The main host takes these requests and never answers. Returns the network and a way to ask it."""
+        net = Net()
+
+        def open_request(request, timeout=None):
+            net.blocked = {MAIN} if request.get_method() in methods else set()
+            net.error = TimeoutError()
+            return Net.open(net, request, timeout)
+
+        def ask(method):
+            try:
+                with cloud_route.send(open_request, self.request(method=method), timeout=1):
+                    return True
+            except TimeoutError:
+                return False
+        return net, ask
+
+    def test_the_third_upload_uses_the_other_host_although_small_requests_pass(self):
+        net, ask = self.swallow('PUT')
+        module = SimpleNamespace(create_connection=Mock(), WebSocketException=OSError, WebSocketBadStatusException=OSError)
+        for sent in (False, False, True, True):
+            self.assertIs(ask('PUT'), sent)
+            self.assertTrue(ask('GET'))
+            with patch('live_socket.websocket', module):
+                LiveSocket(MAIN, lambda: TOKEN, None).connect({})
+        self.assertEqual([call[0] for call in net.calls if call[1] == 'PUT'], [MAIN, MAIN, LEGACY, LEGACY])
+
+    def test_only_an_accepted_upload_ends_the_count_of_failed_uploads(self):
+        net, ask = self.swallow('PUT')
+        self.assertFalse(ask('PUT'))
+        with self.assertRaises(HTTPError) as refused:
+            self.send(Net(status=503))
+        refused.exception.close()
+        self.assertFalse(ask('PUT'))
+        self.assertTrue(ask('PUT'))
+        cloud_route.remember(self.root / 'accepted' / 'config.json')
+        self.assertFalse(ask('PUT'))
+        self.assertEqual(self.send(Net()), 204)
+        self.assertFalse(ask('PUT'))
+        self.assertFalse(ask('PUT'))
+        self.assertTrue(ask('PUT'))
+
+    def test_uploads_return_to_the_first_host_when_the_other_one_never_answers_either(self):
+        net = Net(MAIN, LEGACY, error=TimeoutError())
+        for _ in range(6):
+            with self.assertRaises(TimeoutError):
+                self.send(net)
+        self.assertEqual(net.hosts, [MAIN, MAIN, LEGACY, LEGACY, MAIN, MAIN])
+
     def test_an_http_answer_or_a_false_certificate_never_changes_the_host(self):
         for status in (401, 403, 429, 500, 503):
             net = Net(status=status)

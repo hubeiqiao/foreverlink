@@ -40,7 +40,7 @@ def _load():
         except (OSError, ValueError):
             data = None
         # A file that could not be written is older than what this process knows.
-        if isinstance(data, dict) and all(type(data.get(key, 0)) in (int, float) for key in ('at', 'until', 'wait', 'back', 'late')) and \
+        if isinstance(data, dict) and all(type(data.get(key, 0)) in (int, float) for key in ('at', 'until', 'wait', 'back', 'late', 'lateUploads')) and \
                 data.get('at', 0) >= _saved.get('at', 0):
             _saved = data
     return _saved
@@ -73,13 +73,13 @@ def host(origin):
         return via if saved.get('origin') == origin and via in hosts(origin) else origin
 
 
-def ways(origin):
-    """The hosts to try, in order."""
+def ways(origin, count='late'):
+    """The hosts to try, in order. After two requests without an answer the other host is first, then in turn."""
     with _lock:
         first = host(origin)
         rest = [other for other in hosts(origin) if other != first]
-        late = _saved.get('late', 0) if _saved.get('origin') == origin else 0
-        return [*rest, first] if rest and late >= 2 else [first, *rest]
+        late = _saved.get(count, 0) if _saved.get('origin') == origin else 0
+        return [*rest, first] if rest and late % 4 >= 2 else [first, *rest]
 
 
 def answered(origin):
@@ -88,21 +88,22 @@ def answered(origin):
     return last if last in hosts(origin) else origin
 
 
-def worked(origin, used):
+def worked(origin, used, count='late'):
+    """The host answered. Without a count, the answer says nothing about earlier requests that got none."""
     _answered.host = used
     with _lock:
         before = host(origin)
         if used == before:
-            if _saved.get('late'):
-                _store(late=0)
+            if count and _saved.get(count):
+                _store(**{count: 0})
             return
         now = time.time()
         if used == origin:
-            _store(origin=origin, via=used, back=now, late=0)
+            _store(origin=origin, via=used, back=now, late=0, lateUploads=0)
         else:
             recent = _saved.get('origin') == origin and 0 <= now - _saved.get('back', 0) < LAST_LOOK
             wait = min(LAST_LOOK, 2 * _saved.get('wait', FIRST_LOOK)) if recent else FIRST_LOOK
-            _store(origin=origin, via=used, wait=wait, until=now + wait, late=0)
+            _store(origin=origin, via=used, wait=wait, until=now + wait, late=0, lateUploads=0)
     print(f'Connections to {before} are cut. Using {used}, which is the same Cloud.', file=sys.stderr, flush=True)
 
 
@@ -120,11 +121,11 @@ def before_answer(error):
     return isinstance(error, urllib.error.URLError)
 
 
-def _late(origin):
+def _late(origin, count):
     with _lock:
         host(origin)
-        _store(**({} if _saved.get('origin') == origin else {'via': origin}), origin=origin,
-               late=(_saved.get('late', 0) if _saved.get('origin') == origin else 0) + 1)
+        known = _saved if _saved.get('origin') == origin else {'via': origin, 'late': 0, 'lateUploads': 0}
+        _store(**{**known, 'origin': origin, count: known.get(count, 0) + 1})
 
 
 def _through(request, own, used):
@@ -140,11 +141,14 @@ def send(open_request, request, timeout):
     if len(hosts(own)) == 1:
         return open_request(request, timeout=timeout)
     first = None
-    for used in ways(own):
+    # A network can swallow uploads and still pass small requests, so those must not hide the uploads that fail.
+    upload = request.get_method() == 'PUT'
+    count = 'lateUploads' if upload else 'late'
+    for used in ways(own, count):
         try:
             response = open_request(_through(request, own, used), timeout=timeout)
         except urllib.error.HTTPError as error:
-            worked(own, used)
+            worked(own, used, None if upload else count)  # A refusal can come before the upload was read.
             error.url = error.filename = request.full_url
             raise
         except OSError as error:
@@ -155,12 +159,12 @@ def send(open_request, request, timeout):
                 continue
             # Cloud may have received it. A slow answer would come through the same Cloud on the other host too.
             if isinstance(error, TimeoutError):
-                _late(own)
+                _late(own, count)
                 raise
             if request.get_method() not in ('GET', 'PUT'):
                 raise
         else:
-            worked(own, used)
+            worked(own, used, count)
             return response
     raise first
 
@@ -177,7 +181,7 @@ def recheck(origin):
     if reachable(origin + '/v1/pairing'):
         with _lock:
             if host(origin) != origin:
-                _store(via=origin, back=time.time(), late=0)
+                _store(via=origin, back=time.time(), late=0, lateUploads=0)
                 print(f'{origin} can be reached again.', file=sys.stderr, flush=True)
 
 
