@@ -7,6 +7,8 @@ The addon and the helper update by hand. ForeverLink Cloud updates by itself, so
 - Crafting advice now shows how much gold you have, what to buy, how much to make and where to sell it. The total depends on your sales, returns, supplies, unsold stock and available gold. If you already have enough, sell that first.
 - Compare foods and elixirs that give the same bonus. The plan picks one for the same buyers. Unit costs include expected extra servings and the share of a placed crafting station.
 - A crowded auction house now reduces the suggested batch even after good sales. Returned auctions still count when the mailbox leaves their house unclear.
+- Past sales without a recorded auction house now count. The fee in the sale mail shows whether the faction house (5%) or the neutral house (15%) sold the item. No addon update needed.
+- The crafting plan leaves out profits too small to matter for your gold, and names the three facts that decided its size.
 
 - Your GearScore, computed from the items you wear with the formula TacoTip uses. No addon update needed.
 - A class without a pet is no longer asked to summon one.

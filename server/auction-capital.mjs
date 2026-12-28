@@ -3,6 +3,7 @@
 import boosts from '../data/leveling-boosts.json' with {type: 'json'}
 import {money, round2} from './auction-economics.mjs'
 import {GOLD_SHARE} from './auction-flips.mjs'
+import {saleCutPercent} from './auction-deposits.mjs'
 import {cooldownKey} from './feasibility.mjs'
 
 export const effectSource = boosts.source
@@ -23,12 +24,14 @@ export function demand(ctx, row, daily, test) {
   const failures = l.expired + l.cancelled + (l.unassignedFailures ?? 0)
   const days = l.sold ? 2 : 1
   const limit = Math.min(days * daily, usual ? daily + usual : Infinity)
-  const trial = test || l.pace === 'uncounted' || l.pace === 'slow_market'
+  // Under one sale in two days, or a crowded market the player never sold in: a test, not a batch.
+  const trial = test || l.pace === 'uncounted' || l.pace === 'slow_market' || daily < 0.5
+  const unproven = trial || (l.pace === 'heavy_supply' && !l.sold)
   const units = trial ? 1 : Math.max(Math.min(row.expectedYield, limit), 1, Math.floor(limit * (l.orderWeight ?? 1)))
   const remaining = Math.max(0, units - stock)
   const make = failures && failures >= l.sold ? 0 : Math.min(remaining,
     row.cooldown ? row.expectedYield : row.availableUnits ?? Infinity)
-  return {make, stock, usual, failures, daily, trial}
+  return {make, stock, usual, failures, daily, trial, risky: unproven}
 }
 
 export function effectGroups(ctx, routes, makes) {
@@ -48,7 +51,9 @@ export function effectGroups(ctx, routes, makes) {
         houses[house] = {listed: listed(ctx, item, house), sold: l?.sold ?? 0, expired: l?.expired ?? 0, cancelled: l?.cancelled ?? 0,
           ...(l?.unassignedFailures ? {unassignedFailures: l.unassignedFailures} : {}),
           ...(route ? {priceCopper: route.houses[house].unitPriceCopper, supply: route.houses[house].totalUnits,
-            unitCostCopper: route.unitCostCopper, netCopper: route.profitPerUnitCopper, salesPerDay: l.salesPerDay, pace: l.pace} : {priceCopper: null})}
+            // Without sales the expected loss is unknown. The margin of one sale still compares the materials.
+            unitCostCopper: route.unitCostCopper, netCopper: route.profitPerUnitCopper ?? (route.unitCostCopper == null ? null :
+              round2(route.houses[house].unitPriceCopper * (1 - saleCutPercent[house] / 100) - route.unitCostCopper)), salesPerDay: l.salesPerDay, pace: l.pace} : {priceCopper: null})}
       }
       return {item, name: ctx.zh ? zh : en, minLevel, minutes, held: held(ctx, item), houses}
     })
@@ -57,12 +62,14 @@ export function effectGroups(ctx, routes, makes) {
       : !best.make ? (ctx.zh ? '先卖库存或核对价格。' : 'Sell stock or check prices first.')
       : best.trial ? (ctx.zh ? '销量不确定，只试一份。' : 'Sales uncertain. Test one.')
       : ctx.zh ? '考虑销量和竞争后，预计每天赚得最多。' : 'Best daily profit after allowing for sales and competing stock.'
-    groups.push({kind, stats, members, bestItem: best?.row.item ?? null, bestHouse: best?.row.bestHouse ?? null,
+    const own = members.some(m => m.held || Object.values(m.houses).some(h => h.listed || h.sold || h.expired || h.cancelled || h.unassignedFailures))
+    if (best || own) groups.push({own, worth: best?.profit ?? 0, make: best?.make ?? 0, kind, stats, members, bestItem: best?.row.item ?? null, bestHouse: best?.row.bestHouse ?? null,
       bestName: members.find(m => m.item === best?.row.item)?.name ?? null, why})
     // Only one substitute can claim the same buyers, even when the first batch uses little cash.
     for (const m of choices) if (m !== best && m.make) stop(m, 'same_effect')
   }
-  return groups
+  // What the player already trades first, then what pays most.
+  return groups.sort((a, b) => b.own - a.own || b.worth - a.worth).map(({own, worth, make, ...group}) => ({...group, make}))
 }
 
 function stop(m, reason) {
@@ -81,40 +88,45 @@ export function capitalPlan(ctx, current, makes, cartFor) {
   const repairCopper = repair?.data?.copper > 0 && repair.eventTime <= ctx.own.now && ctx.own.now - repair.eventTime < 86400 ? repair.data.copper : 0
   let tiedUpCopper = 0
   for (const [id, routes] of current.routes) {
+    // Unsold goods are worth what they bring in, never more than they cost to make.
     const cost = routes.find(r => r.unitCostCopper != null)?.unitCostCopper
-    if (cost) tiedUpCopper += Math.round((ctx.holdings.get(id)?.quantity ?? 0) * cost)
+    const value = Math.max(...routes.map(r => r.houses[r.bestHouse].unitPriceCopper ?? 0))
+    if (cost && value) tiedUpCopper += Math.round((ctx.holdings.get(id)?.quantity ?? 0) * Math.min(cost, value))
   }
   // The stock is already paid for. Reduce risk as more of the player's working capital sits unsold.
   const liquid = Math.max(0, onHandCopper - repairCopper)
   const available = liquid ? Math.floor(liquid * liquid / (liquid + tiedUpCopper)) : 0
   const stock = new Map([...ctx.stock].map(([id, row]) => [id, row.availableUnits]))
-  const bought = new Map(), clocks = new Set(), limits = new Set()
+  const bought = new Map(), clocks = new Set(), weights = new Map()
+  // The answer names the three facts that decided most, by the daily profit or the gold behind each.
+  const limits = {add: (text, weight = 0) => weights.set(text, (weights.get(text) ?? 0) + weight)}
   let totalCashCopper = 0, trialSpent = 0, bytes = 0
   if (!ctx.recipes.size) limits.add(say('no learned recipes recorded', '尚未记录学会的配方'))
-  if (repairCopper) limits.add(say('repairs', '修理费'))
-  if (tiedUpCopper) limits.add(say('unsold stock', '未卖出的库存'))
+  if (repairCopper) limits.add(say('repairs', '修理费'), repairCopper)
+  if (tiedUpCopper) limits.add(say('unsold stock', '未卖出的库存'), liquid - available)
   for (const routes of current.routes.values()) {
     if (routes.some(r => r.warnings.includes('on_cooldown'))) limits.add(say('cooldown', '冷却中'))
     if (routes.some(r => r.liquidity.salesPerDay === 0)) limits.add(say('no sales', '没有成交'))
   }
-  if (!makes.length && !limits.size) limits.add(say('no proven profitable demand or missing prices', '缺少有利润的需求或报价'))
+  if (!makes.length && !weights.size) limits.add(say('no proven profitable demand or missing prices', '缺少有利润的需求或报价'))
   for (const m of makes) {
-    const {row, daily, trial, stock: existing, usual, failures} = m
+    const {row, daily, trial, risky, stock: existing, usual, failures} = m
+    const weight = m.profit || 0
     const {item, bestHouse: house, expectedYield, recipe, liquidity} = row
-    if (failures) limits.add(say('returns', '退货'))
-    if (trial && !liquidity.sold) limits.add(say('no reliable sales history', '缺少可靠销量'))
-    if (usual && usual < daily) limits.add(say('usual stack size', '平时每组数量'))
-    if (liquidity.pace === 'heavy_supply') limits.add(say('heavy supply', '在售量过多'))
+    if (failures) limits.add(say('returns', '退货'), weight)
+    if (trial && !liquidity.sold) limits.add(say('no reliable sales history', '缺少可靠销量'), weight)
+    if (usual && usual < daily) limits.add(say('usual stack size', '平时每组数量'), weight)
+    if (liquidity.pace === 'heavy_supply') limits.add(say('heavy supply', '在售量过多'), weight)
     if (failures >= liquidity.sold && failures > 0) continue
     if (!m.make || m.unproven || ctx.news?.marketUnavailable || row.sellInstead) {
-      if (existing) limits.add(say('sell stock first', '先卖库存'))
-      else if (!m.stop) limits.add(say('verify prices or recipe', '核对价格或配方'))
+      if (existing) limits.add(say('sell stock first', '先卖库存'), weight)
+      else if (!m.stop) limits.add(say('verify prices or recipe', '核对价格或配方'), weight)
       continue
     }
     const clock = row.cooldown && cooldownKey(recipe.id)
     if (clock && (row.cooldown.maxCraftsNow === 0 || clocks.has(clock))) {
       stop(m, 'shared_cooldown')
-      limits.add(say('cooldown', '冷却中'))
+      limits.add(say('cooldown', '冷却中'), weight)
       continue
     }
     const plan = ctx.recipes.get(item).find(p => p.recipeId === recipe.id)
@@ -127,7 +139,7 @@ export function capitalPlan(ctx, current, makes, cartFor) {
     const lotCost = Math.max(perCraft, (usual ?? expectedYield) * row.unitCostCopper)
     const budget = Math.max(0, Math.min(remaining - perCraft, remaining / (1 + Math.sqrt(remaining / lotCost)),
       // Goods nobody has proven share the slice of gold a single flip may use, so a test fits the player's purse.
-      trial ? available * GOLD_SHARE - trialSpent : Infinity))
+      risky ? available * GOLD_SHARE - trialSpent : Infinity))
     const batch = crafts => {
       const cart = cartFor(plan, mats, crafts, stock)
       const {shoppingList: list} = cart
@@ -151,9 +163,9 @@ export function capitalPlan(ctx, current, makes, cartFor) {
         hi = count - 1
       }
     }
-    if (gold) limits.add(trial ? say('small test budget', '试卖预算') : say('gold kept for other crafts', '为其他配方留出金币'))
+    if (gold) limits.add(risky ? say('small test budget', '试卖预算') : say('gold kept for other crafts', '为其他配方留出金币'), weight)
     if (!selected) {
-      if (!gold) limits.add(say('demand or material supply', '需求或材料供应'))
+      if (!gold) limits.add(say('demand or material supply', '需求或材料供应'), weight)
       stop(m, gold ? 'gold_limit' : 'batch_too_large')
       continue
     }
@@ -161,9 +173,16 @@ export function capitalPlan(ctx, current, makes, cartFor) {
     const expectedUnits = round2(crafts * expectedYield), quantity = Math.floor(expectedUnits)
     const margin = row.atRecentPrice?.profitPerUnitCopper ?? row.profitPerUnitCopper
     const expectedProfitCopper = Math.round(expectedUnits * (margin + (row.stationPerUnitCopper ?? 0)) - fixed)
+    // Pennies only matter to a small purse. A slow seller counts by its whole batch, a fast one by the day.
+    // Where nobody counted sales, one test finds out.
+    if (!m.test && expectedProfitCopper > 0 && margin * Math.max(expectedUnits, daily) < Math.min(5000, available / 200)) {
+      stop(m, 'too_little_profit')
+      limits.add(say('the rest earns too little', '其余利润太小'), weight)
+      continue
+    }
     if (expectedProfitCopper <= 0) {
       stop(m, 'station_not_paid_back')
-      limits.add(say('station cost', '设施成本'))
+      limits.add(say('station cost', '设施成本'), weight)
       continue
     }
     const materialsToBuy = cart.shoppingList.items.map(({item, name, quantity, source, totalCopper}) => ({item, name, quantity, source, totalCopper}))
@@ -173,7 +192,7 @@ export function capitalPlan(ctx, current, makes, cartFor) {
       sold: liquidity.sold, failures, ...(usual ? {usualLot: usual} : {}), ...(liquidity.unassignedFailures ? {confidence: 'low'} : {}), ...(trial ? {trial: true} : {})}
     bytes += new TextEncoder().encode(JSON.stringify(entry)).length
     if (bytes > 3500) {
-      limits.add(say('answer size', '篇幅限制'))
+      limits.add(say('answer size', '篇幅限制'), weight)
       stop(m, 'answer_size')
       continue
     }
@@ -183,13 +202,13 @@ export function capitalPlan(ctx, current, makes, cartFor) {
     for (const line of materialsToBuy) if (line.source === 'auction') bought.set(line.item, (bought.get(line.item) ?? 0) + line.quantity)
     rows.push(entry)
     totalCashCopper += cashNeededCopper
-    if (trial) trialSpent += cashNeededCopper
+    if (risky) trialSpent += cashNeededCopper
     m.make = quantity
     if (!trial) limits.add(clock ? say('cooldown', '冷却时间') : row.availableUnits <= 2 * daily ? say('material supply', '材料供应') :
-      failures ? say('sales and returns', '成交与退货') : liquidity.sold ? say('own sales and two days of demand', '个人销量与两天需求') : say('estimated demand', '预估需求'))
+      failures ? say('sales and returns', '成交与退货') : liquidity.sold ? say('own sales and two days of demand', '个人销量与两天需求') : say('estimated demand', '预估需求'), weight)
   }
-  if (!limits.size) limits.add(say('demand', '需求'))
-  const reasons = [...limits].join(ctx.zh ? '、' : ', ')
+  if (!weights.size) limits.add(say('demand', '需求'))
+  const reasons = [...weights].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([text]) => text).join(ctx.zh ? '、' : ', ')
   return {onHandCopper, as_of, src, ...(!as_of ? {why: 'Undated balance.'} : {}), ...(tiedUpCopper ? {tiedUpCopper} : {}), ...(repairCopper ? {repairCopper} : {}), rows, totalCashCopper,
     reason: say(`Plan ${money(totalCashCopper)} from ${money(onHandCopper)}. Limited by ${reasons}.`,
       `现有 ${money(onHandCopper)}，计划花 ${money(totalCashCopper)}。依据：${reasons}。`)}

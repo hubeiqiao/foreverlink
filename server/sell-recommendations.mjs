@@ -358,6 +358,7 @@ function inherit(value, parent = {}) {
 // the generic evidence walker adding copies to containers, nulls and warnings.
 export const LEAN_BOARD_ROWS = 4
 export const MIN_BOARD_ROWS = 3
+const EFFECT_GROUPS = 8
 export function compactSell(block, limit = 19_900, lean = false) {
   // The ranked sections have already selected their top five. Reserve room
   // for them first and spend only the remainder on legacy comparisons.
@@ -376,15 +377,16 @@ export function compactSell(block, limit = 19_900, lean = false) {
   for (const key of sections) compact[key] = []
   let remaining = limit - size(compact) - 32
   if (effectGroups?.length) {
-    let groups = effectGroups
+    let groups = effectGroups.slice(0, EFFECT_GROUPS)
+    if (groups.length < effectGroups.length) compact.effectGroupsTotal = effectGroups.length
     if (size(groups) > 4000) {
       const fields = ['priceCopper', 'unitCostCopper', 'netCopper', 'salesPerDay', 'supply', 'listed', 'sold', 'expired', 'cancelled', 'unassignedFailures']
       const house = row => row.priceCopper == null && !row.listed && !row.sold && !row.expired && !row.cancelled && !row.unassignedFailures
         ? null : fields.map(key => row[key] ?? null)
       compact.effectColumns = {bestBy: 'Daily profit weighted by demand, supply and returns. Check holds.', members: ['item', 'name', 'minLevel', 'minutes', 'held', 'faction', 'neutral'], house: fields}
       remaining -= size(compact.effectColumns) + 30
-      groups = groups.map(({stats, bestItem, bestHouse, members, why}) => ({stats, bestItem, bestHouse,
-        ...(!bestItem ? {why} : {}),
+      groups = groups.map(({stats, bestItem, bestHouse, members, why, make}) => ({stats, bestItem, bestHouse, make,
+        ...(!make ? {why} : {}),
         members: members.map(m => [m.item, m.name, m.minLevel, m.minutes, m.held, house(m.houses.faction), house(m.houses.neutral)])}))
     }
     compact.effectGroups = []
@@ -392,7 +394,7 @@ export function compactSell(block, limit = 19_900, lean = false) {
     for (const group of groups) {
       const bytes = size(group) + 1
       if (remaining - bytes < Math.min(3600, limit / 3)) {
-        compact.effectGroupsTotal = groups.length
+        compact.effectGroupsTotal = effectGroups.length
         break
       }
       compact.effectGroups.push(group)

@@ -225,7 +225,8 @@ test('counted sales rank by profit a day, less what stands in the way, not by la
 
 test('a craft to wait on is not hidden behind crafts that earn a few copper', async () => {
   const small = Array.from({length: 25}, (_, i) => 501 + i), ids = [101, ...small]
-  const p = player({recipes: ids.map(recipe)})
+  // A purse small enough for coppers to matter.
+  const p = player({recipes: ids.map(recipe), sections: {player: capture({level: 60, faction: 'Alliance', money: 20_000})}})
   for (const id of ids) p.snapshot.auctionItems.vendor[id] = [1, null, 0]
   // The robe is 20% below its week, so it waits. It still earns far more than the rest.
   const market = house('faction', Object.fromEntries(ids.map(id => [id, quote(id === 101 ? 40000 : 200 + id - 500, 60, 10, 12)])),

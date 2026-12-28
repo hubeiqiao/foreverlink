@@ -219,7 +219,8 @@ test('all learned substitute groups fit the bilingual MCP answer alongside a rec
     const bytes = Buffer.byteLength(JSON.stringify(wire))
     const {effectGroups, capitalPlan} = wire.structuredContent.sellRecommendations
     assert.ok(bytes < 48 * 1024, String(bytes))
-    assert.equal(effectGroups.length, boosts.sameEffect.length)
+    assert.equal(effectGroups.length, 8)
+    assert.equal(wire.structuredContent.sellRecommendations.effectGroupsTotal, boosts.sameEffect.length)
     assert.equal(capitalPlan.totalCashCopper, capitalPlan.rows.reduce((sum, row) => sum + row.cashNeededCopper, 0))
   }
 })
@@ -242,4 +243,60 @@ test('a few sales a week with no returns are not a slow market when the house is
   assert.equal(salesPace(rates, 20).pace, 'steady')
   assert.equal(salesPace({...rates, expired: 5}, 20).pace, 'slow_market')
   assert.equal(salesPace({...rates, unassignedFailures: 6}, 20).pace, 'slow_market')
+})
+
+test('the fee on a sale tells which house sold it, and its returns follow', () => {
+  const {sections, live} = kitchen()
+  const sale = (gross, cut, house = 'house-unknown') => ({...mail(food, 'sold', 33, house), gross, cut})
+  const read = (...items) => {
+    sections.auctionResults.data.items = items
+    return ownAuctionData(live, 'fixture', {sections}, null, null, now)
+  }
+  const {results, byHouse} = read(sale(59334, 2966), mail(food, 'expired', 20, 'house-unknown'))
+  assert.equal(results[0].house, 'faction')
+  assert.equal(byHouse.faction[food].sold, 33)
+  assert.equal(byHouse.faction[food].unassignedFailures, 20, 'only one house ever sold it, so the return counts there in full')
+  assert.equal(read(sale(59334, 8900)).results[0].house, 'neutral')
+  assert.equal(read(sale(59334, 8900, 'faction')).results[0].house, 'neutral', 'the fee outranks a guessed match')
+  assert.equal(read(sale(59334, undefined)).results[0].house, 'house-unknown')
+  assert.equal(read(sale(59334, 5933)).results[0].house, 'house-unknown', 'a fee of 10% fits neither house')
+})
+
+test('unsold goods tie up what they bring in, not a far higher cost', () => {
+  const f = kitchen({listed: 100})
+  f.sections.ahScan.data.items[0] = lot(food, 5000, 20)
+  f.sections.ahScan.data.items[1] = lot(meat, 900000, 80)
+  assert.equal(f.read().sellRecommendations.capitalPlan.tiedUpCopper, 500000)
+})
+
+test('pennies are left out for a full purse and kept for a small one', () => {
+  const plan = gold => {
+    const f = kitchen({gold, sold: 5})
+    f.sections.ahScan.data.items[0] = lot(food, 400, 20)
+    f.sections.ahScan.data.items[1] = lot(meat, 100, 80)
+    return f.read().sellRecommendations.capitalPlan
+  }
+  assert.equal(plan(240).rows.length, 0)
+  assert.match(plan(240).reason, /earns too little/)
+  assert.equal(plan(1).rows.length, 1)
+})
+
+test('the plan names at most three deciding facts', () => {
+  for (const options of [{}, {stock: [[food, 202]], listed: 140}, {sold: 2, gold: 3}, {pair: true, station: true}]) {
+    const {reason} = kitchen(options).read().sellRecommendations.capitalPlan
+    assert.ok(reason.split('Limited by ')[1].split(', ').length <= 3, reason)
+  }
+})
+
+test('foods the player trades come first, and the material margin shows without sales', () => {
+  const f = kitchen({pair: true})
+  const roster = f.live.characters.fixture.recipes.Cooking.data.recipes
+  for (const ids of boosts.sameEffect) for (const item of ids) if (![food, steak].includes(item)) {
+    roster.push({id: item + 500000, item, name: String(item), min: 1, mats: [[meat, 1]]})
+    f.snapshot.auctionItems.vendor[item] = [100, null, 0]
+    f.sections.ahScan.data.items.push(lot(item, 90000, 20))
+  }
+  const {effectGroups} = f.wire().structuredContent.sellRecommendations
+  assert.ok(effectGroups.length <= 8)
+  assert.deepEqual(effectGroups[0].stats, {strength: 20})
 })

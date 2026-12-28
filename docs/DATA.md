@@ -72,7 +72,7 @@ When a profession's rank is known but its recipes were never read, `economy` →
 
 ## Craft batches and cash
 
-`craft_plan` uses existing character and market observations. In `sellRecommendations.capitalPlan`, `onHandCopper`, `src` and `as_of` identify the balance. A missing balance leaves `totalCashCopper` unknown and `rows` empty. A repair quote less than a day old reserves `repairCopper`. No upcoming expense is inferred from level alone. `tiedUpCopper` estimates the replacement cost of priced craft outputs in bags, bank, accessible mail and open listings. It is an estimate of exposure, not a second bill.
+`craft_plan` uses existing character and market observations. In `sellRecommendations.capitalPlan`, `onHandCopper`, `src` and `as_of` identify the balance. A missing balance leaves `totalCashCopper` unknown and `rows` empty. A repair quote less than a day old reserves `repairCopper`. No upcoming expense is inferred from level alone. `tiedUpCopper` values priced craft outputs in bags, bank, accessible mail and open listings at the lower of their cost and their asking price. It is an estimate of exposure, not a second bill.
 
 Each row gives the item, house, whole `crafts`, finished `quantity`, optional fractional `expectedUnits`, unit `priceCopper`, `materialsToBuy`, `cashNeededCopper`, `expectedProfitCopper` and estimated `daysToSell` including stock ahead of this batch. A missing sales rate leaves the time unknown. Check the price before buying. Make the listed number of crafts, post up to the suggested quantity for at most 24 hours and check what sold before making more. The total adds only new purchases. Profit still charges replacement value for owned ingredients and a consumed station once per batch.
 

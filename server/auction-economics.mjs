@@ -1,6 +1,8 @@
 // Shared auction arithmetic: what an own listing costs per unit, how much of a market one player can expect,
 // and how far a daily price series has moved. Pure functions over observed numbers, prices in copper.
 
+import {saleCutPercent} from './auction-deposits.mjs'
+
 const DAY = 86_400
 const positive = n => Number.isFinite(n) && n > 0
 export const round2 = n => Math.round(n * 100) / 100
@@ -34,9 +36,19 @@ export function listingUnitPrice({quantity, buyout, unitBuyout}, {posts = [], qu
   return {unitCopper: null, basis: 'unknown'}
 }
 
+// The sale mail names no house, but its fee does: 5% at the faction house, 15% at the neutral one.
+function houseByCut({status, gross, cut}) {
+  if (status !== 'sold' || !(gross >= 100) || !(cut > 0)) return null
+  return Object.keys(saleCutPercent).find(house => Math.abs(cut / gross * 100 - saleCutPercent[house]) < 2) ?? null
+}
+
 // Mail carries no listing ID. Match each own sighting at most once. A historical lot and the
 // Auctions tab can describe the same stack, so use the tab as the newer sighting for that house.
-export function attributeResults(records, houses, lots = [], postings = {}) {
+export function attributeResults(mails, houses, lots = [], postings = {}) {
+  const records = mails.map(r => {
+    const house = houseByCut(r)
+    return house && house !== r.house ? {...r, house, houseBasis: 'sale_cut'} : r
+  })
   const seen = Object.entries(houses ?? {}).flatMap(([house, {at, items}]) => (items ?? []).map(row => ({...row, house, at})))
   for (const lot of lots) {
     if (!['faction', 'neutral'].includes(lot.house)) continue
