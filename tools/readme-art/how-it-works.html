@@ -7,7 +7,6 @@
   Source for docs/assets/how-it-works.png (1600 wide) and how-it-works@2x.png (3200 wide).
   Facts: README (How it works, Privacy and limits, Blizzard policies), docs/DATA.md, docs/CAPABILITIES.md,
   server/*-tools.mjs (nine read-only tools and send_feedback), server/local-mcp.mjs (stdio), server/oauth.mjs (Worker + OAuth).
-  ForeverLink Cloud (cloud/) is not deployed, so it is not shown.
   WoW icons load at render time from ?icons=<file URL of a directory>; they are not committed.
   Brand marks (Simple Icons, CC0) load from ?logos=...&have=... when the renderer finds them (see icons.js).
   Render: tools/readme-art/render.cjs.
@@ -41,10 +40,10 @@
   .group b { display: block; font-size: 27px; font-weight: 600; letter-spacing: -0.015em; }
   .group span { display: block; margin-top: 4px; font-size: 23px; color: var(--soft); }
 
-  /* ---------- Two ways to connect ---------- */
+  /* ---------- Three ways to connect ---------- */
   .routes-head { margin-top: 64px; }
-  .routes { margin-top: 24px; display: grid; grid-template-columns: 1fr 1fr; gap: 28px; }
-  .route { padding: 30px 36px 32px; border-radius: 24px; background: linear-gradient(180deg, var(--panel), var(--panel-lo)); box-shadow: var(--lift); }
+  .routes { margin-top: 24px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; }
+  .route { padding: 30px 30px 32px; border-radius: 24px; background: linear-gradient(180deg, var(--panel), var(--panel-lo)); box-shadow: var(--lift); }
   .route .top { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
   .route b { font-size: 30px; font-weight: 650; letter-spacing: -0.02em; }
   .pill { flex: none; font-size: 22px; font-weight: 550; color: var(--gold); padding: 4px 16px; border-radius: 99px; background: var(--gold-dim); white-space: nowrap; }
@@ -77,15 +76,19 @@
     <div class="groups" id="groups"></div>
   </div>
 
-  <h2 class="routes-head">Two ways to connect</h2>
+  <h2 class="routes-head">Three ways to connect</h2>
   <div class="routes">
     <div class="route">
-      <div class="top"><b>On your PC</b><span class="pill">stdio</span></div>
-      <div class="clients" id="local"></div>
+      <div class="top"><b>ForeverLink Cloud</b></div>
+      <div class="clients" id="cloud"></div>
     </div>
     <div class="route">
-      <div class="top"><b id="cf">Your Cloudflare Worker</b><span class="pill">HTTPS + OAuth</span></div>
+      <div class="top"><b id="cf">Your own Worker</b></div>
       <div class="clients" id="remote"></div>
+    </div>
+    <div class="route">
+      <div class="top"><b>Only on your PC</b></div>
+      <div class="clients" id="local"></div>
     </div>
   </div>
 
@@ -108,12 +111,15 @@ if (aiMarks) {
   n3.insertAdjacentHTML("afterbegin", `<div class="marks">${aiMarks}</div>`);
 }
 
-// Clients per route. Facts: README Local client setup and Self-hosted Cloudflare setup.
+// Clients per route. Facts: README How it works.
 const chip = (name, slug) => `<span class="client">${slug ? mark(slug) : ""}${name}</span>`;
 document.getElementById("local").innerHTML =
-  [["Claude Desktop", "claude"], ["Claude Code", "claude"], ["Codex", "openai"], ["Gemini CLI", "googlegemini"], ["Cursor", "cursor"]]
-    .map(c => chip(...c)).join("") + `<span class="client more">and other local MCP clients</span>`;
-document.getElementById("remote").innerHTML = chip("ChatGPT", "openai") + `<span class="client more">and other remote MCP clients</span>`;
+  [["Claude Code", "claude"], ["Codex", "openai"], ["Gemini CLI", "googlegemini"], ["Cursor", "cursor"]]
+    .map(c => chip(...c)).join("") + `<span class="client more">and others</span>`;
+document.getElementById("cloud").innerHTML =
+  [["ChatGPT", "openai"], ["Claude", "claude"], ["Gemini", "googlegemini"]]
+    .map(c => chip(...c)).join("") + `<span class="client more">and other AI apps</span>`;
+document.getElementById("remote").innerHTML = chip("ChatGPT", "openai") + `<span class="client more">and others</span>`;
 document.getElementById("cf").insertAdjacentHTML("afterbegin", mark("cloudflare"));
 
 // Context groups. Facts: docs/DATA.md families and docs/CAPABILITIES.md views.
@@ -134,7 +140,7 @@ document.getElementById("never").innerHTML = [
   ["inv_misc_eye_01",       "No memory reading", 1],
   ["inv_gizmo_02",          "No input automation", 1],
   ["inv_misc_coin_02",      "No trades or auction posts", 1],
-  ["ability_rogue_disguise","Filters other players"],
+  ["ability_rogue_disguise","Other players only in your group’s boss fights"],
 ].map(g => `<span>${tile(g[0], { sm: 1, ban: g[2] })}${g[1]}</span>`).join("");
 </script>
 </body>

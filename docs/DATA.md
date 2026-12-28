@@ -1,7 +1,7 @@
 # How ForeverLink data syncs
 
 <p align="center">
-  <img src="assets/data-layer.png" alt="Ten kinds of data and 48 fields, by how each updates: 24 live in 1 to 3 seconds, 10 when you open the bank, auction house or mailbox, 1 after a boss pull, 8 within 5 minutes of /reload and 5 from installed addon catalogs. Data flows from WoW Forever to your PC, your own storage, then ChatGPT or Claude through 9 read-only tools. Game memory and chat text are never collected, and other players’ names only for members of your own group in boss encounters. Examples: looting an Arcane Crystal updates gold per hour, closing the auction house feeds price history and craft costs, a boss kill gives your DPS from pull to kill, and a /reload after quest turn-ins marks quest chain steps done." width="100%">
+  <img src="assets/data-layer.png" alt="What ForeverLink reads, and when: live in 1 to 3 seconds, when you open the bank, auction house or a vendor, after a boss pull, within 5 minutes of /reload, and from installed addon catalogs. Data flows from WoW Forever to your PC, then to ForeverLink Cloud, your own Worker or this PC, then ChatGPT or Claude through 9 read-only tools. Game memory, chat text and mail text are never collected." width="100%">
 </p>
 
 Every field reaches the companion by one of five paths:
@@ -101,7 +101,7 @@ To view the hosted service, set the deployer's `CLOUDFLARE_ACCOUNT_ID` and `CLOU
 
 ## Families
 
-The count is every distinct synced field in the [capability reference](CAPABILITIES.md). Values computed when you ask, such as net worth, sell-through or flips, are tool output and are not counted.
+Each field is described in the [capability reference](CAPABILITIES.md). Values computed when you ask, such as net worth, sell-through or flips, are tool output and are not listed.
 
 | Family | Fields | Trigger | Typical delay | Needs |
 |---|---|---|---|---|

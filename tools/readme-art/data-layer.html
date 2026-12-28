@@ -5,7 +5,7 @@
 <title>ForeverLink data layer</title>
 <!--
   Source for docs/assets/data-layer.png (1600 wide) and docs/assets/data-layer-social.png (1200x630).
-  Facts: tools/readme-art/data.py (field list and tempo per field), docs/DATA.md and docs/CAPABILITIES.md.
+  Facts: docs/DATA.md and docs/CAPABILITIES.md.
   Shared look and the icon tile: wow.css. WoW icons load at render time from ?icons=<file URL of a directory>;
   they are not committed.
   Render: tools/readme-art/render.cjs. Add #social to the URL for the 1200x630 card.
@@ -19,16 +19,10 @@
   .matrix thead th b { display: block; font-size: 24px; font-weight: 600; color: var(--ink); letter-spacing: -0.01em; }
   .matrix thead th span { display: block; margin-top: 6px; font-size: 22px; font-weight: 400; color: var(--soft); }
   .matrix th:first-child, .matrix td:first-child { text-align: left; padding-left: 0; width: 470px; }
-  .matrix th:last-child, .matrix td:last-child { text-align: right; padding-right: 0; width: 120px; }
   .matrix tbody td { box-shadow: inset 0 -1px 0 var(--hair); }
   .fam { display: flex; align-items: center; gap: 20px; }
   .matrix tbody td:first-child { font-weight: 500; }
-  .matrix tbody td:last-child { color: var(--soft); }
-  .cell { display: inline-grid; place-items: center; min-width: 52px; height: 40px; padding: 0 12px; border-radius: 10px;
-    background: rgba(243, 236, 223, .07); box-shadow: inset 0 0 0 1px rgba(232, 204, 150, .16); color: var(--ink); font-weight: 600; }
-  .matrix tfoot td { height: 76px; font-weight: 600; color: var(--ink); }
-  .matrix tfoot td:first-child { color: var(--soft); font-weight: 500; }
-  .matrix tfoot td:last-child { color: var(--gold); font-size: 28px; }
+  .dot { display: inline-block; width: 16px; height: 16px; border-radius: 50%; background: var(--gold); vertical-align: middle; }
 
   /* ---------- Flow: where it goes ---------- */
   .flow { margin-top: 72px; display: flex; align-items: stretch; }
@@ -78,12 +72,11 @@
 <body>
 
 <div class="frame">
-  <h1><em>10</em> kinds of data, <em>48</em> fields</h1>
+  <h1>What it reads, and when</h1>
 
   <table class="matrix">
     <thead><tr id="mhead"></tr></thead>
     <tbody id="mbody"></tbody>
-    <tfoot><tr id="mfoot"></tr></tfoot>
   </table>
 
   <div class="flow" id="flow"></div>
@@ -96,48 +89,38 @@
 
 <div class="social">
   <h1>Your WoW Forever character,<br>in <em>ChatGPT</em> or <em>Claude</em></h1>
-  <div class="sub">10 kinds of data, 48 fields, read-only</div>
+  <div class="sub">Gear, bags, quests, professions and auctions, read-only</div>
   <div class="flow" id="sflow"></div>
 </div>
 
 <script src="icons.js"></script>
 <script>
-// Update tempos, in column order. Keys match tools/readme-art/data.py (L live, O open, C combat log, S /reload, K catalog).
+// Update tempos, in column order. L live, O open, C after a pull, S /reload, K catalog.
 const tempos = [
   ["L", "Live", "1–3 s"],
-  ["O", "Panel open", "bank, AH, mailbox"],
-  ["C", "Boss pull", "when log flushes"],
+  ["O", "Panel open", "bank, AH, vendor"],
+  ["C", "Boss pull", "after the fight"],
   ["S", "<code>/reload</code>", "within 5 min"],
   ["K", "Addon catalog", "on addon update"],
 ];
-// Field tempos per family, field by field in the order of tools/readme-art/data.py.
+// How each family updates. Facts: docs/DATA.md "Families". No counts: they went stale with every release.
 const fams = [
-  ["Character & stats",         "LLLLLLLO", "classicon_hunter"],
-  ["Gear & durability",         "LLLOK",    "inv_chest_plate04"],
-  ["Action bars, spells & pet", "LLLLK",    "ability_hunter_beastcall"],
-  ["Quests & chains",           "LOSK",     "inv_scroll_03"],
-  ["Reputation & attunements",  "LSK",      "inv_misc_key_03"],
-  ["Professions & recipes",     "LOSK",     "trade_engraving"],
-  ["Bags, bank & money",        "LOSS",     "inv_misc_bag_08"],
-  ["Auction house & prices",    "OOOOOS",   "inv_misc_coin_01"],
-  ["Farming, loot & income",    "LLLLSS",   "inv_box_01"],
-  ["Combat & encounters",       "LLC",      "inv_sword_04"],
+  ["Character & stats",         "LO",   "classicon_hunter"],
+  ["Gear & durability",         "LOK",  "inv_chest_plate04"],
+  ["Action bars, spells & pet", "LOK",  "ability_hunter_beastcall"],
+  ["Quests & chains",           "LOSK", "inv_scroll_03"],
+  ["Reputation & attunements",  "LSK",  "inv_misc_key_03"],
+  ["Professions & recipes",     "LOSK", "trade_engraving"],
+  ["Bags, bank & money",        "LOS",  "inv_misc_bag_08"],
+  ["Auction house & prices",    "OS",   "inv_misc_coin_01"],
+  ["Farming, loot & income",    "LS",   "inv_box_01"],
+  ["Combat & encounters",       "LC",   "inv_sword_04"],
 ];
-const count = (s, k) => [...s].filter(c => c === k).length;
-const total = fams.reduce((n, f) => n + f[1].length, 0);
-const tally = Object.fromEntries(tempos.map(t => [t[0], fams.reduce((n, f) => n + count(f[1], t[0]), 0)]));
-const expect = { L: 24, O: 10, C: 1, S: 8, K: 5 };
-if (fams.length !== 10 || total !== 48 || tempos.some(t => tally[t[0]] !== expect[t[0]]))
-  throw new Error("field tally mismatch " + JSON.stringify(tally));
-
 document.getElementById("mhead").innerHTML =
-  `<th></th>` + tempos.map(t => `<th><b>${t[1]}</b><span>${t[2]}</span></th>`).join("") + `<th><b>Fields</b><span>&nbsp;</span></th>`;
+  `<th></th>` + tempos.map(t => `<th><b>${t[1]}</b><span>${t[2]}</span></th>`).join("");
 document.getElementById("mbody").innerHTML = fams.map(f =>
   `<tr><td><span class="fam">${tile(f[2])}${f[0].replace("&", "&amp;")}</span></td>` +
-  tempos.map(t => { const n = count(f[1], t[0]); return `<td>${n ? `<span class="cell">${n}</span>` : ""}</td>`; }).join("") +
-  `<td>${f[1].length}</td></tr>`).join("");
-document.getElementById("mfoot").innerHTML =
-  `<td>Total</td>` + tempos.map(t => `<td>${tally[t[0]]}</td>`).join("") + `<td>${total}</td>`;
+  tempos.map(t => `<td>${f[1].includes(t[0]) ? `<i class="dot"></i>` : ""}</td>`).join("") + `</tr>`).join("");
 
 // Path from the game to the assistant. Facts: README and docs/DATA.md.
 const arrow = `<div class="arrow"><svg viewBox="0 0 40 20"><path d="M2 10h34M28 3l8 7-8 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>`;
@@ -148,15 +131,15 @@ const card = (n, i, all) => { const ic = lead(i);  // an empty lead keeps titles
   return `<div class="node${i === all.length - 1 ? " end" : ""}"><div class="lead">${ic}</div><b>${n[0]}</b><span>${n[1]}</span></div>`; };
 const nodes = [
   ["WoW Forever", "ForeverLink addon and the game’s own logs"],
-  ["Your PC", "Companion keeps only your character"],
-  ["Your storage", "This PC or your own Cloudflare Worker"],
+  ["Your PC", "ForeverLink client follows your character"],
+  ["Storage", "ForeverLink Cloud, your own Worker or this PC"],
   ["ChatGPT or Claude", "9 read-only tools"],
 ];
 document.getElementById("flow").innerHTML = nodes.map(card).join(arrow);
 const short = [
   ["WoW Forever", "Addon and game logs"],
-  ["Your PC", "Your character only"],
-  ["Your storage", "This PC or your Worker"],
+  ["Your PC", "ForeverLink client"],
+  ["Storage", "Cloud, your Worker or PC"],
   ["ChatGPT or Claude", "9 read-only tools"],
 ];
 document.getElementById("sflow").innerHTML = short.map(card).join(arrow);
@@ -172,7 +155,7 @@ document.getElementById("examples").innerHTML = examples.map(e =>
   `<div class="ex"><div class="ex-top">${tile(e[3])}<span class="tag">${e[0]}</span></div><div class="do">${e[1]}</div><div class="get"><i>→</i>${e[2]}</div></div>`).join("");
 
 document.getElementById("never").innerHTML = `<h2>Never collected</h2>` +
-  [["inv_misc_eye_01", "Game memory"], ["spell_holy_silence", "Chat text"], ["ability_rogue_disguise", "Other players’ names"]]
+  [["inv_misc_eye_01", "Game memory"], ["spell_holy_silence", "Chat text"], ["inv_misc_note_01", "Mail text"]]
     .map(n => `<span>${tile(n[0], { sm: 1, ban: 1 })}${n[1]}</span>`).join("") +
   `<span class="brand">ForeverLink</span>`;
 
