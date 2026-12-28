@@ -1,6 +1,6 @@
 # ForeverLink capability reference
 
-This reference covers ForeverLink addon 0.4.10. The original channel notes date to 2026-12-05. The [worked examples](EXAMPLES.md) show recorded gameplay answers, and local tests exercise client API variants and data fallbacks.
+This reference follows the current ForeverLink addon. A row names the version when a field needs a newer one. The channel notes date to 2026-12-05. The [worked examples](EXAMPLES.md) show recorded gameplay answers, and local tests exercise client API variants and data fallbacks.
 
 ## Channels
 

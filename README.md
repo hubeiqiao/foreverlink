@@ -73,8 +73,10 @@ Unofficial fan project, not affiliated with Blizzard Entertainment. See [Blizzar
 | --- | --- | --- |
 | *Which quests can I turn in, and what comes next?* | `journal` → `quests`, `chain`, `next` | Objective have/need and completion from your live quest log, chain steps with quest givers and map coordinates where available, and follow-up rewards with item-level gain. |
 | *Am I ready for Onyxia’s Lair?* | `readiness` → `raid` | Whether the Drakefire Amulet is in your bags, plus observed durability, ammo, pet, resistances and buffs, with relevant official changes. |
-| *What can I craft and sell for a profit?* | `economy` → `craft`, `flips` | Reagent costs from your own scans and vendor prices, market depth, bag, bank and mailbox counts per reagent, sell-through from your past auctions, and warnings on stale or thin quotes. |
+| *What should I craft and sell today?* | `economy` → `craft`, `flips` | Reagent costs from your own scans and vendor prices, market depth, bag, bank and mailbox counts per reagent, sell-through from your past auctions, and warnings on stale or thin quotes. |
 | *Where did I earn the most gold per hour this week?* | `activity` → `farm` | Vendor and estimated auction gold per hour by zone or session, the top five items, measured time and hours to your gold goal. |
+| *Why did we wipe, and what should I change?* | `combat` → `encounters` | Your own damage, casts, deaths and idle time, compared with the pull before. Outside China, a combat log adds your group. |
+| *How has my character grown?* | `character` → `detail` | Dated milestones, then against now, and charts where your AI app can draw them. |
 | *Which spells are missing from my action bars?* | `readiness` → `loadout` | Learned spells missing from bars, recommended spells absent from the book and lower ranks in use. Rotation guidance currently covers Hunters. |
 
 See [real ChatGPT conversations](docs/EXAMPLES.md) ([简体中文](docs/EXAMPLES.zh-CN.md)) for full answers to these and other questions.
@@ -99,14 +101,15 @@ Gemini custom apps are US only, for ages 18+ with a personal Google account. On 
 
 | Tool | Views |
 | --- | --- |
-| `character` | sources, overview, detail, status, talents, pvp |
+| `character` | sources, overview, detail, status, talents, pvp, armory |
 | `journal` | quests, chain, attunements, standing, reputation, next, news |
 | `equipment` | upgrades, value |
-| `economy` | wealth, income, price, history, listings, flips, craft |
+| `economy` | wealth, income, price, history, listings, flips, craft, inventory |
 | `activity` | farm, dungeon |
 | `readiness` | raid, loadout |
 | `combat` | encounters, group |
 | `professions` | recipes |
+| `character_card` | overview, raid |
 
 English is the default for localized lookup names. Where a view supports it, pass `lang: "zh"` for available Chinese names. Live names come from the game and English translations may be unavailable in some addon catalogs. Older tool names still resolve, including `whoami` for `character` → `sources`. See the [capability reference](docs/CAPABILITIES.md) for field coverage and the [output contract](docs/PART-D.md) for timestamps, pagination and evidence.
 
@@ -118,21 +121,21 @@ English is the default for localized lookup names. Where a view supports it, pas
 
 The ForeverLink addon alone covers everything in the Live, Panel open and Boss pull columns. The other addons add history, catalogs and ledgers. Compatible versions of DungeonsForeverGear supply item levels, acquisition sources and BiS ranks. [How data syncs](docs/DATA.md) traces six examples end to end, [supported addons](docs/ADDONS.md) lists what each one unlocks, and the [capability reference](docs/CAPABILITIES.md) gives sources, latency and gaps per field.
 
-It also reads everything in the game's own Statistics tab, over your character's whole life: boss kills, deaths, gold earned, quests, professions and PvP. Ask "How many times have I killed General Drakkisath?"
+Beyond gear, bags and quests, you can ask about:
 
-From addon 0.4.67 it reads the rest of your character's panels too: the full character sheet, buffs, both talent specs, spellbook, action bars, reputation, currencies and their caps, Legacy rewards, titles, saved gear sets, stabled pets, mounts, companion pets, toys, appearance counts, completed quests and quest rewards, flight points, and dungeon and raid lockouts by boss.
+- **What to sell.** Every craft that pays, compared at both auction houses and ranked by how well it sells, with materials, workbenches and cooldowns counted. Estimates are marked as estimates.
+- **Prices during the day.** ForeverLink Cloud and your own Worker keep the prices of each full auction scan for seven days.
+- **Auction gear by its real stats**, random suffixes included.
+- **Your fights.** Damage, healing, casts and deaths from the game's built-in damage meter, for bosses and ordinary fights, and whether the last pull fixed what went wrong in the one before. Damage includes your pet's; damage taken is yours alone.
+- **How your character grew.** Dated milestones, then against now, experience per hour, and where your gold came from.
+- **Your whole life in numbers.** Everything in the game's Statistics tab: "How many times have I killed General Drakkisath?"
+- **The rest of your character.** Full character sheet, buffs, both talent specs, spellbook, action bars, reputation, currencies and their caps, Legacy rewards, titles, saved gear sets, mounts, companion pets, toys, appearance counts, completed quests, flight points, and lockouts by boss.
+- **Where things are.** Which bag and slot holds an item, and what each vendor you opened sells and costs.
+- **Hunter pets.** Learned pet abilities, once you open Beast Training, and the pets in your stable.
 
-It also keeps a record of your play, so you can ask how much experience you gain per hour and how long the next level will take, where your gold came from by place and source, and what a creature has dropped for you.
+At the right moment, such as after a wipe or a full auction scan, the addon suggests one question in chat. You can turn that off in the game's options.
 
-From addon 0.4.68 it also reads your own boss fights from the game's built-in damage meter, when the game makes it available: damage, healing, damage taken, casts and deaths, without a combat log. Damage includes your pet's; damage taken is yours alone.
-
-From addon 0.4.69 it can also say which bag and slot an item is in, in your bags and your bank.
-
-From addon 0.4.70 it remembers what each vendor you open sells and what it costs, special currencies included.
-
-From addon 0.4.71 it compares gear in your auction house scan by its real stats, random suffixes included.
-
-From addon 0.4.72 it knows which pet abilities a hunter has learned, once you open Beast Training, and checks your stabled pets before suggesting a new one.
+Some of this needs a recent ForeverLink addon. When yours is too old, the answer says so. [What each version changed](docs/RELEASE-NOTES.md)
 
 ### Addons
 
@@ -316,6 +319,10 @@ The operator in China published a [notice on December 23, 2026](https://ds.163.c
 ## FAQ
 
 **Doesn't ChatGPT already read my Armory?** ForeverLink reads it too: give it your character's name and surname and it pulls gear, enchants, random suffixes, talents, stats, hit from gear and professions from the official Armory. The Armory only updates after you log out and stops at what you wear. The addon adds bags, bank, quests, auction prices, currencies and live updates while you play. [Details](#without-the-addon-the-armory)
+
+**My AI says it isn't connected, or asks me to `/reload` for prices.** It may be reading old saved files instead of ForeverLink. Those change only on `/reload`, logout or exit. In your AI app, open ForeverLink and choose **Connect** or **Authenticate**, then **Approve on this computer**. If the app refuses ForeverLink, [open an issue](https://github.com/hubeiqiao/foreverlink/issues) with its name.
+
+**Windows warns about the installer. Why?** `ForeverLinkSetup.exe` is not digitally signed, so SmartScreen or an antivirus can flag it. Download it only from wowforeverlink.com or this repository. You can [check the file](docs/WINDOWS.md#verify-the-download-optional), read [what to do if Windows removed it](docs/WINDOWS.md#if-windows-removed-the-helper), or start with [the Armory, with nothing to install](#without-the-addon-the-armory).
 
 **Can I use this with no other addons?** Yes. The ForeverLink addon provides live character data and a small saved fallback. Additional addons unlock richer quest, inventory, economy and preparation views. [Supported addons](docs/ADDONS.md)
 

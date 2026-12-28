@@ -1,5 +1,57 @@
 # Release notes
 
+The addon and the helper update by hand. ForeverLink Cloud updates by itself, so what is listed under Cloud needs nothing from you.
+
+## Cloud, December 27, 2026
+
+- Google Antigravity can sign in.
+- When an AI app is not connected, the answer says so and gives the next step.
+- `economy` → `history` lists the price of an item at every full auction scan of the last seven days.
+- Skyborne characters see the quests of their faction.
+
+## 0.4.79
+
+- Helper: when a network cuts the main ForeverLink address, a helper that is already set up uses the other address of the same Cloud.
+- Helper on Windows: it starts again after it ends for any reason. A locked file, a missing drive or a damaged history file no longer stops it.
+- Setup on Windows: it asks the running helper to end, then uses the Windows Restart Manager if it doesn't.
+- Addon: reading the stats of scanned auction gear continues after a `/reload` or logout.
+- Addon: it reports whether the game's damage meter is available and switched on, so an answer can name the exact reason when fight data is missing.
+- Every Windows helper is scanned with Microsoft Defender before release. The installer is not digitally signed, so Windows may still warn.
+
+## 0.4.78
+
+- Addon: less work in any one frame. After looting, bags, gold and quests are read in separate frames.
+- Addon: `/flk perf` shows in chat which step of ForeverLink, or which other addon, had the slowest frames. Nothing is sent.
+
+## 0.4.77
+
+- Addon: quieter while nothing new happens. A buff that only counts down is not sent again, and equipment tooltips are read again only after your gear changes.
+- Addon: work after a loading screen is spread over several frames.
+- Helper: it no longer rewrites the whole auction history with every new log line.
+
+## 0.4.76
+
+- Addon: it records ordinary fights from the game's damage meter, not only bosses, and never names another player's pet as the target.
+- Addon: it reads what each recipe requires, such as a workbench or an oven.
+- Addon: it reads the gear of a large auction house in seconds.
+- Helper: a first connection works on networks that cut the main ForeverLink address.
+
+## 0.4.75
+
+- Addon: it suggests a question in chat at more moments, such as a new wipe, a quest reward choice, full bags, a new level or a new week. You can turn suggestions off under Options → AddOns → ForeverLink.
+- Addon: it counts how often each kind of suggestion is shown and opened. Your question is never sent. Turning suggestions off ends the count.
+
+## 0.4.74
+
+- Addon: gear stats from an auction scan arrive even when another addon finishes the scan first.
+- Addon: the reminder about missing enchants comes before the raid, in a city or an inn, instead of inside it.
+- Addon: the list of learned pet abilities stays when the Beast Training window opens empty.
+
+## 0.4.73
+
+- Setup on Windows: it replaces a running helper by itself. Before, an update could stop with a `PermissionError`.
+- Helper: it follows you to another character at login instead of waiting for a save.
+
 ## Repository layout update
 
 - Companion scripts moved to `companion/`, JavaScript entry points to `server/`, and example configs to `examples/`. The root Windows launcher and npm commands still work.

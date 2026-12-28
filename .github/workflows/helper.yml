@@ -422,7 +422,10 @@ jobs:
 
           files=(addon/*.zip ForeverLinkSetup.exe ForeverLinkSetup-macos SHA256SUMS.txt ForeverLink-plugin.zip helper-manifest.json)
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft > release.json; then
-            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --generate-notes "${files[@]}"
+            gh api "repos/$GITHUB_REPOSITORY/contents/docs/RELEASE-NOTES.md?ref=$TAG" -H 'Accept: application/vnd.github.raw+json' > release-notes.md
+            awk -v head="## ${TAG#v}" '$0 == head { on = 1; next } /^## / { on = 0 } on' release-notes.md > notes.md
+            grep -q '[^[:space:]]' notes.md
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --generate-notes --notes-file notes.md "${files[@]}"
           else
             mkdir existing
             for file in "${files[@]}"; do
