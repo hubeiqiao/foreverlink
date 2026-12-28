@@ -62,6 +62,7 @@ export function effectGroups(ctx, routes, makes) {
     })
     const [, kind, , , stats] = effects.get(learned[0])
     const why = () => !best ? (ctx.zh ? '没有可靠的盈利报价。' : 'No reliable profitable quote.')
+      : best.stop === 'answer_size' ? (ctx.zh ? '值得做，但这次列不下。按专业单独再问一次。' : 'Worth making, but this list is full. Ask again for its profession alone.')
       : !best.make ? (best.stock ? ctx.zh ? '先卖库存。' : 'Sell stock first.' : ctx.zh ? '同类里最划算，但现在不值得做，原因见制作清单。' : 'Best of its kind, but not worth making now. makeList says why.')
       : best.trial ? (ctx.zh ? '销量不确定，只试一份。' : 'Sales uncertain. Test one.')
       : ctx.zh ? '考虑销量和竞争后，预计每天赚得最多。' : 'Best daily profit after allowing for sales and competing stock.'
@@ -84,6 +85,8 @@ function stop(m, reason) {
 }
 
 // Spend only on whole crafts. Each accepted cart consumes stock and depth for all later rows.
+// About fourteen crafts with their materials. The rest of the answer still needs its share.
+const PLAN_BYTES = 6000
 export function capitalPlan(ctx, current, makes, cartFor) {
   const [onHandCopper, as_of, src] = ctx.cash
   const say = (en, zh) => ctx.zh ? zh : en
@@ -118,7 +121,9 @@ export function capitalPlan(ctx, current, makes, cartFor) {
     if (routes.some(r => r.liquidity.salesPerDay === 0)) limits.add(say('no sales', '没有成交'))
   }
   if (!makes.length && !weights.size) limits.add(say('no proven profitable demand or missing prices', '缺少有利润的需求或报价'))
-  for (const m of makes) {
+  // What the player has sold comes before what is only estimated. The order is otherwise kept.
+  const provenFirst = [...makes].sort((a, b) => Number(b.row.liquidity.sold > 0) - Number(a.row.liquidity.sold > 0))
+  for (const m of provenFirst) {
     const {row, daily, trial, risky, stock: existing, usual, failures} = m
     const weight = m.profit || 0
     const {item, bestHouse: house, expectedYield, recipe, liquidity} = row
@@ -204,7 +209,7 @@ export function capitalPlan(ctx, current, makes, cartFor) {
       materialsToBuy, cashNeededCopper, expectedProfitCopper, daysToSell: daily > 0 ? round2((expectedUnits + existing) / daily) : null,
       ...(shared ? {sharesStation: row.stations.map(s => s.name).join('+')} : {}), sold: liquidity.sold, failures, ...(usual ? {usualLot: usual} : {}), ...(liquidity.unassignedFailures ? {confidence: 'low'} : {}), ...(trial ? {trial: true} : {})}
     bytes += new TextEncoder().encode(JSON.stringify(entry)).length
-    if (bytes > 3500) {
+    if (bytes > PLAN_BYTES) {
       limits.add(say('answer size', '篇幅限制'), weight)
       stop(m, 'answer_size')
       continue

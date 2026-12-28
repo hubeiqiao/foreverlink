@@ -11,6 +11,7 @@ The addon and the helper update by hand. ForeverLink Cloud updates by itself, so
 - The crafting plan leaves out profits too small to matter for your gold, and names the three facts that decided its size.
 - Goods you sell every day keep a full day’s batch in a crowded auction house. Dishes cooked together share the cost of one Forge.
 - Expected sales now use a whole day of auction house records. Before, a few quiet hours could hide an item that sells every day.
+- The crafting plan is longer and starts with goods you have sold before.
 
 - Your GearScore, computed from the items you wear with the formula TacoTip uses. No addon update needed.
 - A class without a pet is no longer asked to summon one.

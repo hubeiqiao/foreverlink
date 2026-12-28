@@ -335,3 +335,20 @@ test('a purse that never ran short is not named as the limit', () => {
   assert.match(kitchen({sold: 2}).read().sellRecommendations.capitalPlan.reason, /gold enough/)
   assert.doesNotMatch(kitchen({gold: 3}).read().sellRecommendations.capitalPlan.reason, /gold enough/)
 })
+
+test('goods the player has sold enter the plan before better looking estimates, and a full plan says so', () => {
+  const f = kitchen({sold: 20})
+  f.live.priceHistory = {fixture: {faction: {}, neutral: {}}}
+  const others = Array.from({length: 40}, (_, i) => 3000 + i)
+  for (const id of others) {
+    f.live.characters.fixture.recipes.Cooking.data.recipes.push({id: 20000 + id, item: id, min: 1, name: 'Pie ' + id, mats: [[venison, 1]]})
+    f.sections.ahScan.data.items.push(lot(id, 90000, 20))
+    f.snapshot.auctionItems.vendor[id] = [100, null, 0]
+    f.live.priceHistory.fixture.faction[id] = [3, 2, 1].map((ago, i) => [Math.floor(now / day) - ago, 90000, 90000, 60 - 10 * i])
+  }
+  const {capitalPlan: plan, makeList} = f.read().sellRecommendations
+  assert.equal(plan.rows[0].item, food)
+  assert.ok(plan.rows.length > 8 && plan.rows.length < 41, String(plan.rows.length))
+  assert.match(JSON.stringify(makeList), /answer_size/)
+  assert.ok(JSON.stringify(plan).length < 8000)
+})
