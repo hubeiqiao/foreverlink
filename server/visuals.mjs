@@ -25,8 +25,13 @@ const views = {
   },
   price_history(out, t) {
     const houses = {faction: t('阵营拍卖行', 'faction house'), neutral: t('中立拍卖行', 'neutral house')}
-    return Object.entries(out.series ?? {}).filter(([house]) => houses[house]).flatMap(([house, {days}]) =>
-      chart('line', t('最低价：', 'Lowest price: ') + houses[house], [t('日期', 'day'), t('金', 'gold')], days.filter(row => row.lowest > 0).map(row => [day(row.day), gold(row.lowest)])))
+    return Object.entries(out.series ?? {}).filter(([house]) => houses[house]).flatMap(([house, {days, scans}]) => {
+      const title = t('最低价：', 'Lowest price: ') + houses[house]
+      const daily = chart('line', title, [t('日期', 'day'), t('金', 'gold')], days.filter(row => row.lowest > 0).map(row => [day(row.day), gold(row.lowest)]))
+      // Too few days for a line: draw the scans within them.
+      return daily.length ? daily : chart('line', title, [t('扫描时间（UTC）', 'scan (UTC)'), t('金', 'gold')],
+        (scans?.rows ?? []).filter(([, lowest]) => lowest > 0).map(([at, lowest]) => [at.slice(0, 16).replace('T', ' '), gold(lowest)]))
+    })
   },
   income(out, t, c, now) {
     // Journalator counts more than the addon's own ledger. Never draw the two together.

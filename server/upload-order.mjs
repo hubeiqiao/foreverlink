@@ -64,7 +64,7 @@ function order(doc, clock, kind, now, next, stored, legacyAdvanced) {
 
 // Preserve the age of a cached observation on a fast PC. Simply stamping every
 // future scan with "now" would make the same unopened auction scan look new.
-function boundTime(time, stamp, received) {
+export function boundTime(time, stamp, received) {
   return time > received ? Math.max(0, Math.min(received, time - Math.max(0, stamp - received))) : time
 }
 

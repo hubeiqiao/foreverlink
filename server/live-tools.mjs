@@ -7,7 +7,7 @@ import {ENCHANT_RULE, recipeEffect} from './enchant-effects.mjs'
 import {auctionPurchases} from './auction-purchases.mjs'
 import {levelingPlan, levelingRequest} from './leveling.mjs'
 import {recipeColors, recipeNeeds} from './recipe-colors.mjs'
-import {scanMarks, scanProblem} from './addon-hints.mjs'
+import {scanMarks, scanProblem, scanStepFor} from './addon-hints.mjs'
 import {canonicalClass, identityWarning} from './character-records.mjs'
 import {baseId} from './namesakes.mjs'
 import {craftShopping} from './craft-shopping.mjs'
@@ -34,6 +34,7 @@ import {reputationVendors} from './reputation-vendors.mjs'
 import fishingItems from '../data/fishing-items.json' with {type: 'json'}
 import {newerAddon, readAgain, steps} from './player-steps.mjs'
 import {noProfessions, questNames} from './causes.mjs'
+import {SCAN_DAYS, scanPoints} from './scan-history.mjs'
 
 export const AH_CUT = saleCutPercent.faction / 100
 const NEUTRAL_AH_CUT = saleCutPercent.neutral / 100
@@ -708,16 +709,18 @@ export function archiveScans(id, snapshot, live, identity) {
     ...Object.fromEntries(['faction', 'neutral'].map(house => [house, fullScan(c, snapshot, char, house)]))}
 }
 
-// Adds the newest scan another character made to this answer's saved scans. fullScan keeps preferring a newer own scan.
 // auctionMarket names no realm, so the realm's own price record (market) must match too.
+export const sameHouse = (a, b) => !!a.auctionMarket && a.auctionMarket === b.auctionMarket && a.market === b.market &&
+  !!a.region && a.region.toUpperCase() === b.region?.toUpperCase()
+
+// Adds the newest scan another character made to this answer's saved scans. fullScan keeps preferring a newer own scan.
 export function withSiblingScans(snapshot, rows, now = Date.now() / 1000) {
   const char = snapshot?.characters?.[0]
   if (!char?.auctionMarket) return snapshot
   const houses = {...snapshot.auctionScans?.[char.auctionMarket]}
   let found = false
   for (const row of rows) {
-    if (!row || row.id === char.id || row.auctionMarket !== char.auctionMarket || row.market !== (char.market ?? null) ||
-        !row.region || row.region.toUpperCase() !== snapshot.region?.toUpperCase()) continue
+    if (!row || row.id === char.id || !sameHouse(row, {...char, market: char.market ?? null, region: snapshot.region})) continue
     for (const house of ['faction', 'neutral']) {
       const saved = houses[house] ?? char.savedRecipes?.[scanKey(house)]
       if (!(row[house]?.at > (saved?.at ?? 0)) || row[house].at > now + 60) continue
@@ -1259,7 +1262,7 @@ function priceSeriesRows(live, snapshot, id, snapChar, house, item) {
     : live?.priceHistory?.[id]?.[house]?.[item]) ?? []
 }
 
-export function priceHistoryPointer(live, snapshot, args, item, now) {
+export function priceHistoryPointer(live, snapshot, args, item, now, scanRecord) {
   if (!Number.isSafeInteger(item) || item <= 0) return {}
   const {id, house, lang} = args
   const snapChar = snapshot?.characters?.find(char => char.id === id)
@@ -1267,9 +1270,14 @@ export function priceHistoryPointer(live, snapshot, args, item, now) {
   const today = dayOf(now)
   const days = [...houses, unknownHouse].flatMap(key =>
     priceSeriesRows(live, snapshot, id, snapChar, key, item).map(([day]) => today - day))
-  if (!days.some(age => age >= 0 && age < 60)) return {}
+  const recent = days.some(age => age >= 0 && age < 14)
+  const recorded = scanRecord && houses.some(key => {
+    const at = fullScan(live?.characters?.[id], snapshot, snapChar, key)?.at
+    return at <= now && now - at < SCAN_DAYS * DAY
+  })
+  if (!recorded && !days.some(age => age >= 0 && age < 60)) return {}
   return {history: {tool: 'economy', args: {view: 'history', item: String(item), ...(id ? {id} : {}),
-    ...(house ? {house} : {}), ...(lang ? {lang} : {}), ...(days.some(age => age >= 0 && age < 14) ? {} : {days: 60})}}}
+    ...(house ? {house} : {}), ...(lang ? {lang} : {}), ...(recent || recorded ? {} : {days: 60})}}}
 }
 
 export function inventoryNames(snapshot, char, current, db, lang) {
@@ -1393,7 +1401,7 @@ export function itemEvents(snapshot, live, id, item, db, cache, now, days) {
 
 const historyDays = args => Math.max(1, Math.min(60, Math.floor(args.days ?? 14)))
 
-export function priceHistory(live, snapshot, args, now, db, reference) {
+export function priceHistory(live, snapshot, args, now, db, reference, context) {
   const [id, c] = pickCharacter(live, args, snapshot)
   const snapChar = snapshot?.characters?.find(x => x.id === id)
   const catalog = inventoryNames(snapshot, snapChar, c, db, zh(args) ? 'zh' : 'en')
@@ -1431,7 +1439,10 @@ export function priceHistory(live, snapshot, args, now, db, reference) {
     cautions.push(...warnings(item, used), ...(latest && latest.kind !== used?.kind ? warnings(item, latest) : []))
   }
   const regionReference = reference?.full(item, houses.map(house => series[house].quote))
-  return {item, name: catalog.name(item) || null, nameEvidence: catalog.provenance(item), series, warnings: cautions,
+  const scans = context?.scanRecord?.read && scanPoints(context.scanRecord, item, houses, {now, days, paused: context.syncPaused,
+    scanned: house => series[house].newestScan !== null, step: house => scanProblem(c) ? ' ' + scanStepFor(c, house) : scanMarks(c, [house])})
+  for (const house of scans ? houses : []) series[house].scans = scans.houses[house]
+  return {item, name: catalog.name(item) || null, nameEvidence: catalog.provenance(item), series, ...(scans ? {scanRecord: scans.about} : {}), warnings: cautions,
     coverage: live?.historyCoverage?.[id] ?? null, ...(regionReference ? {regionReference} : {})}
 }
 
@@ -2900,7 +2911,7 @@ export function liveQuery(snapshot, live, name, args = {}, now = Date.now() / 10
   if (name === 'professions') return professions(live, snapshot, args, now, questdb, reference, news, context?.armory)
   if (name === 'dungeon_log') return dungeonLog(live, snapshot, {...args, id}, now, questdb)
   if (name === 'price_history') {
-    const history = priceHistory(live, snapshot, {...args, id}, now, questdb, reference)
+    const history = priceHistory(live, snapshot, {...args, id}, now, questdb, reference, context)
     if (!history.item) return history
     return {...history, ...itemEvents(snapshot, live, id, history.item, questdb, news, now, historyDays(args))}
   }

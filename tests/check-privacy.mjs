@@ -26,6 +26,7 @@ test('slots, scanned gear and failed reads are named too', () => {
     [/could not be read/, /读取失败/], [/counts its own chat suggestions/, /统计它自己在聊天里的提醒/],
     [/your own boss fights/, /你自己的首领战/], [/your ordinary fights/, /以外的普通战斗/], [/each of your recipes requires/, /每个配方需要的/],
     [/whether that meter is on/, /伤害统计是否开启/], [/how far reading that gear got/, /装备读取到哪一步/],
+    [/each of your full scans are kept for seven days/, /每次完整扫描里各物品的最低价和件数保存七天/],
     [/one small daily record per character/, /每个角色保存一份很小的每日记录/]]) {
     assert.match(en, english)
     assert.match(zh, chinese)

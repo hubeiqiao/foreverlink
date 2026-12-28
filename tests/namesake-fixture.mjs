@@ -49,6 +49,9 @@ before(async () => {
               out.push(result)
             } else if (op.ask) {
               out.push((await this.state.callTool(op.ask, op.args ?? {}, {waitForFirstSave: true})).structuredContent)
+            } else if (op.full) {
+              const result = await this.state.callTool(op.full, op.args ?? {}, {waitForFirstSave: true, syncPaused: op.paused})
+              out.push({text: result.content[0].text, bytes: new TextEncoder().encode(JSON.stringify(result)).byteLength})
             } else if (op.sql) {
               out.push(this.ctx.storage.sql.exec(op.sql).toArray())
             } else if (op.meta) {

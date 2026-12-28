@@ -314,6 +314,18 @@ const options = {
               daily: sql.exec('SELECT coalesce(sum(count),0) AS n FROM raid_event_daily').one().n}
           } finally { Date.now = epoch }
         }
+        async fixtureScanRows(now) {
+          const epoch = Date.now
+          try {
+            if (now) {
+              Date.now = () => now
+              await this.alarm()
+            }
+            const {sql} = this.ctx.storage
+            const table = sql.exec("SELECT name FROM sqlite_master WHERE name = 'scan_history'").toArray().length
+            return {alarm: await this.ctx.storage.getAlarm(), rows: table ? sql.exec('SELECT house, at FROM scan_history ORDER BY at').toArray() : []}
+          } finally { Date.now = epoch }
+        }
         fixtureGroupRows() {
           const {sql} = this.ctx.storage
           return {groups: sql.exec('SELECT count(*) AS n FROM raid_event').one().n, fights: sql.exec('SELECT count(*) AS n FROM combat_event').one().n,
@@ -6847,6 +6859,30 @@ await test('a stored Armory page is deleted after 30 days although the player ne
   assert.ok(after.next > expires + 30 * day, 'the account itself keeps its idle deadline')
 }))
 
+await test('each full scan is listed by the economy tool, expires by alarm, and goes with the account', () => runtime(async f => {
+  const connect = async () => {
+    const owner = await f.signUp()
+    return {owner, token: (await f.link(owner, await (await f.register(callbacks[0])).json())).access_token, stub: await f.account(owner.account_id)}
+  }
+  const a = await connect(), b = await connect(), id = 'fixture-a', now = Math.floor(Date.now() / 1000), stats = {source: 'general.log', eventTime: now - 9000, data: {rangedCrit: 25}}
+  const scan = (at, price) => ({version: 1, generation: (at + 1) * 1000, priceHistory: {}, scans: {[id]: {ahScan: {
+    eventTime: at, source: 'general.log', data: {at, market: 'faction', items: [[2589, price, 0, 5, price]]}}}}})
+  for (const {owner} of [a, b]) assert.equal((await f.put('/live', owner.upload_token, {version: 1, region: 'US', currentCharacter: id, updatedAt: now - 9000,
+    heartbeat: {gameRunning: true, at: now - 9000}, characters: {[id]: {sections: {stats}, events: []}}})).status, 204)
+  const times = [now - 8000, now - 4400, now - 800]
+  for (const [i, at] of times.entries()) assert.equal((await f.put('/live/market', a.owner.upload_token, scan(at, 100 + i))).status, 204)
+  const read = async token => (await (await f.mcp(token, 'tools/call', {name: 'economy', arguments: {view: 'history', item: '2589'}})).json()).result.structuredContent
+  assert.deepEqual((await read(a.token)).series.faction.scans.rows.map(row => row.slice(1)), [[100, 5], [101, 5], [102, 5]])
+  assert.deepEqual((await read(b.token)).series.faction.scans.rows, [], 'another account has none of them')
+  const expires = (times[0] + 7 * 86400) * 1000 + 1
+  const stored = await a.stub.fixtureScanRows()
+  assert.equal(stored.rows.length, 3)
+  assert.ok(stored.alarm <= expires, 'the alarm is set for the first scan that expires')
+  assert.deepEqual((await a.stub.fixtureScanRows(expires + 1000)).rows.map(row => row.at), times.slice(1))
+  assert.equal((await f.request('/v1/accounts/me', {method: 'DELETE', headers: auth(a.owner.upload_token)})).status, 204)
+  assert.deepEqual((await (await f.account(a.owner.account_id)).fixtureScanRows()).rows, [])
+}))
+
 await test('enrollment pressure pauses new accounts on both origins while existing tools remain available', () => runtime(async f => {
   const owner = await f.signUp()
   const client = await (await f.register(callbacks[0])).json()
@@ -6980,6 +7016,9 @@ await test('the CN pause refuses only CN uploads, for a day, and saved data stay
   await f.reconfigure({CN_SYNC_PAUSED: '1'})
   await paused(await f.put('/live', owner.upload_token, cn.live(0)))
   await paused(await f.put('/snapshot', owner.upload_token, cn.save))
+  await paused(await f.put('/live/market', owner.upload_token, {version: 1, generation: cn.at * 1000, priceHistory: {}, scans: {'fixture-a': {ahScan: {
+    eventTime: cn.at, source: 'general.log', data: {at: cn.at, market: 'faction', items: [[2589, 100, 0, 5, 100]]}}}}}))
+  assert.deepEqual((await (await f.account(owner.account_id)).fixtureScanRows()).rows, [])
   // This upload names no region, so the stored one decides.
   await paused(await f.put('/live/combat', owner.upload_token, cn.delta([cn.fight('two', 100)])))
   await paused(await f.request('/live/socket', {headers: {...auth(owner.upload_token), Upgrade: 'websocket'}}))

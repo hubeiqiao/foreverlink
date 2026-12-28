@@ -55,6 +55,8 @@ function resultItems(name, args, out, live, char) {
 }
 
 const scanSteps = ['auction_scan', 'scan_detail', 'install:Auctionator']
+// A public price does not replace the scans that show how the player's own prices moved.
+const needless = out => Object.values(out.series ?? {}).some(row => row?.scans?.next) ? [] : scanSteps
 function withoutScanHint(out, lang) {
   const {addonHint, additionalAddonHints = [], ...rest} = out
   const hints = [addonHint, ...additionalAddonHints].filter(Boolean)
@@ -62,11 +64,11 @@ function withoutScanHint(out, lang) {
   const answered = hint => hint.addon === 'Auctionator' || (hint.action === 'install' && hint.addon === 'ForeverLink' && (out.houses || out.series))
   if (out.refreshPrice) {
     const {refreshPrice, ...current} = out
-    return withoutScanHint(withoutSteps(current, scanSteps, lang), lang)
+    return withoutScanHint(withoutSteps(current, needless(out), lang), lang)
   }
   if (!hints.some(answered) || out.buyAndVendor) return out
   const [first, ...more] = hints.filter(hint => !answered(hint))
-  return {...withoutSteps(rest, [...scanSteps, ...hints.some(hint => hint.addon === 'ForeverLink' && answered(hint)) ? ['helper_install'] : []], lang), why: 'Your own scans have no price here. Use publicMarket.', ...(first ? {addonHint: first} : {}), ...(more.length ? {additionalAddonHints: more} : {})}
+  return {...withoutSteps(rest, [...needless(out), ...hints.some(hint => hint.addon === 'ForeverLink' && answered(hint)) ? ['helper_install'] : []], lang), why: 'Your own scans have no price here. Use publicMarket.', ...(first ? {addonHint: first} : {}), ...(more.length ? {additionalAddonHints: more} : {})}
 }
 
 function addBlock(result, block, lang) {

@@ -23,12 +23,13 @@ import {dateByEquipment, baseId, claimRecord, derivedId, heldId, isolateLogin, i
   renameLive, sameGear, saveOwner, separated, splitHistory, uncertainAfter, waits, withdrawBagRows, withoutUncertain} from './namesakes.mjs'
 import {preRaidRequest} from './pre-raid.mjs'
 import {levelingRequest} from './leveling.mjs'
-import {archiveScans, archiveStock, craftReportRequested, dungeonSince, feedStatus, inventoryNames, marketNotesRequested, marketScanTimes, observedCharacterName, withSiblingScans} from './live-tools.mjs'
+import {archiveScans, archiveStock, craftReportRequested, dungeonSince, feedStatus, inventoryNames, marketNotesRequested, marketScanTimes, observedCharacterName, sameHouse, withSiblingScans} from './live-tools.mjs'
 import {mergeSavedBank} from './bank.mjs'
 import {mergeHistories} from './history-schema.mjs'
 import {dayOf, dropGrowth, foldGrowth, newKinds} from './growth-record.mjs'
 import {isGrowthSection} from './growth.mjs'
-import {boundSection, documentOrder, generation, latestAt, liveOrder} from './upload-order.mjs'
+import {ScanHistory} from './scan-history.mjs'
+import {boundSection, boundTime, documentOrder, generation, latestAt, liveOrder} from './upload-order.mjs'
 import {PURGE_CN_GROUP_ROWS, dropGroupData, dropGroupMembers, groupDataBlock, knownRegion, ownEncounter, regionsIn} from './group-data.mjs'
 
 const checkpointInterval = 2 * 60 * 60_000
@@ -122,6 +123,8 @@ export class LiveState extends DurableObject {
   #usageStore
   #usageDay
   #recipes
+  #scans
+  #scanExpiry
 
   #foreverRecipe(request) {
     this.#recipes ??= new WuxianRecipeCache(this.ctx.storage.kv)
@@ -177,6 +180,7 @@ export class LiveState extends DurableObject {
       ctx.storage.sql.exec(`CREATE INDEX IF NOT EXISTS ${index} ON ${table} (at)`)
     }
     this.#migrateHistory()
+    this.#scans = new ScanHistory(ctx.storage)
     // Older objects may already have group rows but no expiry alarm.
     const next = this.pruneExpired()
     if (Number.isFinite(next)) ctx.blockConcurrencyWhile(() => this.#wakeAt(next))
@@ -199,7 +203,7 @@ export class LiveState extends DurableObject {
     return expires
   }
 
-  pruneExpired() { return Math.min(this.pruneRaids(), this.pruneArmory()) }
+  pruneExpired() { return Math.min(this.pruneRaids(), this.pruneArmory(), this.#scans.prune()) }
 
   async #wakeAt(next) {
     if (!Number.isFinite(next)) return
@@ -544,6 +548,7 @@ export class LiveState extends DurableObject {
           if (uncertain(at)) sql.exec(`DELETE FROM ${table} WHERE owner = ? AND key = ?`, id, key)
         }
       }
+      for (const row of this.#scans.waiting(id)) if (row.at >= from && uncertain(row.at)) this.#scans.drop(id, row)
       const growth = this.#growth(id)
       if (growth) {
         const kept = dropGrowth(growth, uncertain)
@@ -681,6 +686,7 @@ export class LiveState extends DurableObject {
 
   #holdMarket(doc) {
     const [base] = Object.keys(doc.scans), before = this.#held()
+    this.#recordScans(heldId(base), doc.scans[base], {stamp: generation(doc), received: Date.now()})
     const same = before?.base === base ? before : undefined
     const scans = {...doc.scans[base]}
     for (const [key, scan] of Object.entries(same?.doc.scans[base] ?? {})) {
@@ -693,13 +699,30 @@ export class LiveState extends DurableObject {
     return {held: true}
   }
 
+  // Keeps the prices of each accepted full scan (server/scan-history.mjs). With a stamp the scan still waits for its owner.
+  #recordScans(owner, scans, held) {
+    try {
+      let added = false
+      for (const [key, scan] of Object.entries(scans ?? {})) {
+        const at = scan?.data?.at
+        added = this.#scans.add(owner, key, scan?.data, held ? boundTime(at, held.stamp / 1000, held.received / 1000) : null) || added
+      }
+      if (added) this.#scanExpiry = this.#scans.prune()
+    } catch (error) {
+      // An extra must not refuse the upload that carries it.
+      console.error('Scan history not recorded', error?.name)
+    }
+  }
+
   // After a /live, file what it proved. A namesake's part goes to the namesake.
   #fileHeld(owner) {
     const base = baseId(owner), family = this.#family(base), held = this.#held(), {sql} = this.ctx.storage
     if (held?.base === base) {
       const {received, doc} = held, waiting = {}
+      // Held by a version that kept no history.
+      this.#recordScans(heldId(base), doc.scans[base], {stamp: generation(doc), received})
       if (!family?.strict) {
-        if (!this.#identity(owner)?.collision) this.putMarket(doc)
+        if (!this.#identity(owner)?.collision) this.putMarket(doc, undefined, false)
       } else for (const [key, scan] of Object.entries(doc.scans[base])) {
         const at = scan.data.at, id = ownerAt(family, at)?.id
         if (id === owner || this.hasAlt(id)) this.#fileScan(id, id === owner, key, scan, generation(doc), received)
@@ -707,6 +730,11 @@ export class LiveState extends DurableObject {
       }
       if (!Object.keys(waiting).length) this.#saveHeld(null)
       else if (Object.keys(waiting).length < Object.keys(doc.scans[base]).length) this.#saveHeld({...held, doc: {...doc, scans: {[base]: waiting}}})
+    }
+    for (const row of this.#scans.waiting(heldId(base))) {
+      const id = family?.strict ? ownerAt(family, row.at)?.id : this.#identity(owner)?.collision ? undefined : owner
+      if (id) this.#scans.file(heldId(base), row, id)
+      else if (!family?.strict || !waits(family, row.at)) this.#scans.drop(heldId(base), row)
     }
     if (!family?.strict) return
     for (const {table} of histories.filter(({field}) => field !== 'farm')) {
@@ -725,7 +753,7 @@ export class LiveState extends DurableObject {
     boundSection(scan, stamp / 1000, received / 1000)
     const market = active ? this.market()?.value : this.#altMarket(id)
     if (market?.scans?.[id]?.[key]?.data?.at >= scan.data.at) return
-    if (active) this.putMarket({version: 1, scans: {[id]: {[key]: scan}}, priceHistory: market?.priceHistory ?? {}})
+    if (active) this.putMarket({version: 1, scans: {[id]: {[key]: scan}}, priceHistory: market?.priceHistory ?? {}}, undefined, false)
     else this.replace('z' + id + ':m', JSON.stringify({version: 1, priceHistory: {}, ...market, scans: {...market?.scans, [id]: {...market?.scans?.[id], [key]: scan}}}))
   }
 
@@ -886,9 +914,15 @@ export class LiveState extends DurableObject {
       this.altScanTimes.set(id, known)
     }
     const {row} = known
-    if (!row || row.auctionMarket !== own.auctionMarket || row.market !== own.market ||
-        !['faction', 'neutral'].some(house => row[house].at > (own[house]?.at ?? 0))) return null
+    if (!row || !sameHouse(row, own) || !['faction', 'neutral'].some(house => row[house].at > (own[house]?.at ?? 0))) return null
     return scans ?? read()
+  }
+
+  // The player's other characters whose scans are of the same auction house.
+  #houseMates(own, rows, current) {
+    if (!own) return []
+    const known = [...rows.filter(row => row && row.id === current), ...[...this.altScanTimes?.values() ?? []].map(({row}) => row)]
+    return known.filter(row => row && row.id !== own.id && sameHouse(row, own)).map(row => row.id)
   }
 
   officialNews() {
@@ -1056,6 +1090,9 @@ export class LiveState extends DurableObject {
         }
       }
     }
+    // Read only by the price history of one item, once its ID is known.
+    const scanOwners = name === 'price_history' && !scalar && owner ? [owner, ...this.#houseMates(ownScans, scanRows, alt && current)] : null
+    const scanRecord = scanOwners ? {read: (house, item, from) => this.#scans.read(scanOwners, house, item, from)} : name === 'price' && owner ? {} : undefined
     const growth = name === 'character' && isGrowthSection(args.section) && owner
     const input = assembleState(scanRows ? withSiblingScans(snapshot, scanRows) : snapshot, state, db, {
       armory, armoryOnly, referencePrices, cloudUpload, current, knownCharacters, altStock, identity, otherNames,
@@ -1065,7 +1102,7 @@ export class LiveState extends DurableObject {
       ...(growth ? {growth: this.#growth(owner)} : {}),
       raid: name === 'raid_combat' ? this.getRaid(owner, args.encounter) : null,
       histories: name === 'whoami' ? this.historyStatus(owner) : null,
-      scanTimes, region: this.characterRegion(owner), syncPaused: paused, arriving,
+      scanTimes, scanRecord, region: this.characterRegion(owner), syncPaused: paused, arriving,
     })
     if (this.env.hosted) hideMixedStorage(input)
     // Only this response carries the transient connection state. Never persist it or mark an alt.
@@ -1251,9 +1288,9 @@ export class LiveState extends DurableObject {
       if (this.env.hosted && doc.currentCharacter) this.#fileHeld(doc.currentCharacter)
       return result
     })
-    if (hasGroups && saved !== false && !saved?.rejected) {
-      await this.ctx.blockConcurrencyWhile(() => this.#wakeAt(this.pruneRaids()))
-    }
+    const next = Math.min(hasGroups && saved !== false && !saved?.rejected ? this.pruneRaids() : Infinity, this.#scanExpiry ?? Infinity)
+    this.#scanExpiry = undefined
+    if (Number.isFinite(next)) await this.ctx.blockConcurrencyWhile(() => this.#wakeAt(next))
     return saved
   }
 
@@ -1384,7 +1421,7 @@ export class LiveState extends DurableObject {
     return this.marketDocument
   }
 
-  putMarket(doc, receivedAt) {
+  putMarket(doc, receivedAt, record = true) {
     const old = this.market()
     const previous = old && (old.projected ? old.value : projectMarket(old.value))
     if (this.env.hosted && doc.generation != null) {
@@ -1397,6 +1434,10 @@ export class LiveState extends DurableObject {
           historyCoverage: previous.historyCoverage}
         if (this.env.hosted && old.value.uploadClock) doc.uploadClock = old.value.uploadClock
       } else if (!this.env.hosted && generation(doc) < generation(previous)) return false
+    }
+    // Before the merge below, so that an older scan that arrives late is kept as well.
+    if (record) for (const [id, scans] of Object.entries(doc.scans ?? {})) this.#recordScans(id, scans)
+    if (old) {
       doc.scans = Object.assign(Object.create(null), doc.scans)
       for (const [id, rows] of Object.entries(previous.scans || {})) {
         const next = doc.scans[id] ??= {}

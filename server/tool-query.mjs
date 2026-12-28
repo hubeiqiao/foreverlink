@@ -656,7 +656,7 @@ function queryTool(name, args, input, now, reference = null) {
     }
   }
   if (name === 'price') {
-    const out = priceNow(d, live, args, now, db, reference)
+    const out = priceNow(d, live, args, now, db, reference, input.scanRecord)
     if (out.regionReference?.trend) Object.assign(out,
       itemEvents(d, live, id, out.item ?? Number(args.item), db, input.news, now, 30))
     return out
@@ -666,7 +666,7 @@ function queryTool(name, args, input, now, reference = null) {
 }
 
 // Auctionator's saved minimum when it has one, else the latest observed scan per house, by ID or exact name.
-function priceNow(d, live, args, now, db, reference) {
+function priceNow(d, live, args, now, db, reference, scanRecord) {
   const character = d?.characters?.find(row => row.id === args.id)
   const facts = vendorFacts(live?.characters?.[args.id], character, d)
   const deposits = item => Object.fromEntries(['faction', 'neutral'].map(house =>
@@ -686,7 +686,7 @@ function priceNow(d, live, args, now, db, reference) {
     const regionReference = h?.regionReference
     return {...saved, itemRecognized: true,
       ...(h ? {...h.nameEvidence, houses: quotes(h), warnings: h.warnings ?? [], deposits: deposits(Number(args.item)), depositNote} : {}),
-      ...priceHistoryPointer(live, d, args, Number(args.item), now), ...(regionReference ? {regionReference} : {})}
+      ...priceHistoryPointer(live, d, args, Number(args.item), now, scanRecord), ...(regionReference ? {regionReference} : {})}
   }
   const h = history()
   if (!h.item) return {status: h.status, itemRecognized: h.status === 'ambiguous' ? null : false,
@@ -700,7 +700,7 @@ function priceNow(d, live, args, now, db, reference) {
   return {item: h.item, name: h.name, ...h.nameEvidence, itemRecognized: true, status: known ? 'known' : 'unknown', houses, warnings: h.warnings ?? [],
     ...(minimum ? {copper: minimum.copper, house: minimum.house, kind: minimum.kind, scanDay: minimum.day} : {}),
     deposits: deposits(h.item), depositNote,
-    ...priceHistoryPointer(live, d, args, h.item, now),
+    ...priceHistoryPointer(live, d, args, h.item, now, scanRecord),
     ...(h.regionReference ? {regionReference: h.regionReference} : {}),
     ...(known ? {} : {value: null, why: Object.values(h.series ?? {}).some(row => row?.newestScan)
       ? 'Your newest full scan has no row for this item.' : 'No auction observation for this item in either house.'})}
