@@ -65,13 +65,18 @@ function CreateFrame(kind, name)
   local f = { events = {} }
   createdFrames[#createdFrames + 1] = f
   function f:RegisterEvent(e) self.events[e] = true end
-  if scenario == "craft-cooldowns" and (arg[3] == "unit-event" or arg[3] == "unit-fallback") then
+  if scenario == "aura-events" and arg[3] ~= "absent"
+    or scenario == "craft-cooldowns" and (arg[3] == "unit-event" or arg[3] == "unit-fallback") then
     function f:RegisterUnitEvent(e, unit)
+      if arg[3] == "throws" then error("unsupported unit event") end
       if arg[3] == "unit-fallback" then return false end
       self.events[e] = unit
     end
   end
-  function f:SetScript(_, fn) handlers[#handlers + 1] = fn end
+  function f:SetScript(script, fn)
+    if script == "OnEvent" then self.onEvent = fn end
+    handlers[#handlers + 1] = fn
+  end
   function f:SetSize() end
   function f:SetMaxLines() end
   function f:SetFontObject() end
@@ -776,6 +781,7 @@ if scenario == "mail" then
   end
   function GetInboxText() error("mail body read") end
 end
+function IsAddOnLoaded(name) return name == "Auctionator" end
 Auctionator = { API = { v1 = {
   GetAuctionPriceByItemID = function(_, id) return ahPrices[id] end,
   GetAuctionAgeByItemID = function(_, id) return 0 end,
@@ -1344,6 +1350,160 @@ if scenario == "recipes-replay" then
 end
 fire("ADDON_LOADED", "ForeverLink")
 fire("PLAYER_ENTERING_WORLD")
+if scenario == "aura-events" then
+  drain()
+  local calls, reads = 0, 0
+  C_UnitAuras.GetAuraDataByIndex = function(_, i) if i == 1 then reads = reads + 1 end end
+  local function dispatch(unit)
+    for _, f in ipairs(createdFrames) do
+      local filter = f.events.UNIT_AURA
+      if filter == true or filter == unit then
+        calls = calls + 1
+        f:onEvent("UNIT_AURA", unit)
+      end
+    end
+  end
+  for i = 1, 100 do dispatch("raid" .. (i % 40 + 1)) end
+  drain()
+  assert(reads == 0, "another unit triggered a player read")
+  attackPower = 915
+  dispatch("player"); drain()
+  io.write("UNIT_AURA ", arg[3], " calls=", calls, " player reads=", reads, "\n")
+  assert(reads == 1 and ForeverLinkDB.last.stats.body:find("915"), "player buffs or stats not refreshed")
+  assert(calls == (arg[3] == "unit-event" and 1 or 101), "wrong UNIT_AURA registration")
+  return
+end
+
+if scenario == "partial-auras" then
+  drain()
+  local secret = setmetatable({}, {__index = function() error("secret aura indexed") end})
+  function issecretvalue(v) return rawequal(v, secret) end
+  local full, changed = false, false
+  local function read(_, i)
+    if i == 1 then return {name = "First", spellId = 101, expirationTime = 130} end
+    if full then if i == 2 then return {name = "Last", spellId = 102} end; return end
+    if i == 2 then return {name = secret} end
+    if i == 3 then error("one slot refused") end
+    if i == 4 then return secret end
+    if i == 5 then return {name = changed and "Changed" or "Last", spellId = 102} end
+  end
+  C_UnitAuras.GetAuraDataByIndex = read
+  if arg[3] == "hybrid" then UnitBuff = function() return nil end end
+  if arg[3] == "legacy" then
+    C_UnitAuras = nil
+    function UnitBuff(unit, i)
+      local row = read(unit, i)
+      if rawequal(row, secret) then return secret end
+      if row then return row.name, nil, "icon", 1, nil, 60, row.expirationTime, nil, nil, nil, row.spellId end
+    end
+  end
+  local function refresh()
+    now = now + 1
+    fire("UNIT_AURA", "player"); drain()
+    local last
+    for _, line in ipairs(lines) do if line:find("!FLK2:hiddenNow", 1, true) then last = line end end
+    return (last or ""):gsub('\\"', '"')
+  end
+  local marker = refresh()
+  assert(marker:find('"partialBuffs"', 1, true) and marker:find("First") and marker:find("Last"), "readable rows lost")
+  assert(marker:find('"kinds":["auras"]', 1, true) and marker:find('"remainingSeconds":30', 1, true), "missing marker or duration")
+  assert(ForeverLinkDB.last["auras.unavailable"] and not ForeverLinkDB.last.auras, "old list still implies missing buffs")
+  if arg[3] == "capture" then io.write(table.concat(lines, "\n"), "\n"); return end
+  lines = {}
+  assert(refresh() == "", "unchanged partial repeated")
+  changed = true
+  assert(refresh():find("Changed"), "new readable rows lost while hidden")
+  changed, full = false, true
+  assert(refresh():find('"kinds":[]', 1, true) and ForeverLinkDB.last.auras.body:find("Last") and not ForeverLinkDB.last["auras.unavailable"], "full read did not recover")
+  full = false
+  assert(refresh():find("First"), "identical rows hid a change of completeness")
+  full = true
+  assert(refresh():find('"kinds":[]', 1, true), "identical rows kept the hidden marker")
+  return
+end
+
+if scenario == "partial-owned" then
+  drain()
+  local full, rows, secret = true, {}, {}
+  function issecretvalue(v) return rawequal(v, secret) end
+  C_AuctionHouse = {
+    HasFullOwnedAuctionResults = function() return full end,
+    QueryOwnedAuctions = function() queries = queries + 1 end,
+    GetNumOwnedAuctions = function() return #rows end,
+    GetOwnedAuctionInfo = function(i) return rows[i] end,
+  }
+  local active = {itemKey = {itemID = 2453}, status = 0, quantity = 1, buyoutAmount = 500, bidAmount = 300}
+  local function sold(id)
+    return {auctionID = id, itemKey = {itemID = 2452}, status = 1, quantity = 2, bidAmount = 700}
+  end
+  local function update(...)
+    rows, now = {...}, now + 1
+    fire("OWNED_AUCTIONS_UPDATED")
+  end
+  fire("AUCTION_HOUSE_SHOW")
+  update(active, sold(nil)); drain()
+  local db, house = ForeverLinkCharDB, ForeverLinkDB.ahVisits[1].market
+  local saved, lots, bids = db.auctions[house], db.auctionLots, db.auctionBids.own[house]
+  fire("AUCTION_HOUSE_CLOSED"); drain(); fire("AUCTION_HOUSE_SHOW")
+  full = false
+  update(); drain()
+  assert(db.auctions[house] == saved and db.auctionLots == lots and db.auctionBids.own[house] == bids, "partial retired listings, lots or bids")
+  assert(queries == 1, "partial cancelled the fallback query")
+  local unread = sold(12)
+  unread.bidAmount = secret
+  update(sold(11), {}, {itemKey = secret}, unread)
+  assert(#db.pendingAuctions.owned == 3 and not db.pendingAuctions.owned[3].gross, "sold rows around a cache hole lost")
+  update(sold(11), sold(12), sold(12))
+  assert(db.pendingAuctions.owned[3].gross == 700, "missing sale amount not filled on a later read")
+  update(sold(nil))
+  assert(#db.pendingAuctions.owned == 3 and not db.pendingAuctions.owned[1].left, "partial retired or duplicated a sale")
+  assert(db.auctions[house] == saved and db.auctionLots == lots, "partial rewrote the house")
+  full = true
+  update({itemKey = {itemID = 2453}, status = 0, quantity = 1, buyoutAmount = secret})
+  assert(db.auctions[house] == saved, "a hidden buyout became a zero-price listing")
+  update(sold(11), sold(12), sold(nil))
+  assert(#db.pendingAuctions.owned == 3 and #db.auctions[house].items == 0, "full update failed to reconcile")
+  return
+end
+
+if scenario == "price-source" then
+  local api, mode = Auctionator.API.v1, arg[3]
+  local secret = {}
+  function issecretvalue(v) return rawequal(v, secret) end
+  local function loaded(name) assert(name == "Auctionator"); return mode == "genuine" end
+  if mode == "legacy" then IsAddOnLoaded = loaded else C_AddOns = {IsAddOnLoaded = loaded} end
+  if mode == "hidden-price" then ahPrices[2453] = secret end
+  if mode ~= "unknown" then
+    api.IsAuctionDataExactByItemID = function(caller, id)
+      assert(caller == "ForeverLink")
+      if mode == "throws" then error("no exactness") end
+      if mode == "secret" then return secret end
+      return id == 2453
+    end
+  end
+  drain()
+  local genuine = mode == "genuine"
+  if not genuine then assert(not ForeverLinkDB.last.prices.body:find('"min"'), "attributed before visiting a house") end
+  fire("AUCTION_HOUSE_SHOW"); fire("AUCTION_HOUSE_CLOSED"); drain()
+  local body = ForeverLinkDB.last.prices.body
+  local house = ForeverLinkDB.ahVisits[1].market
+  local seen = ForeverLinkCharDB.priceSeen[house]
+  assert((body:find('"source":"Auctionator"', 1, true) ~= nil) == genuine, "wrong provider")
+  assert(body:find('"id":2452', 1, true) and body:find('"vendor"', 1, true), "item metadata lost")
+  local exact = genuine or mode == "mixed" or mode == "legacy"
+  assert((body:find('"min":120', 1, true) ~= nil) == exact and (seen[2453] == 120) == exact, "wrong exact price")
+  assert((body:find('"min":85', 1, true) ~= nil) == genuine and (seen[2452] == 85) == genuine, "regional price leaked")
+  assert(select(2, body:gsub('"ageDays"', "")) == (genuine and 2 or exact and 1 or 0), "orphan price age")
+  C_AuctionHouse = {
+    GetNumOwnedAuctions = function() return 1 end,
+    GetOwnedAuctionInfo = function() return {itemKey = {itemID = 2452}, status = 0, quantity = 10, buyoutAmount = 85} end,
+  }
+  fire("AUCTION_HOUSE_SHOW"); fire("OWNED_AUCTIONS_UPDATED")
+  local lot = ForeverLinkCharDB.auctions[house].items[1]
+  assert(lot.buyout == (genuine and 850 or 85), "regional price used to infer a listing total")
+  return
+end
+
 if scenario == "craft-cooldowns" and arg[3] == "discovery" then
   local function measure()
     local f = craftFixture

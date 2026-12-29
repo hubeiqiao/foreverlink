@@ -2,6 +2,12 @@
 
 The addon and the helper update by hand. ForeverLink Cloud updates by itself, so what is listed under Cloud needs nothing from you.
 
+## Next addon version
+
+- If the game hides one buff, ForeverLink keeps reading the others. Until the server can show partial lists, a mixed read reports unknown. On supported clients, only your own buff changes trigger the addon.
+- While the Auctions tab loads, your listings and bids stay intact. ForeverLink records new sales as they appear and matches them on the next update.
+- When another addon provides prices through Auctionator’s API, ForeverLink only uses prices confirmed for the auction house you visited. Regional estimates no longer count as local quotes.
+
 ## Cloud, December 29, 2026
 
 - If the Windows helper stays offline, your AI app now also tells you how to repair an install that was once run as administrator.

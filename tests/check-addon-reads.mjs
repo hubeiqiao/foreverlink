@@ -1,0 +1,13 @@
+import {execFileSync} from 'node:child_process'
+import {test} from 'node:test'
+
+for (const [scenario, modes] of Object.entries({
+  'aura-events': ['unit-event', 'absent', 'unit-fallback', 'throws'],
+  'partial-auras': ['modern', 'legacy', 'hybrid'],
+  'partial-owned': ['modern'],
+  'price-source': ['mixed', 'legacy', 'unknown', 'throws', 'secret', 'hidden-price', 'genuine'],
+})) {
+  for (const mode of modes) test(scenario + ' ' + mode, () => {
+    execFileSync('luajit', ['tests/addon_harness.lua', 'addon/ForeverLink/ForeverLink.lua', scenario, mode], {stdio: 'inherit'})
+  })
+}
