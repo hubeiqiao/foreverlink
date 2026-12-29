@@ -350,11 +350,9 @@ export function compactSell(block, limit = 19_900, lean = false) {
   if (plan?.rows.length) {
     let space = Math.min(5600, limit / 3), totalCashCopper = 0, depositCopper = 0
     const rows = [], more = []
-    // Every batch is already funded, so a short view can lead with the largest profits.
-    const whole = plan.rows.reduce((n, row) => n + size(row) + 1, 0) <= space
-    const queue = whole ? plan.rows : [...plan.rows].sort((a, b) => b.expectedProfitCopper - a.expectedProfitCopper)
-    if (!whole) space -= MORE_BYTES
-    for (const row of queue) {
+    // Keep the plan's own order. Sorting by asking price would lead with wishful listings.
+    if (plan.rows.reduce((n, row) => n + size(row) + 1, 0) > space) space -= MORE_BYTES
+    for (const row of plan.rows) {
       if (more.length || (space -= size(row) + 1) < 0) {
         more.push(row)
         continue
@@ -364,15 +362,15 @@ export function compactSell(block, limit = 19_900, lean = false) {
       depositCopper += row.depositCopper
     }
     let left = MORE_BYTES - 150
-    const brief = more.map(r => [r.name, r.house, r.crafts, r.quantity, r.priceCopper, r.cashNeededCopper, r.depositCopper, r.expectedProfitCopper])
+    const brief = more.map(r => [r.name, r.house, r.crafts, r.quantity, r.priceCopper, r.cashNeededCopper, r.depositCopper, ...r.profitRangeCopper])
       .filter(row => left > 0 && (left -= size(row) + 1) >= 0)
     if (more.length) compact.capitalPlan = {...plan, rows, totalCashCopper, depositCopper,
       worstCaseLossCopper: rows.reduce((n, row) => n + row.lossAtRiskCopper, 0), fullWorstCaseLossCopper: plan.worstCaseLossCopper,
       remainingCopper: plan.onHandCopper - (plan.repairCopper ?? 0) - totalCashCopper - depositCopper,
       reservedBalanceCopper: plan.remainingCopper,
       totalRows: plan.rows.length, fullCashCopper: plan.totalCashCopper, fullDepositCopper: plan.depositCopper,
-      more: {columns: ['name', 'house', 'crafts', 'quantity', 'priceCopper', 'cashNeededCopper', 'depositCopper', 'expectedProfitCopper'], rows: brief},
-      next: language === 'zh' ? '先做利润最高的几批。more 里是其余批次，要做哪个就按名称查材料。' : 'Start with the batches that earn most. The rest are in more: ask for one by name to get its materials.'}
+      more: {columns: ['name', 'house', 'crafts', 'quantity', 'priceCopper', 'cashNeededCopper', 'depositCopper', 'profitLowCopper', 'profitHighCopper'], rows: brief},
+      next: language === 'zh' ? '先做前面几批。more 里是其余批次，要做哪个就按名称查材料。' : 'Start with the first batches. The rest are in more: ask for one by name to get its materials.'}
   }
   for (const key of sections) compact[key] = []
   let remaining = limit - size(compact) - 32

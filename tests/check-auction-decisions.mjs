@@ -187,12 +187,11 @@ test('a short answer reconciles its own cart and identifies the complete reserva
   assert.equal(p.totalCashCopper, sum(p.rows, r => r.cashNeededCopper))
   assert.equal(p.remainingCopper, p.onHandCopper - p.totalCashCopper - p.depositCopper)
   assert.equal(p.reservedBalanceCopper, p.onHandCopper - p.fullCashCopper - p.fullDepositCopper)
-  // A shortened plan still says why it stops, and names the other batches with the largest profits first.
+  // A shortened plan still says why it stops, and names the other batches.
   assert.match(p.reason, /Limited by/)
   assert.deepEqual(Object.keys(p.more), ['columns', 'rows'])
   assert.ok(p.more.rows.length >= 8, String(p.more.rows.length))
-  const profits = [...p.rows.map(r => r.expectedProfitCopper), ...p.more.rows.map(r => r[p.more.columns.indexOf('expectedProfitCopper')])]
-  assert.deepEqual(profits, [...profits].sort((x, y) => y - x))
+  for (const row of p.more.rows) assert.equal(row.length, p.more.columns.length)
   assert.match((await wire(many(40), 'zh')).body.sellRecommendations.capitalPlan.reason, /限制/)
 })
 
@@ -504,4 +503,17 @@ test('the profit range reaches the recent price, and one recipe reads the same h
   assert.equal(row.profitRangeCopper[0], row.expectedProfitCopper - row.quantity * 1900 - row.depositCopper)
   const exact = (await wire(f, 'en', {recipe: body.plans[0].recipe})).body.plans[0]
   assert.equal(exact.atRecentPrice, undefined)
+})
+
+test('a wishful price never leads a shortened plan', async () => {
+  const today = Math.floor(epoch / day), wish = 500002
+  const g = many(40)
+  for (const m of g.markets) if (m.house === 'faction' && m.current[wish]) {
+    // Usually about 1g20s, listed at 9g today. Little is left at the usual price.
+    m.current[wish] = [90000, 90000, 90000, ...m.current[wish].slice(3)]
+    m.history[wish].daily = [4, 3, 2, 1].map(d => [today - d, 12000, 20])
+  }
+  const plan = (await wire(g)).body.sellRecommendations.capitalPlan
+  assert.ok(plan.rows.length < plan.totalRows)
+  assert.notEqual(plan.rows[0].item, wish)
 })
