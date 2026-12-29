@@ -260,7 +260,7 @@ local supplementFields = {
   legacyTrack = {"level", "levels"}, weaponEnchants = {"readAt", "rows"}, petCare = {"name", "level", "xp", "xpNeeded", "foods", "changed"},
   completedQuests = {"base", "gaps"}, completedQuestsNew = {"base", "gaps"}, questDetail = {"logged", "read", "collapsed", "rows"},
   mountList = {"total", "unread", "rows"}, petList = {"total", "rows"}, toyList = {"total", "of", "listed", "rows"}, appearances = {"rows"},
-  flightMap = {"total", "rows"}, lockoutDetail = {"rows", "world"}, auctionBids = {"own", "bids"}, hintUse = {"rows"},
+  flightMap = {"total", "rows"}, lockoutDetail = {"rows", "world"}, auctionBids = {"own", "bids", "partialHouses"}, hintUse = {"rows"},
 }
 local packSupplement
 do
@@ -2544,10 +2544,10 @@ local function readOwned(event)
   local modern = not not modernOwned()
   if not openAuction or event ~= (modern and "OWNED_AUCTIONS_UPDATED" or "AUCTION_OWNED_LIST_UPDATE") then return end
   if not modern and not (GetNumAuctionItems and GetAuctionItemInfo and GetAuctionItemTimeLeft) then return end
-  local items, sold, names, at, bids, bidsFull = {}, {}, {}, time(), {}, nil
+  local items, sold, at = {}, {}, time()
   local statuses = Enum and Enum.AuctionStatus
   local partial = modern and C_AuctionHouse.HasFullOwnedAuctionResults
-    and frame.fetch("C_AuctionHouse.HasFullOwnedAuctionResults") ~= true
+    and frame.fetch("C_AuctionHouse.HasFullOwnedAuctionResults") == false
   local function secret(v) return issecretvalue and issecretvalue(v) end
   local count
   if modern then count = C_AuctionHouse.GetNumOwnedAuctions() else count = GetNumAuctionItems("owner") end
@@ -2565,11 +2565,11 @@ local function readOwned(event)
         id, quantity, auctionID = frame.number(key.itemID), frame.number(info.quantity), info.auctionID
         if secret(info.bidAmount) or secret(info.buyoutAmount) then
           -- A sale ID can be matched again when its amount becomes readable.
-          if active or not auctionID then partial, soldRow = true, false end
+          if active or not auctionID then partial, active, soldRow = true, false, false end
         else
           buyout, bid = info.buyoutAmount, info.bidAmount
         end
-        if id and (soldRow or not partial) then name = auctionItemName(id) end
+        if id then name = auctionItemName(id) end
         local seconds = frame.number(info.timeLeftSeconds)
         if seconds then bucket = seconds < 1800 and 1 or seconds < 7200 and 2 or seconds < 43200 and 3 or 4 end
       end
@@ -2584,15 +2584,12 @@ local function readOwned(event)
     end
     if (active or soldRow) and not (id and quantity) then
       partial = true
-    elseif active and not partial and quantity > 0 then
+    elseif active and quantity > 0 then
       buyout = buyout or 0
-      names[id] = isPlainString(name) and name or nil
       local total, unit = buyout, math.floor(buyout / quantity + 0.5)
       if modern then total, unit = frame.auctionPrice(id, quantity, buyout, sessionMarket) end
-      items[#items + 1] = {item = id, quantity = quantity, buyout = total, unitBuyout = unit, timeLeft = bucket}
-      if itemNumber(bid, 0, 2^53) then
-        if #bids < 100 then bids[#bids + 1] = {id, quantity, total, bid} else bidsFull = 0 end
-      end
+      items[#items + 1] = {item = id, quantity = quantity, buyout = total, unitBuyout = unit, timeLeft = bucket,
+        auctionID = auctionID, bid = itemNumber(bid, 0, 2^53), name = isPlainString(name) and name or nil, observed = at}
     elseif soldRow and quantity > 0 then
       -- The winning bid takes precedence if the API also reports the original buyout.
       local gross = bid and bid > 0 and bid or (buyout and buyout > 0 and buyout or nil)
@@ -2602,21 +2599,94 @@ local function readOwned(event)
   end
   if partial then
     if #sold > 0 then observeSoldRows(sold, sessionMarket, at, true) end
-    return -- Keep the fallback query, both houses, bids and listing history intact.
+    frame.stageOwned(items, at)
+    return
   end
-  waitingForOwned = false
+  waitingForOwned, frame.pendingOwned = false, nil
+  frame.storeOwned(items, sold, at)
+end
+
+-- Give the UI two seconds from the first partial update. Later updates cannot restart
+-- the deadline. The timer only commits rows already read, and never queries the game.
+function frame.stageOwned(items, at)
+  local function key(row) return table.concat({row.item, row.quantity, row.buyout or 0}, ":") end
+  local batch = frame.pendingOwned
+  if not batch then
+    batch = {items = {}, visit = openAuction}
+    frame.pendingOwned = batch
+    local previous = chardb.auctions and chardb.auctions[sessionMarket]
+    local ids = chardb.ownedKeys and chardb.ownedKeys[sessionMarket]
+    local bids = chardb.auctionBids and chardb.auctionBids.own[sessionMarket]
+    local oldBids = {}
+    for _, bid in ipairs(bids and bids.row[1] or {}) do
+      local key = table.concat(bid, ":", 1, 3)
+      oldBids[key] = oldBids[key] or {}
+      table.insert(oldBids[key], bid[4])
+    end
+    for i, row in ipairs(previous and previous.items or {}) do
+      local saved = ids and ids[i]
+      local bid = saved and saved.bid
+      if not saved and oldBids[key(row)] then bid = table.remove(oldBids[key(row)]) end
+      batch.items[i] = {item = row.item, quantity = row.quantity, buyout = row.buyout, unitBuyout = row.unitBuyout,
+        timeLeft = row.timeLeft, auctionID = saved and saved.id, bid = bid}
+    end
+    C_Timer.After(2, function() if frame.pendingOwned == batch then pcall(frame.flushOwned) end end)
+  end
+  batch.at = at
+  -- Match equal stacks once each on older saves without IDs. Distinct auction IDs
+  -- stay distinct even when successive pages contain identical listings.
+  local byID, byStack = {}, {}
+  for i, row in ipairs(batch.items) do
+    if row.auctionID then byID[row.auctionID] = i
+    else
+      local k = key(row)
+      byStack[k] = byStack[k] or {}
+      table.insert(byStack[k], i)
+    end
+  end
+  for _, row in ipairs(items) do
+    local stack = byStack[key(row)]
+    local i = byID[row.auctionID] or stack and table.remove(stack) or #batch.items + 1
+    if row.auctionID then byID[row.auctionID] = i end
+    batch.items[i] = row
+  end
+end
+
+function frame.flushOwned()
+  local batch = frame.pendingOwned
+  frame.pendingOwned = nil
+  if batch and batch.visit == openAuction then frame.storeOwned(batch.items, nil, batch.at, true) end
+end
+
+function frame.storeOwned(items, sold, at, partial)
+  local bids, bidsFull, keys, observed = {}, partial and 0 or nil, {}, false
+  local previous = chardb.auctions and chardb.auctions[sessionMarket]
+  local carried
   table.sort(items, function(a, b)
     if a.item ~= b.item then return a.item < b.item end
     if a.quantity ~= b.quantity then return a.quantity < b.quantity end
     if a.buyout ~= b.buyout then return a.buyout < b.buyout end
     return (a.timeLeft or 0) < (b.timeLeft or 0)
   end)
+  for i, row in ipairs(items) do
+    if row.bid then
+      if #bids < 100 then bids[#bids + 1] = {row.item, row.quantity, row.buyout, row.bid} else bidsFull = 0 end
+    end
+    if row.observed then observed = true else carried = true end
+    keys[i] = {id = row.auctionID, bid = row.bid}
+  end
+  -- IDs stay local, aligned with the sorted snapshot. Never include them in the upload.
+  chardb.ownedKeys = chardb.ownedKeys or {}
+  chardb.ownedKeys[sessionMarket] = keys
   table.sort(bids, function(a, b)
     for i = 1, 4 do if a[i] ~= b[i] then return a[i] < b[i] end end
     return false
   end)
-  if frame.saveBids then frame.saveBids("own", sessionMarket, {bids, bidsFull}) end
-  frame.repriceAuctions()
+  local oldBids = chardb.auctionBids and chardb.auctionBids.own[sessionMarket]
+  local confirmed = not partial and oldBids and oldBids.partial
+  if frame.saveBids then frame.saveBids("own", sessionMarket, {bids, bidsFull}, partial) end
+  if partial and not observed then return end
+  if not partial then frame.repriceAuctions() end
   local houses = chardb.auctions or {}
   chardb.auctions = houses
   local lots, seen, previousLots = {}, {}, {}
@@ -2630,15 +2700,18 @@ local function readOwned(event)
     if old and old.at < at - LOT_LOOKBACK then old = nil end
     lots[#lots + 1] = {item = row.item, quantity = row.quantity, buyout = row.buyout, unitBuyout = row.unitBuyout,
       total = row.unitBuyout ~= nil or nil, house = house, at = observed, firstSeen = old and (old.firstSeen or old.at) or observed,
-      name = row.name or names[row.item] or (old and old.name)}
+      name = row.name or (old and old.name)}
   end
-  for _, row in ipairs(items) do keep(row, sessionMarket, at) end
+  for _, row in ipairs(items) do
+    if row.observed then keep(row, sessionMarket, row.observed) end
+    row.auctionID, row.bid, row.name, row.observed = nil, nil, nil, nil
+  end
   for _, row in ipairs(chardb.auctionLots or {}) do keep(row, row.house, row.at) end
   chardb.auctionLots = lots
-  observeSoldRows(sold, sessionMarket, at)
-  local previous = houses[sessionMarket]
-  if previous and json(previous.items) == json(items) then return end
-  houses[sessionMarket] = {at = at, items = items}
+  if sold then observeSoldRows(sold, sessionMarket, at) end
+  if previous and not confirmed and json(previous.items) == json(items) then return end
+  -- There is only one house timestamp. Never date an unseen listing as freshly read.
+  houses[sessionMarket] = {at = carried and previous.at or at, items = items}
   emit("auctions", {houses = houses})
 end
 
@@ -3361,6 +3434,7 @@ local function auctionOpened()
 end
 local function auctionClosed()
   local v = openAuction
+  pcall(frame.flushOwned)
   openAuction, waitingForOwned = nil, false
   if sessionMarket and v and not v.close then
     v.close = time()
@@ -7370,12 +7444,12 @@ end
 
 -- What the Auctions and Bids tabs showed when the player opened them. Who bid is never sent.
 -- The time beside each house is when its rows last changed.
-frame.saveBids = function(part, house, row)
+frame.saveBids = function(part, house, row, partial)
   local saved = chardb.auctionBids or { own = {}, bids = {} }
   chardb.auctionBids = saved
   local old = saved[part][house]
-  if old and json(old.row) == json(row) then return end
-  saved[part][house] = { at = time(), row = row }
+  if old and old.partial == partial and json(old.row) == json(row) then return end
+  saved[part][house] = { at = time(), row = row, partial = partial }
   frame.sendBids()
 end
 frame.sendBids = function()
@@ -7407,6 +7481,12 @@ frame.sendBids = function()
     size = size - table.remove(longest.sizes)
     table.remove(longest.rows)
     longest.row[longest.mark] = 0
+  end
+  for _, house in ipairs({ "faction", "neutral" }) do
+    if saved.own[house] and saved.own[house].partial then
+      payload.partialHouses = payload.partialHouses or {}
+      table.insert(payload.partialHouses, house)
+    end
   end
   frame.sendJournal("auctionBids", payload)
 end
@@ -7806,6 +7886,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
       if due and not scheduled.skills and not scheduled.recipes and not api(InCombatLockdown) then
         pcall(crafting.collect, true)
       end
+      pcall(frame.flushOwned)
       pcall(auctionScan.logout)
       pcall(frame.gearLeave)
       pcall(frame.readJournalator, true)

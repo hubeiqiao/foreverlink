@@ -1422,7 +1422,7 @@ if scenario == "partial-auras" then
   return
 end
 
-if scenario == "partial-owned" then
+if scenario == "partial-owned" or scenario == "owned-fallback" then
   drain()
   local full, rows, secret = true, {}, {}
   function issecretvalue(v) return rawequal(v, secret) end
@@ -1444,10 +1444,85 @@ if scenario == "partial-owned" then
   update(active, sold(nil)); drain()
   local db, house = ForeverLinkCharDB, ForeverLinkDB.ahVisits[1].market
   local saved, lots, bids = db.auctions[house], db.auctionLots, db.auctionBids.own[house]
+  if scenario == "owned-fallback" then
+    local mode, reads = arg[3], 0
+    if mode == "migration" then db.ownedKeys = nil end
+    local function lot(id, bid)
+      return {auctionID = id, itemKey = {itemID = 3827}, quantity = 1, buyoutAmount = 900, bidAmount = bid, status = 0}
+    end
+    C_AuctionHouse.GetOwnedAuctionInfo = function(i) reads = reads + 1; return rows[i] end
+    fire("AUCTION_HOUSE_CLOSED"); drain(); fire("AUCTION_HOUSE_SHOW")
+    full = false
+    if mode == "nil" or mode == "error" then
+      C_AuctionHouse.HasFullOwnedAuctionResults = function() if mode == "error" then error("unsupported") end end
+      update(lot(21, 400))
+      assert(#db.auctions[house].items == 1 and db.auctions[house].items[1].item == 3827, "unknown completeness blocked a usable list")
+      drain(); assert(queries == 0)
+      return
+    end
+    if mode == "hole" then full = true end
+    if mode == "hole" then update(lot(21, 400), {}, lot(22, 450), sold(13))
+    else update(lot(21, 400), lot(22, 450), sold(13)) end
+    assert(#db.pendingAuctions.owned == 2, "sale waited for full results")
+    assert(db.auctions[house] == saved, "partial committed before the full list had a chance")
+    if mode == "complete" then
+      full = true
+      update(lot(23, 600)); drain()
+      assert(#db.auctions[house].items == 1 and db.auctionBids.own[house].row[1][1][4] == 600)
+      assert(not db.auctionBids.own[house].row[2] and queries == 0, "delayed partial replaced a full list")
+      return
+    end
+    local function merged()
+      local tab = db.auctions[house]
+      assert(#tab.items == 3 and tab.items[1].item == 2453, "partial lost an old or new listing")
+      local count = 0
+      for _, lot in ipairs(db.auctionLots) do
+        if lot.house == house then
+          count = count + 1
+          if lot.item == 2453 then assert(lot.at == saved.at, "old lot refreshed") end
+        end
+      end
+      assert(count == 2, "new lot lost or duplicated")
+      local own = db.auctionBids.own[house].row
+      assert(#own[1] == 3 and own[2] == 0, "missing partial bid marker or merged bids")
+      assert(#db.pendingAuctions.owned == 2 and not db.pendingAuctions.owned[1].left, "partial changed sale history")
+    end
+    if mode == "close" or mode == "reopen" or mode == "logout" then
+      fire(mode == "logout" and "PLAYER_LOGOUT" or "AUCTION_HOUSE_CLOSED"); merged()
+      if mode == "logout" then return end
+      if mode == "reopen" then
+        GetRealZoneText = function() return "Elwynn Forest" end
+        C_Map.GetBestMapForUnit = function() return 1429 end
+        fire("AUCTION_HOUSE_SHOW")
+        full = true
+        update(lot(31, 600))
+        assert(house == "neutral" and #db.auctions.faction.items == 1, "wrong house")
+      end
+      drain(); merged(); assert(queries == 0, "closed visit queried again")
+      return
+    end
+    if mode == "hole" then update({}, lot(21, 500)) else update(lot(21, 500)) end
+    local before = reads
+    drain(); merged()
+    assert(queries == 1 and reads == before, "fallback polled or queried twice")
+    assert(db.auctionBids.own[house].row[1][3][4] == 500, "latest bid lost")
+    if mode == "capture" then io.write(table.concat(lines, "\n"), "\n"); return end
+    if mode == "hole" then update(lot(22, 450), {}) else update(lot(22, 450)) end
+    drain(); merged()
+    assert(queries == 1)
+    full = true
+    update(active, lot(21, 500), lot(22, 450)); drain()
+    assert(db.auctions[house].at == now and not db.auctionBids.own[house].partial, "same rows never confirmed complete")
+    update(lot(22, 450)); drain()
+    assert(#db.auctions[house].items == 1 and not db.auctionBids.own[house].row[2], "full list failed to retire old rows")
+    return
+  end
   fire("AUCTION_HOUSE_CLOSED"); drain(); fire("AUCTION_HOUSE_SHOW")
   full = false
   update(); drain()
-  assert(db.auctions[house] == saved and db.auctionLots == lots and db.auctionBids.own[house] == bids, "partial retired listings, lots or bids")
+  local carried = db.auctionBids.own[house].row
+  assert(db.auctions[house] == saved and db.auctionLots == lots and carried[1][1][4] == bids.row[1][1][4] and carried[2] == 0,
+    "empty partial retired listings, lots or bids")
   assert(queries == 1, "partial cancelled the fallback query")
   local unread = sold(12)
   unread.bidAmount = secret
