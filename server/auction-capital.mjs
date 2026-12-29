@@ -2,7 +2,7 @@
 // its own demand and listings. Inventory, spending and ingredient depth belong to the player.
 import boosts from '../data/leveling-boosts.json' with {type: 'json'}
 import {money, ownOutcomes, round2} from './auction-economics.mjs'
-import {saleCutPercent} from './auction-deposits.mjs'
+import {auctionDeposit, saleCutPercent} from './auction-deposits.mjs'
 import {cooldownKey} from './feasibility.mjs'
 
 export const effectSource = boosts.source
@@ -67,6 +67,17 @@ export function effectGroups(ctx, routes, makes) {
 function stop(m, reason) {
   m.make = 0
   m.stop = reason
+}
+
+// Reserve a 24-hour listing. For unknown grouping, rounding down costs
+// most in one lot, but the minimum fee can cost more on separate singles.
+export function listingDeposit(current, item, house, vendor, units, single) {
+  const lot = auctionDeposit(vendor, house, units)
+  const fee = lot.estimatedCopper?.[lot.hours.indexOf(24)]
+  if (fee == null) return single == null ? null : single * units
+  const market = current.byHouse?.get(house)
+  const oneLot = market && market.selection !== 'assumed' && market.current[item]?.[6] === false
+  return oneLot ? fee : Math.max(fee, single * units)
 }
 
 // Spend only on whole crafts. Each accepted cart consumes stock and depth for all later rows.
@@ -148,7 +159,8 @@ export function capitalPlan(ctx, current, makes, cartFor) {
       const stations = newStations.filter(s => !(stock.get(s.item) > 0))
       const cashNeededCopper = list.totalCopper + stations.reduce((sum, s) => sum + s.costCopper, 0)
       const expectedUnits = round2(crafts * expectedYield)
-      const deposit = Math.ceil(expectedUnits) * quote.depositCopper
+      const deposit = listingDeposit(current, item, house, vendor?.sell, Math.ceil(expectedUnits), quote.depositCopper)
+      if (deposit == null) return null
       if (cashNeededCopper + deposit > remaining) return 'cash'
       // Use the actual whole cart. Stock can be dearer to sell separately than to replace by crafting.
       let cost = list.totalCopper + fixed
@@ -214,7 +226,7 @@ export function capitalPlan(ctx, current, makes, cartFor) {
       continue
     }
     // The range follows the recent price even when most of the profit would survive it.
-    const dip = Math.max(0, quote.unitPriceCopper - (liquidity.recentCopper ?? quote.unitPriceCopper)) * (1 - quote.cutPercent / 100)
+    const dip = Math.max(0, quote.unitPriceCopper - (liquidity.recentCopper ?? quote.unitPriceCopper)) * (1 - saleCutPercent[house] / 100)
     const materialsToBuy = cart.shoppingList.items.map(({item, name, quantity, source, totalCopper}) => ({item, name, quantity, source, totalCopper}))
     for (const s of stations) materialsToBuy.push({item: s.item, name: s.name, quantity: 1, source: s.costBasis ?? 'station', totalCopper: s.costCopper})
     const fromStock = [...cart.stockUsed, ...newStations.filter(s => !stations.includes(s)).map(s => ({item: s.item, name: s.name, quantity: 1}))]
