@@ -91,6 +91,14 @@ test('missing prices explain Auctionator once on quotes, recipes and both craft 
     assert.equal(hint.url, 'https://www.curseforge.com/wow/addons/auctionator')
   }
 })
+test('a compatible price API does not establish that Auctionator is installed', () => {
+  const {read, input, sections} = sample()
+  const current = input.live.characters[input.live.currentCharacter]
+  current.client = {data: {caps: {'Auctionator.API.v1.GetAuctionPriceByItemID': true}}}
+  sections.prices = {...sections.player, data: {source: 'Compatible API', prices: []}}
+  assert.ok(read('whoami').sources.optionalAddons.missing.Auctionator)
+})
+
 test('detected Auctionator needs a scan, even if the live price list is empty', () => {
   const {read, seen, sections} = sample()
   seen('Auctionator')

@@ -895,15 +895,16 @@ export function upgradePerGold(gear, db, snapshot, live, args = {}, now = Date.n
   // only knows bind types for profession items. Skip only items known to bind on pickup.
   const wanted = Object.keys(gear?.items || {}).filter(item => canTrade(facts[item]) !== false)
   const {listings} = factionListings(c, snapshot, char, now, wanted)
-  // Without a recent ForeverLink full scan, use today's Auctionator lowest prices. They carry no
+  // Without a recent ForeverLink full scan, use recent addon prices. They carry no
   // quantity and may not name the house, so each row says where its price came from.
-  const auctionator = Object.keys(listings).length ? null : Object.fromEntries(Object.entries(
+  const fallback = Object.keys(listings).length ? null : Object.fromEntries(Object.entries(
     priceBook(c, snapshot, char, now, 'faction', wanted)).filter(([item, p]) => canTrade(facts[item]) !== false &&
-    p.kind === 'lowest' && p.copper > 0 && String(p.source).startsWith('Auctionator') && p.ageDays != null && p.ageDays <= 1 &&
+    p.kind === 'lowest' && p.copper > 0 && (p.source === 'Auctionator SavedVariables' || p.source?.endsWith(' (addon read)')) && p.ageDays != null && p.ageDays <= 1 &&
     (p.house === 'faction' || p.house === 'house-unknown')))
-  if (auctionator && Object.keys(auctionator).length) {
-    const out = gearUpgrades(gear, db, snapshot, live, {...args, id}, now, id, null, auctionator)
-    const note = {priceNote: 'No ForeverLink full scan of the faction auction house in the last 24 hours, so these prices are Auctionator lowest prices from the last day. They have no listing quantity and may not say which auction house. Check the listing before buying.',
+  if (fallback && Object.keys(fallback).length) {
+    const out = gearUpgrades(gear, db, snapshot, live, {...args, id}, now, id, null, fallback)
+    const provider = Object.values(fallback).every(p => p.source.startsWith('Auctionator')) ? 'Auctionator' : 'addon'
+    const note = {priceNote: `No ForeverLink full scan of the faction auction house in the last 24 hours, so these prices are ${provider} lowest prices from the last day. They have no listing quantity and may not say which auction house. Check the listing before buying.`,
       ...factionScanNote(c, snapshot, char, now)}
     if (out.upgrades?.length) return {...out, ...note}
   }

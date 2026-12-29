@@ -11,7 +11,7 @@ import {companionQuery} from '../server/companion-tools.mjs'
 import worker from '../server/worker.mjs'
 
 const scenarios = ['bag-layout', 'guildbank', 'guildbank-full', 'recipe-colors', 'craft-cooldowns', 'travel-flights', 'basic', 'legacy-state-apis', 'no-state-apis', 'hearthstone', 'travel-mage',
-  'ah', 'pet-modern', 'travel-engineer', 'bags-forever', 'pvp-location', 'feedback', 'sales', 'owned-prices', 'owned-fallback', 'mail', 'replicate', 'replicate-logout', 'summary', 'deaths',
+  'ah', 'pet-modern', 'travel-engineer', 'bags-forever', 'pvp-location', 'feedback', 'sales', 'owned-prices', 'owned-fallback', 'price-source', 'mail', 'replicate', 'replicate-logout', 'summary', 'deaths',
   'threat', 'heavy', 'gear-advice', 'warlock-pet', 'party', 'bank-readability', 'namesake', 'recipes-replay', 'traits', 'journalator', 'guide-step', 'statistics', 'character-panels', 'hidden-reads', 'partial-auras', 'panels', 'beast-training', 'journals', 'boss-health', 'time-ledger', 'loot-ledger', 'vendors', 'gear-listings', 'gear-quick', 'gear-resume', 'own-fights']
 const logs = Object.fromEntries(scenarios.map(name => [name,
   execFileSync('luajit', ['tests/addon_harness.lua', 'addon/ForeverLink/ForeverLink.lua', name, 'capture'],
@@ -294,6 +294,16 @@ for (const tag of ['v0.4.25', 'v0.4.2', 'v0.4.4', 'v0.4.9', 'v0.4.10', 'v0.4.31'
         assert.deepEqual(local.sections.gearListings.data, data)
         assert.equal(local.recipes['!FLK2:gearListings'.padEnd(121, '_')], undefined)
       } else assert.ok(!scenario.startsWith('gear-l') && scenario !== 'gear-quick')
+      if (scenario === 'price-source') {
+        const sent = requests['/live'].characters.fixture.sections
+        for (const kind of ['pricesSaved', 'pricesNeutral']) {
+          assert.equal(sent[kind].data.source, 'Compatible API', tag)
+          assert.deepEqual(character.sections[kind].data, sent[kind].data)
+        }
+        const rows = sent.pricesNeutral.data.prices
+        assert.equal(rows.find(row => row.id === 2453).min, 120)
+        assert.equal(rows.find(row => row.id === 2452).min, undefined)
+      }
       if (scenario === 'owned-fallback') {
         const sent = requests['/live'].characters.fixture
         const marks = advice(sent.recipes['!FLK2:auctionBids'.padEnd(121, '_')].data)

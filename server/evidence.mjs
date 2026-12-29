@@ -120,7 +120,7 @@ export function evidenceFor(name, out, inputs, id, args, now = Date.now() / 1000
   if (!sectionOnly && useSnapshot.has(name)) {
     for (const [k, at] of Object.entries(snapshot?.savedUTC || {})) if (k.endsWith('-BagBrother') && (!id || k.startsWith(id.split('-')[0]))) put('SavedVariables:BagBrother', at)
   }
-  if (name === 'price' && out.scanDay) put('Auctionator SavedVariables/market minimum', out.scanDay)
+  if (name === 'price' && out.scanDay) put((out.priceSource ?? 'Auctionator SavedVariables') + '/market minimum', out.scanDay)
   if (useQuestDB.has(name) && db) put('QuestieDB', db.as_of)
   if (['gear_upgrades', 'upgrade_per_gold', 'raid_ready', 'next_steps'].includes(name) && gear) put('DungeonsForeverGear', gear.as_of)
   if (name === 'gear_upgrades' && out.sources?.items?.as_of) put(out.sources.items.from, out.sources.items.as_of)

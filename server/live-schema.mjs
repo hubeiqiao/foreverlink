@@ -87,7 +87,7 @@ const petFields = {
     status: oneOf('unavailable'), reason: oneOf('no pet talent API')}),
 }
 const repair = shape({copper: number, missing: number})
-const prices = shape({source: oneOf('Auctionator'), market: oneOf('faction', 'neutral', 'saved'), prices: list(shape({
+const prices = shape({source: oneOf('Auctionator', 'Compatible API'), market: oneOf('faction', 'neutral', 'saved'), prices: list(shape({
   id: number, name: text, min: number, ageDays: number, vendor: number, bind: number, otherHouse: boolean,
 }))})
 const scanDepth = list(stack)

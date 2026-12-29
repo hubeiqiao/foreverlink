@@ -676,7 +676,7 @@ export const NO_PET = {status: 'not_applicable', reason: 'Only Hunters and Warlo
 export function unreadMeaning(c, kind) {
   if (kind === 'pet' && petless(c?.sections?.player?.data?.class)) return NO_PET.reason
   return {recipes: 'No profession window was open, or its list was still loading. Recipe lists that were read before are kept.',
-    prices: 'The addon got no prices from Auctionator, for example because Auctionator is not enabled.',
+    prices: 'The addon could not read auction prices from a supported price provider.',
     repair: 'The last merchant gave no repair price.'}[kind] ?? 'The addon could not read this at its last attempt. The reason is not known here.'
 }
 const RECENT_ERRORS_NOTE = 'collector_failed stands for any addon error, also a harmless one: an auction window that was closed before the scan ended, or a wipe for which the game gave no boss health. ' +
@@ -826,9 +826,12 @@ export function factionListings(c, snapshot, char, now, wanted) {
 
 function auctionatorBook(sec, house, now) {
   const book = {}
+  // Older servers dropped unfamiliar source names while keeping the quotes.
+  const provider = sec?.data?.source ?? sec?.source
+  const source = (provider === 'Auctionator' || provider === 'Compatible API' ? provider : 'Auction price') + ' (addon read)'
   for (const p of sec?.data?.prices || []) if (p.min > 0) {
     const day = p.ageDays == null ? null : today(sec.eventTime - p.ageDays * DAY)
-    book[p.id] = {kind: 'lowest', copper: p.min, house, source: 'Auctionator (addon read)', day,
+    book[p.id] = {kind: 'lowest', copper: p.min, house, source, day,
       ageDays: day ? dayOf(now) - dayOf(Date.parse(day) / 1000) : null, ageSeconds: null}
   }
   return book
@@ -848,7 +851,7 @@ function houseUnknownPrices(c, snapshot, snapChar, now, wanted = null) {
   return book
 }
 
-// One quote per item. The newest observation wins: Auctionator reads carry only a UTC day, so they beat
+// One quote per item. The newest observation wins: addon reads carry only a UTC day, so they beat
 // the newest full scan only from a later day. An item the newest full scan did not list keeps its older
 // price as kind 'last_seen' (stale, not current): it was not on sale when that scan ran.
 export function priceBook(c, snapshot, snapChar, now, house = 'faction', wanted = null, scans = null) {
@@ -1385,7 +1388,7 @@ export function inventoryNames(snapshot, char, current, db, lang) {
     if (db?.foreverItems?.[id]?.name === value) return {nameSource: db.foreverItems[id].source.url}
     return {nameSource: fishingItems[id]?.includes(value) ? 'Wowhead Classic (unverified for Forever)' : 'Addon catalog (unverified for Forever)'}
   }
-  // Names the player's own captures carry: suffixed display names of gear, Auctionator reads and auction records.
+  // Names the player's own captures carry: suffixed display names of gear, price reads and auction records.
   const captured = {}
   const capture = (id, value) => {
     const itemId = Number(id)
@@ -1512,7 +1515,7 @@ export function priceHistory(live, snapshot, args, now, db, reference, context) 
       days: rows.filter(row => row[0] >= oldest && row[0] <= dayOf(now))
         .map(([day, lowest, reference, units]) => ({day: today(day * DAY), lowest, reference, units})),
       change7dCopper: anchor && current && anchor !== current ? current[1] - anchor[1] : null,
-      sources: [...new Set([latest?.source, rows.length ? (unlabelled ? 'Auctionator SavedVariables' : fullSource) : null].filter(Boolean))]}
+      sources: [...new Set([latest?.source, used?.source, rows.length ? (unlabelled ? 'Auctionator SavedVariables' : fullSource) : null].filter(Boolean))]}
     cautions.push(...warnings(item, used), ...(latest && latest.kind !== used?.kind ? warnings(item, latest) : []))
   }
   const regionReference = reference?.full(item, houses.map(house => series[house].quote))

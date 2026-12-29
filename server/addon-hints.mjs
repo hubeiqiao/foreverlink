@@ -37,10 +37,16 @@ function populated(rows) {
   return false
 }
 
-// The addon reports at login whether Auctionator's price API is loaded. No other addon has a live report.
-const auctionatorLoaded = current => current?.client?.data?.caps?.[AUCTIONATOR_API]
-
+// A compatible provider also exposes this API. A price read identifies the provider more precisely.
 const priceSections = ['prices', 'pricesSaved', 'pricesNeutral']
+const latestPrices = current => priceSections.map(key => current?.sections?.[key]).filter(row => row?.data)
+  .sort((a, b) => b.eventTime - a.eventTime)[0]?.data
+function auctionatorLoaded(current, prices = latestPrices(current)) {
+  const api = current?.client?.data?.caps?.[AUCTIONATOR_API]
+  if (api && prices && prices.source !== 'Auctionator') return
+  return api
+}
+
 function detectedAddons(snapshot, char, current, db) {
   const context = char?.context
   const sections = current?.sections
@@ -63,7 +69,10 @@ function detectedAddons(snapshot, char, current, db) {
       char?.cashSource === 'SavedVariables:BagBrother') seen.add('BagBrother')
   if (Array.isArray(char?.questieCompleted)) seen.add('Questie')
   if (db?.source === 'QuestieDB (Forever) TOC data' || populated(db?.quests)) seen.add('QuestieDB')
-  if (priceSections.some(key => sections?.[key]?.data) || snapshot?.markets?.[char?.market] ||
+  const prices = latestPrices(current)
+  // Keep the legacy empty-list scan hint. An unlabelled quote proves no provider.
+  const emptyLegacy = prices && !prices.source && !prices.prices?.length
+  if (prices?.source === 'Auctionator' || emptyLegacy || snapshot?.markets?.[char?.market] ||
       populated(snapshot?.auctionHistory?.[char?.market]) || populated(snapshot?.auctionPostings?.[char?.postingAccount])) seen.add('Auctionator')
   if (char?.savedRecipes || populated(snapshot?.auctionItems?.vendor)) seen.add('DungeonsForeverProf')
   if (snapshot?.rep_quests?.length || populated(snapshot?.factions)) seen.add('DungeonsForeverFaction')
@@ -71,7 +80,7 @@ function detectedAddons(snapshot, char, current, db) {
   if (populated(snapshot?.talentTrees) || populated(snapshot?.knowledge?.rotations)) seen.add('DungeonsForeverClass')
   if (populated(snapshot?.knowledge?.ranks)) seen.add('DungeonsForeverPvP')
   if (populated(snapshot?.knowledge?.petAbilities)) seen.add('Tamed')
-  const loaded = auctionatorLoaded(current)
+  const loaded = auctionatorLoaded(current, prices)
   if (loaded) seen.add('Auctionator')
   else if (loaded === false) seen.delete('Auctionator')
   if (populated(snapshot?.knowledge?.raids) || populated(snapshot?.knowledge?.encountersZh)) seen.add('AtlasLootClassic_DungeonsAndRaids')

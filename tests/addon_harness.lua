@@ -1542,7 +1542,7 @@ if scenario == "partial-owned" or scenario == "owned-fallback" then
 end
 
 if scenario == "price-source" then
-  local api, mode = Auctionator.API.v1, arg[3]
+  local api, mode = Auctionator.API.v1, arg[3] == "capture" and "mixed" or arg[3]
   local secret = {}
   function issecretvalue(v) return rawequal(v, secret) end
   local function loaded(name) assert(name == "Auctionator"); return mode == "genuine" end
@@ -1569,6 +1569,7 @@ if scenario == "price-source" then
   assert((body:find('"min":120', 1, true) ~= nil) == exact and (seen[2453] == 120) == exact, "wrong exact price")
   assert((body:find('"min":85', 1, true) ~= nil) == genuine and (seen[2452] == 85) == genuine, "regional price leaked")
   assert(select(2, body:gsub('"ageDays"', "")) == (genuine and 2 or exact and 1 or 0), "orphan price age")
+  if arg[3] == "capture" then io.write(table.concat(lines, "\n"), "\n"); return end
   C_AuctionHouse = {
     GetNumOwnedAuctions = function() return 1 end,
     GetOwnedAuctionInfo = function() return {itemKey = {itemID = 2452}, status = 0, quantity = 10, buyoutAmount = 85} end,
