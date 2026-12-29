@@ -616,6 +616,26 @@ function uniqueDeaths(list) {
   return kept.reverse()
 }
 
+function deathSummary(hits, maxHealth) {
+  const seconds = 5
+  const recent = hits.filter(h => Number.isFinite(h.before) && h.before >= 0 && h.before <= seconds)
+  const damage = recent.length && recent.every(h => Number.isFinite(h.amount))
+    ? recent.reduce((total, h) => total + h.amount, 0) : null
+  const counts = new Map()
+  let mostRepeated = null
+  for (const {id, what} of recent) {
+    const key = id || what
+    if (!key) continue
+    const count = (counts.get(key) ?? 0) + 1
+    counts.set(key, count)
+    if (count > (mostRepeated?.hits ?? 1)) mostRepeated = {what, hits: count, ...(!what && {spellId: id})}
+  }
+  const last = hits[0] // The game supplies the killing hit first.
+  return {seconds, damage, percentOfMaxHealth: damage != null && maxHealth > 0 ? Math.round(1000 * damage / maxHealth) / 10 : null,
+    hits: recent.length, mostRepeated,
+    killingBlow: last ? {what: last.what, amount: last.amount ?? null, overkill: last.overkill ?? null} : null}
+}
+
 // Boss fights the addon or the log saw, without a measured encounter to review. Releasing outside or a reload during
 // a fight cuts its log short, and then the game reports no end: such a fight is known by its start, or by a boss death.
 const HISTORY_SECONDS = 14 * 86400
@@ -730,13 +750,18 @@ function combat({encounters, args, snapshot, base, db, c, now, char, groupBlock}
   const recap = c?.sections?.deaths
   const recentDeaths = uniqueDeaths((recap?.data?.list ?? []).filter(d => d.at > 0 && !blockedInstance(d.instance) &&
     (!term || placeMatches(args.instance, [d.instance ?? d.zone, placeName(db, d.instance ?? d.zone, d.instanceID, 'instances')]))))
-    .slice(0, 5).map(({at, hits, bossRead, ...d}) => ({diedAt: iso(at), ...d, hits: (hits ?? []).map(({before, id, spell, env, by, player, ...h}) => ({
-      secondsBeforeDeath: Math.round((before ?? 0) * 10) / 10,
-      ...(id ? {spellId: id} : {}), what: (id && named({id, name: spell}).name) || spell || env || 'Melee',
-      source: by ?? (player ? 'a player' : env ? 'environment' : null), ...h}))}))
+    .slice(0, 5).map(({at, hits, bossRead, ...d}) => {
+      const recorded = (hits ?? []).slice(0, 8).map(h => ({...h,
+        what: (h.id && named({id: h.id, name: h.spell}).name) || h.spell || h.env || null}))
+      return {diedAt: iso(at), ...d, summary: deathSummary(recorded, d.maxHealth),
+        hits: recorded.map(({before, id, spell, env, by, player, what, ...h}) => ({
+          secondsBeforeDeath: Math.round((before ?? 0) * 10) / 10,
+          ...(id ? {spellId: id} : {}), what: what ?? (id ? null : 'Melee'),
+          source: by ?? (player ? 'a player' : env ? 'environment' : null), ...h}))}
+    })
   const addon = loadedAddonVersion(c)
   const deathInfo = recentDeaths.length ? {recentDeaths, recentDeathsSource: {src: 'ForeverLink/deaths', as_of: iso(recap.eventTime)},
-    recentDeathsGuide: 'Up to 8 last hits per death from the game\'s death recap, newest first. boss false means no boss fight was active. A death without boss was not checked: say unknown. hp is health at the hit.'}
+    recentDeathsGuide: 'Up to 8 last hits per death from the game\'s death recap, newest first. boss false means no boss fight was active. A death without boss was not checked: say unknown. hp is health at the hit. Summaries cover recorded hits only in the final five seconds. Damage sums the recorded amounts. Overkill is shown separately. Healing and unused defensives are unknown.'}
     : !groupBlock && addon && addon.localeCompare('0.4.51', 'en', {numeric: true}) < 0
       ? {recentDeathsNote: `The loaded ForeverLink addon is ${addon}. Version 0.4.51 or later also records the last hits before a death outside boss fights.`} : {}
   const known = rows.length || recentKnown || recentDeaths.length

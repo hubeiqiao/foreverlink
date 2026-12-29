@@ -443,3 +443,29 @@ test('a wipe is compared with the attempt before it, without names', () => {
   assert.deepEqual(review([at(100, 35, null, 0), at(900, 120, 40, 12)]).damage[0].slice(1), ['Fixture Wave', 3, null, 'not_recorded'])
   assert.equal(review([at(100, 240, 180, 8)]), undefined)
 })
+
+test('death summaries count recorded damage in the last five seconds only', () => {
+  const hits = [{before: 0, id: 3044, amount: 400, overkill: 80}, {before: 2, id: 3044, amount: 350},
+    {before: 5, spell: 'Bolt', amount: 50}, {before: 5.01, spell: 'Wave', amount: 900}]
+  const out = read([], {}, liveWith({deaths: sec({list: [{at: now - 10, maxHealth: 1000, hits},
+    {at: now - 60, hits: [{before: 0, id: 99999, amount: 20}]}, {at: now - 120, hits: []}]})}))
+  const [first, unnamed, empty] = out.recentDeaths.map(d => d.summary)
+  assert.deepEqual(first, {seconds: 5, damage: 800, percentOfMaxHealth: 80, hits: 3,
+    mostRepeated: {what: 'Arcane Shot', hits: 2}, killingBlow: {what: 'Arcane Shot', amount: 400, overkill: 80}})
+  assert.equal(unnamed.percentOfMaxHealth, null)
+  assert.equal(unnamed.mostRepeated, null)
+  assert.deepEqual(unnamed.killingBlow, {what: null, amount: 20, overkill: null})
+  assert.equal(empty.killingBlow, null)
+  assert.equal(empty.damage, null)
+  assert.match(out.recentDeathsGuide, /recorded hits only/i)
+  assert.match(out.recentDeathsGuide, /healing and unused defensives are unknown/i)
+})
+
+test('five full death recaps keep their summaries under the wire limit', () => {
+  const list = Array.from({length: 5}, (_, i) => ({at: now - 60 * (i + 1), maxHealth: 2000,
+    hits: Array.from({length: 8}, (_, j) => ({before: j / 2, amount: 300, spell: 'Fixture Wave', by: 'Fixture Boss'}))}))
+  const input = {snapshot, live: liveWith({deaths: sec({list})}), owner: id, combat: {id, encounters: [kill]}}
+  const result = callTool('my_combat', {lang: 'en'}, input, now)
+  assert.ok(Buffer.byteLength(JSON.stringify(result)) <= 48 * 1024)
+  assert.deepEqual(result.structuredContent.recentDeaths.map(d => d.summary.percentOfMaxHealth), Array(5).fill(120))
+})
