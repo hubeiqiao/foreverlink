@@ -160,7 +160,7 @@ Each field is described in the [capability reference](CAPABILITIES.md). Values c
 
 **The game hides some buffs.** The next addon version skips unreadable slots and keeps looking for readable player buffs. A mixed read sends `auras.unavailable` first so older servers cannot infer absence from a previous list. The existing `!FLK2:hiddenNow` record carries `auras` in `kinds`, the readable rows in `partialBuffs` and their original `readAt` time. A complete read restores the ordinary list and clears the warning. If every slot is hidden, the addon keeps its existing retry behavior.
 
-Installed helpers carry the mixed read. The current server keeps only `kinds` and reports unknown. To show the readable buffs, the server must accept `partialBuffs` and `readAt`, use that time for remaining durations, and label the list partial in character and raid answers. Leveling advice can confirm a visible, unexpired buff. It must leave all other buffs unknown until a complete read.
+Installed helpers carry the mixed read. Older servers keep only `kinds` and report unknown. The updated server uses `readAt` for remaining durations and labels the list partial in character and raid answers. Leveling advice can confirm a visible, unexpired buff. It must leave all other buffs unknown until a complete read.
 
 **You loot an Arcane Crystal.** `CHAT_MSG_LOOT` matches your own-loot template, and ForeverLink writes a `loot` record with the item ID, count, vendor price and binding. It reaches `General.log` in about 1–3 s and the companion's farm history. `activity` → `farm` values it at vendor price or a recent lowest faction quote less the 5% cut, and adds it to gold per hour for the zone.
 

@@ -132,10 +132,25 @@ const age = (t, now) => Number.isFinite(t) && t > 0 && t <= now ? Math.round(now
 // The game can hide buffs and stats from addons. The record then keeps the last readable values with their date.
 function hiddenSince(c, kind) {
   const marker = c?.sections?.hiddenNow
-  return marker?.data.kinds?.includes(kind) && marker.eventTime >= (c.sections[kind]?.eventTime ?? 0) ? iso(marker.eventTime) : null
+  const at = kind === 'auras' ? marker?.data?.readAt ?? marker?.eventTime : marker?.eventTime
+  return marker?.data?.kinds?.includes(kind) && at >= (c.sections[kind]?.eventTime ?? 0) ? iso(at) : null
 }
 const hiddenText = (c, kind) => `The game has hidden ${kind === 'auras' ? 'buffs' : 'character stats'} from addons since ${hiddenSince(c, kind)}, ` +
   'as it does in combat, boss fights and PvP matches. ForeverLink reads them again as soon as it can.'
+
+// Panel and leveling answers must use the same observation and the same clock.
+export function buffRead(c) {
+  const marker = c?.sections?.hiddenNow
+  const unavailable = c?.unavailable?.auras?.eventTime
+  if (hiddenSince(c, 'auras')) {
+    const {readAt, partialBuffs} = marker.data
+    if (!partialBuffs || !(readAt <= marker.eventTime) || unavailable > readAt) return
+    return {source: marker.source, eventTime: readAt, data: {buffs: partialBuffs}, partial: true,
+      explain: 'The game hid some buffs. Only readable buffs are shown. Unlisted buffs are unknown.'}
+  }
+  const complete = c?.sections?.auras
+  if (complete && !(unavailable >= complete.eventTime)) return complete
+}
 
 export function sectionFreshness(c, kind, confirmedAt) {
   const sec = c?.sections?.[kind]
@@ -463,6 +478,11 @@ export function travelObservations(c) {
   })
 }
 
+function agedBuffs(buffs, elapsed) {
+  return buffs.flatMap(b => b.remainingSeconds == null ? [b]
+    : b.remainingSeconds > elapsed ? [{...b, remainingSeconds: b.remainingSeconds - elapsed}] : [])
+}
+
 export function characterState(live, id, now = Date.now() / 1000, includeLoadout = false, local = null) {
   const c = live?.characters && Object.hasOwn(live.characters, id) ? live.characters[id] : null
   if (!c) return null
@@ -472,7 +492,11 @@ export function characterState(live, id, now = Date.now() / 1000, includeLoadout
   for (const kind of kinds) {
     const sec = c.sections?.[kind]
     const unavailable = c.unavailable?.[kind]
-    if (!sec && !unavailable && hiddenSince(c, kind)) {
+    const read = kind === 'auras' && buffRead(c)
+    if (read?.partial) {
+      out.auras = {...sectionMeta(read, now), state: 'as_of', partial: true, explain: read.explain,
+        buffs: agedBuffs(read.data.buffs, age(read.eventTime, now) ?? 0)}
+    } else if (!sec && !unavailable && hiddenSince(c, kind)) {
       out[kind] = {status: 'unknown', reason: hiddenText(c, kind) + ' No earlier values were read.', ...sectionMeta(c.sections.hiddenNow, now)}
     } else if (unavailable && unavailable.eventTime >= (sec?.eventTime ?? 0)) {
       out[kind] = {...missing(c, kind), ...sectionMeta(unavailable, now)}
@@ -499,8 +523,7 @@ export function characterState(live, id, now = Date.now() / 1000, includeLoadout
       }
       if (kind === 'auras' && out.feed.status === 'live') {
         const elapsed = out[kind].ageSeconds ?? 0
-        out[kind].buffs = (sec.data.buffs || []).flatMap(b => b.remainingSeconds == null ? [b]
-          : b.remainingSeconds > elapsed ? [{...b, remainingSeconds: b.remainingSeconds - elapsed}] : [])
+        out[kind].buffs = agedBuffs(sec.data.buffs || [], elapsed)
       }
     }
   }

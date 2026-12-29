@@ -459,8 +459,9 @@ function raidReady({snapshot, live, c, char, id, args, now, base, names, db, gea
     durability: durability && {...durability, as_of: durability.asOf,
       repairQuote: state?.repair?.copper != null ? state.repair : null},
     pet: noPet ? {...NO_PET} : pet && withPetRoster({...pet, ...(abilities?.length ? {possibleAbilities: abilities.slice(0, 8).map(a => ({name: a.name, ...classicOrigin}))} : {})}, c, args.lang === 'en' ? db : null),
-    as_of: latest([asOf(c, 'bags', 'auras', 'rep', 'lockouts'), durability?.asOf, pet?.asOf, hit?.asOf, stats?.asOf]),
+    as_of: latest([asOf(c, 'bags', 'rep', 'lockouts'), state?.auras?.eventTime, durability?.asOf, pet?.asOf, hit?.asOf, stats?.asOf]),
     resistances: stats?.resistances ?? null, buffs: state?.auras?.buffs ?? null,
+    ...(state?.auras?.partial ? {buffsPartial: true, buffsAsOf: state.auras.eventTime} : {}),
     ...(state?.auras?.reason || state?.auras?.state === 'as_of' && state.auras.explain ? {buffsNote: state.auras.reason ?? state.auras.explain} : {}),
     checklist: [
       perRaid('level', raid => levelStatus(raid === selected ? meetsLevel : raid.meets_level)),

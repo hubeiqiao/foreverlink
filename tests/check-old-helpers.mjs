@@ -4,7 +4,7 @@ import {pythonWithInput} from './python-input.mjs'
 import {test} from 'node:test'
 import {assembleState} from '../server/mcp-core.mjs'
 import {projectLive} from '../server/live-schema.mjs'
-import {liveQuery} from '../server/live-tools.mjs'
+import {characterState, liveQuery} from '../server/live-tools.mjs'
 import {levelingBoosts} from '../server/leveling-boosts.mjs'
 import {contextQuery} from '../server/context-tools.mjs'
 import {companionQuery} from '../server/companion-tools.mjs'
@@ -311,7 +311,10 @@ for (const tag of ['v0.4.25', 'v0.4.2', 'v0.4.4', 'v0.4.9', 'v0.4.10', 'v0.4.31'
           {name: 'First', spellID: 101, remainingSeconds: 30}, {name: 'Last', spellID: 102},
         ]})
         // Older servers only understand kinds. Never let them see an incomplete native list.
-        assert.deepEqual(character.sections.hiddenNow.data.kinds, ['auras'])
+        assert.deepEqual(character.sections.hiddenNow.data, advice(marker.data))
+        const panel = characterState(live, 'fixture', marker.eventTime + 1).auras
+        assert.equal(panel.partial, true)
+        assert.deepEqual(panel.buffs.map(row => [row.name, row.remainingSeconds]), [['First', 29], ['Last', undefined]])
         assert.equal(character.sections.auras, undefined)
         assert.ok(character.unavailable.auras)
         const boosts = levelingBoosts({live, id: 'fixture', lang: 'en', now: marker.eventTime + 1})
