@@ -9,7 +9,6 @@ The addon and the helper update by hand. ForeverLink Cloud updates by itself, so
 - Crafting plans round the deposit for the whole lot and leave room for separate fees when the game may split it. For items you own, see how much more you could get than at a vendor, how many to list first and the deposit you could lose.
 - Each death recap sums the hits recorded in the last five seconds, shows their share of your maximum health when known, and points out repeated hits, the killing blow and overkill. It can’t tell what healing you received or which defenses were available.
 - Below level 60, if every quest shows zero XP, the answer now says the XP is unknown. You can still see the other rewards.
-
 - If the Windows helper stays offline, your AI app now also tells you how to repair an install that was once run as administrator.
 - Those steps now say what to do when Windows asks for a password instead. The network test ends with turning your VPN, proxy or accelerator back on.
 - TradeSkillMaster reference prices no longer count as outdated for a few hours each day while the next file is due.
