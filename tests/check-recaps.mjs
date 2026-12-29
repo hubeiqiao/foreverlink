@@ -42,7 +42,7 @@ const pair = {entries: [visit(b, 2160), visit(a, 2400)], events: [kill(a + 500),
 test('same route, newest comparable visit, signed duration and observed deaths, never a clear by exit', () => {
   const r = run({entries: [...pair.entries, visit(a + 5000)], events: [...pair.events, kill(a + 6000, 3),
     event(a + 30, 'death'), event(a + 300, 'death'), event(b + 30, 'death'), event(b + 2160, 'death'),
-    event(b + 20, 'moneyLoot', {copper: 123}), event(b + 50, 'loot', {instance: place, id: 4, count: 3}),
+    event(b + 20, 'moneyLoot', {copper: 123}), event(b + 50, 'loot', {origin: 'loot', instance: place, id: 4, count: 3}),
     event(b + 60, 'loot', {instance: place, id: 4, count: 8, origin: 'crafted'})]})
   assert.equal(r.latest.seconds, 2160)
   assert.equal(r.latest.finish, 'unknown')
@@ -109,7 +109,7 @@ test('overlaps, missing exits, clocks, stale visits and narrow requests cannot b
 })
 test('character switch never joins foreign history, unplaced fights or wrong-instance loot', () => {
   const f = {entries: [visit(c)], owner: 'alt', combat: [{id: 8, instance: place, success: true, eventTime: c + 60}],
-    farm: [event(c + 30, 'moneyLoot', {copper: 123})], events: [kill(c + 80, 1, {instance: ''}), event(c + 90, 'loot', {instance: 'Elsewhere', id: 4, count: 5})]}
+    farm: [event(c + 30, 'moneyLoot', {copper: 123})], events: [kill(c + 80, 1, {instance: ''}), event(c + 90, 'loot', {origin: 'loot', instance: 'Elsewhere', id: 4, count: 5})]}
   assert.equal(run(f).latest.kills, undefined)
   assert.equal(run(f).latest.lootUnits, undefined)
   assert.equal(weekly(f).money, undefined)
@@ -152,7 +152,7 @@ test('level 14 questing alt: UTC hour XP once, exact turn-ins, level and dated p
   assert.ok(w.play.src.includes('timeLedger') && w.play.as_of)
 })
 test('gatherer with no windows: replays, crafted items, receipts and costs stay separate', () => {
-  const loot = event(a, 'loot', {name: 'Oakleaf', id: 44, count: 12})
+  const loot = event(a, 'loot', {origin: 'loot', name: 'Oakleaf', id: 44, count: 12})
   const f = {farm: [{...loot, recent: loot}, event(b, 'moneyLoot', {copper: 20}), event(b + 10, 'repair', {copper: 200})],
     events: [loot, event(a + 1, 'loot', {origin: 'crafted', id: 44, count: 20})],
     money: [['Looting', 20], ['Invoices', 1100], ['Repairing', -50], ['Vendoring', -300], ['Invoices', -40]].map(([kind, gold_copper], i) =>
@@ -196,7 +196,7 @@ test('cached entry routing, compact follow-ups and ordinary views never request 
   assert.match(read().followUp.how, /runRecap/)
 })
 test('crowded Chinese response keeps the headline, both wire copies and a bounded computation', () => {
-  const events = Array.from({length: 8192}, (_, i) => event(c + i / 10, 'loot', {id: 4, count: 1, name: '石'.repeat(120), instance: place}))
+  const events = Array.from({length: 8192}, (_, i) => event(c + i / 10, 'loot', {origin: 'loot', id: 4, count: 1, name: '石'.repeat(120), instance: place}))
   const start = performance.now()
   const r = run({lang: 'zh', entries: [visit(c)], events})
   assert.equal(r.latest.lootUnits, events.length)
@@ -274,7 +274,7 @@ test('timestamps for both visits, missing window reason and the stale ledger cut
   assert.equal(w.comparison, undefined)
 })
 test('weekly loot is never presented as gathered and a visit with only loot gets a useful lead', () => {
-  const events = [event(c, 'loot', {instance: place, id: 42, name: 'Ore', count: 3})]
+  const events = [event(c, 'loot', {origin: 'loot', instance: place, id: 42, name: 'Ore', count: 3})]
   const r = run({events})
   assert.equal(r.latest.instance, place)
   assert.equal(r.latest.lootUnits, 3)
@@ -294,7 +294,7 @@ test('crowded week and long multilingual names keep the headline and the recorde
   const name = '草'.repeat(150)
   const rows = [row(reset), row(reset - week)]
   const f = {lang: 'zh', entries: [visit(a, 2200, name)], events: [kill(a + 500, 77, {instance: name}),
-    event(a + 300, 'moneyLoot', {copper: 300}), event(a + 45, 'loot', {instance: name, id: 88, name, count: 40})],
+    event(a + 300, 'moneyLoot', {copper: 300}), event(a + 45, 'loot', {origin: 'loot', instance: name, id: 88, name, count: 40})],
     sections: {timeLedger: ledger(rows), auctionResults: section({items: [{status: 'sold', at: a, net: 600}]}),
       rep: section({factions: [{id: 101, name, standing: 6}]})},
     growth: {v: 1, log: [[b, a, 'rep', '101', 5, 6]], days: [], boss: {}, worn: [], kinds: {}, first: {}},
@@ -321,7 +321,7 @@ test('an oversized location still leaves a traceable run headline after every ev
   assert.equal(answer.page.truncated, true)
 })
 test('a gatherer’s later outdoor loot never replaces the last dungeon or creates a visit', () => {
-  const outdoor = event(c, 'loot', {instance: 'Kalimdor', id: 42, count: 2})
+  const outdoor = event(c, 'loot', {origin: 'loot', instance: 'Kalimdor', id: 42, count: 2})
   assert.equal(run({...pair, events: [...pair.events, outdoor]}).latest.instance, place)
   assert.equal(run({events: [outdoor]}).latest, undefined)
   assert.equal(weekly({events: [outdoor]}).loot.units, 2)
@@ -490,4 +490,49 @@ test('crowded dungeon and growth answers lead with the intact recap before chart
     assert.ok(order.indexOf(key) < 4, order)
     for (const field of ['events', 'growth', 'visual']) if (field in out) assert.ok(order.indexOf(key) < order.indexOf(field), order)
   }
+})
+test('city receipts collapse before pagination while uncertain dungeon items stay visible in both languages', () => {
+  for (const lang of ['en', 'zh']) {
+    const city = lang === 'zh' ? '东部王国' : 'Eastern Kingdoms'
+    const mail = Array.from({length: 90}, (_, i) => event(b + 200 + i, 'loot',
+      {id: i + 10, name: 'Parcel', instance: city, origin: i % 2 ? 'pushed' : undefined, count: 4}))
+    const events = [kill(b), event(b + 30, 'loot', {id: 1, count: 1, origin: 'loot', instance: place}),
+      event(b + 40, 'loot', {id: 2, count: 2, instance: 'Unlisted Vault'}),
+      event(b + 50, 'loot', {id: 3, count: 1, origin: 'loot'}),
+      event(b + 60, 'loot', {id: 4, count: 8, origin: 'crafted', instance: place}), ...mail]
+    const before = structuredClone(events)
+    const d = read({events, lang})
+    assert.equal(d.events.length, 5)
+    assert.equal(d.window.events, 5)
+    assert.equal(d.otherEvents.count, 90)
+    assert.match(d.otherEvents.note, lang === 'zh' ? /副本/ : /outside/i)
+    assert.equal(d.events.find(e => e.item === 2).origin, 'unknown')
+    assert.equal(d.events.find(e => e.item === 3).placeStatus, 'unknown')
+    assert.equal(d.events.find(e => e.item === 4).kind, 'itemReceived')
+    assert.equal(d.events.find(e => e.item === 1).origin, 'loot')
+    assert.deepEqual(events, before)
+  }
+})
+test('only proven drops contribute to run and weekly figures, including older helpers and archived receipts', () => {
+  const events = ['push', 'created', 'crafted', 'pushed', 'bought', 'mailed', 'vendor', undefined, 'loot'].map((origin, i) =>
+    event(b + 100 + i, 'loot', {instance: place, id: 8, name: 'Ore', origin, count: 5}))
+  const projected = event(b + 110, 'loot', {id: 8, count: 5, instance: place})
+  const farm = [{...projected, recent: {...projected, data: {...projected.data, origin: 'pushed'}}}]
+  const f = {entries: [visit(b)], events, farm}
+  assert.equal(run(f).latest.lootUnits, 5)
+  assert.equal(weekly(f).loot.units, 5)
+  assert.equal(weekly({events: events.slice(0, -1)}).loot, undefined)
+  assert.equal(run({events: [events[7]]}).latest.lootUnits, undefined)
+  assert.match(run({events: [events[7]]}).coverage, /origin.*unknown/i)
+})
+test('farm rates exclude pushed, crafted, unclassified and archived non-drops before session grouping', async () => {
+  const {farmReport} = await import('../server/farm-tools.mjs')
+  const receipt = (i, origin) => event(b + i, 'loot', {id: 100 + i, name: 'Parcel', count: 3, origin, vendor: 900})
+  const real = receipt(1, 'loot')
+  const other = ['pushed', 'created', 'vendor', 'mailed', 'bought', 'push', 'crafted', undefined].map((o, i) => receipt(i + 2, o))
+  const rows = [location(b, place), real, ...other, {...receipt(605), recent: receipt(605, 'pushed')}]
+  const report = farmReport(null, null, rows, {lang: 'en'}, now, id)
+  assert.equal(report.totals.copper.vendor, 2700)
+  assert.equal(report.sample.measuredSessions, 0)
+  assert.equal(report.shortSessions[0].topItems.length, 1)
 })

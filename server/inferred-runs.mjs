@@ -1,10 +1,9 @@
 // The farm view treats ten quiet minutes as a break. Allow three such intervals
 // between bosses (trash and recovery are often invisible), but only one outside.
+import {outdoor, dropEvent} from './dungeon-events.mjs'
 import {knownInstance, place, counter} from './recap-places.mjs'
 
 const OUTSIDE = 600, GAP = 3 * OUTSIDE, HOUR = 3600
-const world = new Set(['Eastern Kingdoms', 'Kalimdor', '东部王国', '卡利姆多'])
-export const outdoor = name => world.has(name)
 const identity = p => p.id > 0 ? p.id : p.name
 const differentMode = (a, b) => ['difficulty', 'size'].some(k => a[k] > 0 && b[k] > 0 && a[k] !== b[k])
 
@@ -124,7 +123,7 @@ export function inferRuns(pulls, events, windows, sections, from, now) {
       continue
     }
     const {kind, data} = event
-    if (kind === 'loot' && data.origin && data.origin !== 'loot') continue
+    if (kind === 'loot' && !dropEvent(event)) continue
     const name = place(data.instance)
     if (outdoor(name) || kind === 'location' && !name && data.zone) {
       outside ??= at

@@ -139,9 +139,9 @@ test('own goods that sell come before dearer ones that hardly do', async () => {
 
 test('an asking price without a buyer moves neither the best farm place nor its rate', async () => {
   const at = (offset, kind, data) => ({kind, data, eventTime: now - 20000 + offset})
-  const events = [at(0, 'location', {zone: 'Rare Hills', mapID: 1}), at(0, 'loot', {id: 301, count: 1, bind: 2}),
+  const events = [at(0, 'location', {zone: 'Rare Hills', mapID: 1}), at(0, 'loot', {origin: 'loot', id: 301, count: 1, bind: 2}),
     ...[500, 1000, 1500].map(t => at(t, 'moneyLoot', {copper: 100})), at(3000, 'location', {zone: 'Cloth Fields', mapID: 2}),
-    ...[0, 500, 1000, 1500].flatMap(t => [at(3000 + t, 'loot', {id: 401, count: 5}), at(3000 + t, 'moneyLoot', {copper: 4000})])]
+    ...[0, 500, 1000, 1500].flatMap(t => [at(3000 + t, 'loot', {origin: 'loot', id: 401, count: 5}), at(3000 + t, 'moneyLoot', {copper: 4000})])]
   const read = asking => ask(player({recipes: [], faction: [lot(301, asking, 1), lot(401, 500, 300)],
     series: {faction: {301: days(asking, [1, 1, 1, 1]), 401: days(500, [900, 700, 500, 300])}}}), 'farm_report', {}, {farm: {events}})
   const low = await read(50_000), high = await read(5_000_000)

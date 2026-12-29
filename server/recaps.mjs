@@ -1,8 +1,9 @@
 // Only the owner projections already used by dungeon_log and growth. Never read raid rows.
-import {inferRuns, outdoor, pairStarts} from './inferred-runs.mjs'
+import {outdoor, dropEvent as looted} from './dungeon-events.mjs'
+import {inferRuns, pairStarts} from './inferred-runs.mjs'
 import {falseStart} from './combat-review.mjs'
-import {blockedInstance, instanceInfo, verifiedInstance} from './forever-content.mjs'
-import {place, chinesePlace, counter} from './recap-places.mjs'
+import {blockedInstance, instanceInfo} from './forever-content.mjs'
+import {place, chinesePlace, counter, knownInstance} from './recap-places.mjs'
 import {knownRegion} from './group-data.mjs'
 import {byKey, englishStanding, factionName, placeName} from './name-catalog.mjs'
 import {steps} from './player-steps.mjs'
@@ -161,7 +162,6 @@ function deathCount(v) {
   return pulls ? {ownDeaths: pulls, deathScope: 'recorded boss pulls'} : {}
 }
 
-const looted = e => e.kind === 'loot' && (!e.data.origin || e.data.origin === 'loot') && positive(e.data.count)
 const coins = events => sum(events.filter(e => e.kind === 'moneyLoot' && positive(e.data.copper)), e => e.data.copper)
 
 export function runRecap(input, {id, lang}, now, from) {
@@ -178,7 +178,7 @@ export function runRecap(input, {id, lang}, now, from) {
   const inferred = inferRuns(pulls, events, visits, input.live?.characters?.[id]?.sections ?? {}, from, now)
   const last = pulls.at(-1)
   // Loot can carry an outdoor map name. A drop alone needs a known dungeon or raid.
-  const drop = events.findLast(e => looted(e) && verifiedInstance(e.data.instance))
+  const drop = events.findLast(e => e.kind === 'loot' && (!e.data.origin || looted(e)) && knownInstance(place(e.data.instance)))
   let v = visits.at(-1)
   const candidate = inferred.at(-1)
   if (candidate && (!v || candidate.first > v.enter) && candidate.pulls.includes(last)) v = candidate
@@ -188,9 +188,9 @@ export function runRecap(input, {id, lang}, now, from) {
   }
   if (drop && (!v || drop.eventTime > (v.leave ?? last?.at ?? v.enter) &&
       (!v.encounterOnly && !v.inferred || place(drop.data.instance) !== v.instance || drop.eventTime - last.at > 1800))) {
-    v = {instance: place(drop.data.instance), pulls: [], events: [drop], lootOnly: true}
+    v = {instance: place(drop.data.instance), pulls: [], events: [drop], lootOnly: true, unknownOrigin: !looted(drop)}
   }
-  const src = v?.inferred ? 'ForeverLink/owner encounters and activity' : v?.lootOnly ? 'ForeverLink/owner loot' : v?.encounterOnly ? 'ForeverLink/owner encounters'
+  const src = v?.inferred ? 'ForeverLink/owner encounters and activity' : v?.lootOnly ? 'ForeverLink/item receipts' : v?.encounterOnly ? 'ForeverLink/owner encounters'
     : 'Owner instance windows / ForeverLink events, deaths and combat'
   if (!v) return {src, as_of: null, status: 'unknown', headline: t('No dated visit or boss fight in this window.', '这段时间没有可核对的副本进出或首领战记录。'),
     why: t('Coverage can have gaps.', '记录可能有缺口。'), next: t('Check the time window and the last sync.', '先核对查询时段和上次同步时间。') + steps('boss_fight')}
@@ -230,13 +230,14 @@ export function runRecap(input, {id, lang}, now, from) {
     ? t('Inferred run. Span measures first recorded pull to last recorded kill only, excluding unobserved entry and exit.',
       '推断的场次。时长仅从首次记录到的开怪算到最后一次记录到的击杀，进出时间未知。')
     : t('Inferred from recorded fights only. No reliable pull-to-kill span.', '仅根据首领战记录推断场次，无法确定从开怪到击杀的时长。'))
+    : v.unknownOrigin ? t('Item origin is unknown. No drop confirmed.', '物品来源未知，无法确认是否为掉落。')
     : v.lootOnly ? t('Only the latest loot event is known.', '只能确认最近一次拾取。')
     : boss?.conflict ? t('The fight records conflict. The result is unknown.', '战斗记录相互矛盾，结果无法确定。')
     : v.conflict ? t('The clocks or locations conflict. Only the latest fight is shown.', '时间或地点对不上，只列出最近一场战斗。')
     : v.encounterOnly ? t('Only the latest boss fight is shown. Run boundaries are unclear.', '无法确定副本起止时间，只列出最近一场首领战。')
     : !timed ? t('The exit is missing or the times overlap.', '缺少离开时间或进出时间重叠。')
     : t('Seconds span entry to exit, including breaks, not time from first pull.', '时长从进本算到离开，包含休息时间，并非从开怪算起。')
-  const outcome = v.lootOnly ? t('loot recorded', '有拾取记录')
+  const outcome = v.unknownOrigin ? t('item received', '收到物品') : v.lootOnly ? t('loot recorded', '有拾取记录')
     : boss?.conflict ? t('fight result unclear', '战斗结果不明')
     : clear ? t('finished', '已通关')
     : counted ? t(`killed ${countedName}, a boss the game's Statistics count here`, `击败了${countedName}，这是游戏统计追踪的首领`)

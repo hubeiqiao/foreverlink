@@ -1367,8 +1367,8 @@ export class LiveState extends DurableObject {
     const {sql} = this.ctx.storage
     const cutoff = Date.now() / 1000 - FARM_DAYS * 86400
     id ??= sql.exec(`SELECT owner FROM ${table} WHERE at >= ? AND owner NOT LIKE '%-n0' ORDER BY at DESC LIMIT 1`, cutoff).toArray()[0]?.owner ?? null
-    return {id, [rows]: id ? sql.exec(`SELECT json FROM ${table} WHERE at >= ? AND owner = ? ORDER BY at, rowid`, cutoff, id)
-      .toArray().map(row => JSON.parse(row.json)).filter(row => row.kind !== 'timeline') : []}
+    return {id, [rows]: id ? sql.exec(`SELECT key, json FROM ${table} WHERE at >= ? AND owner = ? ORDER BY at, rowid`, cutoff, id)
+      .toArray().map(row => rows === 'events' ? {...JSON.parse(row.json), key: row.key} : JSON.parse(row.json)).filter(row => row.kind !== 'timeline') : []}
   }
 
   recentHistory(owner, since, liveEvents, older = []) {
@@ -1377,8 +1377,10 @@ export class LiveState extends DurableObject {
     for (const {key, json} of this.ctx.storage.sql.exec('SELECT key, json FROM farm_event WHERE at >= ? AND owner = ? ORDER BY at', cutoff, owner)) {
       const row = JSON.parse(json)
       if (row.recent) archived.push(row.recent)
-      // Older helpers lack the full event. Use its owner-only projection for the recap alone.
-      else if (['loot', 'death', 'moneyLoot', 'location'].includes(row.kind)) older.push({...row, key})
+      // Keep thin item receipts visible, but never invent an origin. A full
+      // event in the live ring wins on its original key below.
+      else if (row.kind === 'loot') archived.push({...row, key, source: 'ForeverLink/farm'})
+      else if (['death', 'moneyLoot', 'location'].includes(row.kind)) older.push({...row, key})
     }
     const merged = new Map([...archived, ...liveEvents].map(event => [event.key, event]))
     return [...merged.values()].sort((a, b) => (a.eventTime || a.observedAt) - (b.eventTime || b.observedAt))

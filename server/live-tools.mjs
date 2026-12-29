@@ -1,6 +1,7 @@
 // Read-only MCP tools over the live state uploaded by live.py (ForeverLink addon records).
 // Every answer says how fresh it is and why data may be missing.
 
+import {dungeonEvents} from './dungeon-events.mjs'
 import {blockedInstance, blockedQuest} from './forever-content.mjs'
 import {byKey, english, englishQuest, englishStanding, factionName, itemNameBases, itemNameKey, itemNameSuggestions, locationNames, placeName, spellName} from './name-catalog.mjs'
 import {ENCHANT_RULE, recipeEffect} from './enchant-effects.mjs'
@@ -1967,15 +1968,18 @@ function dungeonLog(live, snapshot, args, now, db) {
   const feed = feedStatus(live, c, now)
   const since = dungeonSince(args, now)
   const names = itemNames(c, snapshot?.characters?.find(x => x.id === id), args)
-  const events = (c?.events || []).filter(e => (e.eventTime || e.observedAt) >= since && (e.kind !== 'encounter' || placedFight(e))).reverse().map(e => {
-    const data = zh(args) ? e.data : locationNames(db, e.data)
+  const rows = (c?.events || []).filter(e => (e.eventTime || e.observedAt) >= since && (e.kind !== 'encounter' || placedFight(e)))
+  const entries = snapshot?.characters?.find(x => x.id === id)?.context?.runs?.entries
+  const {kept, otherEvents} = dungeonEvents(rows, entries, zh(args))
+  const events = kept.reverse().map(({e, kind, placeStatus}) => {
+    const data = zh(args) ? {...e.data} : locationNames(db, e.data)
     const {id, name, count, instance} = data
-    const event = e.kind === 'loot' ? {item: id, name: zh(args) ? (name && !english(name) ? name : names[id] || name)
+    const event = e.kind === 'loot' ? {item: id, origin: data.origin ?? 'unknown', name: zh(args) ? (name && !english(name) ? name : names[id] || name)
       : englishItem(db, id, name, snapshot?.auctionItems?.itemNames?.[id], names[id], snapshot?.auctionItems?.itemNamesZh?.[id]), count, instance} : data
     if (!zh(args) && ['bosskill', 'encounter'].includes(e.kind)) {
       event.name = english(byKey(db?.names?.bosses, name)) || name
     }
-    return {...event, kind: e.kind, at: iso(e.eventTime || e.observedAt), source: e.source,
+    return {...event, kind, ...(placeStatus ? {placeStatus} : {}), at: iso(e.eventTime || e.observedAt), source: e.source,
       ...(e.alsoSeenIn ? {alsoSeenIn: e.alsoSeenIn} : {})}
   })
   const player = c?.sections?.player
@@ -1991,11 +1995,12 @@ function dungeonLog(live, snapshot, args, now, db) {
   const lockouts = locked.map(r => zh(args) ? r : {...r, name: placeName(db, r.name, r.instanceID, 'instances')})
   return {character: id, feed, lifetimeBossKills: lifetimeBossKills(c, args.lang), location: location ? {...location, ...sectionMeta(player, now)} : null,
     position: pos ? {...(zh(args) ? pos.data : locationNames(db, pos.data)), ...sectionMeta(pos, now)} : null,
-    events, lockouts: lock ? {...sectionMeta(lock, now), list: lockouts, ...lockDetail} : missing(c, 'lockouts', 'No lockout list received yet.'),
+    ...(otherEvents ? {otherEvents} : {}), events, lockouts: lock ? {...sectionMeta(lock, now), list: lockouts, ...lockDetail} : missing(c, 'lockouts', 'No lockout list received yet.'),
     window: {from: iso(since), to: iso(now), days: Math.round((now - since) / 864) / 100, events: events.length,
       note: `Only events recorded in this window are listed, and at most ${DUNGEON_DAYS} days are kept. Older loot is not shown, so an item missing here is not proof that an item never dropped.`},
     dropOdds: DROP_ODDS,
-    coverage: 'Encounters come from the addon and, when combat logging is on, the combat log. Loot is only the player\'s own. Trash kills are not tracked.'}
+    coverage: zh(args) ? '仅列本人的记录。地点未知的事件可能发生在副本外。只有来源为 loot 的物品计入掉落，来源未知的物品不计入。'
+      : 'Owner events only. Unknown places may be outside instances. Only origin loot confirms a drop. Unknown origins are excluded from totals.'}
 }
 
 // Class tree names in talent-window order, for clients that only expose one combined trait tree.

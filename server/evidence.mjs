@@ -753,7 +753,7 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
   }
   // Even two rows or a single location can exhaust the budget. Keep the dated recap and warnings.
   if (out.runRecap || out.weeklyRecap) {
-    const keep = ['notLive', 'characterObservation', 'demo', 'demo_note', 'character', 'id', 'window', 'runRecap', 'weeklyRecap']
+    const keep = ['notLive', 'characterObservation', 'demo', 'demo_note', 'character', 'id', 'runRecap', 'weeklyRecap', 'window', 'otherEvents']
     const summary = Object.fromEntries(keep.filter(key => Object.hasOwn(out, key)).map(key => [key, out[key]]))
     const page = {src: 'ForeverLink/response budget', as_of: evidence.as_of, truncated: true,
       why: 'Details omitted to fit the response budget.'}

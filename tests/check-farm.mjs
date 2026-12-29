@@ -5,7 +5,7 @@ import { executeTool, resolveTool, tools } from '../server/tool-query.mjs'
 const t = 1796400000
 const now = t + 5000
 const event = (offset, kind, data = {}) => ({kind, data, eventTime: t + offset})
-const loot = (offset, id, count = 1, data = {}) => event(offset, 'loot', {id, count, ...data})
+const loot = (offset, id, count = 1, data = {}) => event(offset, 'loot', {id, count, origin: 'loot', ...data})
 const place = (offset, zone, mapID) => event(offset, 'location', {zone, mapID})
 const entry = (offset, kind, gold_copper, extra) => ({t: t + offset, kind, gold_copper, ...extra})
 const events = [

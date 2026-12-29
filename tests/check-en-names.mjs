@@ -141,8 +141,8 @@ test('catalog item and spell IDs reach prices, farm loot and expanded loadouts',
   c.sections.spellbook = section({tabs: [{name: '野兽控制', spells: [{id: 61, name: '试验天赋'}, {id: 64, name: '未知技能'}]}]})
   c.sections.auras = section({buffs: [{spellID: 61, name: '试验天赋'}]})
   fixture.farm = {id, events: [
-    {eventTime: now - 580, kind: 'loot', data: {id: 101, name: '试验物品', count: 1}},
-    {eventTime: now - 569, kind: 'loot', data: {id: 103, name: '未知物品', count: 1, vendor: 10}},
+    {eventTime: now - 580, kind: 'loot', data: {origin: 'loot', id: 101, name: '试验物品', count: 1}},
+    {eventTime: now - 569, kind: 'loot', data: {origin: 'loot', id: 103, name: '未知物品', count: 1, vendor: 10}},
   ]}
   const forLang = lang => {
     const state = read('character', lang, {includeLoadout: true}, fixture).live

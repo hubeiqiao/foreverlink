@@ -1,3 +1,4 @@
+import {dropEvent} from './dungeon-events.mjs'
 import {canTrade} from './feasibility.mjs'
 import {locationNames} from './name-catalog.mjs'
 import { ledgerView } from './context-tools.mjs'
@@ -288,6 +289,16 @@ export function farmReport(snapshot, live, history, args = {}, now = Date.now() 
   const feed = feedStatus(live, c, now)
   const days = Number.isSafeInteger(args.days) ? Math.max(1, Math.min(FARM_DAYS, args.days)) : FARM_DAYS
   const cutoff = now - days * DAY
+  // Filter before pricing, turnover denominators and session boundaries.
+  const original = history
+  const ring = new Map((c?.events ?? []).filter(e => e.kind === 'loot' && e.key).map(e => [e.key, e]))
+  history = history.filter(e => {
+    if (e.kind !== 'loot') return true
+    const live = ring.get(e.key)
+    if (!live) return dropEvent(e)
+    return live.eventTime === e.eventTime && live.data.id === e.data.id && live.data.count === e.data.count &&
+      dropEvent(live) && (!e.recent || dropEvent(e))
+  })
   const wanted = [...new Set(history.filter(e => e.kind === 'loot' && e.eventTime >= cutoff && e.eventTime <= now).map(e => e.data?.id))]
   const looted = new Map(), own = ownAuctionData(live, id, c, snapshot, char, now)
   for (const {kind, eventTime, data} of history) if (kind === 'loot' && eventTime >= cutoff && eventTime <= now && data?.count > 0) looted.set(data.id, (looted.get(data.id) ?? 0) + data.count)
@@ -319,6 +330,8 @@ export function farmReport(snapshot, live, history, args = {}, now = Date.now() 
     character: id, status: sessions.length ? 'known' : 'unknown', feed,
     ...(sessions.length ? {} : {reason: 'No recent owner farming activity with a known zone or instance.' + steps('play')}),
     as_of: sessions.length ? iso(Math.max(...sessions.map(s => s.end))) : null,
+    ...(history.length < original.length ? {itemCoverage: prices.zh ? '只统计来源明确的掉落，其他物品和来源未知的记录未计入。'
+      : 'Only identified drops count. Other receipts and items of unknown origin are excluded.'} : {}),
     sample: {days, sessions: sessions.length, measuredSessions: measured.length, minutes: round(seconds / 60),
       lowConfidence: seconds < MIN_SAMPLE, ...(seconds < MIN_SAMPLE ? {warning: 'Under 30 minutes of measured farming.'} : {})},
     ...(missing ? {why: ['Net values leave out what was not measured: ' + missing.map(k => parts[k]).join(', ') + '.',
