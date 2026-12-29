@@ -60,6 +60,7 @@ const read = await engine()
 const first = world(profiles.find(([name]) => name === 'newcomer'), 'queue', 1409).rounds[0]
 const {capitalPlan, makeList} = await read(fixture({...first, cash: 40000}))
 const cheap = capitalPlan.rows.find(row => row.item === 500002)
-assert.deepEqual([cheap.limit, cheap.quantity, cheap.lossAtRiskCopper], ['demand', 6, 636])
+// Six units at 2c vendor value pay floor(12 * 60%) = 7c for one day.
+assert.deepEqual([cheap.limit, cheap.quantity, cheap.depositCopper, cheap.lossAtRiskCopper], ['demand', 6, 7, 637])
 assert.match(makeList.rows.find(r => r[0] === 500003)[13], /loss_limit/)
-assert.equal(capitalPlan.worstCaseLossCopper, 8868)
+assert.equal(capitalPlan.worstCaseLossCopper, 8232 + 637)
