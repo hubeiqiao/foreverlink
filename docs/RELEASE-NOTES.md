@@ -2,6 +2,10 @@
 
 The addon and the helper update by hand. ForeverLink Cloud updates by itself, so what is listed under Cloud needs nothing from you.
 
+## Cloud, December 29, 2026
+
+- If the Windows helper stays offline, your AI app now also tells you how to repair an install that was once run as administrator.
+
 ## Cloud, December 28, 2026
 
 - A long crafting plan now lists every batch it has room for in short and still says what limits it. The lower end of the profit range uses the recent price.

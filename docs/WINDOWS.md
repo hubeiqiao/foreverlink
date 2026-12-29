@@ -79,6 +79,12 @@ gh attestation verify .\ForeverLinkSetup.exe -R hubeiqiao/foreverlink
 
 After both checks pass, double-click the verified release copy of **ForeverLinkSetup.exe**.
 
+## If setup stops with an error or the desktop icon is blank
+
+Setup before 0.4.81 could lock the helper out of its own files when it ran as administrator. Download the newest [ForeverLinkSetup.exe](https://wowforeverlink.com/download/windows), right-click it, choose **Run as administrator** and click **Yes**. This repairs the old install and is needed only once. You do not need to delete anything or change folder permissions.
+
+中文：0.4.81 以前的安装程序如果用管理员身份运行过，客户端可能打不开自己的文件，表现为安装报错或桌面图标空白。下载最新的 [ForeverLinkSetup.exe](https://wowforeverlink.com/download/windows)，右键点它，选「以管理员身份运行」，再点「是」。只需要做一次，不用删除文件，也不用改文件夹权限。
+
 ## If Windows removed the helper
 
 Open **Windows Security** from the Start menu, click **Virus & threat protection**, then **Protection history**, and look for `ForeverLink.exe` or `ForeverLinkSetup.exe`. The file is not digitally signed. You can [check it against the published checksum](#verify-the-download-optional) and decide whether to install it again. If Windows removes it again, send the name shown in Protection history to support@wowforeverlink.com.
