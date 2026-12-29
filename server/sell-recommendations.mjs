@@ -1,6 +1,6 @@
 import guidance from '../data/auction-guidance.json' with {type: 'json'}
 // Read-only estimates. Preserve the source books for shopping and exact lookups.
-import {capitalPlan, demand, effectGroups, effectSource} from './auction-capital.mjs'
+import {capitalPlan, listingDeposit, demand, effectGroups, effectSource} from './auction-capital.mjs'
 import {stationShare, stationTotal} from './stations.mjs'
 import {auctionDeposit, saleCutPercent} from './auction-deposits.mjs'
 import {MAX_GAP} from './auction-flips.mjs'
@@ -1018,9 +1018,47 @@ function judge(ctx, row, byHouse, events, outdated) {
   return {stats, saved, dailyLows, changed, marketSalesPerDay, action, reason, waits: ['avoid', 'hold', 'check_first'].includes(action)}
 }
 
+// Stock is an alternative first action, after honoring every funded cart.
+function stockReview(ctx, current, plan, preferred, judged) {
+  const spent = new Map()
+  for (const row of plan.rows) for (const {item, quantity} of row.fromStock ?? [])
+    spent.set(item, (spent.get(item) ?? 0) + quantity)
+  const free = plan.remainingCopper - plan.trialReserveCopper
+  const ceiling = Math.floor((plan.onHandCopper - (plan.repairCopper ?? 0)) / 2) - plan.worstCaseLossCopper
+  const first = current.held.find(r => r.item === preferred?.item && r.bestHouse === preferred.bestHouse)
+  let fallback
+  for (const row of new Set([first, ...current.held])) {
+    if (!row || !['post', 'test_batch'].includes(row.action) || ctx.reserve.has(row.item) || judged(row).waits) continue
+    const {item, name, bestHouse: house, liquidity} = row
+    const vendor = ctx.facts[item]?.sell, quote = row.houses[house]
+    if (vendor == null || quote.depositCopper == null) continue
+    const priceCopper = quote.unitPriceCopper
+    const listed = ctx.own.all.byHouse[house][item]?.open ?? 0
+    const available = row.availableUnits - (spent.get(item) ?? 0)
+    let high = Math.min(available, trialUnits(liquidity.salesPerDay) - listed)
+    if (!(high > 0)) continue
+    const budget = liquidity.repeatDayUnits > 0 ? free : Math.min(free, ceiling)
+    const fee = n => listingDeposit(current, item, house, vendor, n, quote.depositCopper)
+    let low = 0
+    while (low < high) {
+      const n = Math.ceil((low + high) / 2)
+      if (fee(n) <= budget) low = n
+      else high = n - 1
+    }
+    const gain = n => priceCopper * n - Math.floor(priceCopper * n * quote.cutPercent / 100) - vendor * n
+    const review = {item, name, house, priceCopper, stackQuantity: available, stackAboveVendorCopper: gain(available), listFirst: low}
+    if (!low) {
+      fallback ??= {...review, minimumDepositCopper: fee(1)}
+      continue
+    }
+    return {...review, aboveVendorCopper: gain(low), depositAtRiskCopper: fee(low)}
+  }
+  return fallback
+}
+
 // Own units first, then the ranked crafts, then what is left of the shortlist. Flips have their own view and checks.
 const boardOrder = {sell_now: 0, craft: 0, list_small: 1, hold: 2, check_first: 2, avoid: 3}
-function sellBoard(ctx, {items, routes, held}, picks, judged, listed) {
+function sellBoard(ctx, {items, routes, held}, picks, judged, listed, review) {
   const rows = new Map()
   const add = row => { if (row && row.source !== 'flip' && !rows.has(row.item)) rows.set(row.item, row) }
   held.slice(0, BOARD_HELD).forEach(add)
@@ -1031,12 +1069,13 @@ function sellBoard(ctx, {items, routes, held}, picks, judged, listed) {
   const chosen = [...rows.values()].slice(0, 8).map(row => ({row, ...judged(row)}))
   const result = board(chosen.sort((a, b) => boardOrder[a.action] - boardOrder[b.action]).map(({row, stats, saved, dailyLows, changed, marketSalesPerDay, action, reason, waits}) => {
     const {item, bestHouse: house, liquidity} = row, quote = row.houses[house]
-    const units = Math.min(row.availableUnits ?? Infinity, trialUnits(liquidity.salesPerDay))
+    const reviewed = row.source === 'own_stock' && review?.item === item && review.house === house && review.listFirst != null
+    const units = reviewed ? review.listFirst : Math.min(row.availableUnits ?? Infinity, trialUnits(liquidity.salesPerDay))
     const craft = row.source === 'craft' && listed.get(item)
     const cells = boardRow({item, name: row.name, house, copper: quote.unitPriceCopper, stats, unitsOnSale: quote.totalUnits, marketSalesPerDay,
       salesPerDay: liquidity.salesPerDay, netCopper: row.profitPerUnitCopper ?? row.netPerUnitCopper,
       units: waits ? 0 : craft ? craft.make : row.source === 'craft' ? 0 : Math.floor(units),
-      action: !waits && row.source === 'craft' && !craft?.make ? 'hold' : action,
+      action: !waits && (reviewed && !units || row.source === 'craft' && !craft?.make) ? 'hold' : action,
       reasons: [craft && !craft.make && (craft.stop || craft.stock && 'sell_stock_first'), reason, liquidity.pace === 'region_best_case' && liquidity.pace, changed && 'official_change_' + changed, stats.volatile && 'volatile', weekdayPattern(saved, ctx.now / 1000), row.profitPerUnitCopper == null && 'cost_unknown',
         ctx.reserve.has(item) && row.source === 'own_stock' && 'keep_what_you_use', dailyLows && 'daily_lows']})
     return [...cells, row.source === 'craft' ? moneyText(row.unitCostCopper) : null]
@@ -1310,8 +1349,15 @@ function report(ctx, current, graph, region, listingTrends, inspectCandidate, so
     : missing.stale_scan || missing.no_sell_quote || missing.missing_cost
       ? say('Run a full auction scan for the missing or stale prices.', '在拍卖行完整扫描，补齐或更新报价。') + ctx.scanSteps
     : say('No further batch clears the checks. Compare flips with the remaining gold.', '没有更多值得做的批次。用剩余金币查看倒卖机会。'))
-  if (next && plan.onHandCopper != null && !ctx.news?.marketUnavailable) plan.stockReview =
-    {item: next.item, name: next.name, house: next.bestHouse, priceCopper: next.houses[next.bestHouse].unitPriceCopper}
+  if (plan.onHandCopper != null && !ctx.news?.marketUnavailable) {
+    const review = stockReview(ctx, current, plan, next, judged)
+    if (review) {
+      plan.stockReview = review
+      if (!review.listFirst) plan.next = say('Keep your gold. The listing deposit exceeds the free budget.', '可用金币不够付押金，暂时别挂。')
+      else if (!next || next.item !== review.item) plan.next = say('Sell existing stock next.', '接下来先卖现有库存。')
+    } else if (next) plan.stockReview =
+      {item: next.item, name: next.name, house: next.bestHouse, priceCopper: next.houses[next.bestHouse].unitPriceCopper}
+  }
   if (plan.rows.length) plan.rangeBasis = say('If sold at the quoted price, down to the recent price with one more expiry. Check the Auctions tab and mailbox for missing sales.',
     '上限按挂价售出，下限按近期参考价售出并多流拍一次。销量未知时，请查看拍卖行的拍卖标签和邮箱。')
   const unknown = ctx.own.results.filter(r => r.possibleHouses?.length > 1 && r.status !== 'sold').reduce((sum, r) => sum + (r.quantity ?? 0), 0)
@@ -1338,7 +1384,7 @@ function report(ctx, current, graph, region, listingTrends, inspectCandidate, so
   if (ctx.scoped) return {src: 'ForeverLink/saved sell estimates', as_of, priceSources: sources, planRates: current.planRates, ...advice, makeList, marketEvents: [],
     ...(!as_of ? {why: 'No dated market observations.'} : {}), stable: [], opportunities: [], risks: [], impactChains: [], researchHints: [], items: []}
   return {src: 'ForeverLink/saved sell estimates', as_of, priceSources: sources, planRates: current.planRates, ...advice, makeList,
-    board: sellBoard(ctx, current, [...topStable, ...topOpportunities], judged, new Map(listed.map(m => [m.cells[0], m]))), marketEvents, ...(eventsTruncated ? {eventsTruncated} : {}), ...(!as_of ? {why: 'No dated market observations.'} : {}),
+    board: sellBoard(ctx, current, [...topStable, ...topOpportunities], judged, new Map(listed.map(m => [m.cells[0], m])), plan.stockReview), marketEvents, ...(eventsTruncated ? {eventsTruncated} : {}), ...(!as_of ? {why: 'No dated market observations.'} : {}),
     guidance: say('Other sections are comparisons. Check listings before buying.', '其他栏目仅供比较。购买前核对在售价格。'),
     basis: say('Net after fees. Recheck scans over 12h old.', '已扣费用。扫描超过12小时请复核。'),
     turnover: say('Your weekly sales first. Removals include cancellations.', '优先用你本周的成交记录。下架量包含撤拍。'),

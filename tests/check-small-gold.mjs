@@ -26,3 +26,26 @@ test('one planned lot rounds once and unknown commodity partitions cannot cost m
     assert.equal(p.remainingCopper, p.onHandCopper - p.totalCashCopper - row.depositCopper)
   }
 })
+
+test('a few silver fund a whole affordable first listing after repairs, with the stack gain after the cut', async () => {
+  const p = await plan({held: 60, sell: 101, cash: 300, repair: 150})
+  const s = p.stockReview
+  assert.equal(s.listFirst, 2)
+  assert.equal(s.stackQuantity, 60)
+  assert.equal(s.stackAboveVendorCopper, 60 * (9500 - 101))
+  assert.equal(s.depositAtRiskCopper, 121)
+  assert.equal(s.aboveVendorCopper, 2 * (9500 - 101))
+  assert.ok(s.depositAtRiskCopper <= p.remainingCopper - p.trialReserveCopper)
+  assert.equal((await plan({held: 60, sell: 101, cash: 50})).stockReview.listFirst, 0)
+  assert.equal((await plan({held: 60, sales: false, cash: 200})).stockReview.listFirst, 1)
+  assert.ok(!(await plan({open: 60})).stockReview?.listFirst)
+})
+
+test('skip a deposit the player cannot cover when another stack is affordable', async () => {
+  const goods = [1000, 10].map((sell, i) => ({item: item + i, cost: 2000, sell, quotes: {faction: {price: 10000 - 2000 * i, units: 30}}}))
+  const f = fixture({cash: 100, goods, held: goods.map(g => [g.item, 10]), publicData: false,
+    results: goods.map(g => ({item: g.item, house, quantity: 3, status: 'sold', at: epoch - day}))})
+  const review = (await read(f)).capitalPlan.stockReview
+  assert.equal(review.item, item + 1)
+  assert.ok(review.listFirst && review.depositAtRiskCopper <= 50)
+})
