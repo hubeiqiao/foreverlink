@@ -10,8 +10,8 @@ The addon and the helper update by hand. ForeverLink Cloud updates by itself, so
 
 ## Cloud, December 29, 2026
 
-- Ask “How did that dungeon go?” or “What did I do this week?”. The answer covers bosses, deaths, loot and gold, and compares only runs that match. It works without a dungeon timer addon.
-- 可以直接问「这次副本打得怎么样」和「我这周干了什么」。会讲打了哪些首领、死了几次、捡到什么、金币从哪来，只和同样的副本比较。不用另装副本计时插件。
+- Ask “How did that dungeon go?” or “What did I do this week?”. The answer covers bosses, deaths, loot and gold, and compares only runs that match. It works without a dungeon timer addon. For two days after the weekly reset, it starts with the week that just ended.
+- 可以直接问「这次副本打得怎么样」和「我这周干了什么」。会讲打了哪些首领、死了几次、捡到什么、金币从哪来，只和同样的副本比较。不用另装副本计时插件。每周重置后的头两天，会先讲刚结束的那一周。
 - Farming income now counts only what you looted. Items from the mailbox, purchases and crafting no longer add to it.
 - Checking several sold auctions at once keeps their separate sale times when chat or mail shows them. A quick rush of buyers won’t set your daily pace. If only the visit time is known, separate lots count for less and don’t prove sales on different days.
 - A letter dated at the sale or days later can now match the same sold stack. If several stacks fit, the answer flags the uncertainty and counts each letter once.

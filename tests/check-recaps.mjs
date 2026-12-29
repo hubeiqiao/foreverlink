@@ -114,6 +114,26 @@ test('character switch never joins foreign history, unplaced fights or wrong-ins
   assert.equal(run(f).latest.lootUnits, undefined)
   assert.equal(weekly(f).money, undefined)
 })
+test('hours after a reset the week that just ended leads, and later it stays beside the new one', () => {
+  const at = reset + 2 * hour, t = reset - 2 * day
+  const f = {events: [event(t, 'loot', {origin: 'loot', instance: place, id: 4, name: 'Ore', count: 3}), kill(t + 60), kill(reset + 60, 2)]}
+  const w = weekly({...f, at})
+  assert.match(w.headline, /^Recorded last week: .*1 boss kill.*Recorded this week: .*1 boss kill/)
+  assert.match(w.lead, /lastWeek first/)
+  assert.equal(w.lastWeek.bosses.kills, 1)
+  assert.equal(w.lastWeek.loot.units, 3)
+  assert.equal(w.bosses.kills, 1)
+  assert.equal(w.loot, undefined)
+  assert.deepEqual([w.lastWeek.from, w.lastWeek.to], [iso(reset - week), iso(reset)])
+  const quiet = weekly({events: [kill(t)], at, lang: 'zh'})
+  assert.match(quiet.headline, /^上周记录：.*击败首领 1 次。$/)
+  assert.equal(quiet.status, 'unknown')
+  const later = weekly(f)
+  assert.match(later.headline, /^Recorded this week/)
+  assert.equal(later.lead, undefined)
+  assert.equal(later.lastWeek.bosses.kills, 1)
+  assert.equal(weekly({events: [kill(reset + 60)]}).lastWeek, undefined)
+})
 test('Chinese owner on CN, final boss proved by Forever, false starts and group data excluded', () => {
   const instance = '奥妮克希亚的巢穴', name = '奥妮克希亚'
   const fight = {instance, encounter: name, difficulty: 3, id: 5, success: false, raid: {players: [{name: 'Other', deaths: [1]}]}, rank: {rank: 40}}

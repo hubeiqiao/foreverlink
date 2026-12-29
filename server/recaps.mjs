@@ -207,7 +207,7 @@ export function runRecap(input, {id, lang}, now, from) {
   const clear = kills.find(finished), counted = kills.findLast(p => p.counter)
   const countedName = counted && (zh ? counted.counter.nameZh : counted.counter.name)
   const latest = {instance,
-    ...(v.inferred ? {inferred: true, ...(v.span ? {firstPull: iso(v.firstPull), lastKill: iso(v.lastKill), spanSeconds: v.span} : {}),
+    ...(v.inferred ? {inferred: true, ...(v.span ? {firstPull: iso(v.firstPull), lastKill: iso(v.lastKill), spanSeconds: Math.round(v.span)} : {}),
       ...(v.corpse ? {corpseCounterStarted: iso(v.corpse)} : {})} : {}),
     ...(v.enter ? {entered: iso(v.enter)} : {}), ...(timed ? {left: iso(v.leave), seconds: v.leave - v.enter} : {}),
     ...(boss ? {lastFight: iso(boss.at), lastBoss: short(boss.counter ? (zh ? boss.counter.nameZh : boss.counter.name) : zh ? input.snapshot?.knowledge?.encountersZh?.[boss.name] ?? boss.name :
@@ -224,7 +224,7 @@ export function runRecap(input, {id, lang}, now, from) {
   const reset = boundary(input, input.live?.characters?.[id]?.sections ?? {}, now)
   const previousDeaths = previous && deathCount(previous)
   const comparison = previous && {...(v.inferred ? {inferred: true, previousFirstPull: iso(previous.firstPull),
-    previousLastKill: iso(previous.lastKill), previousSpanSeconds: previous.span, secondsChange: v.span - previous.span}
+    previousLastKill: iso(previous.lastKill), previousSpanSeconds: Math.round(previous.span), secondsChange: Math.round(v.span - previous.span)}
     : {previousSeconds: previous.leave - previous.enter, previousEntered: iso(previous.enter), previousLeft: iso(previous.leave),
     secondsChange: latest.seconds - (previous.leave - previous.enter)}),
     ...(latest.deathScope && latest.deathScope === previousDeaths.deathScope ?
@@ -276,16 +276,17 @@ function compareHours(section, start, now) {
     xp: xp(here), previousXp: xp(prior)}
 }
 
-function playHistory(section, start, now) {
+function playHistory(section, start, end, now) {
   if (!section?.data || !(section.eventTime >= start && section.eventTime <= now)) return
+  const until = Math.min(section.eventTime, end)
   const {rows, quests, levels, since} = section.data
-  const inside = t => t >= start && t <= section.eventTime
+  const inside = t => t >= start && t <= until
   const hours = rows.filter(r => inside(r[0] * HOUR))
   const turnIns = quests.filter(q => inside(q[1])).length
   const level = levels.filter(r => inside(r[1])).at(-1)
   const xp = sum(hours, r => r[5]), activeSeconds = sum(hours, r => r[3])
   if (!xp && !activeSeconds && !level && !turnIns) return
-  return {...stamp('ForeverLink/timeLedger', section.eventTime), since: iso(since),
+  return {...stamp('ForeverLink/timeLedger', until), since: iso(since),
     ...(hours.length ? {lastHour: iso(Math.max(...hours.map(r => r[0])) * HOUR)} : {}),
     ...(activeSeconds ? {activeSeconds} : {}), ...(xp ? {xp} : {}), ...(turnIns ? {turnIns} : {}),
     ...(level ? {reachedLevel: level[0], levelAt: iso(level[1])} : {})}
@@ -336,34 +337,23 @@ function latestChange(record, sections, input, start, now, zh) {
   return common
 }
 
-export function weeklyRecap(input, {id, lang}, now, record) {
-  const zh = lang === 'zh', t = (en, cn) => zh ? cn : en
-  const sections = input.live?.characters?.[id]?.sections ?? {}
-  const ctx = input.snapshot?.characters?.find(c => c.id === id)?.context ?? {}
-  const reset = boundary(input, sections, now)
-  if (!reset) return {src: 'ForeverLink/offers', as_of: null, status: 'unknown',
-    headline: t('Weekly reset time unavailable.', '暂时无法确定本周的重置时间。'),
-    why: t('No game reset or supported region schedule.', '缺少游戏内的重置时间，也没有可用的地区时间表。'),
-    next: t('Check the weekly reset in game.', '先在游戏里确认每周重置时间。')}
-  const {start, basis} = reset
-  // Start before reset so a crossing route is counted only in the week it began.
-  const since = now - 2 * WEEK
-  const history = observations(input, id, since, now)
-  const all = encounters(input, id, history, since, now)
-  const trackers = windows(ctx, since, now)
-  const inferred = inferRuns(all, history, trackers, sections, since, now).filter(v => !v.entry && v.first >= start)
-  const events = history.filter(e => e.eventTime >= start), pulls = all.filter(p => p.at >= start)
+// One reset week, from its reset to its end. Everything counts by when it was recorded.
+function week(input, id, zh, record, {sections, ctx, history, all, trackers, runs}, start, end, now) {
+  const t = (en, cn) => zh ? cn : en, last = end < now
+  const within = at => at >= start && (last ? at < end : at <= end)
+  const inferred = runs.filter(v => within(v.first))
+  const events = history.filter(e => within(e.eventTime)), pulls = all.filter(p => within(p.at))
   const kills = pulls.filter(p => p.success === true && !p.conflict), finishes = kills.filter(finished).length
   const failed = pulls.filter(p => p.success === false && !p.conflict).length
-  const visits = trackers.filter(v => v.enter >= start)
-  let play = playHistory(sections.timeLedger, start, now)
+  const visits = trackers.filter(v => within(v.enter))
+  let play = playHistory(sections.timeLedger, start, last ? end - 1 : end, now)
   if (!play) {
-    const quests = (ctx.ledger?.entries ?? []).filter(e => e.kind === 'Questing' && e.t >= start && e.t <= now)
+    const quests = (ctx.ledger?.entries ?? []).filter(e => e.kind === 'Questing' && within(e.t))
     if (quests.length) play = {...stamp('Journalator/Questing', Math.max(...quests.map(e => e.t))), turnIns: quests.length}
   }
-  const comparison = play?.xp && compareHours(sections.timeLedger, start, now)
-  const money = cash(ctx, sections, events, start, now)
-  const change = latestChange(record, sections, input, start, now, zh)
+  const comparison = !last && play?.xp && compareHours(sections.timeLedger, start, now)
+  const money = cash(ctx, sections, events, start, last ? end - 1 : end)
+  const change = latestChange(record, sections, input, start, last ? end - 1 : end, zh)
   const drops = events.filter(looted), items = new Map()
   for (const {data} of drops) if (positive(data.id)) {
     const row = items.get(data.id) ?? {id: data.id, name: data.name, count: 0}
@@ -394,21 +384,54 @@ export function weeklyRecap(input, {id, lang}, now, record) {
     failed && t('boss attempts', '有首领战记录'), change && t('character progress', '角色有进展'),
     money && t('money activity', '有金币收支记录'), play && t('active play', '有在线活动记录'),
   ].filter(Boolean).slice(0, 2)
-  return {src: 'ForeverLink/weekly observations', as_of: at ? iso(at) : null, reset: iso(start), resetSource: basis, through: iso(now),
-    status: at ? 'partial' : 'unknown', ...(!at ? {why: t('Records may be missing.', '记录可能不全。') + steps('play')} : {}),
-    headline: at ? t('Recorded this week: ' + highlights.join(', ') + '.', '本周记录：' + highlights.join('，') + '。')
-      : t('No dated activity available since reset.', '重置后还没有可核对的活动记录。'),
-    coverage: t('Partial records only. Gaps are unknown. Visits count entries, inferred runs count first observed fights, kills count by end time. Compare only matched hours.',
-      '记录可能不全，空白时段情况未知。进本按进入时间算，推断场次按首次记录的战斗算，击杀按战斗结束时间算。只比较两周都有记录的相同时段。'),
-    ...(inferred.length ? {inferredRuns: inferred.length, lastInferred: {...stamp('ForeverLink/first recorded fight', inferred.at(-1).first),
-      instance: display(inferred.at(-1).instance, zh, input.db)}} : {}),
-    ...(visits.length ? {visits: visits.length, lastEntry: {...stamp('Owner instance entries', visits.at(-1).enter),
-      instance: display(visits.at(-1).instance, zh, input.db)}} : {}),
-    play, bosses, loot, money, change, comparison,
+  return {at, highlights,
     next: !at ? t('Check the last sync before drawing conclusions.', '先确认上次同步时间。')
       : bosses || visits.length || inferred.length ? t('Review the last run and check your lockouts.', '回看最近一次副本记录，再确认副本锁定时间。')
       : play?.turnIns || play?.reachedLevel ? t('Check which quests are ready to turn in next.', '看看现在有哪些任务可以交。')
       : loot ? t('Compare your farming spots by recorded time and loot.', '按记录到的时长和收获比较采集地点。')
       : money ? t('Check the dated income breakdown.', '按日期查看金币收支明细。')
-      : t('Check your latest milestones and next level.', '看看最近的成长记录和升级进度。')}
+      : t('Check your latest milestones and next level.', '看看最近的成长记录和升级进度。'),
+    fields: {
+    ...(inferred.length ? {inferredRuns: inferred.length, lastInferred: {...stamp('ForeverLink/first recorded fight', inferred.at(-1).first),
+      instance: display(inferred.at(-1).instance, zh, input.db)}} : {}),
+    ...(visits.length ? {visits: visits.length, lastEntry: {...stamp('Owner instance entries', visits.at(-1).enter),
+      instance: display(visits.at(-1).instance, zh, input.db)}} : {}),
+    play, bosses, loot, money, change, ...(comparison ? {comparison} : {}),
+    }}
+}
+
+export function weeklyRecap(input, {id, lang}, now, record) {
+  const zh = lang === 'zh', t = (en, cn) => zh ? cn : en
+  const sections = input.live?.characters?.[id]?.sections ?? {}
+  const ctx = input.snapshot?.characters?.find(c => c.id === id)?.context ?? {}
+  const reset = boundary(input, sections, now)
+  if (!reset) return {src: 'ForeverLink/offers', as_of: null, status: 'unknown',
+    headline: t('Weekly reset time unavailable.', '暂时无法确定本周的重置时间。'),
+    why: t('No game reset or supported region schedule.', '缺少游戏内的重置时间，也没有可用的地区时间表。'),
+    next: t('Check the weekly reset in game.', '先在游戏里确认每周重置时间。')}
+  const {start, basis} = reset
+  // Two weeks back, so a crossing route is counted only in the week it began.
+  const since = now - 2 * WEEK
+  const history = observations(input, id, since, now)
+  const all = encounters(input, id, history, since, now)
+  const trackers = windows(ctx, since, now)
+  const runs = inferRuns(all, history, trackers, sections, since, now).filter(v => !v.entry)
+  const data = {sections, ctx, history, all, trackers, runs}
+  const {at, highlights, next, fields} = week(input, id, zh, record, data, start, now, now)
+  const before = week(input, id, zh, record, data, start - WEEK, start, now)
+  // Right after a reset the new week holds next to nothing. Then the week that just ended is the story.
+  const fresh = before.at && now - start < 2 * 24 * HOUR
+  const words = (highlights, en, cn) => t(en + ': ' + highlights.join(', ') + '.', cn + '：' + highlights.join('，') + '。')
+  const headline = [fresh && words(before.highlights, 'Recorded last week', '上周记录'),
+    at && words(highlights, 'Recorded this week', '本周记录')].filter(Boolean).join(zh ? '' : ' ')
+  return {src: 'ForeverLink/weekly observations', as_of: at ? iso(at) : null, reset: iso(start), resetSource: basis, through: iso(now),
+    status: at ? 'partial' : 'unknown', ...(!at ? {why: t('Records may be missing.', '记录可能不全。') + steps('play')} : {}),
+    headline: headline || t('No dated activity available since reset.', '重置后还没有可核对的活动记录。'),
+    ...(fresh ? {lead: t('The week reset less than two days ago. Tell lastWeek first, then this week so far.', '每周重置还不到两天。先讲 lastWeek，再讲本周到现在。')} : {}),
+    coverage: t('Partial records only. Gaps are unknown. Visits count entries, inferred runs count first observed fights, kills count by end time. Compare only matched hours.',
+      '记录可能不全，空白时段情况未知。进本按进入时间算，推断场次按首次记录的战斗算，击杀按战斗结束时间算。只比较两周都有记录的相同时段。'),
+    ...fields,
+    ...(before.at ? {lastWeek: {src: 'ForeverLink/weekly observations', as_of: iso(before.at), status: 'partial',
+      from: iso(start - WEEK), to: iso(start), ...before.fields}} : {}),
+    next: !at && fresh ? before.next : next}
 }
