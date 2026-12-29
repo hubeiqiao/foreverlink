@@ -1096,8 +1096,8 @@ function auctionLedger(c, snapshot, snapChar, now) {
   const {notices = [], owned = [], lots = []} = c?.sections?.auctionPending?.data ?? {}
   const inbox = c?.sections?.auctionResults?.data
   const postings = snapshot?.auctionPostings?.[snapChar?.postingAccount] ?? {}
-  const results = attributeResults((inbox?.items ?? []).filter(r => r.status !== 'bought' && r.at >= since && r.at <= now),
-    c?.sections?.auctions?.data?.houses, lots, postings)
+  const mails = (inbox?.items ?? []).filter(r => r.status !== 'bought' && r.at >= since && r.at <= now)
+  const results = attributeResults(mails, c?.sections?.auctions?.data?.houses, lots, postings)
   if (!owned.length && !notices.length) return {results, postings, since, rows: []}
   const sameHouse = (a, b) => !saleCutPercent[a.house] || !saleCutPercent[b.house] || a.house === b.house
   const inRange = at => Number.isFinite(at) && at >= now - 30 * DAY && at <= now
@@ -1131,30 +1131,52 @@ function auctionLedger(c, snapshot, snapChar, now) {
 
   const invoices = results.flatMap((r, index) => r.status === 'sold' ? [{...r, index, left: r.quantity ?? 1}] : [])
   for (const row of rows) row.left = row.quantity ?? 1
-  // Notice order need not match the tab. Reserve timely matches globally before relaxing time
-  // for exact lots. Old clients stamp the mailbox read, which can be arbitrarily late.
-  for (const pass of ['timely', 'lot', 'split']) for (const invoice of invoices) {
+  // Alternate letter dates are unverified. Only relax timing for an intact,
+  // exactly priced lot. A later recorded listing proves a different sale.
+  const sameLot = (row, bill) => row.item === bill.item && saleCutPercent[row.house] && row.house === bill.house &&
+    row.quantity === bill.quantity && positiveCopper(row.gross) && row.gross === bill.gross
+  const exact = (row, bill) => {
+    if (row.left !== row.quantity || bill.left !== bill.quantity || !sameLot(row, bill)) return false
+    const date = bill.deliveredAt ?? bill.at
+    if (mails[bill.index].seenListedAt > (row.saleAt ?? row.seenAt)) return false
+    if (row.saleAt != null) return date >= row.saleAt && bill.at >= row.saleAt
+    // Before the visit only a unique lot in the notice window supports
+    // sale dating. Never use that guess to override a known later notice.
+    return date >= row.seenAt || date >= row.seenAt - DELIVERY_DELAY &&
+      !rows.some(other => other !== row && sameLot(other, bill) && Math.abs(other.seenAt - date) <= DELIVERY_DELAY)
+  }
+  // Reserve ordinary deliveries globally, then letters dated at a notice,
+  // then late payments. Split invoices still require close timing.
+  invoices.sort((a, b) => (a.deliveredAt ?? a.at) - (b.deliveredAt ?? b.at))
+  for (const pass of ['timely', 'notice', 'lot', 'split']) for (const invoice of invoices) {
     const delivered = invoice.deliveredAt ?? invoice.at
     const distance = row => Math.abs(delivered - row.saleAt - DELIVERY_DELAY)
     const nearTab = row => delivered >= row.seenAt &&
       delivered <= row.seenAt + DELIVERY_DELAY + INVOICE_TIME_TOLERANCE
     while (invoice.left > 0) {
-      const match = closest(rows.filter(row => {
-        if (!row.left || !sameHouse(row, invoice) || !itemMatches(row, invoice) || invoice.at < (row.seenAt ?? row.saleAt)) return false
-        if (pass === 'lot') return row.quantity === invoice.quantity && positiveCopper(row.gross) && row.gross === invoice.gross &&
-          (invoice.deliveredAt == null || nearTab(row))
+      const candidates = rows.filter(row => {
+        if (!row.left || mails[invoice.index].seenListedAt > (row.saleAt ?? row.seenAt)) return false
+        if (pass === 'notice') return row.saleAt === delivered && exact(row, invoice)
+        if (pass === 'lot') return exact(row, invoice)
+        if (!sameHouse(row, invoice) || !itemMatches(row, invoice) || invoice.at < (row.saleAt ?? row.seenAt)) return false
         if (!(row.saleAt != null ? distance(row) <= INVOICE_TIME_TOLERANCE : nearTab(row))) return false
         return pass === 'timely' ? matchesInvoice(row, invoice) : !!row.quantity
-      }), row => row.saleAt != null ? distance(row) : INVOICE_TIME_TOLERANCE + 1 + Math.abs(delivered - row.seenAt))
+      })
+      const match = closest(candidates, row => row.saleAt != null ? distance(row) : INVOICE_TIME_TOLERANCE + 1 + Math.abs(delivered - row.seenAt))
       if (!match) break
+      // An ambiguous pairing gives a lower bound: consume one counterpart,
+      // never erase additional equal invoices or additional sold tab rows.
+      const uncertain = candidates.length > 1 || pass === 'lot' && invoices.some(other => other !== invoice && exact(match, other))
+      if (uncertain) for (const row of candidates) row.matchUncertain = true
       // The tab is an upper bound. A delivery estimate cannot move a
       // sale after the sighting or before the notice matching window.
       const estimated = outcomeAt(invoice)
       if (match.saleAt == null && invoice.deliveredAt != null && estimated <= match.seenAt && estimated >= match.seenAt - DELIVERY_DELAY)
         match.saleAt = estimated
-      if (match.saleAt != null && !invoice.matched) {
-        invoice.saleAt = match.saleAt
-        results[invoice.index] = {...results[invoice.index], saleAt: match.saleAt}
+      if (!invoice.matched) {
+        const timing = match.saleAt != null ? {saleAt: match.saleAt} : {seenAt: match.seenAt}
+        Object.assign(invoice, timing)
+        results[invoice.index] = {...results[invoice.index], ...timing, ...(match.matchUncertain && {matchUncertain: true})}
       }
       const units = match.quantity ? Math.min(match.left, invoice.left) : invoice.left
       if (match.quantity) invoice.matched = (invoice.matched ?? 0) + units
@@ -1214,6 +1236,7 @@ export function pendingAuctionSales(c, snapshot, snapChar, args, now, db, live =
       ...(saleCutPercent[house] ? {} : {cutBasis: 'house_unknown', highEstimateCopper: proceeds(saleCutPercent.faction)}),
       basis: ownedPrice ? 'owned-list amount' : grossCopper != null ? 'listing price' : null,
       ...(listed ? {unitBasis: listed.basis} : {}),
+      ...(row.matchUncertain && {matchUncertain: true}),
       saleAt: iso(row.saleAt), seenAt: iso(row.seenAt), expectedMailAt: row.saleAt != null ? iso(row.saleAt + DELIVERY_DELAY) : null,
       expectedMailBy: row.saleAt == null ? iso(row.seenAt + DELIVERY_DELAY) : null, mailMayHaveArrived: now >= at + DELIVERY_DELAY,
       overdue: now > at + DELIVERY_DELAY + SALE_MAIL_OVERDUE}

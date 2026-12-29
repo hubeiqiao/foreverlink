@@ -11,7 +11,7 @@ const BURST_SECONDS = 5 * 60
 // estimate supports subtracting the usual hour, never a legacy mailbox read.
 export function outcomeAt(r) {
   if (r.status !== 'sold') return r.deliveredAt ?? r.at
-  return r.saleAt ?? (r.deliveredAt > DELIVERY_DELAY ? Math.min(r.deliveredAt, r.at) - DELIVERY_DELAY : r.at)
+  return r.saleAt ?? r.seenAt ?? (r.deliveredAt > DELIVERY_DELAY ? Math.min(r.deliveredAt, r.at) - DELIVERY_DELAY : r.at)
 }
 const positive = n => Number.isFinite(n) && n > 0
 export const round2 = n => Math.round(n * 100) / 100
@@ -206,7 +206,7 @@ export function ownOutcomes(own, house, item, now, price) {
     }
     const each = r.gross / r.quantity
     const credit = r.quantity * (price && each > 0 ? Math.min(1, (each / price) ** 2) : 1)
-    sales.push({time, units: weight * credit, undated: r.basis === 'seen_sold' && r.saleAt == null})
+    sales.push({time, units: weight * credit, undated: (r.basis === 'seen_sold' || r.seenAt != null) && r.saleAt == null})
     week.netReturns -= recent * credit
     if (each > 0 && time > latest) {
       latest = time

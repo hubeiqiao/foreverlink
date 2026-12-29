@@ -314,11 +314,12 @@ test('reversed tab stacks match exact invoices before a partial quantity can con
   assert.equal(pending.count, 0)
   assert.equal(own.byHouse.faction[id].sold, 25)
 })
-test('a late legacy read closes only a matching gross and quantity', () => {
+test('a late payment or legacy read closes only a matching gross and quantity', () => {
   const tab = {...stack(10), seenAt: epoch - 9000}
   assert.equal(salesView([tab], [], [invoice(10)]).pending.count, 0)
   assert.equal(salesView([tab], [], [{...invoice(10), gross: 1}]).pending.count, 1)
-  assert.equal(salesView([tab], [], [invoice(10, epoch - 60)]).pending.count, 1)
+  assert.equal(salesView([tab], [], [invoice(10, epoch - 60)]).pending.count, 0)
+  assert.equal(salesView([tab], [], [{...invoice(10, epoch - 60), gross: 1}]).pending.count, 1)
 })
 test('nameless tabs and invoices recognize Chinese notices in either answer language', () => {
   const notices = [{at: epoch - 5400, name: '雪人'}]
