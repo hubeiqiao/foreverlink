@@ -172,7 +172,7 @@ export function growthDetail({c, saved, snapshot, db, lang, now, itemName, growt
   const as_of = Math.max(0, ...['player', 'equip', 'statistics', 'skills', 'rep', 'timeLedger'].map(kind => c?.sections?.[kind]?.eventTime ?? 0))
   const found = all.length || drawn.length || compared?.rows.length || compared?.reputation
   const since = record && Math.min(...Object.values(record.kinds).map(row => row.since))
-  return {charts: drawn, growth: {
+  return {record, charts: drawn, growth: {
     status: found ? 'known' : 'unknown', src: 'ForeverLink/growth', as_of: as_of ? iso(as_of) : null,
     ...(found ? {} : {why: 'No change is on record yet.', needs: record ? 'time: the record starts with this character’s values of today. Play as usual and ask again tomorrow.' : 'play with the ForeverLink addon' + steps('login')}),
     covers: {...(since ? {dailyRecordSince: iso(since)} : growth === undefined ? {dailyRecord: 'Not kept in local mode. ForeverLink Cloud and a self-hosted server keep it.'} : {}),

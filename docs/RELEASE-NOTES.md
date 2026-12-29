@@ -4,6 +4,7 @@ The addon and the helper update by hand. ForeverLink Cloud updates by itself, so
 
 ## Cloud, December 29, 2026
 
+- Ask how your last dungeon or raid went, or what you did since the weekly reset.
 - Checking several sold auctions at once keeps their separate sale times when chat or mail shows them. A quick rush of buyers won’t set your daily pace. If only the visit time is known, separate lots count for less and don’t prove sales on different days.
 - A letter dated at the sale or days later can now match the same sold stack. If several stacks fit, the answer flags the uncertainty and counts each letter once.
 - Crafting plans round the deposit for the whole lot and leave room for separate fees when the game may split it. For items you own, see how much more you could get than at a vendor, how many to list first and the deposit you could lose.

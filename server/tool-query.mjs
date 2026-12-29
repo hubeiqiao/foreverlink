@@ -28,6 +28,7 @@ import {auctionDeposit, depositNote} from './auction-deposits.mjs'
 import {collectionLists, collectionSources, completedQuests, completedSummary, flightMap, isCollectionSection} from './journals.mjs'
 import {achievementDetail, isAchievementSection} from './achievements.mjs'
 import {eveningPlan} from './evening-plan.mjs'
+import {runRecap, weeklyRecap} from './recaps.mjs'
 import {growthDetail, growthPointer, isGrowthSection} from './growth.mjs'
 import {isPanelSection, panelDetail, panelSections, weaponEnchants} from './panels.mjs'
 import {isStatisticsSection, statisticsDetail} from './statistics.mjs'
@@ -523,9 +524,9 @@ function queryTool(name, args, input, now, reference = null) {
     if (isLootSection(field)) return {id, loot: lootDetail(liveChar, cached, d, db, args.lang, field)}
     if (isVendorSection(field)) return {id, vendors: vendorsDetail(liveChar, db, args.lang, field, inventoryNames(d, cached, liveChar, db, args.lang).name, args.offset)}
     if (isGrowthSection(field)) {
-      const {charts, growth} = growthDetail({c: liveChar, saved: cached, snapshot: d, db, lang: args.lang, now, growth: input.growth, farm, combat,
+      const {charts, growth, record} = growthDetail({c: liveChar, saved: cached, snapshot: d, db, lang: args.lang, now, growth: input.growth, farm, combat,
         itemName: inventoryNames(d, cached, liveChar, db, args.lang).name})
-      return {id, growth, charts}
+      return {id, weeklyRecap: weeklyRecap(input, args, now, record), growth, charts}
     }
     if (isHistorySection(field)) {
       const progress = progressDetail(liveChar, db, args.lang, now)
@@ -648,6 +649,7 @@ function queryTool(name, args, input, now, reference = null) {
   if (name === 'quest_chain') return questChain(db, d, live, args, now, id)
   if (liveToolNames.has(name)) {
     const out = liveQuery(d, live, name, args, now, db, reference, input.news, input)
+    if (name === 'dungeon_log') return {...out, runRecap: runRecap(input, args, now, Date.parse(out.window.from) / 1000)}
     const boosts = name === 'talents' && levelingBoosts({snapshot: d, live, id, lang: args.lang, now})
     return boosts ? {...out, levelingBoosts: boosts} : out
   }

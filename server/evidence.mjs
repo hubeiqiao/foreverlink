@@ -354,7 +354,7 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
       }
     }
     // The fight review is bounded where it is computed. Cutting its rows would change its meaning.
-    if (options.has(v) || v === out.review) cap = Infinity
+    if (options.has(v) || v === out.review || v === out.runRecap || v === out.weeklyRecap) cap = Infinity
     const localSource = source(v)
     const observed = localSource && evidence.observations.filter(r => r.src === localSource || r.src.startsWith(localSource + '/'))
     const datedSource = observed?.length ? chronology(observed.map(r => r.as_of))[0] : null

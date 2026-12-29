@@ -1008,10 +1008,12 @@ export class LiveState extends DurableObject {
       if (renderCard) structuredContent.card = characterCard('summary', {}, {}, args.lang ?? 'en')
       return {content: [{type: 'text', text: structuredContent.message + (playerSteps ? '\n' + JSON.stringify({say, playerSteps}) : '')}], structuredContent}
     }
+    let dungeonFarm
     if (name === 'dungeon_log' && state?.characters?.[owner]) {
       const live = state.characters[owner]
       const since = dungeonSince(args, Date.now() / 1000)
-      const events = this.recentHistory(owner, since, live.events ?? [])
+      dungeonFarm = {id: owner, events: []}
+      const events = this.recentHistory(owner, since, live.events ?? [], dungeonFarm.events)
       state = {...state, characters: {...state.characters, [owner]: {...live, events}}}
     }
     const report = name === 'craft_plan' && craftReportRequested(args)
@@ -1110,8 +1112,8 @@ export class LiveState extends DurableObject {
     const input = assembleState(scanRows ? withSiblingScans(snapshot, scanRows) : snapshot, state, db, {
       armory, armoryOnly, referencePrices, cloudUpload, current, knownCharacters, altStock, identity, otherNames,
       news: await news,
-      farm: name === 'farm_report' || name === 'next_steps' ? this.getFarm(owner) : growth ? {id: owner, events: this.#wornGear(owner)} : null,
-      combat: ['my_combat', 'loadout_audit'].includes(name) || growth ? this.getCombat(owner) : null,
+      farm: name === 'farm_report' || name === 'next_steps' ? this.getFarm(owner) : growth ? this.#growthHistory(owner) : dungeonFarm ?? null,
+      combat: ['my_combat', 'loadout_audit', 'dungeon_log'].includes(name) || growth ? this.getCombat(owner) : null,
       ...(growth ? {growth: this.#growth(owner)} : {}),
       raid: name === 'raid_combat' ? this.getRaid(owner, args.encounter) : null,
       histories: name === 'whoami' ? this.historyStatus(owner) : null,
@@ -1369,19 +1371,29 @@ export class LiveState extends DurableObject {
       .toArray().map(row => JSON.parse(row.json)).filter(row => row.kind !== 'timeline') : []}
   }
 
-  recentHistory(owner, since, liveEvents) {
+  recentHistory(owner, since, liveEvents, older = []) {
     const cutoff = Math.max(since, Date.now() / 1000 - FARM_DAYS * 86400)
-    const archived = this.ctx.storage.sql.exec('SELECT json FROM farm_event WHERE at >= ? AND owner = ? ORDER BY at', cutoff, owner)
-      .toArray().map(row => JSON.parse(row.json).recent).filter(Boolean)
+    const archived = []
+    for (const {key, json} of this.ctx.storage.sql.exec('SELECT key, json FROM farm_event WHERE at >= ? AND owner = ? ORDER BY at', cutoff, owner)) {
+      const row = JSON.parse(json)
+      if (row.recent) archived.push(row.recent)
+      // Older helpers lack the full event. Use its owner-only projection for the recap alone.
+      else if (['loot', 'death', 'moneyLoot'].includes(row.kind)) older.push({...row, key})
+    }
     const merged = new Map([...archived, ...liveEvents].map(event => [event.key, event]))
     return [...merged.values()].sort((a, b) => (a.eventTime || a.observedAt) - (b.eventTime || b.observedAt))
   }
 
   getFarm(id = null) { return this.#getHistory(histories[0], id) }
 
-  #wornGear(id) {
-    return this.ctx.storage.sql.exec(`SELECT json FROM farm_event WHERE owner = ? AND at >= ? AND json LIKE '{"kind":"equip"%' ORDER BY at`,
-      id, Date.now() / 1000 - FARM_DAYS * secondsPerDay).toArray().map(row => JSON.parse(row.json))
+  #growthHistory(id) {
+    // Gear milestones use all 14 days. For this week also keep event keys so old farm
+    // projections can be matched to the same observations still in the live ring.
+    const now = Date.now() / 1000
+    const rows = this.ctx.storage.sql.exec(`SELECT key, json FROM farm_event WHERE owner = ? AND at >= ?
+      AND (json LIKE '{"kind":"equip"%' OR (at >= ? AND json_extract(json, '$.kind') IN ('loot','moneyLoot','encounter','timeline')))
+      ORDER BY at, rowid`, id, now - FARM_DAYS * secondsPerDay, now - 7 * secondsPerDay)
+    return {id, events: rows.toArray().map(row => ({...JSON.parse(row.json), key: row.key}))}
   }
 
   getCombat(id = null) {
