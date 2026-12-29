@@ -471,3 +471,23 @@ test('a brief outdoor gap does not attribute outdoor deaths or loot to the infer
   assert.equal(run(f).latest.ownDeaths, undefined)
   assert.equal(run(f).latest.kills, 2)
 })
+test('crowded dungeon and growth answers lead with the intact recap before charts and events', () => {
+  const sections = {timeLedger: ledger([row(reset), row(reset - week)], {
+    levels: Array.from({length: 59}, (_, i) => [i + 2, a + 60 * i, 0, 7])})}
+  const events = Array.from({length: 300}, (_, i) => event(b + i, 'loot', {id: i + 1, name: '稀有矿石'.repeat(9), origin: 'loot', count: 1, instance: place}))
+  const combat = Array.from({length: 100}, (_, i) => ({instance: place, id: i + 1, encounter: '关卡守卫'.repeat(8) + i,
+    difficulty: 1, eventTime: b + 400 + i * 20, success: true, start: b + 390 + i * 20}))
+  const f = {events, combat, sections, lang: 'zh'}
+  const d = read(f), w = read(f, 'growth')
+  assert.equal(d.runRecap.latest.kills, 100)
+  assert.equal(d.runRecap.latest.bossIds.length, 12)
+  assert.equal(d.runRecap.latest.moreBosses, 88)
+  assert.equal(w.weeklyRecap.bosses.kills, 100)
+  assert.equal(w.weeklyRecap.loot.units, 300)
+  assert.equal(w.weeklyRecap.comparison.matchedHours, 1)
+  for (const [out, key] of [[d, 'runRecap'], [w, 'weeklyRecap']]) {
+    const order = Object.keys(out)
+    assert.ok(order.indexOf(key) < 4, order)
+    for (const field of ['events', 'growth', 'visual']) if (field in out) assert.ok(order.indexOf(key) < order.indexOf(field), order)
+  }
+})

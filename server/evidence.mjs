@@ -239,6 +239,7 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
   let hasMore = false
   const encoder = new TextEncoder()
   const challenges = out.legacy?.challenges
+  const deathHeadlines = out.recentDeaths?.map(({diedAt, zone, instance, summary}) => ({diedAt, zone, instance, summary}))
   // Preserve transaction fields on short pages as well as on full pages.
   const saleRows = [...(out.crossHouse ?? []), ...(out.buyAndVendor?.items ?? []), ...(out.buyAtNeutralAndVendor?.items ?? []),
     ...(out.listings ?? [])].filter(row => row?.deposit || row?.sellHouse === 'vendor')
@@ -297,6 +298,9 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
       return {...data, src: data.src ?? 'ForeverLink/legacyChallenges', as_of, why}
     }
     if (Array.isArray(v)) {
+      // Five recent deaths are a separate owner snapshot. A fight offset never
+      // pages them, and a short page must not slice fields off their summaries.
+      if (v === out.recentDeaths || v === deathHeadlines) return v.map(row => visit(row, {...inherited, ...out.recentDeathsSource}, Infinity, depth + 1))
       // Armory rows are also represented in slots.current. If the full profile
       // crowds out the comparison, keep every slot and its original source.
       if (v === out.equipment && armoryEquipment && cap < 64) {
@@ -415,8 +419,9 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
     // Charts repeat values of the answer, so they give way before any of its rows.
     // They come before the values: with the charts last, ChatGPT printed a table and drew only when asked.
     // Only a warning about old data and the player's own steps come before them.
-    const {notLive, playerSteps, ...values} = result
-    const drawn = visual && both({...(notLive ? {notLive} : {}), ...(playerSteps ? {playerSteps} : {}), visual, ...values})
+    const {notLive, playerSteps, runRecap, weeklyRecap, ...values} = result
+    const drawn = visual && both({...(notLive ? {notLive} : {}), ...(playerSteps ? {playerSteps} : {}), ...(runRecap ? {runRecap} : {}),
+      ...(weeklyRecap ? {weeklyRecap} : {}), visual, ...values})
     const page = drawn && fits(drawn) ? drawn : both(result)
     if (!result.playerSteps || fits(page)) return page
     // Fewer rows can still make room for the rest, until one recipe is left.
@@ -670,18 +675,28 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
     }
     if (best) return best.result
   }
-  if (out.review && Array.isArray(out.encounters)) {
-    // Leave out whole older fights before the caps below cut fields such as damage from every fight.
+  if ((out.review || out.recentDeaths?.length) && Array.isArray(out.encounters)) {
+    // Try whole fights first. On a crowded owner view, spend the budget on the
+    // death headlines and the reviewed fight before estimates or ordinary fights.
     const total = out.encounters.length, start = offset ?? 0
-    for (let end = total; end > start; end--) {
-      truncated = hasMore = false
-      const data = withEvidence(visit({...out, encounters: out.encounters.slice(0, end)}, evidence, 64))
-      if (end < total || truncated) data.page = {src: 'ForeverLink/response budget', as_of: evidence.as_of, truncated: true, offset: start,
-        ...(end < total ? {nextOffset: end} : {}), why: 'Response capped by size. Pass nextOffset as offset for older fights.'}
-      // One place to continue from: the first fight this page left out.
-      if (end < total && data.olderFights) data.olderFights = {...data.olderFights, count: data.olderFights.count + total - end, nextOffset: end}
-      const result = finish(data)
-      if (fits(result)) return result
+    const variants = [out]
+    if (out.recentDeaths?.length) {
+      const {ordinaryFights, ordinaryKills, spellEstimates, fieldGuide, damageMeterGuide, ...focus} = out
+      variants.push(focus)
+      variants.push({...focus, recentDeaths: deathHeadlines})
+    }
+    for (const view of variants) {
+      for (let end = total; end >= Math.min(start + 1, total); end--) {
+        truncated = hasMore = false
+        const shortened = view !== out
+        const data = withEvidence(visit({...view, encounters: out.encounters.slice(0, end)}, evidence, 64))
+        if (shortened || end < total || truncated) data.page = {src: 'ForeverLink/response budget', as_of: evidence.as_of, truncated: true, offset: start,
+          ...(end < total ? {nextOffset: end} : {}), why: end < total ? 'Response capped by size. Pass nextOffset as offset for older fights.'
+            : 'Some details were omitted to fit the response budget.'}
+        if (end < total && data.olderFights) data.olderFights = {...data.olderFights, count: data.olderFights.count + total - end, nextOffset: end}
+        const result = finish(data)
+        if (fits(result)) return result
+      }
     }
   }
   for (const cap of [64, 24, 8, 2, ...(out.crossHouse?.length ? [1] : [])]) {
@@ -727,6 +742,14 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
       const summarized = withChallenges({...summary, itemsOmitted: omitted.length})
       if (fits(summarized)) return summarized
     }
+  }
+  if (out.recentDeaths?.length) {
+    const keep = ['notLive', 'characterObservation', 'demo', 'demo_note', 'character', 'id', 'recentDeathsSource']
+    const head = Object.fromEntries(keep.filter(k => Object.hasOwn(out, k)).map(k => [k, out[k]]))
+    const recentDeaths = out.recentDeaths.map(({diedAt, summary}) => visit({diedAt, summary}, out.recentDeathsSource, Infinity, 2))
+    const result = finish({...visit(head, evidence, 8), recentDeaths, page: {src: 'ForeverLink/response budget',
+      as_of: evidence.as_of, truncated: true, why: 'Only recorded death summaries fit. Healing and unused defenses are unknown.'}})
+    if (fits(result)) return result
   }
   // Even two rows or a single location can exhaust the budget. Keep the dated recap and warnings.
   if (out.runRecap || out.weeklyRecap) {

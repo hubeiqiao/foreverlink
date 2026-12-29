@@ -649,7 +649,7 @@ function queryTool(name, args, input, now, reference = null) {
   if (name === 'quest_chain') return questChain(db, d, live, args, now, id)
   if (liveToolNames.has(name)) {
     const out = liveQuery(d, live, name, args, now, db, reference, input.news, input)
-    if (name === 'dungeon_log') return {...out, runRecap: runRecap(input, args, now, Date.parse(out.window.from) / 1000)}
+    if (name === 'dungeon_log') return {runRecap: runRecap(input, args, now, Date.parse(out.window.from) / 1000), ...out}
     const boosts = name === 'talents' && levelingBoosts({snapshot: d, live, id, lang: args.lang, now})
     return boosts ? {...out, levelingBoosts: boosts} : out
   }

@@ -469,3 +469,44 @@ test('five full death recaps keep their summaries under the wire limit', () => {
   assert.ok(Buffer.byteLength(JSON.stringify(result)) <= 48 * 1024)
   assert.deepEqual(result.structuredContent.recentDeaths.map(d => d.summary.percentOfMaxHealth), Array(5).fill(120))
 })
+
+test('crowded encounters limit 1 and older pages keep every dated death headline ahead of optional detail', async () => {
+  const {resolveTool} = await import('../server/tool-query.mjs')
+  const {default: table} = await import('../data/spell-damage.json', {with: {type: 'json'}})
+  const spell = j => '暗影烈焰冲击波（强化）' + j
+  const abilities = Array.from({length: 12}, (_, i) => ({id: 8000 + i, name: spell(i), damage: 8000, hits: 10, casts: 10, firstAt: 1}))
+  const encounters = Array.from({length: 35}, (_, i) => pull(100 + i * 800, 590, {abilities: abilities.slice(0, 8),
+    taken: {total: 90000, abilities: abilities.slice(0, 8), killedBy: abilities.slice(0, 3)}, casts: {...kill.casts, abilities}}))
+  const list = Array.from({length: 5}, (_, i) => ({at: now - 60 * (i + 1), zone: '黑石塔', instance: '黑石塔', boss: true,
+    maxHealth: 2000, hits: Array.from({length: 8}, (_, j) => ({before: j / 2, id: 5000 + j, hp: 200 * j,
+      amount: 300 + i, overkill: j ? 0 : 55, spell: spell(j), by: '烈焰守卫队长'}))}))
+  const spells = Object.keys(table.spells).slice(0, 20).map(n => ({id: Number(n), name: spell(n)}))
+  const fights = Array.from({length: 24}, (_, i) => ({start: now - 45 * (i + 1), secs: 40, foe: '烈焰守卫队长',
+    level: 60, foeLevel: 61, taken: 1200, done: {total: 8000, spells: spells.slice(i % 6, i % 6 + 6).map(s => [s.id, 1500])},
+    casts: spells.slice(0, 6).map(s => [s.id, 3])}))
+  const live = liveWith({deaths: sec({list}), mobfights: sec({fights}), spellbook: sec({tabs: [{spells}]}),
+    stats: sec({spellPower: {fire: 200, shadow: 100, nature: 100, holy: 200, frost: 200, arcane: 200}})})
+  const input = {snapshot, live, owner: id, combat: {id, encounters}}
+  for (const offset of [0, 2]) {
+    const args = {view: 'encounters', limit: 1, lang: 'zh', offset}
+    const result = callTool(resolveTool('combat', args), args, input, now)
+    const out = result.structuredContent
+    const bytes = Buffer.byteLength(JSON.stringify(result))
+    assert.ok(bytes + 1024 <= 48 * 1024)
+    assert.equal(out.page.truncated, true)
+    assert.equal(out.recentDeaths.length, 5)
+    assert.deepEqual(JSON.parse(result.content[0].text).recentDeaths, out.recentDeaths)
+    for (const [i, d] of out.recentDeaths.entries()) {
+      assert.equal(d.diedAt, stamp(list[i].at))
+      assert.equal(d.summary.seconds, 5)
+      assert.equal(d.summary.damage, (300 + i) * 8)
+      assert.equal(d.summary.hits, 8)
+      assert.equal(d.summary.percentOfMaxHealth, 120 + i * 0.4)
+      assert.equal(d.summary.killingBlow.what, spell(0))
+      assert.equal(d.summary.killingBlow.overkill, 55)
+    }
+    assert.ok(out.encounters[0].damage && out.review.fight)
+    assertTraceable(out, 'my_combat')
+    console.log('Death headlines, offset, bytes', out.recentDeaths.length, offset, bytes)
+  }
+})
