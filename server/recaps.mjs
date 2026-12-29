@@ -1,6 +1,6 @@
 // Only the owner projections already used by dungeon_log and growth. Never read raid rows.
 import {falseStart} from './combat-review.mjs'
-import {blockedInstance, instanceInfo} from './forever-content.mjs'
+import {blockedInstance, instanceInfo, verifiedInstance} from './forever-content.mjs'
 import {knownRegion} from './group-data.mjs'
 import {byKey, englishStanding, factionName, placeName} from './name-catalog.mjs'
 import {steps} from './player-steps.mjs'
@@ -165,7 +165,8 @@ export function runRecap(input, {id, lang}, now, from) {
   attach(visits, pulls, 'at', 'pulls')
   for (const [i, v] of visits.entries()) v.route = route(v, visits[i - 1])
   const last = pulls.at(-1)
-  const drop = events.findLast(e => looted(e) && validPlace(e.data.instance))
+  // Loot can carry an outdoor map name. A drop alone needs a known dungeon or raid.
+  const drop = events.findLast(e => looted(e) && verifiedInstance(e.data.instance))
   let v = visits.at(-1)
   // With no reliable window, report the last observed encounter alone. Never time a run from it.
   if (last && (!v || last.at >= v.enter && (!v.pulls.includes(last) || v.conflict))) {

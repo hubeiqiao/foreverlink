@@ -313,3 +313,16 @@ test('a middle-of-run query and a future exit return fragments with an explicit 
   assert.equal(gap.comparison, undefined)
   assert.match(gap.coverage, /clock|conflict/i)
 })
+test('an oversized location still leaves a traceable run headline after every event list shrinks', () => {
+  const label = '远'.repeat(2048)
+  const player = section({level: 60, zone: label, instance: {name: label, difficulty: label, type: label}})
+  const answer = read({...pair, lang: 'zh', sections: {player}})
+  assert.equal(answer.runRecap.comparison.secondsChange, -240)
+  assert.equal(answer.page.truncated, true)
+})
+test('a gatherer’s later outdoor loot never replaces the last dungeon or creates a visit', () => {
+  const outdoor = event(c, 'loot', {instance: 'Kalimdor', id: 42, count: 2})
+  assert.equal(run({...pair, events: [...pair.events, outdoor]}).latest.instance, place)
+  assert.equal(run({events: [outdoor]}).latest, undefined)
+  assert.equal(weekly({events: [outdoor]}).loot.units, 2)
+})

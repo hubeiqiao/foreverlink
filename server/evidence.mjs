@@ -353,7 +353,7 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
         inventory.add(slim.enchant)
       }
     }
-    // The fight review is bounded where it is computed. Cutting its rows would change its meaning.
+    // Reviews and recaps bound their own rows. Cutting them again would change their meaning.
     if (options.has(v) || v === out.review || v === out.runRecap || v === out.weeklyRecap) cap = Infinity
     const localSource = source(v)
     const observed = localSource && evidence.observations.filter(r => r.src === localSource || r.src.startsWith(localSource + '/'))
@@ -725,6 +725,15 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
       const summarized = withChallenges({...summary, itemsOmitted: omitted.length})
       if (fits(summarized)) return summarized
     }
+  }
+  // Even two rows or a single location can exhaust the budget. Keep the dated recap and warnings.
+  if (out.runRecap || out.weeklyRecap) {
+    const keep = ['notLive', 'characterObservation', 'demo', 'demo_note', 'character', 'id', 'window', 'runRecap', 'weeklyRecap']
+    const summary = Object.fromEntries(keep.filter(key => Object.hasOwn(out, key)).map(key => [key, out[key]]))
+    const page = {src: 'ForeverLink/response budget', as_of: evidence.as_of, truncated: true,
+      why: 'Details omitted to fit the response budget.'}
+    const result = finish(visit({...summary, page}, evidence, 8))
+    if (fits(result)) return result
   }
   const data = compactProvenance({src: 'ForeverLink/response budget', as_of: evidence.as_of, status: 'truncated',
     value: null, why: 'Select a narrower view or section to fit the response budget',
