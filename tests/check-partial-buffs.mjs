@@ -60,6 +60,13 @@ test('leveling answers confirm only observed city buffs while their timers last'
   assert.ok(boosts(fixture({kinds: ['auras']}, now - 90, null)).buffs.every(row => row.state === 'unknown'))
 })
 
+test('a city buff seen without its remaining time is never called inactive', () => {
+  const live = fixture({kinds: []}, now - 2, null)
+  live.characters[id].sections.auras.data.buffs = [{name: 'Cry', spellID: 1304452}]
+  assert.equal(boosts(live).buffs[0].state, 'unknown')
+  assert.equal(boosts(live).buffs[1].state, 'not_active')
+})
+
 test('a newer complete or unavailable read supersedes even a later stats resend', () => {
   const live = fixture(data, now - 10)
   assert.deepEqual(live.characters[id].sections.hiddenNow.data, {kinds: ['stats']})

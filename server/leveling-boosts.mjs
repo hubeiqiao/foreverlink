@@ -33,7 +33,7 @@ export function levelingBoosts({snapshot, live, id, lang, now}) {
   const cityBuffs = CITY.filter(buff => !buff.side || !side || buff.side === side).map(({ids, name, nameZh, minutes, gives, side: only}) => {
     const row = seen?.find(buff => ids.includes(buff.spellID)), end = row && ends(row)
     return {name: zh ? nameZh : name, gives, minutes, ...(only && !side ? {side: only} : {}),
-      state: end > now ? 'active' : !seen || auras.partial ? 'unknown' : 'not_active', ...(end > now ? {endsAt: iso(end)} : {})}
+      state: end > now ? 'active' : !seen || auras.partial || row && end == null ? 'unknown' : 'not_active', ...(end > now ? {endsAt: iso(end)} : {})}
   })
   const usable = !wanted ? [] : table.items.filter(([, , required, , stats]) => required <= level && wanted.some(stat => stats[stat]))
   const book = usable.length ? priceBook(c, snapshot, char, now, 'faction', usable.map(row => row[0])) : {}

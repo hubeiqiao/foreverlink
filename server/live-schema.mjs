@@ -621,7 +621,8 @@ const journals = {
   flightMap: shape({total: whole, rows: rowList(400, 3, positive, plainName, bit)}),
   lockoutDetail: shape({rows: rowList(60, 4, plainName, value => plainName(value) ?? '', whole, bit, rowList(20, 2, plainName, bit)), world: rowList(20, 3, positive, plainName, positive)}),
   auctionBids: shape({own: rowList(2, 3, house, positive, rowList(100, 4, positive, positive, whole, positive), bit),
-    bids: rowList(2, 4, house, positive, bit, rowList(100, 7, positive, value => plainName(value) ?? null, whole, whole, whole, oneOf(-1, 0, 1), number))}),
+    bids: rowList(2, 4, house, positive, bit, rowList(100, 7, positive, value => plainName(value) ?? null, whole, whole, whole, oneOf(-1, 0, 1), number)),
+    partialHouses: list(house)}),
 }
 Object.assign(sections, journals)
 const sectionRecords = defs => shape(Object.fromEntries(Object.entries(defs).map(([key, data]) => [key, captured(data)])))
@@ -683,7 +684,7 @@ const supplements = {
   ownfights: ['v', 'fights', 'status', 'reason', 'meter'], mobfights: ['v', 'fights'], bagLayout: ['slots'], bankLayout: ['slots'],
   gearListings: ['v', 'at', 'quick', 'part', 'level', 'seen', 'beaten', 'more', 'unread', 'stats', 'texts', 'rows', 'names', 'own', 'ownNames'],
   gearReading: ['at', 'state', 'reason', 'part', 'kept'],
-  flightMap: ['total', 'rows'], lockoutDetail: ['rows', 'world'], auctionBids: ['own', 'bids'],
+  flightMap: ['total', 'rows'], lockoutDetail: ['rows', 'world'], auctionBids: ['own', 'bids', 'partialHouses'],
 }
 const standalone = new Set(['travel', 'exploration', 'legacyChallenges', 'auctionPending', 'gearAdvice', 'guildbank', 'deaths', 'ledgerDays', 'guideStep', 'statistics', 'hiddenNow', 'readFailures',
   'beastTraining', 'stable', 'gearSets', 'titles', 'legacyTrack', 'weaponEnchants', 'petCare', ...Object.keys(journals), 'bossHealth', 'timeLedger', 'lootLedger', 'vendors'])

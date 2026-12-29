@@ -309,10 +309,10 @@ for (const tag of ['v0.4.25', 'v0.4.2', 'v0.4.4', 'v0.4.9', 'v0.4.10', 'v0.4.31'
         const marks = advice(sent.recipes['!FLK2:auctionBids'.padEnd(121, '_')].data)
         assert.deepEqual(marks.partialHouses, ['neutral'])
         assert.equal(marks.own[0][3], 0)
-        delete expected.auctionBids.partialHouses
         assert.equal(character.sections.auctions.data.houses.neutral.items.length, 3)
         const view = liveQuery(null, live, 'my_auctions', {lang: 'en'}, marks.own[0][1] + 1)
         assert.equal(view.listingBids.houses[0].withoutBidCopper, 'unknown')
+        assert.match(view.listingBids.houses[0].why, /not finished listing/)
         assert.equal(view.listings.length, 3)
       }
       if (scenario === 'partial-auras') {
