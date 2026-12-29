@@ -326,3 +326,39 @@ test('a gatherer’s later outdoor loot never replaces the last dungeon or creat
   assert.equal(run({events: [outdoor]}).latest, undefined)
   assert.equal(weekly({events: [outdoor]}).loot.units, 2)
 })
+
+test('Statistics boss kills require both place and name, distinct from encounter IDs or lifetime totals', () => {
+  const boss = {name: 'General Drakkisath', instance: 'Blackrock Spire'}
+  const f = {events: [kill(c, 3068, boss)]}
+  const r = run(f)
+  assert.equal(r.latest.countedBoss.statistic, 1096)
+  assert.equal(r.latest.instance, 'Upper Blackrock Spire')
+  assert.equal(r.latest.countedBoss.killedAt, iso(c))
+  assert.equal(r.latest.finish, 'unknown')
+  assert.match(r.headline, /Statistics/)
+  assert.equal(weekly(f).bosses.countedKills, 1)
+  assert.equal(weekly(f).bosses.finishes, undefined)
+  for (const over of [{instance: 'Lower Blackrock Spire'}, {instance: 'Blackrock Depths'}, {name: 'General'}, {success: false}]) {
+    assert.equal(run({events: [kill(c, 1096, {...boss, ...over})], sections: {statistics: section({rows: [[1096, 50]]})}}).latest.countedBoss, undefined)
+  }
+})
+test('Statistics rows are bilingual, count duplicate titles once and never infer a wing from a parent alone', async () => {
+  const {default: {titles}} = await import('../data/achievement-titles.json', {with: {type: 'json'}})
+  const {placeOfBoss} = await import('../server/instance-names.mjs')
+  for (const id of placeOfBoss.keys()) for (const [i, title] of titles[id].entries()) {
+    const [, name, instance] = title.match(/^(?:消灭|杀死)?(.+?)(?: kills )?[(（](.+)[)）]$/i)
+    const f = {events: [kill(c, 501, {name, instance})], lang: i ? 'en' : 'zh'}
+    const r = run(f)
+    if (id === 6786) {
+      assert.equal(r.latest?.countedBoss, undefined)
+      continue
+    }
+    assert.equal(r.latest.countedBoss.statistic, id === 15031 ? 1097 : id, title)
+    assert.equal(r.latest.finish, id === 1098 ? 'confirmed' : 'unknown')
+    assert.match(r.headline, i ? /Statistics|finished/ : /统计|通关/)
+  }
+  for (const [instance, name] of [['Dire Maul East', 'King Gordok'], ['Stratholme Living', 'Baron Rivendare'],
+    ['Scarlet Monastery Library', 'Scarlet Commander Mograine'], ['Blackrock Depths Prison', 'Emperor Dagran Thaurissan']]) {
+    assert.equal(run({events: [kill(c, 7, {instance, name})]}).latest?.countedBoss, undefined)
+  }
+})

@@ -1,6 +1,7 @@
 // Only the owner projections already used by dungeon_log and growth. Never read raid rows.
 import {falseStart} from './combat-review.mjs'
 import {blockedInstance, instanceInfo, verifiedInstance} from './forever-content.mjs'
+import {place, chinesePlace, counter} from './recap-places.mjs'
 import {knownRegion} from './group-data.mjs'
 import {byKey, englishStanding, factionName, placeName} from './name-catalog.mjs'
 import {steps} from './player-steps.mjs'
@@ -12,9 +13,8 @@ const short = s => typeof s === 'string' ? [...s.trim().replace(/\p{Cc}/gu, '')]
 const positive = n => Number.isSafeInteger(n) && n > 0
 const sum = (rows, get) => rows.reduce((n, row) => n + (get(row) ?? 0), 0)
 const stamp = (src, at) => ({src, as_of: iso(at)})
-const place = name => instanceInfo(name)?.name ?? name?.trim()
 const validPlace = name => typeof name === 'string' && name.trim() && !blockedInstance(name)
-const display = (name, zh, db) => short(zh ? instanceInfo(name)?.aliases.find(s => /\p{Script=Han}/u.test(s)) ?? name : placeName(db, name))
+const display = (name, zh, db) => short(zh ? chinesePlace(name) ?? name : placeName(db, name))
 
 function boundary(input, sections, now) {
   const region = knownRegion(input.region, sections.player?.data?.region, input.snapshot?.region, input.live?.region)
@@ -78,15 +78,15 @@ function encounters(input, id, events, from, now) {
       if (row.kind === 'combat') Object.assign(match, {start: row.start, deaths: row.deaths, duration: row.duration})
     }
   }
+  for (const p of pulls) {
+    p.counter = counter(p.instance, p.name)
+    if (p.counter) p.instance = p.counter.instance
+  }
   return pulls.filter(p => !falseStart(p))
 }
 
-// The registry confirms one boss. Forever Statistics 1098 and Legacy 684 name that boss
-// in both languages. Neither a loot table nor the order of a list proves a final boss.
-function finished(p) {
-  return p.success === true && !p.conflict && p.instance === "Onyxia's Lair" && instanceInfo(p.instance)?.boss_count === 1 &&
-    ['Onyxia', '奥妮克希亚'].includes(p.name)
-}
+// A counter alone proves no final-boss order.
+const finished = p => !!p.counter && instanceInfo(p.instance)?.boss_count === 1
 
 function windows(ctx, from, now) {
   const distinct = new Map()
@@ -186,14 +186,16 @@ export function runRecap(input, {id, lang}, now, from) {
   const instance = display(v.instance, zh, input.db), boss = v.pulls.at(-1)
   const end = timed ? v.leave : boss?.at ?? v.enter ?? drop.eventTime
   const loot = sum(v.events.filter(looted), e => e.data.count), copper = coins(v.events)
-  const clear = kills.find(finished)
+  const clear = kills.find(finished), counted = kills.findLast(p => p.counter)
+  const countedName = counted && (zh ? counted.counter.nameZh : counted.counter.name)
   const latest = {instance, ...(v.enter ? {entered: iso(v.enter)} : {}), ...(timed ? {left: iso(v.leave), seconds: v.leave - v.enter} : {}),
-    ...(boss ? {lastFight: iso(boss.at), lastBoss: short(zh ? input.snapshot?.knowledge?.encountersZh?.[boss.name] ?? boss.name :
+    ...(boss ? {lastFight: iso(boss.at), lastBoss: short(boss.counter ? (zh ? boss.counter.nameZh : boss.counter.name) : zh ? input.snapshot?.knowledge?.encountersZh?.[boss.name] ?? boss.name :
       byKey(input.db?.names?.bosses, boss.name) ?? boss.name), difficulty: boss.difficulty, size: boss.size} : {}),
     ...(kills.length ? {kills: kills.length, bossIds: kills.slice(0, 12).map(p => p.id).filter(positive),
       ...(kills.length > 12 ? {moreBosses: kills.length - 12} : {})} : {}),
     ...(failed.length ? {failedAttempts: failed.length} : {}), ...deathCount(v),
     ...(loot ? {lootUnits: loot} : {}), ...(copper ? {lootedCopper: copper} : {}),
+    ...(counted ? {countedBoss: {statistic: counted.counter.statistic, name: countedName, killedAt: iso(counted.at)}} : {}),
     finish: clear ? 'confirmed' : 'unknown', ...(clear ? {finalKill: iso(clear.at), proof: 'Forever one-boss raid, Statistics 1098'} : {})}
   const previous = v.route && visits.findLast(p => p.enter < v.enter && p.route === v.route)
   const reset = boundary(input, input.live?.characters?.[id]?.sections ?? {}, now)
@@ -211,6 +213,7 @@ export function runRecap(input, {id, lang}, now, from) {
   const outcome = v.lootOnly ? t('loot recorded', '有拾取记录')
     : boss?.conflict ? t('fight result unclear', '战斗结果不明')
     : clear ? t('finished', '已通关')
+    : counted ? t(`killed ${countedName}, a boss the game's Statistics count here`, `击败了${countedName}，游戏统计会记录这里的这项击杀`)
     : kills.length ? t(`${kills.length} boss kill${kills.length === 1 ? '' : 's'} recorded`, `记录到 ${kills.length} 次首领击杀`)
     : failed.length ? t('unsuccessful pull recorded', '有未击败首领的记录') : t('entry recorded', '有进本记录')
   return {...stamp(src, end), headline: zh ? `${instance}：${outcome}。` : `${instance}: ${outcome}.`, latest,
@@ -335,8 +338,9 @@ export function weeklyRecap(input, {id, lang}, now, record) {
   const item = input.db?.items?.[top?.id]
   const loot = top && {...stamp('ForeverLink/owner loot', drops.at(-1).eventTime), units: sum(drops, e => e.data.count),
     topItem: short((zh ? item?.zn : item?.n) || top.name || '#' + top.id), item: top.id, topUnits: top.count}
+  const countedKills = kills.filter(p => p.counter).length
   const bosses = (kills.length || failed) ? {...stamp('ForeverLink/owner encounters', pulls.at(-1).at),
-    ...(kills.length ? {kills: kills.length} : {}), ...(finishes ? {finishes} : {}), ...(failed ? {failedAttempts: failed} : {}),
+    ...(kills.length ? {kills: kills.length} : {}), ...(countedKills ? {countedKills} : {}), ...(finishes ? {finishes} : {}), ...(failed ? {failedAttempts: failed} : {}),
     latestPlace: display(pulls.at(-1).instance, zh, input.db)} : undefined
   const facts = [play, bosses, loot, money, change].filter(Boolean)
   const at = Math.max(visits.at(-1)?.enter ?? 0, ...facts.map(f => Date.parse(f.as_of) / 1000))
