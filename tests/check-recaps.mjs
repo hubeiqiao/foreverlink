@@ -362,3 +362,112 @@ test('Statistics rows are bilingual, count duplicate titles once and never infer
     assert.equal(run({events: [kill(c, 7, {instance, name})]}).latest?.countedBoss, undefined)
   }
 })
+
+const startFight = (at, boss = 1, extra = {}) => kill(at, boss, {phase: 'start', success: false, ...extra})
+const routeEvents = (t, seconds = 900) => [startFight(t), kill(t + 60), startFight(t + 450, 2), kill(t + seconds, 2)]
+const location = (at, instance) => event(at, 'location', {zone: instance || 'City', instance})
+test('inferred routes compare only pull-to-kill spans, with retained deaths and dated loot', () => {
+  const f = {events: [...routeEvents(a), ...routeEvents(b, 780), event(b + 130, 'death'),
+    event(b + 781, 'loot', {origin: 'loot', instance: place, id: 7, count: 3})]}
+  const r = run(f)
+  assert.equal(r.latest.inferred, true)
+  assert.equal(r.latest.firstPull, iso(b))
+  assert.equal(r.latest.lastKill, iso(b + 780))
+  assert.equal(r.latest.spanSeconds, 780)
+  assert.equal(r.latest.seconds, undefined)
+  assert.equal(r.latest.entered, undefined)
+  assert.equal(r.latest.kills, 2)
+  assert.equal(r.latest.ownDeaths, 1)
+  assert.equal(r.latest.lootUnits, 3)
+  assert.equal(r.comparison.previousFirstPull, iso(a))
+  assert.equal(r.comparison.secondsChange, -120)
+  assert.match(r.coverage, /first recorded pull to last recorded kill/)
+  assert.match(run({...f, lang: 'zh'}).coverage, /开怪.*击杀/)
+  assert.equal(weekly(f).inferredRuns, 2)
+  assert.match(weekly({...f, lang: 'zh'}).headline, /推断/)
+})
+test('inferred boundaries include repeated kills, contradictory modes, other instances and sustained outdoor time', () => {
+  for (const middle of [[kill(b + 80)], [kill(b + 80, 9, {difficulty: 2})], [kill(b + 80, 9, {size: 10})],
+    [location(b + 80, raid)], [location(b + 80), location(b + 690, place)]]) {
+    const f = {events: [kill(b), kill(b + 770, 2)], farm: middle}
+    assert.equal(run(f).latest.kills, middle[0].data.id === 1 ? 2 : 1)
+    assert.equal(weekly(f).inferredRuns, middle[0].kind === 'location' ? 2 : middle[0].data.id === 1 ? 2 : 3)
+  }
+  const back = {events: [kill(b), kill(b + 770, 2)], farm: [location(b + 80), location(b + 400, place)]}
+  assert.equal(run(back).latest.kills, 2)
+  assert.equal(weekly(back).inferredRuns, 1)
+})
+test('inferred gaps use dated in-instance support, never an unrelated busy hour or a lone stale position', () => {
+  const f = {events: [kill(b), kill(b + 2400, 2)]}
+  assert.equal(weekly(f).inferredRuns, 2)
+  for (const farm of [[location(b + 1200, place)], [event(b + 1200, 'loot', {origin: 'loot', instance: place, id: 8, count: 1})]]) {
+    assert.equal(run({...f, farm}).latest.kills, 2)
+  }
+  const hours = name => ledger([[b / hour, 'i42', 60, 3500, 0, null, null, null, 0, 7]], {places: {i42: name}})
+  assert.equal(run({...f, sections: {timeLedger: hours(place)}}).latest.kills, 2)
+  assert.equal(run({...f, sections: {timeLedger: hours(raid)}}).latest.kills, 1)
+  assert.equal(run({...f, sections: {pos: section({instanceType: 'party', instance: place}, b + 1100)}}).latest.kills, 2)
+  assert.equal(run({...f, sections: {pos: section({instanceType: 'party', instance: place}, b - 60)}}).latest.kills, 1)
+})
+test('inferred comparisons require the same mode, order and known start and exclude tracker durations', () => {
+  const events = [...routeEvents(a), ...routeEvents(b)]
+  assert.equal(run({events}).comparison.secondsChange, 0)
+  for (const later of [routeEvents(b).map(e => ({...e, data: {...e.data, size: 10}})),
+    routeEvents(b).map(e => ({...e, data: {...e.data, id: 3 - e.data.id}})), routeEvents(b).slice(1),
+    [...routeEvents(b), startFight(b + 1000, 3)], routeEvents(b).map(e => ({...e, data: {...e.data, size: undefined, difficulty: 0}}))]) {
+    assert.equal(run({events: [...routeEvents(a), ...later]}).comparison, undefined)
+  }
+  const mixed = {entries: [visit(a)], events}
+  assert.equal(run(mixed).comparison, undefined)
+  assert.equal(weekly(mixed).visits, 1)
+  assert.equal(weekly(mixed).inferredRuns, 1)
+  assert.equal(weekly({entries: [visit(a), visit(b)], events}).inferredRuns, undefined)
+})
+test('inferred runs survive reset, replay, a failed pull, combat clocks and missing ends without fabricated kills', () => {
+  const t = reset - 300
+  const events = [startFight(t), kill(t + 50, 1, {success: false}), startFight(t + 100), kill(t + 180),
+    event(t + 181, 'bosskill', {id: 1, name: 'Guard 1', instance: place}), kill(t + 600, 2)]
+  const f = {events: [...events, ...events].reverse(), combat: [{instance: place, id: 2, encounter: 'Guard 2', start: t + 400,
+    eventTime: t + 601, success: true, difficulty: 1}]}
+  const r = run(f)
+  assert.equal(r.latest.spanSeconds, 600)
+  assert.equal(r.latest.failedAttempts, 1)
+  assert.equal(r.latest.kills, 2)
+  assert.equal(weekly(f).bosses.kills, 1)
+  assert.equal(weekly(f).inferredRuns, undefined)
+  assert.equal(weekly({...f, entries: [visit(t)]}).inferredRuns, undefined)
+  assert.equal(run({events: [startFight(b)]}).latest.kills, undefined)
+  assert.equal(run({events: [startFight(b)]}).latest.spanSeconds, undefined)
+  assert.equal(run({combat: [{instance: place, id: 1, success: true, eventTime: b, start: b + 10}]}).latest.spanSeconds, undefined)
+})
+test('inferred run uses owner meter evidence and a matching corpse counter only as corroboration', () => {
+  const name = 'Edwin VanCleef'
+  const f = {events: [event(b, 'bosskill', {id: 8, name, instance: place})], sections: {
+    ownfights: section({fights: [{id: 8, name, diff: 1, ok: true, start: b - 60, secs: 60}]}),
+    lootLedger: section({names: {12: name}, rows: [[12, 7, b + 15, [Math.floor(b / day), 70, 20, 0, []], null]]})}}
+  assert.equal(run(f).latest.spanSeconds, 60)
+  assert.equal(run(f).latest.corpseCounterStarted, iso(b + 15))
+  assert.equal(run(f).latest.kills, 1)
+  assert.equal(run({sections: f.sections}).latest, undefined)
+  assert.equal(weekly(f).bosses.kills, 1)
+})
+test('tracker covering a kill wins even if a clock puts its pull just before entry', () => {
+  const f = {entries: [visit(b)], events: [startFight(b - 5), kill(b + 30)]}
+  assert.equal(weekly(f).inferredRuns, undefined)
+  assert.equal(run(f).latest.spanSeconds, undefined)
+  assert.equal(run(f).latest.seconds, undefined)
+})
+test('shared Spire tracker accepts a resolved wing but never compares across wings', () => {
+  const instance = 'Blackrock Spire'
+  const r = run({entries: [visit(a, 500, instance), visit(b, 500, instance)],
+    events: [kill(a + 60, 1, {instance, name: 'Overlord Wyrmthalak'}), kill(b + 60, 1, {instance, name: 'General Drakkisath'})]})
+  assert.equal(r.latest.seconds, 500)
+  assert.equal(r.latest.instance, 'Upper Blackrock Spire')
+  assert.equal(r.latest.countedBoss.statistic, 1096)
+  assert.equal(r.comparison, undefined)
+})
+test('a brief outdoor gap does not attribute outdoor deaths or loot to the inferred route', () => {
+  const f = {events: [...routeEvents(b), event(b + 120, 'death'), event(b + 960, 'death')], farm: [location(b + 100), location(b + 300, place)]}
+  assert.equal(run(f).latest.ownDeaths, undefined)
+  assert.equal(run(f).latest.kills, 2)
+})

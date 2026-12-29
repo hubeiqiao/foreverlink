@@ -1,4 +1,5 @@
 // Only the owner projections already used by dungeon_log and growth. Never read raid rows.
+import {inferRuns, outdoor, pairStarts} from './inferred-runs.mjs'
 import {falseStart} from './combat-review.mjs'
 import {blockedInstance, instanceInfo, verifiedInstance} from './forever-content.mjs'
 import {place, chinesePlace, counter} from './recap-places.mjs'
@@ -13,7 +14,7 @@ const short = s => typeof s === 'string' ? [...s.trim().replace(/\p{Cc}/gu, '')]
 const positive = n => Number.isSafeInteger(n) && n > 0
 const sum = (rows, get) => rows.reduce((n, row) => n + (get(row) ?? 0), 0)
 const stamp = (src, at) => ({src, as_of: iso(at)})
-const validPlace = name => typeof name === 'string' && name.trim() && !blockedInstance(name)
+const validPlace = name => typeof name === 'string' && name.trim() && !outdoor(name) && !blockedInstance(name)
 const display = (name, zh, db) => short(zh ? chinesePlace(name) ?? name : placeName(db, name))
 
 function boundary(input, sections, now) {
@@ -46,8 +47,11 @@ function observations(input, id, from, now) {
 // The combat summary, ENCOUNTER_END and BOSS_KILL can all describe the same kill.
 // Match across feeds only, by place and boss. A failed end is never evidence of a kill.
 function encounters(input, id, events, from, now) {
-  const rows = []
+  const rows = [], starts = []
   for (const {eventTime: at, kind, data: d} of events) {
+    if (kind === 'encounter' && d.phase === 'start' && validPlace(d.instance)) {
+      starts.push({at, start: at, kind: 'start', instance: place(d.instance), id: d.id, name: d.name, difficulty: d.difficulty, size: d.size})
+    }
     if (kind !== 'bosskill' && !(kind === 'encounter' && d.phase === 'end')) continue
     if (!validPlace(d.instance)) continue
     rows.push({at, kind, instance: place(d.instance), id: d.id, name: d.name, success: kind === 'bosskill' || d.success,
@@ -78,11 +82,12 @@ function encounters(input, id, events, from, now) {
       if (row.kind === 'combat') Object.assign(match, {start: row.start, deaths: row.deaths, duration: row.duration})
     }
   }
-  for (const p of pulls) {
+  const paired = pairStarts(pulls, starts, input.live?.characters?.[id]?.sections ?? {}, from)
+  for (const p of paired) {
     p.counter = counter(p.instance, p.name)
     if (p.counter) p.instance = p.counter.instance
   }
-  return pulls.filter(p => !falseStart(p))
+  return paired.filter(p => !falseStart(p))
 }
 
 // A counter alone proves no final-boss order.
@@ -115,7 +120,10 @@ function attach(visits, rows, time, key) {
     const v = visits[i]
     if (!v?.closed || v.overlap || !(v.enter <= at && at < v.leave)) continue
     const name = row.instance ?? row.data?.instance
-    if (name && place(name) !== v.instance) {
+    if (v.instance === 'Blackrock Spire' && ['Upper Blackrock Spire', 'Lower Blackrock Spire'].includes(name)) {
+      if (v.wing && v.wing !== name) v.conflict = true
+      v.wing = name
+    } else if (name && place(name) !== v.instance) {
       if (key === 'pulls' || row.kind === 'encounter') v.conflict = true
       continue
     }
@@ -163,20 +171,26 @@ export function runRecap(input, {id, lang}, now, from) {
   const visits = windows(ctx, from, now)
   attach(visits, events, 'eventTime', 'events')
   attach(visits, pulls, 'at', 'pulls')
-  for (const [i, v] of visits.entries()) v.route = route(v, visits[i - 1])
+  for (const [i, v] of visits.entries()) {
+    if (v.wing) v.instance = v.wing
+    v.route = route(v, visits[i - 1])
+  }
+  const inferred = inferRuns(pulls, events, visits, input.live?.characters?.[id]?.sections ?? {}, from, now)
   const last = pulls.at(-1)
   // Loot can carry an outdoor map name. A drop alone needs a known dungeon or raid.
   const drop = events.findLast(e => looted(e) && verifiedInstance(e.data.instance))
   let v = visits.at(-1)
-  // With no reliable window, report the last observed encounter alone. Never time a run from it.
-  if (last && (!v || last.at >= v.enter && (!v.pulls.includes(last) || v.conflict))) {
+  const candidate = inferred.at(-1)
+  if (candidate && (!v || candidate.first > v.enter) && candidate.pulls.includes(last)) v = candidate
+  // Conflicts and unrecognized places get only the dated fight.
+  if (last && !v?.inferred && (!v || last.at >= v.enter && (!v.pulls.includes(last) || v.conflict))) {
     v = {instance: last.instance, pulls: [last], events: [], encounterOnly: true, conflict: v?.conflict}
   }
   if (drop && (!v || drop.eventTime > (v.leave ?? last?.at ?? v.enter) &&
-      (!v.encounterOnly || place(drop.data.instance) !== v.instance))) {
+      (!v.encounterOnly && !v.inferred || place(drop.data.instance) !== v.instance || drop.eventTime - last.at > 1800))) {
     v = {instance: place(drop.data.instance), pulls: [], events: [drop], lootOnly: true}
   }
-  const src = v?.lootOnly ? 'ForeverLink/owner loot' : v?.encounterOnly ? 'ForeverLink/owner encounters'
+  const src = v?.inferred ? 'ForeverLink/owner encounters and activity' : v?.lootOnly ? 'ForeverLink/owner loot' : v?.encounterOnly ? 'ForeverLink/owner encounters'
     : 'Owner instance windows / ForeverLink events, deaths and combat'
   if (!v) return {src, as_of: null, status: 'unknown', headline: t('No dated visit or boss fight in this window.', '这段时间没有可核对的副本进出或首领战记录。'),
     why: t('Coverage can have gaps.', '记录可能有缺口。'), next: t('Check the time window and the last sync.', '先核对查询时段和上次同步时间。') + steps('boss_fight')}
@@ -184,11 +198,15 @@ export function runRecap(input, {id, lang}, now, from) {
   const kills = v.pulls.filter(p => p.success === true && !p.conflict)
   const failed = v.pulls.filter(p => p.success === false && !p.conflict)
   const instance = display(v.instance, zh, input.db), boss = v.pulls.at(-1)
-  const end = timed ? v.leave : boss?.at ?? v.enter ?? drop.eventTime
+  const end = v.inferred ? Math.max(boss.at, v.events.at(-1)?.eventTime ?? 0, v.corpse ?? 0)
+    : timed ? v.leave : boss?.at ?? v.enter ?? drop.eventTime
   const loot = sum(v.events.filter(looted), e => e.data.count), copper = coins(v.events)
   const clear = kills.find(finished), counted = kills.findLast(p => p.counter)
   const countedName = counted && (zh ? counted.counter.nameZh : counted.counter.name)
-  const latest = {instance, ...(v.enter ? {entered: iso(v.enter)} : {}), ...(timed ? {left: iso(v.leave), seconds: v.leave - v.enter} : {}),
+  const latest = {instance,
+    ...(v.inferred ? {inferred: true, ...(v.span ? {firstPull: iso(v.firstPull), lastKill: iso(v.lastKill), spanSeconds: v.span} : {}),
+      ...(v.corpse ? {corpseCounterStarted: iso(v.corpse)} : {})} : {}),
+    ...(v.enter ? {entered: iso(v.enter)} : {}), ...(timed ? {left: iso(v.leave), seconds: v.leave - v.enter} : {}),
     ...(boss ? {lastFight: iso(boss.at), lastBoss: short(boss.counter ? (zh ? boss.counter.nameZh : boss.counter.name) : zh ? input.snapshot?.knowledge?.encountersZh?.[boss.name] ?? boss.name :
       byKey(input.db?.names?.bosses, boss.name) ?? boss.name), difficulty: boss.difficulty, size: boss.size} : {}),
     ...(kills.length ? {kills: kills.length, bossIds: kills.slice(0, 12).map(p => p.id).filter(positive),
@@ -197,14 +215,22 @@ export function runRecap(input, {id, lang}, now, from) {
     ...(loot ? {lootUnits: loot} : {}), ...(copper ? {lootedCopper: copper} : {}),
     ...(counted ? {countedBoss: {statistic: counted.counter.statistic, name: countedName, killedAt: iso(counted.at)}} : {}),
     finish: clear ? 'confirmed' : 'unknown', ...(clear ? {finalKill: iso(clear.at), proof: 'Forever one-boss raid, Statistics 1098'} : {})}
-  const previous = v.route && visits.findLast(p => p.enter < v.enter && p.route === v.route)
+  const peers = v.inferred ? inferred : visits
+  const when = p => p.first ?? p.enter
+  const previous = v.route && peers.findLast(p => when(p) < when(v) && p.route === v.route)
   const reset = boundary(input, input.live?.characters?.[id]?.sections ?? {}, now)
   const previousDeaths = previous && deathCount(previous)
-  const comparison = previous && {previousSeconds: previous.leave - previous.enter, previousEntered: iso(previous.enter), previousLeft: iso(previous.leave),
-    secondsChange: latest.seconds - (previous.leave - previous.enter),
+  const comparison = previous && {...(v.inferred ? {inferred: true, previousFirstPull: iso(previous.firstPull),
+    previousLastKill: iso(previous.lastKill), previousSpanSeconds: previous.span, secondsChange: v.span - previous.span}
+    : {previousSeconds: previous.leave - previous.enter, previousEntered: iso(previous.enter), previousLeft: iso(previous.leave),
+    secondsChange: latest.seconds - (previous.leave - previous.enter)}),
     ...(latest.deathScope && latest.deathScope === previousDeaths.deathScope ?
       {previousRecordedDeaths: previousDeaths.ownDeaths, recordedDeathsChange: latest.ownDeaths - previousDeaths.ownDeaths} : {})}
-  const scope = v.lootOnly ? t('Only the latest loot event is known.', '只能确认最近一次拾取。')
+  const scope = v.inferred ? (v.span
+    ? t('Inferred run. Span measures first recorded pull to last recorded kill only, excluding unobserved entry and exit.',
+      '推断的场次。时长仅从首次记录到的开怪算到最后一次记录到的击杀，进出时间未知。')
+    : t('Inferred from recorded fights only. No reliable pull-to-kill span.', '仅根据首领战记录推断场次，无法确定从开怪到击杀的时长。'))
+    : v.lootOnly ? t('Only the latest loot event is known.', '只能确认最近一次拾取。')
     : boss?.conflict ? t('The fight records conflict. The result is unknown.', '战斗记录相互矛盾，结果无法确定。')
     : v.conflict ? t('The clocks or locations conflict. Only the latest fight is shown.', '时间或地点对不上，只列出最近一场战斗。')
     : v.encounterOnly ? t('Only the latest boss fight is shown. Run boundaries are unclear.', '无法确定副本起止时间，只列出最近一场首领战。')
@@ -213,12 +239,13 @@ export function runRecap(input, {id, lang}, now, from) {
   const outcome = v.lootOnly ? t('loot recorded', '有拾取记录')
     : boss?.conflict ? t('fight result unclear', '战斗结果不明')
     : clear ? t('finished', '已通关')
-    : counted ? t(`killed ${countedName}, a boss the game's Statistics count here`, `击败了${countedName}，游戏统计会记录这里的这项击杀`)
+    : counted ? t(`killed ${countedName}, a boss the game's Statistics count here`, `击败了${countedName}，这是游戏统计追踪的首领`)
     : kills.length ? t(`${kills.length} boss kill${kills.length === 1 ? '' : 's'} recorded`, `记录到 ${kills.length} 次首领击杀`)
+    : boss?.kind === 'start' ? t('pull recorded, outcome unknown', '已开怪，结果未知')
     : failed.length ? t('unsuccessful pull recorded', '有未击败首领的记录') : t('entry recorded', '有进本记录')
   return {...stamp(src, end), headline: zh ? `${instance}：${outcome}。` : `${instance}: ${outcome}.`, latest,
-    ...(comparison ? {comparison, ...(reset && v.enter >= reset.start ? {weekFrom: iso(reset.start),
-      comparableThisWeek: visits.filter(p => p.enter >= reset.start && p.route === v.route).length} : {})}
+    ...(comparison ? {comparison, ...(reset && when(v) >= reset.start ? {weekFrom: iso(reset.start),
+      [v.inferred ? 'comparableInferredThisWeek' : 'comparableThisWeek']: peers.filter(p => when(p) >= reset.start && p.route === v.route).length} : {})}
       : {reason: v.returning ? t('Possible re-entry. These visits cannot be compared.', '可能是中途返回，无法比较。')
         : t('No comparable earlier run with the same mode and recorded boss order.', '没有可比较的上次记录，需要难度或人数、首领击杀顺序都能对上。')}),
     coverage: scope + t(' Partial records. Missing counts are unknown.', '记录可能不全，缺失的次数无法确定。'),
@@ -315,11 +342,16 @@ export function weeklyRecap(input, {id, lang}, now, record) {
     why: t('No game reset or supported region schedule.', '缺少游戏内的重置时间，也没有可用的地区时间表。'),
     next: t('Check the weekly reset in game.', '先在游戏里确认每周重置时间。')}
   const {start, basis} = reset
-  const events = observations(input, id, start, now)
-  const pulls = encounters(input, id, events, start, now)
+  // Start before reset so a crossing route is counted only in the week it began.
+  const since = now - 2 * WEEK
+  const history = observations(input, id, since, now)
+  const all = encounters(input, id, history, since, now)
+  const trackers = windows(ctx, since, now)
+  const inferred = inferRuns(all, history, trackers, sections, since, now).filter(v => v.first >= start)
+  const events = history.filter(e => e.eventTime >= start), pulls = all.filter(p => p.at >= start)
   const kills = pulls.filter(p => p.success === true && !p.conflict), finishes = kills.filter(finished).length
   const failed = pulls.filter(p => p.success === false && !p.conflict).length
-  const visits = windows(ctx, start, now)
+  const visits = trackers.filter(v => v.enter >= start)
   let play = playHistory(sections.timeLedger, start, now)
   if (!play) {
     const quests = (ctx.ledger?.entries ?? []).filter(e => e.kind === 'Questing' && e.t >= start && e.t <= now)
@@ -343,8 +375,9 @@ export function weeklyRecap(input, {id, lang}, now, record) {
     ...(kills.length ? {kills: kills.length} : {}), ...(countedKills ? {countedKills} : {}), ...(finishes ? {finishes} : {}), ...(failed ? {failedAttempts: failed} : {}),
     latestPlace: display(pulls.at(-1).instance, zh, input.db)} : undefined
   const facts = [play, bosses, loot, money, change].filter(Boolean)
-  const at = Math.max(visits.at(-1)?.enter ?? 0, ...facts.map(f => Date.parse(f.as_of) / 1000))
+  const at = Math.max(visits.at(-1)?.enter ?? 0, inferred.at(-1)?.first ?? 0, ...facts.map(f => Date.parse(f.as_of) / 1000))
   const highlights = [
+    inferred.length && t(`${inferred.length} inferred run${inferred.length === 1 ? '' : 's'}`, `推断打了 ${inferred.length} 次副本`),
     play?.reachedLevel && t(`reached level ${play.reachedLevel}`, `升到 ${play.reachedLevel} 级`),
     play?.turnIns && t(`${play.turnIns} quest turn-in${play.turnIns === 1 ? '' : 's'}`, `交了 ${play.turnIns} 个任务`),
     kills.length && t(`${kills.length} boss kill${kills.length === 1 ? '' : 's'}`, `击败首领 ${kills.length} 次`),
@@ -358,13 +391,15 @@ export function weeklyRecap(input, {id, lang}, now, record) {
     status: at ? 'partial' : 'unknown', ...(!at ? {why: t('Records may be missing.', '记录可能不全。') + steps('play')} : {}),
     headline: at ? t('Recorded this week: ' + highlights.join(', ') + '.', '本周记录：' + highlights.join('，') + '。')
       : t('No dated activity available since reset.', '重置后还没有可核对的活动记录。'),
-    coverage: t('Partial records only. Gaps are unknown. Visits count entries, kills count by end time. Compare only matched hours.',
-      '记录可能不全，空白时段情况未知。进本按进入时间算，击杀按战斗结束时间算。只比较两周都有记录的相同时段。'),
+    coverage: t('Partial records only. Gaps are unknown. Visits count entries, inferred runs count first observed fights, kills count by end time. Compare only matched hours.',
+      '记录可能不全，空白时段情况未知。进本按进入时间算，推断场次按首次记录的战斗算，击杀按战斗结束时间算。只比较两周都有记录的相同时段。'),
+    ...(inferred.length ? {inferredRuns: inferred.length, lastInferred: {...stamp('ForeverLink/first recorded fight', inferred.at(-1).first),
+      instance: display(inferred.at(-1).instance, zh, input.db)}} : {}),
     ...(visits.length ? {visits: visits.length, lastEntry: {...stamp('Owner instance entries', visits.at(-1).enter),
       instance: display(visits.at(-1).instance, zh, input.db)}} : {}),
     play, bosses, loot, money, change, comparison,
     next: !at ? t('Check the last sync before drawing conclusions.', '先确认上次同步时间。')
-      : bosses || visits.length ? t('Review the last run and check your lockouts.', '回看最近一次副本记录，再确认副本锁定时间。')
+      : bosses || visits.length || inferred.length ? t('Review the last run and check your lockouts.', '回看最近一次副本记录，再确认副本锁定时间。')
       : play?.turnIns || play?.reachedLevel ? t('Check which quests are ready to turn in next.', '看看现在有哪些任务可以交。')
       : loot ? t('Compare your farming spots by recorded time and loot.', '按记录到的时长和收获比较采集地点。')
       : money ? t('Check the dated income breakdown.', '按日期查看金币收支明细。')

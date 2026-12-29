@@ -1378,7 +1378,7 @@ export class LiveState extends DurableObject {
       const row = JSON.parse(json)
       if (row.recent) archived.push(row.recent)
       // Older helpers lack the full event. Use its owner-only projection for the recap alone.
-      else if (['loot', 'death', 'moneyLoot'].includes(row.kind)) older.push({...row, key})
+      else if (['loot', 'death', 'moneyLoot', 'location'].includes(row.kind)) older.push({...row, key})
     }
     const merged = new Map([...archived, ...liveEvents].map(event => [event.key, event]))
     return [...merged.values()].sort((a, b) => (a.eventTime || a.observedAt) - (b.eventTime || b.observedAt))
@@ -1391,8 +1391,8 @@ export class LiveState extends DurableObject {
     // projections can be matched to the same observations still in the live ring.
     const now = Date.now() / 1000
     const rows = this.ctx.storage.sql.exec(`SELECT key, json FROM farm_event WHERE owner = ? AND at >= ?
-      AND (json LIKE '{"kind":"equip"%' OR (at >= ? AND json_extract(json, '$.kind') IN ('loot','moneyLoot','encounter','timeline')))
-      ORDER BY at, rowid`, id, now - FARM_DAYS * secondsPerDay, now - 7 * secondsPerDay)
+      AND json_extract(json, '$.kind') IN ('equip','loot','moneyLoot','encounter','timeline','location','death')
+      ORDER BY at, rowid`, id, now - FARM_DAYS * secondsPerDay)
     return {id, events: rows.toArray().map(row => ({...JSON.parse(row.json), key: row.key}))}
   }
 
