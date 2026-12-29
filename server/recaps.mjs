@@ -1,6 +1,6 @@
 // Only the owner projections already used by dungeon_log and growth. Never read raid rows.
 import {outdoor, dropEvent as looted} from './dungeon-events.mjs'
-import {inferRuns, pairStarts} from './inferred-runs.mjs'
+import {GAP, inferRuns, pairStarts, sameInstance} from './inferred-runs.mjs'
 import {falseStart} from './combat-review.mjs'
 import {blockedInstance, instanceInfo} from './forever-content.mjs'
 import {place, chinesePlace, counter, knownInstance} from './recap-places.mjs'
@@ -76,6 +76,7 @@ function encounters(input, id, events, from, now) {
     if (!match) pulls.push({...row, feeds: new Set([row.kind])})
     else {
       match.feeds.add(row.kind)
+      match.name ??= row.name
       for (const key of ['difficulty', 'size', 'success', 'id']) {
         if (match[key] != null && row[key] != null && match[key] !== row[key]) match.conflict = true
         match[key] ??= row[key]
@@ -97,7 +98,7 @@ const finished = p => !!p.counter && instanceInfo(p.instance)?.boss_count === 1
 function windows(ctx, from, now) {
   const distinct = new Map()
   for (const {instance, enter, leave} of ctx.runs?.entries ?? []) {
-    if (!validPlace(instance) || !(enter >= from && enter <= now)) continue
+    if (!validPlace(instance) || !(enter > 0 && enter <= now && (enter >= from || leave > from))) continue
     const name = place(instance)
     distinct.set(JSON.stringify([name, enter, leave]), {instance: name, enter, leave, pulls: [], events: [],
       closed: leave > enter && leave <= now})
@@ -124,7 +125,7 @@ function attach(visits, rows, time, key) {
     if (v.instance === 'Blackrock Spire' && ['Upper Blackrock Spire', 'Lower Blackrock Spire'].includes(name)) {
       if (v.wing && v.wing !== name) v.conflict = true
       v.wing = name
-    } else if (name && place(name) !== v.instance) {
+    } else if (name && !sameInstance(place(name), v.instance)) {
       if (key === 'pulls' || row.kind === 'encounter') v.conflict = true
       continue
     }
@@ -168,26 +169,28 @@ export function runRecap(input, {id, lang}, now, from) {
   const zh = lang === 'zh', t = (en, cn) => zh ? cn : en
   const ctx = input.snapshot?.characters?.find(c => c.id === id)?.context ?? {}
   const events = observations(input, id, from, now), pulls = encounters(input, id, events, from, now)
-  const visits = windows(ctx, from, now)
+  const trackers = windows(ctx, from, now), visits = trackers.filter(v => v.enter >= from)
   attach(visits, events, 'eventTime', 'events')
   attach(visits, pulls, 'at', 'pulls')
   for (const [i, v] of visits.entries()) {
     if (v.wing) v.instance = v.wing
     v.route = route(v, visits[i - 1])
   }
-  const inferred = inferRuns(pulls, events, visits, input.live?.characters?.[id]?.sections ?? {}, from, now)
+  const inferred = inferRuns(pulls, events, trackers, input.live?.characters?.[id]?.sections ?? {}, from, now)
   const last = pulls.at(-1)
   // Loot can carry an outdoor map name. A drop alone needs a known dungeon or raid.
   const drop = events.findLast(e => e.kind === 'loot' && (!e.data.origin || looted(e)) && knownInstance(place(e.data.instance)))
   let v = visits.at(-1)
   const candidate = inferred.at(-1)
-  if (candidate && (!v || candidate.first > v.enter) && candidate.pulls.includes(last)) v = candidate
+  if (candidate && (!candidate.entry || candidate.entry.enter >= from) && (!v || candidate.first >= v.enter) && candidate.pulls.includes(last)) {
+    v = candidate.entry ? {...candidate.entry, instance: candidate.instance, pulls: candidate.pulls, events: candidate.events} : candidate
+  }
   // Conflicts and unrecognized places get only the dated fight.
   if (last && !v?.inferred && (!v || last.at >= v.enter && (!v.pulls.includes(last) || v.conflict))) {
     v = {instance: last.instance, pulls: [last], events: [], encounterOnly: true, conflict: v?.conflict}
   }
   if (drop && (!v || drop.eventTime > (v.leave ?? last?.at ?? v.enter) &&
-      (!v.encounterOnly && !v.inferred || place(drop.data.instance) !== v.instance || drop.eventTime - last.at > 1800))) {
+      (!v.encounterOnly && !v.inferred || !sameInstance(place(drop.data.instance), v.instance) || drop.eventTime - last.at > GAP))) {
     v = {instance: place(drop.data.instance), pulls: [], events: [drop], lootOnly: true, unknownOrigin: !looted(drop)}
   }
   const src = v?.inferred ? 'ForeverLink/owner encounters and activity' : v?.lootOnly ? 'ForeverLink/item receipts' : v?.encounterOnly ? 'ForeverLink/owner encounters'
@@ -240,7 +243,7 @@ export function runRecap(input, {id, lang}, now, from) {
   const outcome = v.unknownOrigin ? t('item received', '收到物品') : v.lootOnly ? t('loot recorded', '有拾取记录')
     : boss?.conflict ? t('fight result unclear', '战斗结果不明')
     : clear ? t('finished', '已通关')
-    : counted ? t(`killed ${countedName}, a boss the game's Statistics count here`, `击败了${countedName}，这是游戏统计追踪的首领`)
+    : counted ? t(`killed ${countedName}, a boss counted in the game's Statistics for this instance`, `击败了${countedName}，游戏统计会单独记录该首领的击杀次数`)
     : kills.length ? t(`${kills.length} boss kill${kills.length === 1 ? '' : 's'} recorded`, `记录到 ${kills.length} 次首领击杀`)
     : boss?.kind === 'start' ? t('pull recorded, outcome unknown', '已开怪，结果未知')
     : failed.length ? t('unsuccessful pull recorded', '有未击败首领的记录') : t('entry recorded', '有进本记录')
@@ -348,7 +351,7 @@ export function weeklyRecap(input, {id, lang}, now, record) {
   const history = observations(input, id, since, now)
   const all = encounters(input, id, history, since, now)
   const trackers = windows(ctx, since, now)
-  const inferred = inferRuns(all, history, trackers, sections, since, now).filter(v => v.first >= start)
+  const inferred = inferRuns(all, history, trackers, sections, since, now).filter(v => !v.entry && v.first >= start)
   const events = history.filter(e => e.eventTime >= start), pulls = all.filter(p => p.at >= start)
   const kills = pulls.filter(p => p.success === true && !p.conflict), finishes = kills.filter(finished).length
   const failed = pulls.filter(p => p.success === false && !p.conflict).length
@@ -371,9 +374,12 @@ export function weeklyRecap(input, {id, lang}, now, record) {
   const item = input.db?.items?.[top?.id]
   const loot = top && {...stamp('ForeverLink/owner loot', drops.at(-1).eventTime), units: sum(drops, e => e.data.count),
     topItem: short((zh ? item?.zn : item?.n) || top.name || '#' + top.id), item: top.id, topUnits: top.count}
-  const countedKills = kills.filter(p => p.counter).length
+  const counted = kills.filter(p => p.counter), lastCounted = counted.at(-1)
+  const lastCountedBoss = lastCounted && {...stamp('ForeverLink/owner encounters + Statistics', lastCounted.at),
+    statistic: lastCounted.counter.statistic, instance: display(lastCounted.instance, zh, input.db),
+    name: zh ? lastCounted.counter.nameZh : lastCounted.counter.name}
   const bosses = (kills.length || failed) ? {...stamp('ForeverLink/owner encounters', pulls.at(-1).at),
-    ...(kills.length ? {kills: kills.length} : {}), ...(countedKills ? {countedKills} : {}), ...(finishes ? {finishes} : {}), ...(failed ? {failedAttempts: failed} : {}),
+    ...(kills.length ? {kills: kills.length} : {}), ...(lastCountedBoss ? {countedKills: counted.length, lastCountedBoss} : {}), ...(finishes ? {finishes} : {}), ...(failed ? {failedAttempts: failed} : {}),
     latestPlace: display(pulls.at(-1).instance, zh, input.db)} : undefined
   const facts = [play, bosses, loot, money, change].filter(Boolean)
   const at = Math.max(visits.at(-1)?.enter ?? 0, inferred.at(-1)?.first ?? 0, ...facts.map(f => Date.parse(f.as_of) / 1000))

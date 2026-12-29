@@ -536,3 +536,68 @@ test('farm rates exclude pushed, crafted, unclassified and archived non-drops be
   assert.equal(report.sample.measuredSessions, 0)
   assert.equal(report.shortSessions[0].topItems.length, 1)
 })
+test('a retained route spanning an open tracker entry is not counted again after half an hour', () => {
+  const f = {entries: [{enter: b, instance: place}], events: [kill(b + 300), kill(b + 1400, 2), kill(b + 2300, 3)]}
+  assert.equal(weekly(f).visits, 1)
+  assert.equal(weekly(f).inferredRuns, undefined)
+  assert.equal(run(f).latest.kills, 3)
+  assert.equal(run(f).latest.seconds, undefined)
+  assert.equal(run(f).latest.spanSeconds, undefined)
+  assert.equal(weekly({...f, events: [...f.events, kill(c)]}).inferredRuns, 1)
+})
+test('an inferred Spire route uses a single resolved wing and never combines opposite counters', () => {
+  const instance = 'Blackrock Spire'
+  const f = {events: [kill(b, 10, {instance}), kill(b + 100, 11, {instance, name: 'General Drakkisath'})]}
+  assert.equal(weekly(f).inferredRuns, 1)
+  assert.equal(run(f).latest.instance, 'Upper Blackrock Spire')
+  assert.equal(run(f).latest.kills, 2)
+  const both = {...f, events: [...f.events, kill(b + 200, 12, {instance, name: 'Overlord Wyrmthalak'})]}
+  assert.equal(weekly(both).inferredRuns, 2)
+  assert.equal(run(both).latest.kills, 1)
+  assert.equal(run(both).latest.countedBoss.statistic, 6145)
+})
+test('a repeated boss after a reset keeps the new failed attempt with its successful retry', () => {
+  const events = [...routeEvents(b), startFight(b + 1100), kill(b + 1200, 1, {success: false}), ...routeEvents(b + 1300)]
+  const r = run({events})
+  assert.equal(r.latest.failedAttempts, 1)
+  assert.equal(r.latest.firstPull, iso(b + 1100))
+  assert.equal(r.comparison.secondsChange, 200)
+  assert.equal(weekly({events}).inferredRuns, 2)
+})
+test('weekly counted boss proof names the dated statistic and the place even when a later fight failed', () => {
+  const events = [kill(b, 7, {name: 'Edwin VanCleef'}), kill(c, 8, {instance: raid, success: false})]
+  const w = weekly({events, lang: 'zh'})
+  assert.equal(w.bosses.lastCountedBoss.statistic, 63570)
+  assert.equal(w.bosses.lastCountedBoss.instance, '死亡矿井')
+  assert.equal(w.bosses.lastCountedBoss.name, '艾德温·范克里夫')
+  assert.equal(w.bosses.lastCountedBoss.as_of, iso(b))
+  assert.equal(w.bosses.finishes, undefined)
+})
+test('known outdoor context collapses unrelated unplaced activity without hiding possible drops', () => {
+  const f = {events: [event(b + 20, 'death'), event(b + 30, 'moneyLoot', {copper: 2}),
+    event(b + 40, 'loot', {id: 42, count: 3}), event(b + 100, 'death'), kill(b + 110)],
+    farm: [location(b), location(b + 90, place)]}
+  const d = read(f)
+  assert.equal(d.otherEvents.count, 2)
+  assert.deepEqual(d.events.map(e => e.kind), ['encounter', 'death', 'loot'])
+  assert.equal(d.events.at(-1).placeStatus, 'unknown')
+})
+test('parent-map loot after a resolved Spire kill cannot replace that kill', () => {
+  const instance = '黑石塔'
+  const f = {events: [kill(b, 8, {name: '达基萨斯将军', instance}),
+    event(b + 2, 'loot', {id: 33, count: 1, instance, origin: 'loot'})]}
+  assert.equal(run(f).latest.kills, 1)
+  assert.equal(run(f).latest.lootUnits, 1)
+  assert.equal(run(f).latest.countedBoss.statistic, 1096)
+})
+test('a placed start can supply a missing boss name by encounter ID but a contradictory end cannot', () => {
+  const f = {events: [startFight(b, 4, {name: 'Edwin VanCleef'}), kill(b + 80, 4, {name: undefined})]}
+  assert.equal(run(f).latest.countedBoss.statistic, 63570)
+  assert.equal(run({events: [f.events[0], kill(b + 80, 4, {name: 'Another Boss'})]}).latest.countedBoss, undefined)
+})
+test('a narrow dungeon view cannot recast a known tracker window as a timed inferred visit', () => {
+  const f = {entries: [visit(c, 2700)], events: [...routeEvents(c + 700)], args: {sinceMinutes: 40}}
+  assert.equal(run(f).latest.spanSeconds, undefined)
+  assert.equal(run(f).latest.entered, undefined)
+  assert.equal(run(f).comparison, undefined)
+})

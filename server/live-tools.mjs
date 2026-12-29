@@ -1963,14 +1963,14 @@ function professions(live, snapshot, args, now, db, reference, news, armory) {
 const DUNGEON_DAYS = 14
 export const dungeonSince = (args, now) => now - Math.min(args.sinceMinutes > 0 ? args.sinceMinutes * 60 : Infinity, DUNGEON_DAYS * 86400)
 
-function dungeonLog(live, snapshot, args, now, db) {
+function dungeonLog(live, snapshot, args, now, db, farm) {
   const [id, c] = pickCharacter(live, args)
   const feed = feedStatus(live, c, now)
   const since = dungeonSince(args, now)
   const names = itemNames(c, snapshot?.characters?.find(x => x.id === id), args)
   const rows = (c?.events || []).filter(e => (e.eventTime || e.observedAt) >= since && (e.kind !== 'encounter' || placedFight(e)))
   const entries = snapshot?.characters?.find(x => x.id === id)?.context?.runs?.entries
-  const {kept, otherEvents} = dungeonEvents(rows, entries, zh(args))
+  const {kept, otherEvents} = dungeonEvents(rows, entries, zh(args), farm?.id === id ? farm.events : [])
   const events = kept.reverse().map(({e, kind, placeStatus}) => {
     const data = zh(args) ? {...e.data} : locationNames(db, e.data)
     const {id, name, count, instance} = data
@@ -3161,7 +3161,7 @@ export function liveQuery(snapshot, live, name, args = {}, now = Date.now() / 10
   }
   if (name === 'quests') return quests(live, snapshot, snapChar, {...args, id}, now, questdb)
   if (name === 'professions') return professions(live, snapshot, args, now, questdb, reference, news, context?.armory)
-  if (name === 'dungeon_log') return dungeonLog(live, snapshot, {...args, id}, now, questdb)
+  if (name === 'dungeon_log') return dungeonLog(live, snapshot, {...args, id}, now, questdb, context?.farm)
   if (name === 'price_history') {
     const history = priceHistory(live, snapshot, {...args, id}, now, questdb, reference, context)
     if (!history.item) return history

@@ -13,16 +13,20 @@ export const dropEvent = e => e.kind === 'loot' && (e.recent ?? e).data?.origin 
   Number.isSafeInteger(e.data?.count) && e.data.count > 0
 const receipt = data => data.origin && data.origin !== 'loot'
 
-export function dungeonEvents(rows, entries, zh) {
+export function dungeonEvents(rows, entries, zh, history = []) {
   const kept = []
-  let other = 0, last = 0
+  const locations = history.filter(e => e.kind === 'location').sort((a, b) => a.eventTime - b.eventTime)
+  let other = 0, last = 0, index = 0, location
   for (const e of rows) {
     const {data, kind} = e, time = e.eventTime || e.observedAt
+    while (index < locations.length && locations[index].eventTime <= time) location = locations[index++]
     const instance = data.instance
     const inside = knownInstance(place(instance))
-    const elsewhere = outdoor(instance) || kind === 'loot' && !instance && receipt(data)
+    const recent = location && time - location.eventTime <= 600 ? location.data : null
+    const unplacedOutside = !instance && recent?.zone && !recent.instance && ['death', 'moneyLoot', 'skillup'].includes(kind)
+    const elsewhere = outdoor(instance) || unplacedOutside || kind === 'loot' && !instance && receipt(data) && !recent?.instance
     // A contradictory map inside a tracker window cannot safely rule out a drop.
-    const conflict = elsewhere && entries?.some(r => r.enter <= time && time < r.leave)
+    const conflict = elsewhere && (recent?.instance || entries?.some(r => r.enter <= time && time < r.leave))
     if (elsewhere && !conflict) {
       other++
       last = Math.max(last, time)

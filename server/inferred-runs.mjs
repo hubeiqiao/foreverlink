@@ -3,7 +3,10 @@
 import {outdoor, dropEvent} from './dungeon-events.mjs'
 import {knownInstance, place, counter} from './recap-places.mjs'
 
-const OUTSIDE = 600, GAP = 3 * OUTSIDE, HOUR = 3600
+const OUTSIDE = 600, HOUR = 3600
+export const GAP = 3 * OUTSIDE
+const spireWing = name => name === 'Upper Blackrock Spire' || name === 'Lower Blackrock Spire'
+export const sameInstance = (a, b) => a === b || a === 'Blackrock Spire' && spireWing(b) || b === 'Blackrock Spire' && spireWing(a)
 const identity = p => p.id > 0 ? p.id : p.name
 const differentMode = (a, b) => ['difficulty', 'size'].some(k => a[k] > 0 && b[k] > 0 && a[k] !== b[k])
 
@@ -23,6 +26,7 @@ export function pairStarts(pulls, starts, sections, from) {
     if (start && p.at - start.at <= GAP) {
       start.paired = true
       if (differentMode(start, p) || p.start != null && Math.abs(p.start - start.at) > 5) p.conflict = true
+      p.name ??= start.name
       p.start ??= start.at
       p.size ??= start.size
       p.difficulty ??= start.difficulty
@@ -63,12 +67,13 @@ function supportedHours(ledger) {
 export function inferRuns(pulls, events, windows, sections, from, now) {
   const runs = [], supported = supportedHours(sections.timeLedger?.data)
   const timeline = windows.map(v => ({at: v.enter, window: v}))
+  const closed = windows.filter(v => v.closed)
   let tracker = 0
   for (const p of pulls) {
     // End timestamps are ordered. A tracker containing the outcome also owns
     // a pull whose clock precedes its entry. Never count that pull again.
-    while (tracker < windows.length && windows[tracker].closed && windows[tracker].leave <= p.at) tracker++
-    if (windows[tracker]?.closed && windows[tracker].enter <= p.at) continue
+    while (tracker < closed.length && closed[tracker].leave <= p.at) tracker++
+    if (closed[tracker]?.enter <= p.at) continue
     const at = !p.conflict && p.start != null ? p.start : p.at
     timeline.push({at, pull: p})
   }
@@ -79,7 +84,7 @@ export function inferRuns(pulls, events, windows, sections, from, now) {
     if (!(s?.eventTime >= from && s.eventTime <= now)) continue
     const d = s.data, type = d.instanceType ?? d.instance?.type
     if (!['none', 'party', 'raid'].includes(type)) continue
-    const instance = type === 'none' ? null : d.instance?.name ?? d.instance
+    const instance = type === 'none' ? null : typeof d.instance === 'string' ? d.instance : d.instance?.name
     timeline.push({at: s.eventTime, event: {kind: 'location', data: {instance, zone: d.zone ?? d.map}}})
   }
   // A counter starts on the first observed corpse of that creature in a file.
@@ -88,24 +93,30 @@ export function inferRuns(pulls, events, windows, sections, from, now) {
   for (const [npc, , at] of ledger?.rows ?? []) {
     if (at >= from && at <= now && ledger.names?.[npc]) timeline.push({at, corpse: ledger.names[npc]})
   }
-  let current, outside, trackerUntil = 0
+  let current, outside, open, trackerUntil = 0
   for (const {at, pull, event, window, corpse} of timeline.sort((a, b) => a.at - b.at)) {
     if (window) {
       current = null
-      trackerUntil = Math.max(trackerUntil, window.closed ? window.leave : window.enter + GAP)
+      open = window.closed ? null : window
+      if (window.closed) trackerUntil = Math.max(trackerUntil, window.leave)
       continue
     }
     if (at < trackerUntil) continue
     if (pull) {
       if (!knownInstance(pull.instance) || pull.conflict) { current = null; continue }
-      if (current && (pull.instance !== current.instance || differentMode(current, pull) ||
-          pull.success && current.killed.has(identity(pull)) || outside && at - outside >= OUTSIDE ||
+      if (current && (!sameInstance(pull.instance, current.instance) || differentMode(current, pull) ||
+          current.killed.has(identity(pull)) || outside && at - outside >= OUTSIDE ||
           at - current.seen > GAP && !supported(current.instance, current.seen, at))) current = null
       if (!current) {
         current = {inferred: true, instance: pull.instance, first: at, seen: at, pulls: [], killed: new Set(), events: []}
+        // An entry without an exit can still own a continuous chain of
+        // fights. It proves no duration and must not earn a second count.
+        if (open && sameInstance(open.instance, pull.instance) && at - open.enter <= GAP) current.entry = open
+        open = null
         runs.push(current)
       }
       outside = null
+      if (spireWing(pull.instance)) current.instance = pull.instance
       current.pulls.push(pull)
       current.seen = Math.max(current.seen, pull.at)
       if (pull.success) current.killed.add(identity(pull))
@@ -129,7 +140,7 @@ export function inferRuns(pulls, events, windows, sections, from, now) {
       outside ??= at
       continue
     }
-    if (name && name !== current.instance) {
+    if (name && !sameInstance(name, current.instance)) {
       if (kind === 'location' || knownInstance(name)) current = null
       continue
     }
@@ -145,6 +156,7 @@ export function inferRuns(pulls, events, windows, sections, from, now) {
   for (const v of runs) {
     const first = v.pulls[0], last = v.pulls.findLast(p => p.success)
     v.events = v.events.filter(e => e.data.instance || e.eventTime <= v.pulls.at(-1).at)
+    if (v.entry) continue
     // A missing first start is not permission to use the first kill as a pull.
     if (first.start != null && last?.at > first.start) {
       v.firstPull = first.start
