@@ -68,19 +68,23 @@ export function completedSummary(snapshot, char, c, id, db) {
 const REPEATS = {1: 'daily', 2: 'weekly', 3: 'on a schedule'}
 const TAGS = {1: ['Group', '组队'], 41: ['PvP', 'PvP'], 62: ['Raid', '团队'], 81: ['Dungeon', '地下城'], 82: ['World Event', '世界事件'], 83: ['Legendary', '传说'], 84: ['Escort', '护送']}
 // One row per quest in the log, keyed by quest ID. nameOf names an item from the server's catalogs.
-export function questDetails(c, lang, nameOf) {
+export function questDetails(c, lang, nameOf, savedLevel) {
   const section = journal(c, 'questDetail')
   if (!section) return {rows: new Map(), questDetail: journalNeeds(c, 'questDetail')}
   const {logged, read, collapsed, rows = []} = section.data
   const items = list => list.map(([id, count, name]) => ({id, name: nameOf(id, name) ?? null, ...(count > 1 ? {count} : {})}))
   const hidden = logged > read ? logged - read : 0
+  // Some clients report zero for every reward while leveling. Keep the
+  // other rewards, and preserve individual zeros in a working XP feed.
+  const level = c.sections.player?.data?.level ?? savedLevel
+  const unknownXP = level > 0 && level < 60 && rows.every(row => row.xp == null || row.xp === 0)
   return {
     rows: new Map(rows.map(row => {
       const tag = TAGS[row.tagID]?.[lang === 'zh' ? 1 : 0] ?? row.tag
       return [row.id, {
         ...(row.frequency ? {repeats: REPEATS[row.frequency] ?? 'yes'} : {}), ...(tag ? {tag} : {}), ...(row.group ? {suggestedGroup: row.group} : {}),
         ...('tracked' in row ? {tracked: row.tracked} : {}), ...('shareable' in row ? {shareable: row.shareable} : {}),
-        rewards: row.xp == null ? 'not loaded by the game' : {xp: row.xp, copper: row.money ?? null,
+        rewards: row.xp == null ? 'not loaded by the game' : {xp: unknownXP ? null : row.xp, copper: row.money ?? null,
           ...(row.items?.length ? {items: items(row.items)} : {}), ...(row.choices?.length ? {chooseOne: items(row.choices)} : {})},
       }]
     })),

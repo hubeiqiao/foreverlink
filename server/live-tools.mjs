@@ -1638,7 +1638,7 @@ function quests(live, snapshot, snapChar, args, now, questdb = null) {
   if (c) out.restedXp = restedXpGuide(c, now)
   if (!sec) return {...out, ...missing(c, 'quests', 'No quest log received yet for this character.')}
   const names = inventoryNames(snapshot, snapChar, c, questdb, zh(args) ? 'zh' : 'en')
-  const {rows: details, ...detail} = questDetails(c, args.lang, (item, seen) => names.name(item) ?? seen)
+  const {rows: details, ...detail} = questDetails(c, args.lang, (item, seen) => names.name(item) ?? seen, snapChar?.level)
   const list = sec.data.quests.filter(q => !blockedQuest(q.id ?? q.questID, q.title) && !blockedInstance(q.zone)).map(q => {
     const objectives = q.objectives?.map(o => ({
       ...(o.objectiveText ? {text: o.objectiveText} : {}),

@@ -223,3 +223,20 @@ test('the note about listings without a bid covers only a house whose bids were 
   assert.equal(short.withoutBidCopper, 'unknown')
   assert.match(ask(live([...cut.start, ...cut.lists, ...cut.house]), 'economy', {view: 'listings'}).myBids.incomplete, /more/)
 })
+
+test('a leveling journal full of zeros leaves XP unknown and preserves the other rewards', () => {
+  const input = structuredClone(state), {player, questDetail} = input.characters[id].sections
+  const rows = questDetail.data.rows
+  for (const r of rows) r.xp = 0
+  const rewards = () => ask(input, 'journal', {view: 'quests'}, {snapshot}).quests.find(r => r.id === 201).rewards
+  player.data.level = 59
+  assert.equal(rewards().xp, null)
+  assert.equal(rewards().copper, 1500)
+  assert.equal(rewards().chooseOne.length, 2)
+  player.data.level = 60
+  assert.equal(rewards().xp, 0)
+  delete player.data.level
+  assert.equal(rewards().xp, null)
+  rows.find(r => r.id !== 201).xp = 100
+  assert.equal(rewards().xp, 0)
+})
