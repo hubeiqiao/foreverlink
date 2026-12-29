@@ -87,3 +87,11 @@ test('a default order says it is one, and the answer fits', () => {
   assert.match(next(({snapshot}) => { delete snapshot.goals }).prioritiesNote, /default/)
   assert.ok(Buffer.byteLength(JSON.stringify(read())) <= 24 * 1024)
 })
+
+test('a sale in the Auctions tab removes the deadline even before its letter', () => {
+  const plan = evening(({sections}) => {
+    sections.auctionPending = sec({owned: [{item: 2453, quantity: 3, house: 'faction', seenAt: now - 60}],
+      notices: [{item: 2453, name: 'Herb', at: now - 300}]})
+  })
+  assert.ok(!plan.deadlines.some(row => row.kind === 'auctions'))
+})

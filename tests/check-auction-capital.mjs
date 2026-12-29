@@ -14,7 +14,7 @@ const mail = (item, status, quantity, house = 'faction') => ({item, status, quan
 const receipts = (item, units, house, age = 0.5) => {
   const n = Math.min(units, 10)
   return Array.from({length:n}, (_, i) => ({...mail(item, 'sold', Math.floor((i+1)*units/n)-Math.floor(i*units/n), house),
-    seenListedAt: now - (age + 0.5) * day, at: now - age * day - i * 60}))
+    seenListedAt: now - (age + 0.5) * day, at: now - age * day - i * 600}))
 }
 const names = {[food]: 'Smoked Desert Dumplings', [steak]: 'Steaming Stag Steak', [meat]: 'Fixture Meat', [venison]: 'Fixture Venison'}
 function kitchen({gold = 240, sold = 20, depth = 80, stock = [], listed = 0, pair = false, station = false, failures = []} = {}) {

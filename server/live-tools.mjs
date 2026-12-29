@@ -25,7 +25,7 @@ import {currencyVendors} from './vendors.mjs'
 import {auctionBids, completedSummary, lockoutDetails, newerCounts, questDetails} from './journals.mjs'
 import {legacyChallengeProgress} from './legacy-challenges.mjs'
 import {auctionDeposit, depositNote, saleCutPercent} from './auction-deposits.mjs'
-import {attributeResults, atRecentPrice, dailyDrops, expectedSales, listingUnitPrice, openListings, ownOutcomes, recentChange, round2, salesPace, UNCOUNTED_DAILY_CAP, weekStats} from './auction-economics.mjs'
+import {DELIVERY_DELAY, outcomeAt, attributeResults, atRecentPrice, dailyDrops, expectedSales, listingUnitPrice, openListings, ownOutcomes, recentChange, round2, salesPace, UNCOUNTED_DAILY_CAP, weekStats} from './auction-economics.mjs'
 import {dailySeries, depthPrice, market as houseMarket, masterChef, newestQuotes, priceSources, sellRecommendations, weeklyOutcomes} from './sell-recommendations.mjs'
 import {canTrade, cooldownKey, craftLimit} from './feasibility.mjs'
 import {spellEstimates} from './spell-damage.mjs'
@@ -957,10 +957,10 @@ export function ownAuctionData(live, id, c, snapshot, snapChar, now) {
       if (r.seenListedAt && r.quantity > 0 && r.gross > 0) {
         const posts = (postings[r.item] || []).filter(([at, price, units]) =>
           at >= Math.max(since, r.seenListedAt - 2 * DAY) && at <= r.seenListedAt &&
-          units === r.quantity && price * units === r.gross && r.at >= r.seenListedAt)
+          units === r.quantity && price * units === r.gross && outcomeAt(r) >= r.seenListedAt)
         if (posts.length === 1) {
           const post = posts[0]
-          matched.set(post, matched.has(post) ? null : [m, r.at - post[0]])
+          matched.set(post, matched.has(post) ? null : [m, outcomeAt(r) - post[0]])
         }
       }
     } else if (r.depositLost != null) m.knownDepositsLostCopper = (m.knownDepositsLostCopper ?? 0) + r.depositLost
@@ -1078,7 +1078,6 @@ function dailyLimit({expected, qty, unitProfit, total, rate, order}) {
     : {units: round2(best.units), profitPerUnitCopper: Math.round(best.profit)}
 }
 
-const DELIVERY_DELAY = 3600
 const SALE_MAIL_OVERDUE = DAY // starting value: a day after the sale its mail was delivered or missed, not pending
 const INVOICE_TIME_TOLERANCE = 120 // inbox expiry is itself an estimate of delivery time
 const positiveCopper = value => Number.isSafeInteger(value) && value > 0
@@ -1130,7 +1129,7 @@ function auctionLedger(c, snapshot, snapChar, now) {
     if (match) deposits.set(match, invoice.depositReturned)
   }
 
-  const invoices = results.filter(r => r.status === 'sold').map(r => ({...r, left: r.quantity ?? 1}))
+  const invoices = results.flatMap((r, index) => r.status === 'sold' ? [{...r, index, left: r.quantity ?? 1}] : [])
   for (const row of rows) row.left = row.quantity ?? 1
   // Notice order need not match the tab. Reserve timely matches globally before relaxing time
   // for exact lots. Old clients stamp the mailbox read, which can be arbitrarily late.
@@ -1148,15 +1147,24 @@ function auctionLedger(c, snapshot, snapChar, now) {
         return pass === 'timely' ? matchesInvoice(row, invoice) : !!row.quantity
       }), row => row.saleAt != null ? distance(row) : INVOICE_TIME_TOLERANCE + 1 + Math.abs(delivered - row.seenAt))
       if (!match) break
+      // The tab is an upper bound. A delivery estimate cannot move a
+      // sale after the sighting or before the notice matching window.
+      const estimated = outcomeAt(invoice)
+      if (match.saleAt == null && invoice.deliveredAt != null && estimated <= match.seenAt && estimated >= match.seenAt - DELIVERY_DELAY)
+        match.saleAt = estimated
+      if (match.saleAt != null && !invoice.matched) {
+        invoice.saleAt = match.saleAt
+        results[invoice.index] = {...results[invoice.index], saleAt: match.saleAt}
+      }
       const units = match.quantity ? Math.min(match.left, invoice.left) : invoice.left
       if (match.quantity) invoice.matched = (invoice.matched ?? 0) + units
       match.left = Math.max(0, match.left - units)
       invoice.left -= units
     }
   }
-  // Retire the original lot at the tab sighting, even if its invoice was split or arrived after a relist.
+  // Retire the original lot at the best known sale time, even if its invoice was split or arrived after a relist.
   const closures = results.filter(r => r.status !== 'sold')
-  for (const row of rows) if (row.quantity) closures.push({...row, status: 'sold', at: row.seenAt})
+  for (const row of rows) if (row.quantity) closures.push({...row, status: 'sold', at: row.saleAt ?? row.seenAt})
   for (const invoice of invoices) {
     if (!invoice.matched) closures.push(invoice)
     else if (invoice.left) closures.push({...invoice, quantity: invoice.left, gross: invoice.gross * invoice.left / invoice.quantity})
@@ -1168,7 +1176,7 @@ function auctionLedger(c, snapshot, snapChar, now) {
     if (row.gross > 0) row.gross = Math.round(row.gross * row.left / row.quantity)
     row.quantity = row.left
     const {item, name, gross, quantity, house = unknownHouse} = row
-    results.push({item, name, quantity, house, status: 'sold', basis: 'seen_sold', at: row.seenAt,
+    results.push({item, name, quantity, house, status: 'sold', basis: 'seen_sold', at: row.saleAt ?? row.seenAt, saleAt: row.saleAt,
       ...(gross > 0 && saleCutPercent[house] ? {gross, net: gross - Math.floor(gross * saleCutPercent[house] / 100)} : {})})
   }
   return {results, postings, since, rows: pending, closures}
@@ -1284,7 +1292,7 @@ function myAuctions(live, snapshot, args, now, db) {
     inbox: sectionMeta(c?.sections?.auctionResults, now),
     // A sale without its mail is already listed under pendingSales.
     recentResults: results.filter(r => r.basis !== 'seen_sold').concat(auctionPurchases(c, snapChar, now).filter(r => !filter || filter.keep(r)))
-      .reverse().sort((a, b) => b.at - a.at)
+      .reverse().sort((a, b) => outcomeAt(b) - outcomeAt(a))
       .slice(0, 50).map(r => ({...r, name: name(r.item, r.name)})),
     sellThrough: Object.values(byHouse).flatMap(house => Object.values(house).map(m => ({...m, name: name(m.item, m.name)}))),
     accountPostingUnits: Object.fromEntries(Object.entries(postings).map(([item, rows]) =>
@@ -1292,7 +1300,7 @@ function myAuctions(live, snapshot, args, now, db) {
     recentPostings: !snapshot?.auctionPostings?.[snapChar?.postingAccount] ? null : recentPostings(postings, pricedHouses, results, since, now, name),
     ...(listings.length ? {depositNote: depositNote + ' Estimates use the lot size. Remaining time does not identify the original posting duration.'} : {}),
     sellGuidance,
-    notes: 'unitBuyout is the price of one unit and lotBuyoutCopper the whole stack. unitBasis names the evidence: own_posting, house_quote, single_unit, addon_unit_price or unknown. buyout is the number the addon stored and buyoutIs says how it was read. Listed combines last seen open units and recorded outcomes. Sell-through splits unassignedFailures across possible houses. Confirmed counts stay separate. House attribution uses matching owned sightings. Timing estimates use matching account posts and the first inbox read. Market drops describe all listings at that house. recentPostings are the account\'s own posts (unit price in copper); house is set only when one house has a matching own listing or sale at that unit price.'}
+    notes: 'unitBuyout is the price of one unit and lotBuyoutCopper the whole stack. unitBasis names the evidence: own_posting, house_quote, single_unit, addon_unit_price or unknown. buyout is the number the addon stored and buyoutIs says how it was read. Listed combines last seen open units and recorded outcomes. Sell-through splits unassignedFailures across possible houses. Confirmed counts stay separate. House attribution uses matching owned sightings. Timing uses matching posts and sale notices, then estimated delivery minus one hour, otherwise the observation time. Market drops describe all listings at that house. recentPostings are the account\'s own posts (unit price in copper); house is set only when one house has a matching own listing or sale at that unit price.'}
 }
 
 // The last few posts per item from the account posting log, newest items first.

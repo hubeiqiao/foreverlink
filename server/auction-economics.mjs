@@ -4,6 +4,15 @@
 import {saleCutPercent} from './auction-deposits.mjs'
 
 const DAY = 86_400
+export const DELIVERY_DELAY = 3600
+const BURST_SECONDS = 5 * 60
+
+// Keep the inbox read (at) and letter date intact. Only an actual delivery
+// estimate supports subtracting the usual hour, never a legacy mailbox read.
+export function outcomeAt(r) {
+  if (r.status !== 'sold') return r.deliveredAt ?? r.at
+  return r.saleAt ?? (r.deliveredAt > DELIVERY_DELAY ? Math.min(r.deliveredAt, r.at) - DELIVERY_DELAY : r.at)
+}
 const positive = n => Number.isFinite(n) && n > 0
 export const round2 = n => Math.round(n * 100) / 100
 export const dayOf = seconds => Math.floor(seconds / DAY)
@@ -63,8 +72,8 @@ export function attributeResults(mails, houses, lots = [], postings = {}) {
     posted.get(row.item).add(row.house)
   }
   const attributed = new Map()
-  for (const r of [...records].sort((a, b) => (a.deliveredAt ?? a.at) - (b.deliveredAt ?? b.at))) {
-    const when = r.deliveredAt ?? r.at
+  for (const r of [...records].sort((a, b) => outcomeAt(a) - outcomeAt(b))) {
+    const when = outcomeAt(r)
     const known = ['faction', 'neutral'].includes(r.house)
     let matches = seen.filter(lot => (!known || r.house === lot.house) && r.item && lot.item === r.item &&
       lot.quantity === r.quantity && lot.at <= when && lot.at >= when - POST_WINDOW &&
@@ -93,7 +102,7 @@ export function attributeResults(mails, houses, lots = [], postings = {}) {
 }
 
 // Listings stay as last seen until the player opens the Auctions tab again. A later sale, expiry or cancellation from the
-// mailbox ends one of them. A sale is dated by its mail, which arrives up to an hour after it.
+// mailbox ends one of them. A later mailbox read must not retire a relist.
 export function openListings(houses, results = []) {
   const open = Object.fromEntries(Object.entries(houses ?? {}).map(([house, read]) => [house, {...read, items: [...read.items ?? []]}]))
   for (const r of results) {
@@ -101,7 +110,7 @@ export function openListings(houses, results = []) {
     const ends = ({buyout, unitBuyout, quantity}) => quantity === r.quantity && (r.status !== 'sold' || !positive(r.gross) || !(buyout > 0 || unitBuyout > 0) ||
       [buyout, buyout * quantity, unitBuyout * quantity].includes(r.gross))
     const found = Object.entries(open).filter(([house, {at}]) => (r.house === house || !['faction', 'neutral'].includes(r.house)) &&
-      (r.deliveredAt ?? r.at) > at && !(r.seenListedAt < at)).map(([, {items}]) => ({items, i: items.findIndex(row => row.item === r.item && ends(row))}))
+      outcomeAt(r) > at && !(r.seenListedAt < at)).map(([, {items}]) => ({items, i: items.findIndex(row => row.item === r.item && ends(row))}))
       .filter(({i}) => i >= 0)
     if (found.length === 1) found[0].items.splice(found[0].i, 1)
   }
@@ -172,9 +181,9 @@ export function salesPace(rates, units) {
 export function ownOutcomes(own, house, item, now, price) {
   const start = dayOf(now) - 6
   const events = (own?.results ?? []).filter(r => r.item === item && (r.house === house || r.status !== 'sold' && r.possibleHouses?.includes(house))
-    && dayOf(r.deliveredAt ?? r.at) >= start && r.quantity > 0 && ['sold', 'expired', 'cancelled'].includes(r.status))
+    && dayOf(outcomeAt(r)) >= start && r.quantity > 0 && ['sold', 'expired', 'cancelled'].includes(r.status))
   if (!events.length) return null
-  const sales = new Map()
+  const sales = []
   const week = {sold: 0, expired: 0, cancelled: 0, sales: 0, receipts: 0, cohort: 0, netReturns: 0}
   const sections = own.live?.characters?.[own.id]?.sections
   const tab = sections?.auctions?.data?.houses?.[house]
@@ -183,7 +192,7 @@ export function ownOutcomes(own, house, item, now, price) {
   for (const lot of sections?.auctionPending?.data?.lots ?? [])
     if (lot.house === house && lot.item === item && lot.at >= start * DAY - POST_WINDOW) first = Math.min(first, lot.at)
   for (const r of events) {
-    const time = Math.min(now, r.deliveredAt ?? r.at), age = (now - time) / DAY
+    const time = Math.min(now, outcomeAt(r)), age = (now - time) / DAY
     const weight = 2 ** (-age / 5), recent = 2 ** (-age / 2)
     if (r.house === house) {
       week[r.status] += r.quantity
@@ -197,7 +206,7 @@ export function ownOutcomes(own, house, item, now, price) {
     }
     const each = r.gross / r.quantity
     const credit = r.quantity * (price && each > 0 ? Math.min(1, (each / price) ** 2) : 1)
-    sales.set(time, (sales.get(time) ?? 0) + weight * credit)
+    sales.push({time, units: weight * credit, undated: r.basis === 'seen_sold' && r.saleAt == null})
     week.netReturns -= recent * credit
     if (each > 0 && time > latest) {
       latest = time
@@ -208,17 +217,33 @@ export function ownOutcomes(own, house, item, now, price) {
     if (posts?.length === 1 && !own.results.some(x => x.item === item && x.house !== house && x.gross / x.quantity === each))
       first = Math.min(first, posts[0][0])
   }
-  // Keep receipt timing for the forecast. Only other selling days can underwrite a large loss.
+  // A burst is one observation even across midnight. Distinct undated tab lots
+  // support diminishing confidence (sqrt of the count), never extra sale days.
+  // Count each unit in revenue, but discount repeat demand within that visit.
   const daily = new Map()
-  let largest = 0
-  for (const [time, units] of sales) {
-    week.receipts += 2 ** ((time - now) / DAY / 5)
-    daily.set(dayOf(time), (daily.get(dayOf(time)) ?? 0) + units)
+  let largest = 0, dated = 0
+  sales.sort((a, b) => a.time - b.time)
+  for (let i = 0; i < sales.length;) {
+    const {time} = sales[i]
+    let units = 0, known = 0, unknown = 0, biggest = 0
+    while (i < sales.length && sales[i].time - time <= BURST_SECONDS) {
+      const sale = sales[i++]
+      units += sale.units
+      if (sale.undated) unknown++
+      else known += sale.units
+      biggest = Math.max(biggest, sale.units)
+    }
+    const confidence = Math.sqrt(Math.max(1, unknown))
+    week.receipts += confidence * 2 ** ((time - now) / DAY / 5)
     week.sales += units
-    largest = Math.max(largest, units)
+    largest = Math.max(largest, known, biggest, units / confidence)
+    if (known) {
+      dated += known
+      daily.set(dayOf(time), (daily.get(dayOf(time)) ?? 0) + known)
+    }
   }
   week.repeat = week.sales - largest
-  week.repeatDayUnits = daily.size > 1 ? week.sales - Math.max(...daily.values()) : 0
+  week.repeatDayUnits = daily.size > 1 ? dated - Math.max(...daily.values()) : 0
   week.days = Math.min(7, (now - first) / DAY)
   week.exposure = (1 - 2 ** (-week.days / 5)) * 5 / Math.LN2
   return week

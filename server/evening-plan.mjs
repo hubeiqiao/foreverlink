@@ -1,8 +1,7 @@
-import {openListings} from './auction-economics.mjs'
 import {farmReport} from './farm-tools.mjs'
 import {blockedInstance, instanceInfo} from './forever-content.mjs'
 import {legacyChallengeProgress} from './legacy-challenges.mjs'
-import {inventoryNames, mailboxCapture, professionCooldowns, recipeNamer} from './live-tools.mjs'
+import {ownAuctionData, inventoryNames, mailboxCapture, professionCooldowns, recipeNamer} from './live-tools.mjs'
 import {lastWeeklyReset, ROTATING_WEEKLIES} from './quest-tools.mjs'
 
 const DAY = 86400, WEEK = 7 * DAY, MAIL_SOON = 3 * DAY
@@ -45,9 +44,9 @@ function mail({c, now, nameOf}) {
     ends: now + soon[0][1].daysLeft * DAY, from: sec, kindOf: 'mail'}] : []
 }
 
-function auctions({c, now}) {
+function auctions({c, now, snapshot, char}) {
   const sec = c?.sections?.auctions
-  return Object.entries(openListings(sec?.data?.houses, c?.sections?.auctionResults?.data?.items)).flatMap(([house, {at, items}]) => {
+  return Object.entries(ownAuctionData(null, char?.id, c, snapshot, char, now).houses).flatMap(([house, {at, items}]) => {
     const ending = items.filter(row => AUCTION_ENDS[row.timeLeft] && at + AUCTION_ENDS[row.timeLeft] > now)
     return ending.length ? [{kind: 'auctions', name: `${house} auction house`, status: 'ends_by', lots: ending.length,
       ends: Math.min(...ending.map(row => at + AUCTION_ENDS[row.timeLeft])), from: {...sec, eventTime: at}, kindOf: 'auctions'}] : []

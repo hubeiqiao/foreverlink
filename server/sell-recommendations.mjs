@@ -4,7 +4,7 @@ import {capitalPlan, demand, effectGroups, effectSource} from './auction-capital
 import {stationShare, stationTotal} from './stations.mjs'
 import {auctionDeposit, saleCutPercent} from './auction-deposits.mjs'
 import {MAX_GAP} from './auction-flips.mjs'
-import {SHORT_HINT, BOARD_ROWS, atRecentPrice, money as moneyText, round2 as round, dayOf, board, boardRow, dailyDrops, recentChange, salesPace, MAX_SUPPLY_DAYS, weekdayPattern, weekStats, expectedSales, FLOODED_DAYS, ownOutcomes, removalSales, THIN_UNITS, UNCOUNTED_DAILY_CAP} from './auction-economics.mjs'
+import {SHORT_HINT, BOARD_ROWS, atRecentPrice, money as moneyText, round2 as round, dayOf, outcomeAt, board, boardRow, dailyDrops, recentChange, salesPace, MAX_SUPPLY_DAYS, weekdayPattern, weekStats, expectedSales, FLOODED_DAYS, ownOutcomes, removalSales, THIN_UNITS, UNCOUNTED_DAILY_CAP} from './auction-economics.mjs'
 import {canTrade, isOneOffTool} from './feasibility.mjs'
 import {costBook, priceLevels, siblingScanner, unconfirmedVendor, vendorPrice} from './live-tools.mjs'
 import {craftShopping} from './craft-shopping.mjs'
@@ -495,7 +495,7 @@ export function bindSellPage(block, result, render) {
 
 // Keep the weekly window separate from lifetime listing totals.
 export function weeklyOutcomes(own, now) {
-  const results = own.results.filter(r => dayOf(r.deliveredAt ?? r.at) >= dayOf(now) - 6)
+  const results = own.results.filter(r => dayOf(outcomeAt(r)) >= dayOf(now) - 6)
   return {...own, results, now, all: own}
 }
 
