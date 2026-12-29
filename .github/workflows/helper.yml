@@ -222,6 +222,25 @@ jobs:
           if (Get-Helper) { throw 'Uninstall left the helper running.' }
           if (Get-ScheduledTask 'Forever MCP Companion' -ErrorAction SilentlyContinue) { throw 'Uninstall left the task.' }
           if ((Get-Content -Raw $config) -cne $settings) { throw 'Uninstall changed the settings.' }
+
+          # "Run as administrator" on a new PC. The released setup left files the player could not open.
+          Remove-Item -Recurse -Force $homePath
+          $paths = $homePath, $helper, $config, (Join-Path $game 'Interface\AddOns\ForeverLink\ForeverLink.toc')
+          Remove-Item -Recurse -Force (Join-Path $game 'Interface\AddOns\ForeverLink')
+          $code = Invoke-Setup $old 'released-elevated'
+          Write-Output "Released setup as administrator: $code"
+          python tests/player_access.py $paths
+          if ($LASTEXITCODE -eq 0) { throw 'The released setup no longer shows the problem, so this check proves nothing.' }
+          foreach ($name in 'repair', 'fresh') {
+            $code = Invoke-Setup $new "elevated-$name"
+            if ($code -ne 0) { throw "Elevated setup '$name' failed ($code)." }
+            python tests/player_access.py $paths
+            if ($LASTEXITCODE -ne 0) { throw "Elevated setup '$name' left files the player cannot open." }
+            $null = Wait-Helper $version
+            '' | & $helper --uninstall
+            if ($LASTEXITCODE -ne 0) { throw "Uninstall after '$name' failed." }
+            Remove-Item -Recurse -Force $homePath, (Join-Path $game 'Interface\AddOns\ForeverLink')
+          }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ForeverLinkSetup

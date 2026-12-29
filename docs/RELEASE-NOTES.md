@@ -38,6 +38,11 @@ The addon and the helper update by hand. ForeverLink Cloud updates by itself, so
 - `economy` → `history` lists the price of an item at every full auction scan of the last seven days.
 - Skyborne characters see the quests of their faction.
 
+## 0.4.81
+
+- Setup on Windows: installing with Run as administrator works. Before, the helper could stay closed with a blank desktop icon, or setup stopped with a `PermissionError`. If this happened to you, run the new ForeverLinkSetup.exe as administrator once and it repairs the old install.
+- Addon: auctions that come back by mail are recognized by more auction house senders.
+
 ## 0.4.80
 
 - The addon’s saved file now begins with a note that it is not live data. An AI app that opens the file because it is not connected can then tell you so.

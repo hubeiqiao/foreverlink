@@ -53,6 +53,43 @@ def windows_sid():
     return found[-1].decode('ascii')
 
 
+def elevated():
+    """Whether this process runs with administrator rights, for example after "Run as administrator"."""
+    return os.name == 'nt' and bool(ctypes.windll.shell32.IsUserAnAdmin())
+
+
+def own_new_files(sid):
+    """Make everything this elevated process creates belong to the player.
+
+    Windows gives such files to the Administrators group. Python's private folders let in only their owner,
+    administrators and the system, so the helper, which never runs as administrator, could not even start.
+    """
+    kernel, security = ctypes.WinDLL('kernel32', use_last_error=True), ctypes.WinDLL('advapi32', use_last_error=True)
+    kernel.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel.LocalFree.argtypes = [ctypes.c_void_p]
+    security.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
+    security.ConvertStringSidToSidW.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(ctypes.c_void_p)]
+    security.SetTokenInformation.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+
+    def check(ok):
+        if not ok:
+            raise ctypes.WinError(ctypes.get_last_error())
+
+    token, owner = wintypes.HANDLE(), ctypes.c_void_p()
+    # TOKEN_ADJUST_DEFAULT and TOKEN_QUERY. Programs that setup starts receive the same default owner.
+    check(security.OpenProcessToken(kernel.GetCurrentProcess(), 0x0088, ctypes.byref(token)))
+    try:
+        check(security.ConvertStringSidToSidW(sid, ctypes.byref(owner)))
+        try:
+            # TokenOwner takes a TOKEN_OWNER, a structure with one SID pointer.
+            check(security.SetTokenInformation(token, 4, ctypes.byref(owner), ctypes.sizeof(owner)))
+        finally:
+            kernel.LocalFree(owner)
+    finally:
+        kernel.CloseHandle(token)
+
+
 class ProgramRunning(Exception):
     """The installed helper runs and could not be stopped."""
 

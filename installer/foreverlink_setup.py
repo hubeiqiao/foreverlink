@@ -86,6 +86,7 @@ TEXT = {
         'failed': 'Setup could not finish this step: {step} ({reason})',
         'helper_running': 'The old ForeverLink helper is still running and setup could not stop it. Your ForeverLink settings were not deleted.\n\n1. Close the game and this window.\n2. Press Ctrl+Shift+Esc to open Task Manager. If it shows only a short list, click More details.\n3. Click each entry that starts with ForeverLink and click End task.\n4. {again}',
         'locked': 'Windows did not let setup change this file: {file}. Another program may be using it, but setup cannot tell which one. Your ForeverLink settings were not deleted.\n\n1. Close the game and this window.\n2. Press Ctrl+Shift+Esc to open Task Manager. If it shows only a short list, click More details. If an entry starts with ForeverLink, click it and click End task.\n3. Wait one minute. {again}\n\nIf this message comes back, email support@wowforeverlink.com and include this line: {file}, {reason}',
+        'admin_once': 'Windows did not let setup change something that an earlier setup may have made as administrator. Your ForeverLink settings were not deleted.\n\n1. Close this window.\n2. Open the folder with ForeverLinkSetup.exe, usually Downloads.\n3. Right-click ForeverLinkSetup.exe, choose Run as administrator, then click Yes.\n\nYou need this only once. If this message comes back, email support@wowforeverlink.com and include this line: {reason}',
         'setup_again': 'Run ForeverLinkSetup.exe again.',
         'uninstall_again': 'Uninstall ForeverLink again.',
         'permission': 'Check that you can write to the game folder, then run setup again.',
@@ -120,6 +121,7 @@ TEXT = {
         'unsafe_link': pair_page.TEXT['zh']['unsafe_link'],
         'helper_running': '旧的 ForeverLink 客户端还在运行，安装程序没能关掉它。你的 ForeverLink 设置没有被删除。\n\n1. 关闭游戏和这个窗口。\n2. 按 Ctrl+Shift+Esc 打开「任务管理器」。如果只看到很少几项，点「详细信息」。\n3. 逐个点选名称以 ForeverLink 开头的项目，再点「结束任务」。\n4. {again}',
         'locked': 'Windows 不允许安装程序更改这个文件：{file}。可能有其他程序正在使用它，但安装程序无法判断是哪一个。你的 ForeverLink 设置没有被删除。\n\n1. 关闭游戏和这个窗口。\n2. 按 Ctrl+Shift+Esc 打开「任务管理器」。如果只看到很少几项，点「详细信息」。如果有名称以 ForeverLink 开头的项目，点选它，再点「结束任务」。\n3. 等一分钟。{again}\n\n如果还是出现这条提示，请发邮件到 support@wowforeverlink.com，并附上这一行：{file}，{reason}',
+        'admin_once': 'Windows 不允许安装程序更改之前可能以管理员身份装好的内容。你的 ForeverLink 设置没有被删除。\n\n1. 关闭这个窗口。\n2. 打开 ForeverLinkSetup.exe 所在的文件夹，一般是「下载」。\n3. 右键点击 ForeverLinkSetup.exe，选「以管理员身份运行」，再点「是」。\n\n只需要做这一次。如果还是出现这条提示，请发邮件到 support@wowforeverlink.com，并附上这一行：{reason}',
         'setup_again': '重新运行 ForeverLinkSetup.exe。',
         'uninstall_again': '重新卸载 ForeverLink。',
         'permission': '请确认游戏目录可写，然后重新运行安装程序。',
@@ -580,6 +582,46 @@ def pause_existing_companion(recovery):
         stop_helper(recovery)
 
 
+def give_to_player(folder, sid):
+    """Repair a folder that an earlier elevated setup made for administrators only."""
+    try:
+        if redirected(folder.lstat()):
+            return
+        for parent, folders, files in os.walk(folder):
+            for name in (*folders, *files):
+                info = os.lstat(os.path.join(parent, name))
+                # Never change a file elsewhere through a link while running as administrator.
+                if redirected(info) or stat.S_ISREG(info.st_mode) and info.st_nlink > 1:
+                    return
+    except FileNotFoundError:
+        return
+    # Grant first: a new owner no longer has the access that Windows gave to the previous one.
+    for change in (['/grant', f'*{sid}:(OI)(CI)(F)'], ['/setowner', f'*{sid}']):
+        processes.run([processes.windows_utility('icacls'), str(folder), *change, '/T', '/C', '/L', '/Q'],
+                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def repair_addon(game, player):
+    # Links in the game folder keep their own checks in install_addon.
+    addons = game / 'Interface/AddOns'
+    if player and addons.is_dir() and not any(redirected(path.lstat()) for path in (addons.parent, addons)):
+        give_to_player(addons / ADDON, player)
+
+
+def made_by_administrator(home):
+    if os.name != 'nt' or processes.elevated():
+        return False
+    try:
+        os.listdir(home)
+        for path in (installed_program(), home / CONFIG):
+            with suppress(FileNotFoundError), open(path, 'rb', opener=open_regular_file) as stream:
+                if not windows_config_owned_by_user(stream.fileno()):
+                    return True
+    except OSError as error:
+        return getattr(error, 'winerror', None) == 5  # Access denied, not a file that is briefly in use.
+    return False
+
+
 def copy_program(home, recovery):
     source = Path(sys.executable)
     mac = sys.platform == 'darwin'
@@ -629,7 +671,7 @@ def install_task(config):
         plist, domain = launch_agent.launchd_location()
         launch_agent.install_launchd(plist, launch_agent.launchd_plist(args, log), domain)
         return
-    xml = launch_agent.windows_task(args, log, processes.windows_sid(), install=True)
+    xml = launch_agent.windows_task(args, log, processes.windows_sid(), install=True, elevated=processes.elevated())
     # Registration calls schtasks /Run, starting the companion outside the setup console.
     launch_agent.install_windows_task(launch_agent.WINDOWS_TASK, xml, installed_program())
 
@@ -710,6 +752,10 @@ def run_setup(game_option, dry_run, uninstall, t, *, choose=False, addon_only=Fa
         if not FROZEN or sys.platform not in ('win32', 'darwin'):
             return report_error(t, t['unsupported'])
 
+        home = permanent_home()
+        player = processes.windows_sid() if processes.elevated() and not uninstall else None
+        if player:
+            processes.own_new_files(player)
         if addon_only and not uninstall:
             # No program copy, settings, sign-in task or network: the addon's own files only.
             show('game')
@@ -717,15 +763,18 @@ def run_setup(game_option, dry_run, uninstall, t, *, choose=False, addon_only=Fa
             if not game:
                 return report_error(t, t['game_error'])
             show('addon')
+            repair_addon(game, player)
             restart = t['restart_wow'] if wow_running() else ''
             install_addon(PAYLOAD / 'addon' / ADDON, game)
             print(t['done_addon'].format(restart=restart).strip(), flush=True)
             return 0
 
-        home = permanent_home()
         if not uninstall:
             print(t['privacy'], flush=True)
         show('uninstall' if uninstall else 'home')
+        if player:
+            for folder in (home, launch_agent.log_file(sys.platform, Path.home()).parent):
+                give_to_player(folder, player)
         with file_lock(home / 'setup.lock', wait=False) as acquired, ExitStack() as recovery:
             if not acquired:
                 return report_error(t, t['busy'])
@@ -742,6 +791,7 @@ def run_setup(game_option, dry_run, uninstall, t, *, choose=False, addon_only=Fa
 
             validate_save_folders(game)
             show('addon')
+            repair_addon(game, player)
             restart = f"{t['restart_wow']} " if wow_running() else ''
             install_addon(PAYLOAD / 'addon' / ADDON, game)
             show('config')
@@ -776,6 +826,11 @@ def run_setup(game_option, dry_run, uninstall, t, *, choose=False, addon_only=Fa
         again = t['uninstall_again' if uninstall else 'setup_again']
         if isinstance(error, launch_agent.HelperRunning):
             return report_error(t, t['helper_running'].format(again=again))
+        if sys.platform == 'win32' and not uninstall and not processes.elevated() and (
+                step == 'task' and isinstance(error, launch_agent.InstallError) or
+                step in ('home', 'config', 'task') and isinstance(error, PermissionError) and made_by_administrator(home)):
+            detail = str(error) if isinstance(error, launch_agent.InstallError) else failure_detail(error)
+            return report_error(t, t['admin_once'].format(reason=f'{step}, {detail}'))
         blocked = getattr(error, 'filename2', None) or getattr(error, 'filename', None)
         if sys.platform == 'win32' and step in ('home', 'config', 'task') and isinstance(error, PermissionError) and blocked:
             return report_error(t, t['locked'].format(file=Path(blocked).name, reason=failure_detail(error), again=again))

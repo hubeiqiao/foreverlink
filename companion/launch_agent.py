@@ -105,8 +105,12 @@ def windows_action(args, log, *, install=False):
     return command[0], subprocess.list2cmdline(command[1:])
 
 
-def windows_task(args, log, user=None, *, install=False):
+def windows_task(args, log, user=None, *, install=False, elevated=False):
     task = ET.Element('Task', {'version': '1.2', 'xmlns': 'http://schemas.microsoft.com/windows/2004/02/mit/task'})
+    if elevated:
+        # Otherwise only an administrator could update or remove a task that setup made as administrator.
+        ET.SubElement(ET.SubElement(task, 'RegistrationInfo'), 'SecurityDescriptor').text = \
+            f'D:(A;;FA;;;BA)(A;;FA;;;SY)(A;;FA;;;{user})'
     trigger = ET.SubElement(ET.SubElement(task, 'Triggers'), 'LogonTrigger')
     principal = ET.SubElement(ET.SubElement(task, 'Principals'), 'Principal', {'id': 'Player'})
     if user:

@@ -20,6 +20,13 @@ import launch_agent
 import processes
 from tests.fake_windows import FakeWindows
 
+
+def setUpModule():
+    # The Windows runner is elevated. Only ElevatedSetupTest is about that.
+    fake = patch.object(processes, 'elevated', return_value=False)
+    fake.start()
+    unittest.addModuleCleanup(fake.stop)
+
 TOKEN = 'synthetic-reinstall-upload-credential-0123456789'
 OTHER_TOKEN = 'synthetic-unrelated-upload-credential-0123456789'
 
@@ -727,12 +734,30 @@ class InstallerTest(unittest.TestCase):
                 self.doCleanups()
                 self.setUp()
 
+    def test_leftovers_of_an_elevated_setup_give_one_step(self):
+        for language, words in (('en', ('Run as administrator', 'only once')), ('zh-CN', ('以管理员身份运行', '只需要做这一次'))):
+            for failing, error in (('prepare_config', PermissionError('ForeverLink settings must be owned by the current user.')),
+                                   ('install_task', launch_agent.InstallError('schtasks /Create failed with exit status 1'))):
+                with self.subTest(language=language, failing=failing):
+                    windows, exe, game = self.windows_setup()
+                    with patch.object(setup, failing, side_effect=error), \
+                            patch.object(setup, 'made_by_administrator', return_value=True):
+                        status, errors = self.run_windows_setup(game, language=language)
+                    self.assertEqual(status, 1)
+                    for word in words:
+                        self.assertIn(word, errors)
+                    self.assertNotIn(str(self.root), errors)
+                    self.doCleanups()
+                    self.setUp()
+
     def test_a_file_locked_by_something_else_does_not_blame_the_helper(self):
         for language, unknown in (('en', 'cannot tell which one'), ('zh-CN', '无法判断是哪一个')):
             with self.subTest(language=language):
                 windows, exe, game = self.windows_setup(task='stopped')
                 windows.add(exe, access='none')  # Not ours to look into, for example another account's process.
-                status, errors = self.run_windows_setup(game, language=language)
+                # An elevated runner makes this fixture for Administrators. A player's own file is what this is about.
+                with patch.object(setup, 'windows_config_owned_by_user', return_value=True):
+                    status, errors = self.run_windows_setup(game, language=language)
                 self.assertEqual(status, 1)
                 self.assertIn('ForeverLink.exe', errors)
                 self.assertIn(unknown, errors)
@@ -798,6 +823,68 @@ class InstallerTest(unittest.TestCase):
         self.assertTrue(neighbor.is_file())
         self.assertTrue(config.is_file())
         self.assertTrue(game.is_dir())
+
+
+
+class ElevatedSetupTest(unittest.TestCase):
+    """"Run as administrator" once left a helper folder that the helper itself could not open."""
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+
+    def make_home(self, *, own):
+        # A process of its own, because the default owner stays changed.
+        home = self.root / ('player' if own else 'administrators')
+        code = ('import sys, tempfile; from pathlib import Path; import processes\n'
+                'home = Path(sys.argv[1])\n'
+                'if sys.argv[2] == "own": processes.own_new_files(processes.windows_sid())\n'
+                'home.mkdir(mode=0o700)\n'
+                'with tempfile.TemporaryDirectory(dir=home) as staging:\n'
+                '    staged = Path(staging) / "ForeverLink.exe"; staged.write_bytes(b"program"); staged.replace(home / staged.name)\n'
+                '(home / "forever.config.json").write_text("{}")\n')
+        env = {**os.environ, 'PYTHONPATH': str(Path(processes.__file__).parent)}
+        subprocess.run([setup.sys.executable, '-c', code, str(home), 'own' if own else ''], check=True, env=env)
+        return home, [home, home / 'ForeverLink.exe', home / 'forever.config.json']
+
+    @unittest.skipUnless(os.name == 'nt', 'real Windows permissions')
+    def test_player_can_use_what_an_elevated_setup_made(self):
+        from tests.player_access import denied
+        if not setup.ctypes.windll.shell32.IsUserAnAdmin():
+            self.skipTest('needs an elevated runner')
+        _, paths = self.make_home(own=True)
+        self.assertEqual(denied(paths), [])
+        home, paths = self.make_home(own=False)
+        self.assertEqual(denied(paths), paths)  # What released versions did.
+        setup.give_to_player(home, processes.windows_sid())
+        self.assertEqual(denied(paths), [])
+        self.assertEqual(setup.read_owned_config(home / 'forever.config.json'), {})
+
+    def test_repair_never_follows_a_link(self):
+        home, outside = self.root / 'home', self.root / 'outside'
+        home.mkdir()
+        outside.write_text('synthetic')
+        os.link(outside, home / 'linked')
+        with patch.object(processes, 'run') as run, patch.object(processes, 'windows_utility', side_effect=str):
+            setup.give_to_player(home, 'S-1-5-21-1')
+            run.assert_not_called()
+            (home / 'linked').unlink()
+            setup.give_to_player(home, 'S-1-5-21-1')
+            self.assertEqual([call.args[0][2] for call in run.call_args_list], ['/grant', '/setowner'])
+            run.reset_mock()
+            setup.give_to_player(self.root / 'missing', 'S-1-5-21-1')
+            run.assert_not_called()
+
+    def test_elevated_task_stays_changeable_for_the_player(self):
+        sid = 'S-1-5-21-1111111111-2222222222-3333333333-1001'
+        args = [str(self.root / 'ForeverLink.exe'), '--companion', '--config', str(self.root / 'forever.config.json')]
+        fake = patch.object(processes, 'windows_utility', side_effect=str)
+        fake.start()
+        self.addCleanup(fake.stop)
+        task = ET.fromstring(launch_agent.windows_task(args, Path('companion.log'), sid, install=True, elevated=True))
+        self.assertIn(f'(A;;FA;;;{sid})', task.findtext('./{*}RegistrationInfo/{*}SecurityDescriptor'))
+        plain = ET.fromstring(launch_agent.windows_task(args, Path('companion.log'), sid, install=True))
+        self.assertIsNone(plain.find('./{*}RegistrationInfo'))
 
 
 if __name__ == '__main__':
