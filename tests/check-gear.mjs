@@ -133,6 +133,12 @@ test('Upgrade per gold falls back to today\'s Auctionator prices and says so', (
   assert.deepEqual(result.upgrades.map(r => r.item), [103, 101])
   assert.equal(result.upgrades[0].priceSource, 'Auctionator (addon read)')
   assert.match(result.priceNote, /Auctionator lowest prices/)
+  const compatible = {...sections, prices: {...prices(0), source: 'general.log',
+    data: {...prices(0).data, market: 'faction', source: 'Compatible API'}}}
+  const alternative = upgradePerGold(gear, db, snap, {characters: {[id]: {sections: compatible}}}, {}, now, id)
+  assert.deepEqual(alternative.upgrades.map(row => row.item), [103, 101])
+  assert.equal(alternative.upgrades[0].priceSource, 'Compatible API (addon read)')
+  assert.doesNotMatch(alternative.priceNote, /Auctionator/)
   assert.equal(result.factionFullScan, null)
   const old = upgradePerGold(gear, db, snap, {characters: {[id]: {sections: {...sections, prices: prices(3)}}}}, {}, now, id)
   assert.equal(old.status, 'unknown')

@@ -190,7 +190,8 @@ export function auctionBids(c, now, nameOf, keep = () => true, houses = []) {
     listingBids: own.size ? {houses: [...new Set([...own.keys(), ...houses])].map(house => {
       const read = own.get(house)
       return {house, withoutBidCopper: read?.full ? 'no bid' : 'unknown',
-        ...(read ? {...(read.full ? {} : {why: 'This house had more bids than one record holds.'}), src, as_of: iso(read.at)}
+        ...(read ? {...(read.full ? {} : {why: (section.data.partialHouses ?? []).includes(house) ? 'The game had not finished listing your auctions here, so some auctions and bids may be missing. Open the Auctions tab and wait a few seconds.'
+            : 'This house had more bids than one record holds.'}), src, as_of: iso(read.at)}
           : {why: 'The bids of this house were not read.', needs: 'Open your Auctions tab in this auction house.' + steps('own_auctions')})}
     })} : undefined,
     myBids: seen.length ? {list: seen.flatMap(([house, at, , rows]) => rows.filter(([item]) => keep({item})).map(([item, name, bid, next, buyout, leads, band]) => ({

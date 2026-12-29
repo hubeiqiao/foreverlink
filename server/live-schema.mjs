@@ -87,7 +87,7 @@ const petFields = {
     status: oneOf('unavailable'), reason: oneOf('no pet talent API')}),
 }
 const repair = shape({copper: number, missing: number})
-const prices = shape({source: oneOf('Auctionator'), market: oneOf('faction', 'neutral', 'saved'), prices: list(shape({
+const prices = shape({source: oneOf('Auctionator', 'Compatible API'), market: oneOf('faction', 'neutral', 'saved'), prices: list(shape({
   id: number, name: text, min: number, ageDays: number, vendor: number, bind: number, otherHouse: boolean,
 }))})
 const scanDepth = list(stack)
@@ -242,6 +242,26 @@ const pair = (first, second) => value => {
 }
 const label = value => typeof value === 'string' ? playerName(value.replace(/\p{Cf}/gu, '')) : undefined
 const within = (min, max) => value => Number.isInteger(value) && value >= min && value <= max ? value : undefined
+const partialBuffs = every(strict({name: playerName},
+  {spellID: within(1, 2147483647), remainingSeconds: within(0, 2147483647)}), 64, 1)
+function hiddenNow(value) {
+  const kinds = every(oneOf('auras', 'stats'), 2)(value?.kinds)
+  if (!kinds || new Set(kinds).size !== kinds.length) return
+  const readAt = within(1, 1e11 - 1)(value.readAt)
+  const rows = kinds.includes('auras') && partialBuffs(value.partialBuffs)
+  return readAt && rows ? {kinds, readAt, partialBuffs: rows} : {kinds}
+}
+
+// A stats change can resend an older buff observation in a newer envelope.
+function reconcileHidden(c) {
+  const marker = c?.sections?.hiddenNow
+  const at = marker?.data?.readAt
+  if (!at) return
+  const superseded = c.sections.auras?.eventTime > at || c.unavailable?.auras?.eventTime > at
+  if (superseded || !(at <= marker.eventTime)) {
+    marker.data = {kinds: marker.data.kinds.filter(kind => !superseded || kind !== 'auras')}
+  }
+}
 const foods = every(label, 16, 1)
 const gearSlot = within(1, 19)
 // One text of rows and cells, with names by number. A row that does not fit makes the whole record wrong.
@@ -300,7 +320,7 @@ const sections = {
   lockouts: shape({lockouts: list(shape({name: text, resetIn: number, difficulty: text, raid: boolean, bosses: number, killed: number}))}),
   prices, pricesNeutral: prices, pricesSaved: prices,
   // Kinds the game hid from the addon at the last read. Their own record keeps the last readable values.
-  hiddenNow: shape({kinds: list(oneOf('auras', 'stats'))}),
+  hiddenNow,
   // The last recipe list or full scan the addon read and did not keep. Counts and a reason code only.
   readFailures: strict({rows: every(strict({kind: oneOf('recipes', 'scan'), at: positive,
     reason: oneOf('combat', 'closed', 'switched', 'timeout', 'changed', 'unreadable')}, {listed: whole, read: whole, id: positive, house: oneOf('faction', 'neutral')}), 16, 1)}),
@@ -601,7 +621,8 @@ const journals = {
   flightMap: shape({total: whole, rows: rowList(400, 3, positive, plainName, bit)}),
   lockoutDetail: shape({rows: rowList(60, 4, plainName, value => plainName(value) ?? '', whole, bit, rowList(20, 2, plainName, bit)), world: rowList(20, 3, positive, plainName, positive)}),
   auctionBids: shape({own: rowList(2, 3, house, positive, rowList(100, 4, positive, positive, whole, positive), bit),
-    bids: rowList(2, 4, house, positive, bit, rowList(100, 7, positive, value => plainName(value) ?? null, whole, whole, whole, oneOf(-1, 0, 1), number))}),
+    bids: rowList(2, 4, house, positive, bit, rowList(100, 7, positive, value => plainName(value) ?? null, whole, whole, whole, oneOf(-1, 0, 1), number)),
+    partialHouses: list(house)}),
 }
 Object.assign(sections, journals)
 const sectionRecords = defs => shape(Object.fromEntries(Object.entries(defs).map(([key, data]) => [key, captured(data)])))
@@ -654,7 +675,7 @@ const supplements = {
   statsSheet: ['dodge', 'parry', 'block', 'blockValue', 'defense', 'spellPower', 'spellHealing', 'spellCrit', 'hit', 'haste', 'expertise',
     'armorPenetration', 'spellPenetration', 'mainDamage', 'offDamage', 'itemLevel', 'attributeBuffs'],
   rep: ['flags'], currencies: ['currencyDetails', 'currencyCollapsed'], spellbook: ['passive', 'lowRanks', 'future', 'futureTotal'],
-  barExtras: ['other', 'stances'], hiddenNow: ['kinds'], readFailures: ['rows'],
+  barExtras: ['other', 'stances'], hiddenNow: ['kinds', 'partialBuffs', 'readAt'], readFailures: ['rows'],
   beastTraining: ['readAt', 'pet', 'hidden', 'names', 'rows', 'earlier'],
   stable: ['readAt', 'slots', 'maxSlots', 'nextCost', 'pets'], gearSets: ['usable', 'sets'], titles: ['current', 'known'],
   legacyTrack: ['level', 'levels'], weaponEnchants: ['readAt', 'rows'], petCare: ['name', 'level', 'xp', 'xpNeeded', 'foods', 'changed'],
@@ -663,7 +684,7 @@ const supplements = {
   ownfights: ['v', 'fights', 'status', 'reason', 'meter'], mobfights: ['v', 'fights'], bagLayout: ['slots'], bankLayout: ['slots'],
   gearListings: ['v', 'at', 'quick', 'part', 'level', 'seen', 'beaten', 'more', 'unread', 'stats', 'texts', 'rows', 'names', 'own', 'ownNames'],
   gearReading: ['at', 'state', 'reason', 'part', 'kept'],
-  flightMap: ['total', 'rows'], lockoutDetail: ['rows', 'world'], auctionBids: ['own', 'bids'],
+  flightMap: ['total', 'rows'], lockoutDetail: ['rows', 'world'], auctionBids: ['own', 'bids', 'partialHouses'],
 }
 const standalone = new Set(['travel', 'exploration', 'legacyChallenges', 'auctionPending', 'gearAdvice', 'guildbank', 'deaths', 'ledgerDays', 'guideStep', 'statistics', 'hiddenNow', 'readFailures',
   'beastTraining', 'stable', 'gearSets', 'titles', 'legacyTrack', 'weaponEnchants', 'petCare', ...Object.keys(journals), 'bossHealth', 'timeLedger', 'lootLedger', 'vendors'])
@@ -983,6 +1004,7 @@ export function restoreLocalGearAdvice(character) {
     restoreSupplement(character, kind, row)
     delete character.recipes[key]
   }
+  reconcileHidden(character)
 }
 
 // Same owner, encounter ID and one-minute window as CombatHistory.add_threat.
@@ -1005,6 +1027,7 @@ export function projectLive(value) {
       const row = raw.recipes?.[supplementName(kind)]
       if (row) restoreSupplement(c, kind, row)
     }
+    reconcileHidden(c)
     const claim = readClaim(raw.recipes?.[ownerKey], c)
     if (claim) c.claim = claim
     const hintUse = readHintUse(raw.recipes?.[hintKey])

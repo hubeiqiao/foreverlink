@@ -1,4 +1,4 @@
-import {craftCounts, craftPageReferences, feedStatus, profName, rankPlanPage, sectionFreshness, withPlanRates} from './live-tools.mjs'
+import {buffRead, craftCounts, craftPageReferences, feedStatus, profName, rankPlanPage, sectionFreshness, withPlanRates} from './live-tools.mjs'
 import {referenceLookup, referenceScope, REFERENCE_SOURCE} from './reference-prices.mjs'
 import {isLiveSection, liveKind, needsCatalog, needsEquipmentNames} from './tool-query.mjs'
 import {isExplorationSection} from './exploration.mjs'
@@ -89,8 +89,13 @@ export function evidenceFor(name, out, inputs, id, args, now = Date.now() / 1000
   if (sectionOnly && out.hearthstone?.src) put(out.hearthstone.src, out.hearthstone.as_of)
   if (sectionOnly && out.location?.src) put(out.location.src, out.location.as_of)
   const onlyKind = liveOnly && liveKind(args.section.split('.')[0])
-  const only = liveOnly ? c?.sections?.[onlyKind] ?? c?.unavailable?.[onlyKind] : null
-  if (only) put((only.source || 'ForeverLink') + '/' + onlyKind, only.eventTime, freshness(onlyKind))
+  const putLive = kind => {
+    const read = kind === 'auras' && buffRead(c)
+    const sec = read || c?.sections?.[kind] || c?.unavailable?.[kind]
+    if (sec) put((sec.source || 'ForeverLink') + '/' + kind, sec.eventTime,
+      read?.partial ? {state: 'as_of', explain: read.explain} : freshness(kind))
+  }
+  if (onlyKind) putLive(onlyKind)
   if (onlyKind === 'collections') for (const list of collectionSources(out.collections)) put(list.src, list.as_of, freshness(list.src.split('/').at(-1)))
   const loadout = sectionOnly && loadoutSections.includes(args.section) ? out[args.section] : null
   if (loadout) put((loadout.src || loadout.source || 'ForeverLink') + '/' + args.section, loadout.as_of ?? loadout.eventTime, freshness(args.section))
@@ -99,10 +104,7 @@ export function evidenceFor(name, out, inputs, id, args, now = Date.now() / 1000
     const {source, eventTime} = c.sections.travel
     put((source || 'ForeverLink') + '/travel', eventTime)
   }
-  for (const k of sectionOnly ? [] : liveReads[name] || []) {
-    const sec = c?.sections?.[k] ?? c?.unavailable?.[k]
-    if (sec) put((sec.source || 'ForeverLink') + '/' + k, sec.eventTime, freshness(k))
-  }
+  for (const k of sectionOnly ? [] : liveReads[name] || []) putLive(k)
   if (name === 'craft_plan' || name === 'professions') {
     for (const [k, r] of Object.entries(c?.recipes || {})) {
       if (!k.trim()) continue
@@ -118,7 +120,7 @@ export function evidenceFor(name, out, inputs, id, args, now = Date.now() / 1000
   if (!sectionOnly && useSnapshot.has(name)) {
     for (const [k, at] of Object.entries(snapshot?.savedUTC || {})) if (k.endsWith('-BagBrother') && (!id || k.startsWith(id.split('-')[0]))) put('SavedVariables:BagBrother', at)
   }
-  if (name === 'price' && out.scanDay) put('Auctionator SavedVariables/market minimum', out.scanDay)
+  if (name === 'price' && out.scanDay) put((out.priceSource ?? 'Auctionator SavedVariables') + '/market minimum', out.scanDay)
   if (useQuestDB.has(name) && db) put('QuestieDB', db.as_of)
   if (['gear_upgrades', 'upgrade_per_gold', 'raid_ready', 'next_steps'].includes(name) && gear) put('DungeonsForeverGear', gear.as_of)
   if (name === 'gear_upgrades' && out.sources?.items?.as_of) put(out.sources.items.from, out.sources.items.as_of)

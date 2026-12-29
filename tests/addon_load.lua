@@ -109,6 +109,7 @@ C_TradeSkillUI={GetBaseProfessionInfo=function() if windowOpen then return {prof
  GetRecipeRequirements=C("GetRecipeRequirements",function() return {{name="Forge",type=0}} end),GetRecipeCooldown=C("GetRecipeCooldown",function() return nil end)}
 GetProfessions=function() return 1,2 end; GetProfessionInfo=function(i) if i==1 then return "Tailoring",1,300,300,0,0,197 else return "Enchanting",1,300,300,0,0,333 end end
 function GetNumSkillLines() return 0 end
+function IsAddOnLoaded(name) return name == "Auctionator" end
 Auctionator={API={v1={GetAuctionPriceByItemID=C("Auctionator.price",function(_,id) return id*3 end),GetAuctionAgeByItemID=C("Auctionator.age",function() return 1 end),RegisterForDBUpdate=function() end}}}
 -- legacy tree 3x40 nodes / talents
 C_Traits={GetConfigsByType=function() return {9} end,GetConfigInfo=function(c) return {treeIDs=c==9 and {1187,1188,1189} or {950}} end,

@@ -132,10 +132,25 @@ const age = (t, now) => Number.isFinite(t) && t > 0 && t <= now ? Math.round(now
 // The game can hide buffs and stats from addons. The record then keeps the last readable values with their date.
 function hiddenSince(c, kind) {
   const marker = c?.sections?.hiddenNow
-  return marker?.data.kinds?.includes(kind) && marker.eventTime >= (c.sections[kind]?.eventTime ?? 0) ? iso(marker.eventTime) : null
+  const at = kind === 'auras' ? marker?.data?.readAt ?? marker?.eventTime : marker?.eventTime
+  return marker?.data?.kinds?.includes(kind) && at >= (c.sections[kind]?.eventTime ?? 0) ? iso(at) : null
 }
 const hiddenText = (c, kind) => `The game has hidden ${kind === 'auras' ? 'buffs' : 'character stats'} from addons since ${hiddenSince(c, kind)}, ` +
   'as it does in combat, boss fights and PvP matches. ForeverLink reads them again as soon as it can.'
+
+// Panel and leveling answers must use the same observation and the same clock.
+export function buffRead(c) {
+  const marker = c?.sections?.hiddenNow
+  const unavailable = c?.unavailable?.auras?.eventTime
+  if (hiddenSince(c, 'auras')) {
+    const {readAt, partialBuffs} = marker.data
+    if (!partialBuffs || !(readAt <= marker.eventTime) || unavailable > readAt) return
+    return {source: marker.source, eventTime: readAt, data: {buffs: partialBuffs}, partial: true,
+      explain: 'The game hid some buffs. Only readable buffs are shown. Unlisted buffs are unknown.'}
+  }
+  const complete = c?.sections?.auras
+  if (complete && !(unavailable >= complete.eventTime)) return complete
+}
 
 export function sectionFreshness(c, kind, confirmedAt) {
   const sec = c?.sections?.[kind]
@@ -463,6 +478,11 @@ export function travelObservations(c) {
   })
 }
 
+function agedBuffs(buffs, elapsed) {
+  return buffs.flatMap(b => b.remainingSeconds == null ? [b]
+    : b.remainingSeconds > elapsed ? [{...b, remainingSeconds: b.remainingSeconds - elapsed}] : [])
+}
+
 export function characterState(live, id, now = Date.now() / 1000, includeLoadout = false, local = null) {
   const c = live?.characters && Object.hasOwn(live.characters, id) ? live.characters[id] : null
   if (!c) return null
@@ -472,7 +492,11 @@ export function characterState(live, id, now = Date.now() / 1000, includeLoadout
   for (const kind of kinds) {
     const sec = c.sections?.[kind]
     const unavailable = c.unavailable?.[kind]
-    if (!sec && !unavailable && hiddenSince(c, kind)) {
+    const read = kind === 'auras' && buffRead(c)
+    if (read?.partial) {
+      out.auras = {...sectionMeta(read, now), state: 'as_of', partial: true, explain: read.explain,
+        buffs: agedBuffs(read.data.buffs, age(read.eventTime, now) ?? 0)}
+    } else if (!sec && !unavailable && hiddenSince(c, kind)) {
       out[kind] = {status: 'unknown', reason: hiddenText(c, kind) + ' No earlier values were read.', ...sectionMeta(c.sections.hiddenNow, now)}
     } else if (unavailable && unavailable.eventTime >= (sec?.eventTime ?? 0)) {
       out[kind] = {...missing(c, kind), ...sectionMeta(unavailable, now)}
@@ -499,8 +523,7 @@ export function characterState(live, id, now = Date.now() / 1000, includeLoadout
       }
       if (kind === 'auras' && out.feed.status === 'live') {
         const elapsed = out[kind].ageSeconds ?? 0
-        out[kind].buffs = (sec.data.buffs || []).flatMap(b => b.remainingSeconds == null ? [b]
-          : b.remainingSeconds > elapsed ? [{...b, remainingSeconds: b.remainingSeconds - elapsed}] : [])
+        out[kind].buffs = agedBuffs(sec.data.buffs || [], elapsed)
       }
     }
   }
@@ -653,7 +676,7 @@ export const NO_PET = {status: 'not_applicable', reason: 'Only Hunters and Warlo
 export function unreadMeaning(c, kind) {
   if (kind === 'pet' && petless(c?.sections?.player?.data?.class)) return NO_PET.reason
   return {recipes: 'No profession window was open, or its list was still loading. Recipe lists that were read before are kept.',
-    prices: 'The addon got no prices from Auctionator, for example because Auctionator is not enabled.',
+    prices: 'The addon could not read prices from Auctionator or a compatible API.',
     repair: 'The last merchant gave no repair price.'}[kind] ?? 'The addon could not read this at its last attempt. The reason is not known here.'
 }
 const RECENT_ERRORS_NOTE = 'collector_failed stands for any addon error, also a harmless one: an auction window that was closed before the scan ended, or a wipe for which the game gave no boss health. ' +
@@ -803,9 +826,12 @@ export function factionListings(c, snapshot, char, now, wanted) {
 
 function auctionatorBook(sec, house, now) {
   const book = {}
+  // Older servers dropped unfamiliar source names while keeping the quotes.
+  const provider = sec?.data?.source ?? sec?.source
+  const source = (provider === 'Auctionator' || provider === 'Compatible API' ? provider : 'Auction price') + ' (addon read)'
   for (const p of sec?.data?.prices || []) if (p.min > 0) {
     const day = p.ageDays == null ? null : today(sec.eventTime - p.ageDays * DAY)
-    book[p.id] = {kind: 'lowest', copper: p.min, house, source: 'Auctionator (addon read)', day,
+    book[p.id] = {kind: 'lowest', copper: p.min, house, source, day,
       ageDays: day ? dayOf(now) - dayOf(Date.parse(day) / 1000) : null, ageSeconds: null}
   }
   return book
@@ -825,7 +851,7 @@ function houseUnknownPrices(c, snapshot, snapChar, now, wanted = null) {
   return book
 }
 
-// One quote per item. The newest observation wins: Auctionator reads carry only a UTC day, so they beat
+// One quote per item. The newest observation wins: addon reads carry only a UTC day, so they beat
 // the newest full scan only from a later day. An item the newest full scan did not list keeps its older
 // price as kind 'last_seen' (stale, not current): it was not on sale when that scan ran.
 export function priceBook(c, snapshot, snapChar, now, house = 'faction', wanted = null, scans = null) {
@@ -1404,7 +1430,7 @@ export function inventoryNames(snapshot, char, current, db, lang) {
     if (db?.foreverItems?.[id]?.name === value) return {nameSource: db.foreverItems[id].source.url}
     return {nameSource: fishingItems[id]?.includes(value) ? 'Wowhead Classic (unverified for Forever)' : 'Addon catalog (unverified for Forever)'}
   }
-  // Names the player's own captures carry: suffixed display names of gear, Auctionator reads and auction records.
+  // Names the player's own captures carry: suffixed display names of gear, price reads and auction records.
   const captured = {}
   const capture = (id, value) => {
     const itemId = Number(id)
@@ -1531,7 +1557,7 @@ export function priceHistory(live, snapshot, args, now, db, reference, context) 
       days: rows.filter(row => row[0] >= oldest && row[0] <= dayOf(now))
         .map(([day, lowest, reference, units]) => ({day: today(day * DAY), lowest, reference, units})),
       change7dCopper: anchor && current && anchor !== current ? current[1] - anchor[1] : null,
-      sources: [...new Set([latest?.source, rows.length ? (unlabelled ? 'Auctionator SavedVariables' : fullSource) : null].filter(Boolean))]}
+      sources: [...new Set([latest?.source, used?.source, rows.length ? (unlabelled ? 'Auctionator SavedVariables' : fullSource) : null].filter(Boolean))]}
     cautions.push(...warnings(item, used), ...(latest && latest.kind !== used?.kind ? warnings(item, latest) : []))
   }
   const regionReference = reference?.full(item, houses.map(house => series[house].quote))

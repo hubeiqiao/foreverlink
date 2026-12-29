@@ -710,12 +710,12 @@ function priceNow(d, live, args, now, db, reference, scanRecord) {
     matches: h.matches ?? [], ...(h.suggestions?.length ? {suggestions: h.suggestions} : {}), value: null,
     why: h.status === 'ambiguous' ? 'Several items share that name; pass an item ID.' : h.why ?? nameSuggestionWhy([])}
   const houses = quotes(h)
-  // Exact names resolve through history. Keep Auctionator's unlabelled minimum
+  // Exact names resolve through history. Keep the unlabelled minimum
   // separate from the two house-specific scans, just as for an ID lookup.
   const minimum = h.series?.['house-unknown']?.latest
   const known = !!minimum || Object.values(houses).some(Boolean)
   return {item: h.item, name: h.name, ...h.nameEvidence, itemRecognized: true, status: known ? 'known' : 'unknown', houses, warnings: h.warnings ?? [],
-    ...(minimum ? {copper: minimum.copper, house: minimum.house, kind: minimum.kind, scanDay: minimum.day} : {}),
+    ...(minimum ? {copper: minimum.copper, house: minimum.house, kind: minimum.kind, scanDay: minimum.day, priceSource: minimum.source} : {}),
     deposits: deposits(h.item), depositNote,
     ...priceHistoryPointer(live, d, args, h.item, now, scanRecord),
     ...(h.regionReference ? {regionReference: h.regionReference} : {}),

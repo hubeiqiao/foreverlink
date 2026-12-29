@@ -4,14 +4,15 @@ import {pythonWithInput} from './python-input.mjs'
 import {test} from 'node:test'
 import {assembleState} from '../server/mcp-core.mjs'
 import {projectLive} from '../server/live-schema.mjs'
-import {liveQuery} from '../server/live-tools.mjs'
+import {characterState, liveQuery} from '../server/live-tools.mjs'
+import {levelingBoosts} from '../server/leveling-boosts.mjs'
 import {contextQuery} from '../server/context-tools.mjs'
 import {companionQuery} from '../server/companion-tools.mjs'
 import worker from '../server/worker.mjs'
 
 const scenarios = ['bag-layout', 'guildbank', 'guildbank-full', 'recipe-colors', 'craft-cooldowns', 'travel-flights', 'basic', 'legacy-state-apis', 'no-state-apis', 'hearthstone', 'travel-mage',
-  'ah', 'pet-modern', 'travel-engineer', 'bags-forever', 'pvp-location', 'feedback', 'sales', 'owned-prices', 'mail', 'replicate', 'replicate-logout', 'summary', 'deaths',
-  'threat', 'heavy', 'gear-advice', 'warlock-pet', 'party', 'bank-readability', 'namesake', 'recipes-replay', 'traits', 'journalator', 'guide-step', 'statistics', 'character-panels', 'hidden-reads', 'panels', 'beast-training', 'journals', 'boss-health', 'time-ledger', 'loot-ledger', 'vendors', 'gear-listings', 'gear-quick', 'gear-resume', 'own-fights']
+  'ah', 'pet-modern', 'travel-engineer', 'bags-forever', 'pvp-location', 'feedback', 'sales', 'owned-prices', 'owned-fallback', 'price-source', 'mail', 'replicate', 'replicate-logout', 'summary', 'deaths',
+  'threat', 'heavy', 'gear-advice', 'warlock-pet', 'party', 'bank-readability', 'namesake', 'recipes-replay', 'traits', 'journalator', 'guide-step', 'statistics', 'character-panels', 'hidden-reads', 'partial-auras', 'panels', 'beast-training', 'journals', 'boss-health', 'time-ledger', 'loot-ledger', 'vendors', 'gear-listings', 'gear-quick', 'gear-resume', 'own-fights']
 const logs = Object.fromEntries(scenarios.map(name => [name,
   execFileSync('luajit', ['tests/addon_harness.lua', 'addon/ForeverLink/ForeverLink.lua', name, 'capture'],
     {encoding: 'utf8'}).split('\n').filter(line => /^FLK1 \S+ \d+ /.test(line))]))
@@ -293,6 +294,44 @@ for (const tag of ['v0.4.25', 'v0.4.2', 'v0.4.4', 'v0.4.9', 'v0.4.10', 'v0.4.31'
         assert.deepEqual(local.sections.gearListings.data, data)
         assert.equal(local.recipes['!FLK2:gearListings'.padEnd(121, '_')], undefined)
       } else assert.ok(!scenario.startsWith('gear-l') && scenario !== 'gear-quick')
+      if (scenario === 'price-source') {
+        const sent = requests['/live'].characters.fixture.sections
+        for (const kind of ['pricesSaved', 'pricesNeutral']) {
+          assert.equal(sent[kind].data.source, 'Compatible API', tag)
+          assert.deepEqual(character.sections[kind].data, sent[kind].data)
+        }
+        const rows = sent.pricesNeutral.data.prices
+        assert.equal(rows.find(row => row.id === 2453).min, 120)
+        assert.equal(rows.find(row => row.id === 2452).min, undefined)
+      }
+      if (scenario === 'owned-fallback') {
+        const sent = requests['/live'].characters.fixture
+        const marks = advice(sent.recipes['!FLK2:auctionBids'.padEnd(121, '_')].data)
+        assert.deepEqual(marks.partialHouses, ['neutral'])
+        assert.equal(marks.own[0][3], 0)
+        assert.equal(character.sections.auctions.data.houses.neutral.items.length, 3)
+        const view = liveQuery(null, live, 'my_auctions', {lang: 'en'}, marks.own[0][1] + 1)
+        assert.equal(view.listingBids.houses[0].withoutBidCopper, 'unknown')
+        assert.match(view.listingBids.houses[0].why, /not finished listing/)
+        assert.equal(view.listings.length, 3)
+      }
+      if (scenario === 'partial-auras') {
+        const marker = requests['/live'].characters.fixture.recipes['!FLK2:hiddenNow'.padEnd(121, '_')]
+        assert.deepEqual(advice(marker.data), {kinds: ['auras'], readAt: marker.eventTime, partialBuffs: [
+          {name: 'First', spellID: 101, remainingSeconds: 30}, {name: 'Last', spellID: 102},
+        ]})
+        // Older servers only understand kinds. Never let them see an incomplete native list.
+        assert.deepEqual(character.sections.hiddenNow.data, advice(marker.data))
+        const panel = characterState(live, 'fixture', marker.eventTime + 1).auras
+        assert.equal(panel.partial, true)
+        assert.deepEqual(panel.buffs.map(row => [row.name, row.remainingSeconds]), [['First', 29], ['Last', undefined]])
+        assert.equal(character.sections.auras, undefined)
+        assert.ok(character.unavailable.auras)
+        const boosts = levelingBoosts({live, id: 'fixture', lang: 'en', now: marker.eventTime + 1})
+        assert.ok(boosts.cityBuffs.buffs.every(b => b.state === 'unknown'))
+        delete character.sections.hiddenNow
+        delete captures[scenario].hiddenNow
+      }
       if (scenario === 'hidden-reads') {
         // The game hid stats and buffs after one good read. Every helper keeps that read.
         assert.deepEqual(character.sections.hiddenNow?.data, {kinds: ['auras', 'stats']})

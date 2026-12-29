@@ -2,6 +2,9 @@
 // only for what the addon calls or could confuse. Used by check-unknown-values.mjs.
 export default {
   AddMessage: '',
+  // Optional calls in the addon brief. Only the first boolean is used by these fixtures.
+  'C_AddOns.IsAddOnLoaded': 'loaded',
+  'C_AuctionHouse.HasFullOwnedAuctionResults': 'hasFullOwnedAuctionResults',
   'C_AddOns.GetAddOnMetadata': 'value',
   'C_AuctionHouse.GetBidInfo': 'bid',
   'C_AuctionHouse.GetNumBids': 'numBids',

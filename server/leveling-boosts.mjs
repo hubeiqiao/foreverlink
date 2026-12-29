@@ -1,6 +1,6 @@
 import table from '../data/leveling-boosts.json' with {type: 'json'}
 import {canonicalClass} from './character-records.mjs'
-import {characterCashObservation, characterLevelObservation, priceBook} from './live-tools.mjs'
+import {buffRead, characterCashObservation, characterLevelObservation, priceBook} from './live-tools.mjs'
 import {readAgain, steps} from './player-steps.mjs'
 
 const HOTFIX = 'https://us.forums.blizzard.com/en/wow/t/wow-forever-hotfixes-december-9-2026/2403040'
@@ -27,13 +27,13 @@ export function levelingBoosts({snapshot, live, id, lang, now}) {
   if (!(level > 0 && level < 60)) return
   const zh = lang !== 'en', player = c?.sections?.player?.data
   const wanted = USEFUL[canonicalClass(player?.class ?? char?.job)], side = player?.faction ?? char?.faction
-  const auras = c?.sections?.auras, hidden = c?.unavailable?.auras
+  const auras = buffRead(c)
   const ends = row => row.remainingSeconds > 0 ? auras.eventTime + row.remainingSeconds : null
-  const seen = auras?.data?.buffs && !(hidden?.eventTime > auras.eventTime) ? auras.data.buffs : null
+  const seen = auras?.data?.buffs
   const cityBuffs = CITY.filter(buff => !buff.side || !side || buff.side === side).map(({ids, name, nameZh, minutes, gives, side: only}) => {
     const row = seen?.find(buff => ids.includes(buff.spellID)), end = row && ends(row)
     return {name: zh ? nameZh : name, gives, minutes, ...(only && !side ? {side: only} : {}),
-      state: !seen ? 'unknown' : row && !(end <= now) ? 'active' : 'not_active', ...(end > now ? {endsAt: iso(end)} : {})}
+      state: end > now ? 'active' : !seen || auras.partial || row && end == null ? 'unknown' : 'not_active', ...(end > now ? {endsAt: iso(end)} : {})}
   })
   const usable = !wanted ? [] : table.items.filter(([, , required, , stats]) => required <= level && wanted.some(stat => stats[stat]))
   const book = usable.length ? priceBook(c, snapshot, char, now, 'faction', usable.map(row => row[0])) : {}
@@ -55,6 +55,7 @@ export function levelingBoosts({snapshot, live, id, lang, now}) {
     note: 'For a leveling answer: offer what fits the talents in a line or two. City buffs reach everyone in a capital when somebody turns in the head. ' +
       `No level limit is stated, and nobody knows when the next one comes. Food also gives +${table.foodXpPercent}% experience from kills. One food at a time. The same stat twice does not add up.`,
     cityBuffs: {src: HOTFIX, as_of: '2026-12-09', where: 'Any of the six capitals, not the zones around them.', buffs: cityBuffs,
+      ...(auras?.partial ? {partial: true, note: auras.explain} : {}),
       ...(seen ? {read_as_of: iso(auras.eventTime)} : {unread: 'Active buffs are not known.' + readAgain(c)})},
     buy: buy.length ? {items: buy, pricedBelow: cash == null ? 'The character’s gold is unknown, so prices were not limited.' : `${CASH_SHARE * 100}% of this character’s gold each`}
       : {items: [], reason: !wanted ? 'The class is unknown.' + readAgain(c)
