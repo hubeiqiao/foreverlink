@@ -81,9 +81,9 @@ After both checks pass, double-click the verified release copy of **ForeverLinkS
 
 ## If setup stops with an error or the desktop icon is blank
 
-Setup before 0.4.81 could lock the helper out of its own files when it ran as administrator. Download the newest [ForeverLinkSetup.exe](https://wowforeverlink.com/download/windows), right-click it, choose **Run as administrator** and click **Yes**. This repairs the old install and is needed only once. You do not need to delete anything or change folder permissions.
+Setup before 0.4.81 could lock the helper out of its own files when it ran as administrator. Download the newest [ForeverLinkSetup.exe](https://wowforeverlink.com/download/windows), right-click it, choose **Run as administrator** and click **Yes**. This repairs the old install and is needed only once. If Windows asks for a password instead, your account is not an administrator: do not continue, and write to support@wowforeverlink.com. You do not need to delete anything or change folder permissions.
 
-中文：0.4.81 以前的安装程序如果用管理员身份运行过，客户端可能打不开自己的文件，表现为安装报错或桌面图标空白。下载最新的 [ForeverLinkSetup.exe](https://wowforeverlink.com/download/windows)，右键点它，选「以管理员身份运行」，再点「是」。只需要做一次，不用删除文件，也不用改文件夹权限。
+中文：0.4.81 以前的安装程序如果用管理员身份运行过，客户端可能打不开自己的文件，表现为安装报错或桌面图标空白。下载最新的 [ForeverLinkSetup.exe](https://wowforeverlink.com/download/windows)，右键点它，选「以管理员身份运行」，再点「是」。如果 Windows 要求输入密码，说明你的账号不是管理员：不要继续，请写邮件到 support@wowforeverlink.com。只需要做一次，不用删除文件，也不用改文件夹权限。
 
 ## If Windows removed the helper
 

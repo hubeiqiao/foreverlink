@@ -101,7 +101,7 @@ assert.equal(calls.length, 2, 'at most one download per region per day')
 // After a day the file is checked again; the same upstream scan is not stored again.
 assert.deepEqual(await refreshReferencePrices({store, fetchImpl, now: t0 + 21 * HOUR, log}), {US: 'unchanged', EU: 'unchanged'})
 assert.deepEqual([calls.length, store.saves], [4, 2])
-// The check came before the day's file. It is repeated after three hours, not after another 20.
+// The check came before the day's file. It is repeated after an hour, not after another 20.
 await refreshReferencePrices({store, fetchImpl, now: t0 + 23 * HOUR, log})
 assert.equal(calls.length, 4)
 {
@@ -115,11 +115,29 @@ assert.equal(calls.length, 4)
   const run = hours => refreshReferencePrices({store: early, fetchImpl: dated, now: t0 + hours * HOUR, regions: ['US'], log})
   assert.deepEqual(await run(0), {US: 'stored'})
   assert.deepEqual(await run(20), {US: 'unchanged'})
-  assert.deepEqual(await run(22), {US: 'fresh'})
+  assert.deepEqual(await run(20.5), {US: 'fresh'})
   body = csv(day2, [[ORE, 'Fixture Ore', 130, 115, 105, 0.5, 41]]); modified = 'Thu, 10 Dec 2026 08:54:00 GMT'
-  assert.deepEqual(await run(23), {US: 'stored'}, 'a file published after the first check is read three hours later')
+  assert.deepEqual(await run(21), {US: 'stored'}, 'a file published after the first check is read an hour later')
   assert.deepEqual(sent, [null, 'Wed, 09 Dec 2026 08:54:00 GMT', 'Wed, 09 Dec 2026 08:54:00 GMT'])
-  assert.deepEqual(await run(42), {US: 'fresh'}, 'a new file starts the daily wait again')
+  assert.deepEqual(await run(40), {US: 'fresh'}, 'a new file starts the daily wait again')
+}
+{
+  // The source publishes each file a day after its own timestamp, up to an hour or two early or late.
+  // The newest file that exists is never called stale, whatever minute the hourly job runs.
+  const published = [0, 24.2, 49.5, 72.3, 96, 121.4].map(hours => t0 + hours * HOUR)
+  const daily = memoryStore(), requests = []
+  const source = at => async (url, init) => {
+    const file = published.findLast(time => time <= at), modified = new Date(file).toUTCString()
+    requests.push(at)
+    return init.headers['If-Modified-Since'] === modified ? new Response(null, {status: 304})
+      : new Response(csv(new Date(file - 24 * HOUR).toISOString(), [[ORE, 'Fixture Ore', 130, 115, 105, 0.5, 41]]), {headers: {'Last-Modified': modified}})
+  }
+  for (let at = t0 + 0.6 * HOUR; at < t0 + 130 * HOUR; at += HOUR) {
+    await refreshReferencePrices({store: daily, fetchImpl: source(at), now: at, regions: ['US'], log})
+    const row = referenceLookup({region: 'US', doc: JSON.parse(daily.docs.get('US'))}, at / 1000).regionTrend(ORE)
+    assert.equal(row.stale, undefined, `stale ${((at - t0) / HOUR).toFixed(1)} hours in`)
+  }
+  assert.ok(requests.length < 6 * 9, 'a few conditional requests a day: ' + requests.length)
 }
 // A new upstream scan the next day replaces the copy.
 upstream = {US: csv(day2, [[ORE, 'Fixture Ore', 130, 115, 105, 0.5, 41]]), EU: sample}

@@ -14,8 +14,10 @@ export const referenceUrl = region => `https://public-data.tradeskillmaster.com/
 const HOUR = 3600_000
 const DAY = 24 * HOUR
 const REFRESH_AFTER = 20 * HOUR // the files change once a day
-const RETRY_AFTER = 3 * HOUR // after a failed download, or when the day's file was not out yet
-const STALE_AFTER_HOURS = 48
+const RETRY_AFTER = 3 * HOUR // after a failed download
+const DUE_AFTER = HOUR - 60_000 // when the day's file was not out yet. The job runs hourly, and the question is a conditional one
+// A file comes out about a day after its own timestamp, so the newest one is up to two days old when the next appears.
+const STALE_AFTER_HOURS = 54
 const DROP_AFTER_HOURS = 14 * 24 // a file this old means the source stopped; show nothing
 const MAX_CSV_BYTES = 8 << 20
 const MAX_STORED_CHARS = 1_800_000 // under the 2 MB Durable Object value limit
@@ -269,7 +271,7 @@ export async function refreshReferencePrices({store, fetchImpl = (...args) => fe
   for (const region of regions) {
     try {
       const meta = await store.meta(region) ?? {}
-      const wait = meta.ok === false || (meta.unchanged && meta.modified) ? RETRY_AFTER : REFRESH_AFTER
+      const wait = meta.ok === false ? RETRY_AFTER : meta.unchanged && meta.modified ? DUE_AFTER : REFRESH_AFTER
       if (Number.isFinite(meta.checkedAt) && now - meta.checkedAt < wait) { outcome[region] = 'fresh'; continue }
       const {unchanged: _, ...known} = meta
       const unchanged = async extra => {

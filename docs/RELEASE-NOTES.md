@@ -5,6 +5,8 @@ The addon and the helper update by hand. ForeverLink Cloud updates by itself, so
 ## Cloud, December 29, 2026
 
 - If the Windows helper stays offline, your AI app now also tells you how to repair an install that was once run as administrator.
+- Those steps now say what to do when Windows asks for a password instead. The network test ends with turning your VPN, proxy or accelerator back on.
+- TradeSkillMaster reference prices no longer count as outdated for a few hours each day while the next file is due.
 
 ## Cloud, December 28, 2026
 

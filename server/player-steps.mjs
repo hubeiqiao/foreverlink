@@ -87,6 +87,7 @@ const PROCEDURES = {
     ['Optional: compare the file’s SHA-256 checksum with SHA256SUMS.txt at https://github.com/hubeiqiao/foreverlink/releases/latest. With the 7-Zip app, right-click the file and choose CRC SHA, then SHA-256.', '可选：把文件的 SHA-256 校验值和 https://github.com/hubeiqiao/foreverlink/releases/latest 里的 SHA256SUMS.txt 对比。装了 7-Zip 的话，右键点文件，选「CRC SHA」→「SHA-256」就能看到。'],
     ['Close the game, open the file and wait until setup says it is complete. If Windows removes it again, stop here and send the name shown in Protection history to support@wowforeverlink.com.', '关掉游戏，打开这个文件，等到提示安装完成。如果 Windows 又把它删除了，就先停下，把「保护历史记录」里显示的名称发到 support@wowforeverlink.com。'],
     ['Did setup stop with an error, or is the ForeverLink Pairing icon on the desktop blank? Right-click the file you just downloaded, choose Run as administrator, then click Yes. That repairs an older install and is needed only once.', '如果安装报错，或者桌面上的 ForeverLink Pairing 图标是空白的：右键点刚下载的这个文件，选「以管理员身份运行」，再点「是」。这样能修好以前的安装，只需要做一次。'],
+    ['If Windows asks for a password instead, do not continue: your Windows account is not an administrator. Write to support@wowforeverlink.com.', '如果 Windows 要求输入密码，不要继续：你的 Windows 账号不是管理员。请写邮件到 support@wowforeverlink.com。'],
     ['Start the game and log in to your character.', '启动游戏，登录你的角色。']],
   wait: minute, worked: ['Ask again. It worked if the answer gives a time from the last few minutes.', '再问一次。答案里的数据时间是最近几分钟，就说明好了。']}),
   helper_network: () => ({goal: ['Only if the helper is installed and still nothing arrives: see whether your network blocks it', '只有客户端已经装好、还是没有任何数据时才做：看看是不是网络挡住了'], steps: [
@@ -94,7 +95,8 @@ const PROCEDURES = {
     ['Connect the computer to another network, for example your phone’s hotspot.', '让电脑连上另一个网络，比如手机热点。'],
     ['Restart the computer while it stays on that network. Without the restart the helper may keep the old connection.', '保持连着这个网络，重启电脑。不重启的话，客户端可能还在用原来的连接。'],
     ['Start the game and log in to your character.', '启动游戏，登录你的角色。'],
-    ['If it works there but not at home, your home network, accelerator or security program blocks ForeverLink. Send that to support@wowforeverlink.com.', '如果这样能用、换回家里的网络又不行，就是家里的网络、加速器或安全软件挡住了 ForeverLink。把这个结果发到 support@wowforeverlink.com。']],
+    ['If it works there but not at home, your home network, accelerator or security program blocks ForeverLink. Send that to support@wowforeverlink.com.', '如果这样能用、换回家里的网络又不行，就是家里的网络、加速器或安全软件挡住了 ForeverLink。把这个结果发到 support@wowforeverlink.com。'],
+    ['After the test, turn your VPN, proxy or accelerator back on.', '试完以后，把 VPN、代理或加速器重新打开。']],
   wait: ['3 minutes', '3 分钟'], worked: ['Ask “Is ForeverLink connected?” It worked if the answer gives a time from the last few minutes.', '问「ForeverLink 连上了吗？」。答案里的数据时间是最近几分钟，就说明好了。']}),
   helper_update: () => ({goal: ['Update the ForeverLink helper', '更新 ForeverLink 客户端'], steps: [
     ['Finish what you are doing, then close the game.', '先把游戏里手头的事做完，然后关掉游戏。'],
@@ -103,6 +105,7 @@ const PROCEDURES = {
     ['Open that file. If Windows shows “Windows protected your PC”, check that the file is ForeverLinkSetup.exe, click More info, then Run anyway.', '打开这个文件。如果弹出「Windows 已保护你的电脑」，先确认文件名是 ForeverLinkSetup.exe，再点击「更多信息」→「仍要运行」。'],
     ['Wait until setup says it is complete. It updates the helper and the addon and starts the helper. Your AI stays connected.', '等到提示安装完成。它会更新客户端和插件，并启动客户端。你的 AI 不用重新连接。'],
     ['Did setup stop with an error, or is the ForeverLink Pairing icon on the desktop blank? Right-click the file you just downloaded, choose Run as administrator, then click Yes. That repairs an older install and is needed only once.', '如果安装报错，或者桌面上的 ForeverLink Pairing 图标是空白的：右键点刚下载的这个文件，选「以管理员身份运行」，再点「是」。这样能修好以前的安装，只需要做一次。'],
+    ['If Windows asks for a password instead, do not continue: your Windows account is not an administrator. Write to support@wowforeverlink.com.', '如果 Windows 要求输入密码，不要继续：你的 Windows 账号不是管理员。请写邮件到 support@wowforeverlink.com。'],
     ['Start the game and log in to your character.', '启动游戏，登录你的角色。']],
   wait: minute, worked: ['Ask again. It worked if the answer gives a time from the last few minutes.', '再问一次。答案里的数据时间是最近几分钟，就说明好了。']}),
   login: () => ({goal: ['Let ForeverLink read your character', '让 ForeverLink 读取你的角色'], steps: [

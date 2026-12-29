@@ -224,8 +224,13 @@ test('a player who already restarted learns whether the helper was removed and h
     /由你决定/, /wowforeverlink\.com\/download\/windows/, /Mac.*https:\/\/wowforeverlink\.com\/zh/, /support@wowforeverlink\.com/]]]) {
     const row = procedure('helper_reinstall', [], zh), text = [row.goal, ...row.steps].join('\n')
     // Setup before 0.4.81, run as administrator, left a helper that could not open its own files.
-    for (const id of ['helper_reinstall', 'helper_update'])
-      assert.match(procedure(id, [], zh).steps.join('\n'), zh ? /以管理员身份运行/ : /Run as administrator/)
+    for (const id of ['helper_reinstall', 'helper_update']) {
+      const said = procedure(id, [], zh).steps.join('\n')
+      assert.match(said, zh ? /以管理员身份运行/ : /Run as administrator/)
+      // On an account without administrator rights setup would run as someone else and repair nothing.
+      assert.match(said, zh ? /要求输入密码.*不要继续/ : /asks for a password instead.*do not continue/)
+    }
+    assert.match(procedure('helper_network', [], zh).steps.join('\n'), zh ? /重新打开/ : /turn your VPN.*back on/i)
     for (const word of words) assert.match(text, word)
     assert.doesNotMatch(text, /\bsafe\b|harmless|false positive|exclusion|allow on device|turn (?:it |protection )?off|disable|安全的|误报|排除|关闭(?:防护|保护|杀毒)|允许在设备/i)
   }

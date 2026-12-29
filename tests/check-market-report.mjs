@@ -1156,7 +1156,7 @@ test('S4 a liquid neutral craft beats an unsupported high faction listing', asyn
 test('uniform stale TSM volume cannot displace a profitable flask from the 64-item read', async () => {
   for (const skew of [0,1]) {
     const f = fixture()
-    const at = now - 49 * 3600
+    const at = now - 55 * 3600
     f.referencePrices.doc.updatedAt = stamp(at)
     for (const [item,price] of [[flask,6000],[herb,10],[oil,20]]) {
       f.history.set(item,series(Array(7).fill(price)).slice(0,-2))

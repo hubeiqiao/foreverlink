@@ -309,6 +309,7 @@ const options = {
           return this.ctx.storage.getAlarm()
         }
         async runRetention() { await this.alarm(); return this.ctx.storage.getAlarm() }
+        wakeNow() { return this.ctx.storage.setAlarm(Date.now()) }
         async fixtureArmoryRetention(now) {
           const epoch = Date.now
           try {
@@ -7577,6 +7578,17 @@ await test('second computer: one approval lets the connected app read whichever 
   assert.equal(await a.stub.computerStatus(b.id), null)
   assert.equal(await a.stub.computerTool(b.id, 'whoami', {}, {}), null)
   assert.equal((await (await f.request('/v1/pairing', {headers: auth(b.token)})).json()).active_connections, 1)
+}, connectVars))
+
+await test('second computer: an account that ends by its own alarm leaves no entry on the other side', () => runtime(async f => {
+  const {a, b} = await linked(f)
+  // An idle account is erased when its alarm rings, not by a request.
+  await a.stub.expire('account', {pairedAt: 1, lastUpload: 1, lastCall: 1, createdAt: undefined})
+  await a.stub.wakeNow()
+  for (let i = 0; i < 100 && (await a.data()).account; i++) await new Promise(resolve => setTimeout(resolve, 50))
+  assert.equal((await a.data()).account, undefined, 'the alarm erased the account')
+  for (let i = 0; i < 40 && (await b.data())['reader:' + a.id]; i++) await new Promise(resolve => setTimeout(resolve, 50))
+  assert.equal((await b.data())['reader:' + a.id], undefined)
 }, connectVars))
 
 await test('second computer: with two games open the one last played answers, and it stays put', () => runtime(async f => {
