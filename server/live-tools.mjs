@@ -2600,6 +2600,8 @@ function craftPlan(live, snapshot, args, now, db, reference, news, context) {
     x.name, englishRecipe(x), chineseRecipe(x))
   const own = leveling ? null : ownAuctionData(live, id, c, snapshot, snapChar, now)
   const byHouse = own?.byHouse
+  // The plan and one recipe must read the same price history.
+  const publicHouses = newestQuotes({books: {}, scanAt: {}}, context?.auctionMarkets ?? [], now * 1000).byHouse
   const priceOf = p => p ? {...p} : null
   // Intermediates the character can make (bars, powders, tubes...): every known recipe by product.
   const allMakers = {}
@@ -2907,7 +2909,7 @@ function craftPlan(live, snapshot, args, now, db, reference, news, context) {
           if (upside) plan.unconfirmedVendor = {...upside,
             profitPerUnitCopper: profit === null ? null : Math.round((profit + all.total - upside.costCopper) / (expected * qty))}
           const sale = neutralSale ? nout : out, house = neutralSale ? 'neutral' : 'faction'
-          const {days} = dailySeries(own, null, x.item, house, sale)
+          const {days} = dailySeries(own, publicHouses.get(house), x.item, house, sale)
           const recent = atRecentPrice(weekStats(days, {observedDay: dayOf(Date.parse(sale?.seen) / 1000), now}), sale?.copper,
             plan.profitPerUnitCopper, saleCutPercent[house])
           if (recent) plan.atRecentPrice = recent

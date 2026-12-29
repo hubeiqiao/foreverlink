@@ -213,12 +213,14 @@ export function capitalPlan(ctx, current, makes, cartFor) {
       limits.add(say('batch cost', '整批成本'), weight)
       continue
     }
+    // The range follows the recent price even when most of the profit would survive it.
+    const dip = Math.max(0, quote.unitPriceCopper - (liquidity.recentCopper ?? quote.unitPriceCopper)) * (1 - quote.cutPercent / 100)
     const materialsToBuy = cart.shoppingList.items.map(({item, name, quantity, source, totalCopper}) => ({item, name, quantity, source, totalCopper}))
     for (const s of stations) materialsToBuy.push({item: s.item, name: s.name, quantity: 1, source: s.costBasis ?? 'station', totalCopper: s.costCopper})
     const fromStock = [...cart.stockUsed, ...newStations.filter(s => !stations.includes(s)).map(s => ({item: s.item, name: s.name, quantity: 1}))]
     const entry = {item, recipeId: recipe.id, name: row.name, house, crafts, quantity, ...(expectedUnits !== quantity ? {expectedUnits} : {}), priceCopper: quote.unitPriceCopper,
       materialsToBuy, ...(fromStock.length ? {fromStock} : {}), cashNeededCopper, costCopper: cost, depositCopper: deposit,
-      expectedProfitCopper, profitRangeCopper: [Math.min(low, expectedProfitCopper) - deposit, expectedProfitCopper], lossAtRiskCopper: loss,
+      expectedProfitCopper, profitRangeCopper: [Math.min(low, Math.round(expectedProfitCopper - expectedUnits * dip)) - deposit, expectedProfitCopper], lossAtRiskCopper: loss,
       dailyRange: liquidity.dailyRange, daysToSell: daily > 0 ? round2((expectedUnits + existing) / daily) : null,
       limit: limit !== 'demand' ? limit : clock ? 'cooldown' : trial ? 'trial' : failures ? 'returns' : 'demand',
       ...(row.stations?.length && !newStations.length ? {sharesStation: row.stations.map(s => s.name).join('+')} : {}),

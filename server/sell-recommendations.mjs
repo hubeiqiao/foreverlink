@@ -321,7 +321,7 @@ function candidate(item, cost, market, quotes, previouslySold, name) {
   return {item, name, ...cost, bestHouse: house, netPerUnitCopper, profitPerUnitCopper,
     marginPercent: netPerUnitCopper > 0 && profitPerUnitCopper != null ? round(100 * profitPerUnitCopper / netPerUnitCopper) : null,
     ...(recent ? {atRecentPrice: recent} : {}),
-    trend, liquidity: {...liquidity, salesPerDay}, profitPerDayCopper, previouslySold, action, warnings, reason, houses: quotes,
+    trend, liquidity: {...liquidity, salesPerDay, recentCopper: market.stats.medianCopper ?? market.stats.previousCopper}, profitPerDayCopper, previouslySold, action, warnings, reason, houses: quotes,
     src: quote.src, as_of: quote.as_of}
 }
 
@@ -337,6 +337,7 @@ function inherit(value, parent = {}) {
 // Preserve each quote’s own source without repeating inherited stamps.
 export const LEAN_BOARD_ROWS = 4
 const EFFECT_GROUPS = 8
+const MORE_BYTES = 1500
 export function compactSell(block, limit = 19_900, lean = false) {
   const encoder = new TextEncoder()
   // Budget for a conservative source key on the wire.
@@ -348,21 +349,30 @@ export function compactSell(block, limit = 19_900, lean = false) {
   const plan = block.capitalPlan
   if (plan?.rows.length) {
     let space = Math.min(5600, limit / 3), totalCashCopper = 0, depositCopper = 0
-    const rows = []
-    for (const row of plan.rows) {
-      space -= size(row) + 1
-      if (space < 0) break
+    const rows = [], more = []
+    // Every batch is already funded, so a short view can lead with the largest profits.
+    const whole = plan.rows.reduce((n, row) => n + size(row) + 1, 0) <= space
+    const queue = whole ? plan.rows : [...plan.rows].sort((a, b) => b.expectedProfitCopper - a.expectedProfitCopper)
+    if (!whole) space -= MORE_BYTES
+    for (const row of queue) {
+      if (more.length || (space -= size(row) + 1) < 0) {
+        more.push(row)
+        continue
+      }
       rows.push(row)
       totalCashCopper += row.cashNeededCopper
       depositCopper += row.depositCopper
     }
-    if (rows.length !== plan.rows.length) compact.capitalPlan = {...plan, rows, totalCashCopper, depositCopper,
+    let left = MORE_BYTES - 150
+    const brief = more.map(r => [r.name, r.house, r.crafts, r.quantity, r.priceCopper, r.cashNeededCopper, r.depositCopper, r.expectedProfitCopper])
+      .filter(row => left > 0 && (left -= size(row) + 1) >= 0)
+    if (more.length) compact.capitalPlan = {...plan, rows, totalCashCopper, depositCopper,
       worstCaseLossCopper: rows.reduce((n, row) => n + row.lossAtRiskCopper, 0), fullWorstCaseLossCopper: plan.worstCaseLossCopper,
       remainingCopper: plan.onHandCopper - (plan.repairCopper ?? 0) - totalCashCopper - depositCopper,
       reservedBalanceCopper: plan.remainingCopper,
       totalRows: plan.rows.length, fullCashCopper: plan.totalCashCopper, fullDepositCopper: plan.depositCopper,
-      reason: rows.length + '/' + plan.rows.length + ' · ' + moneyText(totalCashCopper) + ' + ' + moneyText(depositCopper),
-      next: language === 'zh' ? '这里只列出部分批次。按专业查询详情，购买前请按完整计划核对余额。' : 'Partial list. Ask by profession for detail. Check the full balance before buying.'}
+      more: {columns: ['name', 'house', 'crafts', 'quantity', 'priceCopper', 'cashNeededCopper', 'depositCopper', 'expectedProfitCopper'], rows: brief},
+      next: language === 'zh' ? '先做利润最高的几批。more 里是其余批次，要做哪个就按名称查材料。' : 'Start with the batches that earn most. The rest are in more: ask for one by name to get its materials.'}
   }
   for (const key of sections) compact[key] = []
   let remaining = limit - size(compact) - 32
@@ -455,7 +465,7 @@ export function compactSell(block, limit = 19_900, lean = false) {
       quotes[house] = {unitPriceCopper, totalUnits, cutPercent, expectedDepositLossCopper, netPerUnitCopper,
         stale, ageSeconds, src, as_of, ...(q.warnings.length && house !== row.bestHouse ? {warnings: q.warnings} : {})}
     }
-    const {sold, expired, cancelled, marketSalesPerDay, marketSalesCap, shareBasis, sales, cohort, repeat, repeatDayUnits, netReturns, ...rates} = liquidity
+    const {sold, expired, cancelled, marketSalesPerDay, marketSalesCap, shareBasis, sales, cohort, repeat, repeatDayUnits, netReturns, recentCopper, ...rates} = liquidity
     const lines = reagents?.map(({name, bait, stale, trend: change, as_of, house, ...line}) => {
       // Only reference identical earlier quotes so truncation cannot orphan a reagent.
       const key = [line.item, line.unitCopper, line.source, line.src, as_of].join('/')

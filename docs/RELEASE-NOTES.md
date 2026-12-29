@@ -4,6 +4,7 @@ The addon and the helper update by hand. ForeverLink Cloud updates by itself, so
 
 ## Cloud, December 28, 2026
 
+- A long crafting plan now starts with the batches that earn most, lists the others in short and still says what limits it. The lower end of the profit range uses the recent price.
 - Selling a stack minutes after you checked the auction house won’t make the plan treat that as your usual pace. Mail alone can still help estimate sales, including part of a stack.
 - Every batch now shows what you could lose if nothing sells. One sale alone can’t justify risking most of your gold. If only a few items are listed, check the lowest price before buying materials.
 - 就算刚查看拍卖行就卖掉一组，也不会按这几分钟的速度建议你大量补货。只有邮件或只卖掉一部分，也能估算销量。每批都会告诉你一件都没卖掉可能亏多少。不会因为一笔成交就让你冒险押上大半金币。在售很少时，买料前先核对最低价。

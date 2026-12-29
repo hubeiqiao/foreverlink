@@ -187,6 +187,13 @@ test('a short answer reconciles its own cart and identifies the complete reserva
   assert.equal(p.totalCashCopper, sum(p.rows, r => r.cashNeededCopper))
   assert.equal(p.remainingCopper, p.onHandCopper - p.totalCashCopper - p.depositCopper)
   assert.equal(p.reservedBalanceCopper, p.onHandCopper - p.fullCashCopper - p.fullDepositCopper)
+  // A shortened plan still says why it stops, and names the other batches with the largest profits first.
+  assert.match(p.reason, /Limited by/)
+  assert.deepEqual(Object.keys(p.more), ['columns', 'rows'])
+  assert.ok(p.more.rows.length >= 8, String(p.more.rows.length))
+  const profits = [...p.rows.map(r => r.expectedProfitCopper), ...p.more.rows.map(r => r[p.more.columns.indexOf('expectedProfitCopper')])]
+  assert.deepEqual(profits, [...profits].sort((x, y) => y - x))
+  assert.match((await wire(many(40), 'zh')).body.sellRecommendations.capitalPlan.reason, /限制/)
 })
 
 test('a public station quote replaces the scan in both batch and recipe', async () => {
@@ -484,4 +491,17 @@ test('untried products do not erase sales of other goods in the plan reason', as
     const {body} = await wire(f, lang)
     assert.doesNotMatch(body.sellRecommendations.capitalPlan.reason, /no personal sales history|缺少自己的成交记录/i)
   }
+})
+
+test('the profit range reaches the recent price, and one recipe reads the same history as the plan', async () => {
+  const today = Math.floor(epoch / day)
+  const f = make({publicData: true, results: [mail(5)], history: {faction: {[id]: [[today - 1, 11000, 11000, 20]]}, neutral: {}}})
+  // The shared history knows a week near 18s. The player's own last scan saw only one low price.
+  f.markets[0].history[id].daily = [4, 3, 2, 1].map(d => [today - d, 18000, 20])
+  const {body} = await wire(f)
+  const row = body.sellRecommendations.capitalPlan.rows[0]
+  assert.equal(row.priceCopper, 20000)
+  assert.equal(row.profitRangeCopper[0], row.expectedProfitCopper - row.quantity * 1900 - row.depositCopper)
+  const exact = (await wire(f, 'en', {recipe: body.plans[0].recipe})).body.plans[0]
+  assert.equal(exact.atRecentPrice, undefined)
 })
