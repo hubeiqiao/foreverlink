@@ -243,7 +243,7 @@ export function runRecap(input, {id, lang}, now, from) {
   const outcome = v.unknownOrigin ? t('item received', '收到物品') : v.lootOnly ? t('loot recorded', '有拾取记录')
     : boss?.conflict ? t('fight result unclear', '战斗结果不明')
     : clear ? t('finished', '已通关')
-    : counted ? t(`killed ${countedName}, a boss counted in the game's Statistics for this instance`, `击败了${countedName}，游戏统计会单独记录该首领的击杀次数`)
+    : counted ? t(`killed ${countedName}, the boss the game's Statistics count here`, `打败了${countedName}，也就是游戏「统计」里记录的那个首领`)
     : kills.length ? t(`${kills.length} boss kill${kills.length === 1 ? '' : 's'} recorded`, `记录到 ${kills.length} 次首领击杀`)
     : boss?.kind === 'start' ? t('pull recorded, outcome unknown', '已开怪，结果未知')
     : failed.length ? t('unsuccessful pull recorded', '有未击败首领的记录') : t('entry recorded', '有进本记录')
