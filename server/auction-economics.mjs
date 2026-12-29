@@ -225,12 +225,15 @@ export function ownOutcomes(own, house, item, now, price) {
   sales.sort((a, b) => a.time - b.time)
   for (let i = 0; i < sales.length;) {
     const {time} = sales[i]
-    let units = 0, known = 0, unknown = 0, biggest = 0
+    let units = 0, known = 0, unknown = 0, biggest = 0, saleDay
     while (i < sales.length && sales[i].time - time <= BURST_SECONDS) {
       const sale = sales[i++]
       units += sale.units
       if (sale.undated) unknown++
-      else known += sale.units
+      else {
+        saleDay ??= dayOf(sale.time)
+        known += sale.units
+      }
       biggest = Math.max(biggest, sale.units)
     }
     const confidence = Math.sqrt(Math.max(1, unknown))
@@ -239,7 +242,7 @@ export function ownOutcomes(own, house, item, now, price) {
     largest = Math.max(largest, known, biggest, units / confidence)
     if (known) {
       dated += known
-      daily.set(dayOf(time), (daily.get(dayOf(time)) ?? 0) + known)
+      daily.set(saleDay, (daily.get(saleDay) ?? 0) + known)
     }
   }
   week.repeat = week.sales - largest

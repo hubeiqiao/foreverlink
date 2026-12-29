@@ -1097,7 +1097,8 @@ function auctionLedger(c, snapshot, snapChar, now) {
   const inbox = c?.sections?.auctionResults?.data
   const postings = snapshot?.auctionPostings?.[snapChar?.postingAccount] ?? {}
   const mails = (inbox?.items ?? []).filter(r => r.status !== 'bought' && r.at >= since && r.at <= now)
-  const results = attributeResults(mails, c?.sections?.auctions?.data?.houses, lots, postings)
+  const attribute = () => attributeResults(mails, c?.sections?.auctions?.data?.houses, lots, postings)
+  let results = attribute()
   if (!owned.length && !notices.length) return {results, postings, since, rows: []}
   const sameHouse = (a, b) => !saleCutPercent[a.house] || !saleCutPercent[b.house] || a.house === b.house
   const inRange = at => Number.isFinite(at) && at >= now - 30 * DAY && at <= now
@@ -1135,20 +1136,25 @@ function auctionLedger(c, snapshot, snapChar, now) {
   // exactly priced lot. A later recorded listing proves a different sale.
   const sameLot = (row, bill) => row.item === bill.item && saleCutPercent[row.house] && row.house === bill.house &&
     row.quantity === bill.quantity && positiveCopper(row.gross) && row.gross === bill.gross
+  // Do not assign an earlier letter to another indistinguishable tab row
+  // in the same visit when a known notice contradicts that dating.
+  for (const bill of invoices) {
+    const date = bill.deliveredAt ?? bill.at
+    bill.beforeNotice = rows.some(row => row.saleAt > date && row.seenAt - date <= DELIVERY_DELAY && sameLot(row, bill))
+  }
   const exact = (row, bill) => {
     if (row.left !== row.quantity || bill.left !== bill.quantity || !sameLot(row, bill)) return false
     const date = bill.deliveredAt ?? bill.at
     if (mails[bill.index].seenListedAt > (row.saleAt ?? row.seenAt)) return false
     if (row.saleAt != null) return date >= row.saleAt && bill.at >= row.saleAt
-    // Before the visit only a unique lot in the notice window supports
-    // sale dating. Never use that guess to override a known later notice.
-    return date >= row.seenAt || date >= row.seenAt - DELIVERY_DELAY &&
-      !rows.some(other => other !== row && sameLot(other, bill) && Math.abs(other.seenAt - date) <= DELIVERY_DELAY)
+    return date >= row.seenAt || !bill.beforeNotice && date >= row.seenAt - DELIVERY_DELAY
   }
-  // Reserve ordinary deliveries globally, then letters dated at a notice,
-  // then late payments. Split invoices still require close timing.
+  // Resolve both timely datings in chronological order. A letter at the
+  // first notice must not be stranded by a second one exactly an hour later.
+  // Split invoices still require close timing.
+  let dated = false
   invoices.sort((a, b) => (a.deliveredAt ?? a.at) - (b.deliveredAt ?? b.at))
-  for (const pass of ['timely', 'notice', 'lot', 'split']) for (const invoice of invoices) {
+  for (const pass of ['timely', 'lot', 'split']) for (const invoice of invoices) {
     const delivered = invoice.deliveredAt ?? invoice.at
     const distance = row => Math.abs(delivered - row.saleAt - DELIVERY_DELAY)
     const nearTab = row => delivered >= row.seenAt &&
@@ -1156,7 +1162,7 @@ function auctionLedger(c, snapshot, snapChar, now) {
     while (invoice.left > 0) {
       const candidates = rows.filter(row => {
         if (!row.left || mails[invoice.index].seenListedAt > (row.saleAt ?? row.seenAt)) return false
-        if (pass === 'notice') return row.saleAt === delivered && exact(row, invoice)
+        if (pass === 'timely' && row.saleAt === delivered && exact(row, invoice)) return true
         if (pass === 'lot') return exact(row, invoice)
         if (!sameHouse(row, invoice) || !itemMatches(row, invoice) || invoice.at < (row.saleAt ?? row.seenAt)) return false
         if (!(row.saleAt != null ? distance(row) <= INVOICE_TIME_TOLERANCE : nearTab(row))) return false
@@ -1166,7 +1172,8 @@ function auctionLedger(c, snapshot, snapChar, now) {
       if (!match) break
       // An ambiguous pairing gives a lower bound: consume one counterpart,
       // never erase additional equal invoices or additional sold tab rows.
-      const uncertain = candidates.length > 1 || pass === 'lot' && invoices.some(other => other !== invoice && exact(match, other))
+      const uncertain = candidates.length > 1 || exact(match, invoice) &&
+        invoices.some(other => other !== invoice && exact(match, other))
       if (uncertain) for (const row of candidates) row.matchUncertain = true
       // The tab is an upper bound. A delivery estimate cannot move a
       // sale after the sighting or before the notice matching window.
@@ -1175,8 +1182,8 @@ function auctionLedger(c, snapshot, snapChar, now) {
         match.saleAt = estimated
       if (!invoice.matched) {
         const timing = match.saleAt != null ? {saleAt: match.saleAt} : {seenAt: match.seenAt}
-        Object.assign(invoice, timing)
-        results[invoice.index] = {...results[invoice.index], ...timing, ...(match.matchUncertain && {matchUncertain: true})}
+        mails[invoice.index] = {...mails[invoice.index], ...timing, ...(match.matchUncertain && {matchUncertain: true})}
+        dated = true
       }
       const units = match.quantity ? Math.min(match.left, invoice.left) : invoice.left
       if (match.quantity) invoice.matched = (invoice.matched ?? 0) + units
@@ -1184,12 +1191,16 @@ function auctionLedger(c, snapshot, snapChar, now) {
       invoice.left -= units
     }
   }
+  // A notice can move a sale across a listing or relist. Attribute the
+  // original records again so an inferred sighting cannot survive that move.
+  if (dated) results = attribute()
   // Retire the original lot at the best known sale time, even if its invoice was split or arrived after a relist.
   const closures = results.filter(r => r.status !== 'sold')
   for (const row of rows) if (row.quantity) closures.push({...row, status: 'sold', at: row.saleAt ?? row.seenAt})
   for (const invoice of invoices) {
-    if (!invoice.matched) closures.push(invoice)
-    else if (invoice.left) closures.push({...invoice, quantity: invoice.left, gross: invoice.gross * invoice.left / invoice.quantity})
+    const result = results[invoice.index]
+    if (!invoice.matched) closures.push(result)
+    else if (invoice.left) closures.push({...result, quantity: invoice.left, gross: invoice.gross * invoice.left / invoice.quantity})
   }
   const pending = rows.filter(row => row.left)
   for (const row of pending) {

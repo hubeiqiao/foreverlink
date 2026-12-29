@@ -82,3 +82,16 @@ test('a partial delivery dates the whole tab lot, including the still unpaid uni
   assert.equal(r.metric.sold, 3)
   assert.equal(r.week.repeat, 0)
 })
+
+test('the notice also dates listing attribution for a sale-dated invoice', () => {
+  const sale = epoch - 4200
+  const r = view([{...tab, seenAt: sale + 30}], [sale], [invoice(sale)], sale - 300)
+  assert.equal(r.metric.medianTimeToSellSeconds, 3800)
+})
+
+test('a tab visit just before midnight cannot move dated sales to a different day', () => {
+  const midnight = Math.floor(epoch / day) * day
+  const r = view([midnight - 30, midnight + 90, midnight + 900].map(seenAt => ({...tab, seenAt})),
+    [midnight + 60, midnight + 800])
+  assert.equal(r.week.repeatDayUnits, 0)
+})

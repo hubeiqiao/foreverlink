@@ -61,3 +61,28 @@ test('a second equal sale with its own later notice keeps the earlier lot pendin
   assert.deepEqual([r.sold, r.pending], [4, 1])
   assert.equal(r.results[0].saleAt, later)
 })
+
+test('sale-dated equal lots an hour apart cannot steal one another’s letters', () => {
+  const later = sale + 3600
+  for (const dates of [[sale, later], [later, sale], [later, later + 3600]]) {
+    const r = read([sale, later], dates.map(mail))
+    assert.deepEqual([r.sold, r.pending], [4, 0])
+    assert.deepEqual(r.results.map(r => r.saleAt).sort(), [sale, later])
+  }
+})
+
+test('a lone letter between two equally plausible notices is marked uncertain', () => {
+  const later = sale + 3600
+  const r = read([sale, later], [mail(later)])
+  assert.deepEqual([r.sold, r.pending], [4, 1])
+  assert.ok(r.results.some(row => row.matchUncertain))
+})
+
+test('uncertain sale dates still consume at most one equal tab or letter', () => {
+  const twoTabs = read([], [mail(sale)], [tab(sale), tab(sale)])
+  assert.deepEqual([twoTabs.sold, twoTabs.pending], [4, 1])
+  assert.ok(twoTabs.results.some(row => row.matchUncertain))
+  const twoLetters = read([sale], [mail(sale), mail(sale + 3600)])
+  assert.deepEqual([twoLetters.sold, twoLetters.pending], [4, 0])
+  assert.ok(twoLetters.results.some(row => row.matchUncertain))
+})
