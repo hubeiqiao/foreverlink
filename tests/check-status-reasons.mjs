@@ -16,7 +16,7 @@ const ask = (view, state) => callTool(resolveTool('character', {view}), {view}, 
 test('status explains a section that was not read', () => {
   const {unavailable} = ask('status', live('MAGE', {unavailable: {pet: gone, prices: gone, recipes: gone, bags: gone}}))
   assert.match(unavailable.pet.meaning, /Hunters and Warlocks/)
-  assert.match(unavailable.prices.meaning, /Auctionator/)
+  assert.match(unavailable.prices.meaning, /Auctionator or a compatible API/)
   assert.match(unavailable.recipes.meaning, /profession window/)
   assert.match(unavailable.bags.meaning, /could not read/)
   assert.equal(unavailable.bags.reason, 'collector_unavailable', 'the old field stays')

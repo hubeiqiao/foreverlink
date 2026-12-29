@@ -676,7 +676,7 @@ export const NO_PET = {status: 'not_applicable', reason: 'Only Hunters and Warlo
 export function unreadMeaning(c, kind) {
   if (kind === 'pet' && petless(c?.sections?.player?.data?.class)) return NO_PET.reason
   return {recipes: 'No profession window was open, or its list was still loading. Recipe lists that were read before are kept.',
-    prices: 'The addon could not read auction prices from a supported price provider.',
+    prices: 'The addon could not read prices from Auctionator or a compatible API.',
     repair: 'The last merchant gave no repair price.'}[kind] ?? 'The addon could not read this at its last attempt. The reason is not known here.'
 }
 const RECENT_ERRORS_NOTE = 'collector_failed stands for any addon error, also a harmless one: an auction window that was closed before the scan ended, or a wipe for which the game gave no boss health. ' +
