@@ -3364,6 +3364,9 @@ if scenario == "vendors" or scenario == "vendors-old-api" then
   -- The same list is not sent again, by the clock, by an event or by another visit.
   eq(tick(1200), nil); fire("MERCHANT_UPDATE"); settle(); eq(tick(600), nil)
   close(); open(); eq(tick(600), nil)
+  -- A list that got lost is written again by /flk sync, once.
+  s.clear(); SlashCmdList.FOREVERLINK("sync"); drain()
+  eq(#s.sent(), 1); assert(s.sent()[1]:find(cells, 1, true), s.sent()[1]); eq(tick(600), nil)
   -- A change waits for the interval and for the end of combat.
   goods[1].price = 30; fire("MERCHANT_UPDATE"); settle()
   combat = true; eq(tick(600), nil); combat = false
@@ -3580,8 +3583,10 @@ if scenario == "gear-listings" or scenario == "gear-quick" or scenario == "gear-
     for e in effects:gmatch("%S+") do local i, v = e:match("^(%d+)=?(.*)$"); out[#out + 1] = (texts[tonumber(i)]:gsub("#", v)) end
     return table.concat(out, "|")
   end
-  ForeverLinkDB, ForeverLinkCharDB = {}, { bankGear = { link(50002, 102) } }
+  ForeverLinkDB, ForeverLinkCharDB = {}, { bankGear = { (link(50002, 102):gsub("|h%[", ":Player-1-0ABCDEF0|h[", 1)) } }
   s.login(); eq(#s.sent(), 0)
+  -- Links that an addon before 0.4.80 saved lose the crafter at login.
+  assert(#ForeverLinkCharDB.bankGear == 1 and not ForeverLinkCharDB.bankGear[1]:find("Player-", 1, true), ForeverLinkCharDB.bankGear[1])
   rows = {
     { id = 50002, suffix = 101, price = 90000 }, { id = 50002, suffix = 101, price = 70000 }, { id = 50002, suffix = 102, price = 40000 },
     { id = 50002, price = 80000 }, -- the plain dagger costs more than the same dagger with a suffix, but two one-handers can be worn
@@ -6167,9 +6172,13 @@ if scenario == "bag-layout" then
   assert(#s.sent() == 2 and s.sent()[2]:find('"0:2589x20,,,,,,,,,,,2589x5,,,,6948;', 1, true), tostring(s.sent()[2]))
   for _ = 1, 40 do moved(); tick(15) end
   assert(#s.sent() == 2, "sent without a change")
+  -- /flk sync writes the same layout once more, for a record that got lost.
+  s.clear(); SlashCmdList.FOREVERLINK("sync"); drain(); tick(15); tick(300)
+  assert(#s.sent() == 1 and s.sent()[1]:find('"0:2589x20,,,,,,,,,,,2589x5,,,,6948;', 1, true), "after /flk sync: " .. #s.sent())
+  s.clear()
   -- Looting for an hour: at most one record every five minutes.
   for i = 1, 240 do bags[2][1] = {2592, i}; moved(); tick(15) end
-  local hour = #s.sent() - 2
+  local hour = #s.sent()
   assert(hour >= 10 and hour <= 13, "records in an hour of looting: " .. hour)
   -- In combat nothing is written. The last contents go out at logout.
   tick(300)
@@ -6177,6 +6186,9 @@ if scenario == "bag-layout" then
   combat = true
   bags[2][1] = {2592, 999}; moved(); tick(600)
   assert(#s.sent() == count, "written in combat")
+  -- Bags are read once the fight is over.
+  combat = false; fire("PLAYER_REGEN_ENABLED"); drain()
+  assert(#s.sent() == count, "written before the contents settled")
   fire("PLAYER_LOGOUT")
   assert(#s.sent() == count + 1 and s.sent()[count + 1]:find("2592x999", 1, true), "logout lost the last layout")
   fire("PLAYER_LOGOUT"); assert(#s.sent() == count + 1)

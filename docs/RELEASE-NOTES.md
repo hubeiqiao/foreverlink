@@ -2,11 +2,12 @@
 
 The addon and the helper update by hand. ForeverLink Cloud updates by itself, so what is listed under Cloud needs nothing from you.
 
-## Next addon version
+## 0.4.82
 
 - If the game hides one buff, ForeverLink keeps reading the others. The updated server shows the readable buffs and warns that others may be hidden. On supported clients, only your own buff changes trigger the addon.
 - While the Auctions tab loads, ForeverLink records sales immediately. After two seconds or when you close the window, it adds the listings it saw and keeps earlier ones until a complete read.
 - When another addon provides prices through Auctionator’s API, ForeverLink only uses prices confirmed for the auction house you visited. Regional estimates no longer count as local quotes.
+- `/flk sync` now also sends vendor lists and bag slots again. The first login removes crafter names that addons before 0.4.80 kept in links in your local saved file. They were never uploaded.
 
 ## Cloud, December 29, 2026
 

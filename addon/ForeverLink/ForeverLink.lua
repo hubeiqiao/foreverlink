@@ -3,7 +3,7 @@
 -- Read-only: it never acts on the character, the auction house or other players.
 
 local ADDON_NAME, addon = ...
-local VERSION = "0.4.81"
+local VERSION = "0.4.82"
 local PREFIX = "FLK1"
 local CHUNK = 800        -- characters of payload per line
 local session = string.format("%x", (time() % 1048576) * 1000 + math.random(0, 999))
@@ -5187,6 +5187,8 @@ end
 function frame.resend()
   for kind in pairs(lastHash) do lastHash[kind] = nil end
   frame.statisticsDue, frame.mobsSent = nil, nil
+  frame.vendorDirty, frame.vendorSent = next(frame.history("vendors").rows) ~= nil, nil
+  for _, row in pairs(containerUse.layouts) do row.sent, row.sentAt = nil, nil end
   local wait = 1
   for _, name in ipairs({ "bossHealth", "readMeterState", "sendFights", "sendMobFights", "sendLedger", "sendLoot", "sendVendors", "readGuideStep", "sendLayouts" }) do
     C_Timer.After(wait, function() pcall(frame[name], name == "sendMobFights" or nil) end)
@@ -7697,6 +7699,10 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
       pcall(frame.ledgerTick)
       pcall(frame.lootTick)
       frame.vendorDirty = next(frame.history("vendors").rows) ~= nil
+      -- Addons before 0.4.80 saved links that name an item's crafter.
+      for _, list in ipairs({ type(chardb.bankGear) == "table" and chardb.bankGear or {}, frame.history("gearReading").rows }) do
+        for i, line in ipairs(list) do if type(line) == "string" then list[i] = frame.withoutMaker(line) end end
+      end
       C_Timer.After(8, function() pcall(frame.sendLedger); pcall(frame.sendLoot); pcall(frame.sendVendors) end)
       -- Two reads per tick, so a login never does them all at once. Lockouts wait for the game's own answer.
       frame.journalStart = time()

@@ -28,6 +28,7 @@ const stored = (kind, body) => live({[kind]: body}).characters[id].sections[kind
 const harness = (...args) => execFileSync('luajit', ['tests/addon_harness.lua', 'addon/ForeverLink/ForeverLink.lua', ...args], {encoding: 'utf8', timeout: 30_000})
 
 test('ledger edges: gathering, fast looting, empty purses and level-ups', () => { harness('ledger-edges') })
+test('bag and bank slots: settled, spaced out, never in combat, last at logout, again after /flk sync', () => { harness('bag-layout') })
 test('the addon records boss health at each wipe', () => { harness('boss-health') })
 
 const fight = (at, success, more = {}) => ({id: 700, key: '700:9:' + at, encounter: 'Fixture Boss', instance: 'Fixture Raid', instanceID: 409, difficulty: 9, start: at - 100,
