@@ -2661,6 +2661,8 @@ end
 function frame.storeOwned(items, sold, at, partial)
   local bids, bidsFull, keys, observed = {}, partial and 0 or nil, {}, false
   local previous = chardb.auctions and chardb.auctions[sessionMarket]
+  -- With no previous list and no readable listings, even an empty bid list is unknown.
+  if partial and not previous and #items == 0 then return end
   local carried
   table.sort(items, function(a, b)
     if a.item ~= b.item then return a.item < b.item end

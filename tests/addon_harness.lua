@@ -1441,6 +1441,13 @@ if scenario == "partial-owned" or scenario == "owned-fallback" then
     fire("OWNED_AUCTIONS_UPDATED")
   end
   fire("AUCTION_HOUSE_SHOW")
+  if arg[3] == "unread-first" then
+    update({}, sold(17)); drain()
+    local db = ForeverLinkCharDB
+    assert(#db.pendingAuctions.owned == 1, "first readable sale lost")
+    assert(not db.auctions and not db.auctionBids, "unread first list created an empty house or bid record")
+    return
+  end
   update(active, sold(nil)); drain()
   local db, house = ForeverLinkCharDB, ForeverLinkDB.ahVisits[1].market
   local saved, lots, bids = db.auctions[house], db.auctionLots, db.auctionBids.own[house]
