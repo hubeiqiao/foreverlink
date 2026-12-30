@@ -1240,7 +1240,8 @@ function report(ctx, current, graph, region, listingTrends, inspectCandidate, so
     const stale = row?.warnings.includes('stale_scan')
     if (stale && !screen && !held) {
       const input = row.reagents.find(r => r.stale)
-      add({reason:'stale_scan', ...(input ? {input: input.item} : {}), ...stamp(input ?? row)})
+      const newerPrice = ctx.newerPrice?.(input?.item ?? item, input ? 'faction' : row.bestHouse, (input ?? row).as_of)
+      add({reason:'stale_scan', ...(input ? {input: input.item} : {}), ...stamp(input ?? row), ...(newerPrice ? {newerPrice} : {})})
     }
     if (row && !money.evidence) add({reason:'thin_turnover', ...stamp(row.liquidity)})
     if (screen) {

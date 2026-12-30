@@ -92,6 +92,12 @@ function preferredVariant(challenge, observations, lang) {
   return variants.sort(closest)[0]
 }
 
+// The talents answer also carries every talent and tree node, so a full list of challenges can need a read of its own.
+export const isLegacyChallengeSection = section =>
+  typeof section === 'string' && ['legacychallenges', 'challenges'].includes(section.trim().toLowerCase())
+export const legacyChallengePointer = {tool: 'character', args: {view: 'detail', section: 'legacyChallenges'},
+  why: 'The challenge list did not fit here. This read gives every challenge with its criteria, dungeons by name included.'}
+
 export function legacyChallengeProgress(character, lang = 'zh', job = character?.sections?.player?.data?.class) {
   const capture = character?.sections?.legacyChallenges
   const unavailable = character?.unavailable?.legacyChallenges

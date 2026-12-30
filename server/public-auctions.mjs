@@ -335,14 +335,24 @@ export function parseAuctionListings(doc, houseId, commodity = false) {
 // Five packed numbers use 40 bytes per listing. The buffer grows as listings arrive.
 function auctionRows(commodity) {
   const seen = new Set()
-  let rows = new Float64Array(4096 * 5), count = 0
-  return {done: () => rows.slice(0, count * 5), add(row) {
-    if (count >= AUCTION_ROW_LIMIT) throw Error('Too many Blizzard auctions')
+  let rows = new Float64Array(4096 * 5), count = 0, skipped = 0, first
+  const skip = (message, reason) => {
+    skipped++
+    first ??= Object.assign(Error(message), {reason})
+  }
+  // One unreadable listing must not hide tens of thousands of good ones. More than one in a hundred is a changed feed.
+  const done = () => {
+    if (skipped * 100 > count + skipped) throw first
+    return rows.slice(0, count * 5)
+  }
+  return {done, add(row) {
+    if (count + skipped >= AUCTION_ROW_LIMIT) throw Error('Too many Blizzard auctions')
     const {id, item, quantity, unit_price, buyout, bid, time_left} = row ?? {}
-    if (!validId(id) || seen.has(id) || !validAuctionItem(item?.id) || !validId(quantity) || quantity > 1e9 ||
-        !minimumTimeLeft.has(time_left)) throw Error('Invalid Blizzard auction row')
+    const fault = !validId(id) ? 'id' : seen.has(id) ? 'duplicate' : !validAuctionItem(item?.id) ? 'item'
+      : !validId(quantity) || quantity > 1e9 ? 'quantity' : !minimumTimeLeft.has(time_left) ? 'time_left' : null
+    if (fault) return skip('Invalid Blizzard auction row', 'invalid_row_' + fault)
     const unitPrice = validId(unit_price) ? unit_price : !commodity && validId(buyout) ? buyout / quantity : 0
-    if (!unitPrice && (commodity || !validId(bid))) throw Error('Invalid Blizzard auction price')
+    if (!unitPrice && (commodity || !validId(bid))) return skip('Invalid Blizzard auction price', 'invalid_price')
     seen.add(id)
     const start = 5 * count++
     if (start === rows.length) {

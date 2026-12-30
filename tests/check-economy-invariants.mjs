@@ -269,3 +269,28 @@ test('a craft that sold this morning is not called unsold because the last hours
   assert.equal(row.item, 101)
   assert.ok(row.make > 1 && row.unitsPerDay > 1, JSON.stringify(row))
 })
+
+test('an addon price from a later day is never hidden behind an older full scan', async () => {
+  const read = (rows, house = 'faction') => capture({market: house, source: 'Auctionator', prices: rows.map(([id, min]) => ({id, min, ageDays: 0}))})
+  const old = {recipes: [recipe(101)], faction: [lot(101, 9000, 40), lot(201, 90, 400)], age: 46 * HOUR}
+  const state = player({...old, sections: {prices: read([[101, 20000], [201, 40]])}})
+  const price = (await ask(state, 'price', {item: '101'})).houses.faction
+  assert.deepEqual([price.copper, price.as_of, price.totalUnits, price.lastFullScan.copper], [20000, '2026-12-14', null, 9000])
+  const out = await ask(state, 'craft_plan'), [plan] = out.plans
+  // Quantities still come from the scan, and the newer price stands beside it.
+  assert.deepEqual([plan.product.auction.copper, plan.product.auction.newerPrice.copper], [9000, 20000])
+  assert.equal(plan.reagents[0].auction.newerPrice.copper, 40)
+  const signal = out.sellRecommendations.risks[0].signals.find(s => s.reason === 'stale_scan')
+  assert.deepEqual([signal.input, signal.newerPrice.copper, signal.newerPrice.as_of], [201, 40, '2026-12-14'])
+  const [cost] = [await ask(state, 'craft_plan', {focus: 'cost', item: 101})]
+  assert.deepEqual(cost.newerPrices.map(row => [row.item, row.copper]), [[201, 40]])
+  // A read of the scan's own day cannot be ordered, and an older one is no news.
+  for (const age of [2 * HOUR, 60]) {
+    const same = player({...old, age, sections: {prices: read([[101, 20000], [201, 40]])}})
+    assert.equal((await ask(same, 'price', {item: '101'})).houses.faction.copper, 9000)
+    assert.doesNotMatch(JSON.stringify((await ask(same, 'craft_plan')).plans), /newerPrice/)
+  }
+  // A price without any scan of that house still answers.
+  const only = player({recipes: [], sections: {pricesNeutral: read([[101, 7000]], 'neutral')}})
+  assert.equal((await ask(only, 'price', {item: '101'})).houses.neutral.copper, 7000)
+})

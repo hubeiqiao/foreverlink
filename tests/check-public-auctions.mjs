@@ -155,6 +155,23 @@ test('a feed is read as it arrives, whatever its size and wherever the network s
   await assert.rejects(readAuctionListings(large(AUCTION_ROW_LIMIT + 1000), 111), error => auctionFailure(error) === 'too_many_rows')
 })
 
+test('a few unreadable listings are left out, and a feed that is mostly unreadable is refused with the field', async () => {
+  const good = Array.from({length: 500}, (_, i) => ({id: i + 1, item: {id: 1 + i % 50}, quantity: 2, buyout: 20, time_left: 'LONG'}))
+  const faults = [[{...good[0]}, 'duplicate'], [{...good[0], id: 900, time_left: 'NEW_WORD'}, 'time_left'],
+    [{...good[0], id: 901, quantity: 0}, 'quantity'], [{...good[0], id: 902, item: {}}, 'item'], [{...good[0], id: 'x'}, 'id']]
+  const both = async auctions => {
+    const doc = {id: 111, auctions}, streamed = await readAuctionListings(new Response(JSON.stringify(doc)), 111)
+    assert.deepEqual([...streamed], [...parseAuctionListings(doc, 111)])
+    return streamed
+  }
+  assert.deepEqual([...await both([...good.slice(0, 250), ...faults.map(([row]) => row), ...good.slice(250)])], [...await both(good)])
+  for (const [row, field] of faults) {
+    const doc = {id: 111, auctions: [...good.slice(0, 50), row]}
+    assert.throws(() => parseAuctionListings(doc, 111), error => auctionFailure(error) === 'invalid_row_' + field)
+    await assert.rejects(readAuctionListings(new Response(JSON.stringify(doc)), 111), error => auctionFailure(error) === 'invalid_row_' + field)
+  }
+})
+
 test('cron prioritizes oldest attempts, caps house attempts and excludes elapsed demand or backoff', () => {
   const eligible = Array.from({length: 18}, (_, i) => ({key: String(i).padStart(2, '0'), demandAt: now - i, triedAt: now - (i + 1) * AUCTION_HOUR}))
   const entries = [...eligible, {key: 'old', demandAt: now - 49 * AUCTION_HOUR},

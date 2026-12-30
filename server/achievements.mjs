@@ -3,4 +3,4 @@ export const isAchievementSection = section =>
   typeof section === 'string' && (section === 'achievements' || section.startsWith('achievements.'))
 
 export const achievementDetail = () => ({status: 'not_in_game', why: 'WoW Forever has no achievement system.',
-  instead: {legacyChallenges: 'character with view talents', statistics: 'character with view detail and section statistics'}})
+  instead: {legacyChallenges: 'character with view detail and section legacyChallenges', statistics: 'character with view detail and section statistics'}})

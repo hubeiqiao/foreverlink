@@ -24,6 +24,7 @@ import {referenceLookup} from './reference-prices.mjs'
 import {raidRecord} from './live-schema.mjs'
 import {feedbackName, feedbackTool} from './feedback.mjs'
 import {explorationDetail, isExplorationSection} from './exploration.mjs'
+import {isLegacyChallengeSection, legacyChallengeProgress} from './legacy-challenges.mjs'
 import {auctionDeposit, depositNote} from './auction-deposits.mjs'
 import {collectionLists, collectionSources, completedQuests, completedSummary, flightMap, isCollectionSection} from './journals.mjs'
 import {achievementDetail, isAchievementSection} from './achievements.mjs'
@@ -536,6 +537,8 @@ function queryTool(name, args, input, now, reference = null) {
     if (['currencies', 'currency'].includes(field)) return {id, currencies: currenciesDetail(liveChar)}
     if (isPanelSection(field)) return {id, ...panelDetail(liveChar, field,
       {db, lang: args.lang, nameOf: inventoryNames(d, cached, liveChar, db, args.lang).name})}
+    if (isLegacyChallengeSection(field)) return {id, legacy: {challenges: legacyChallengeProgress(liveChar, args.lang === 'zh' ? 'zh' : 'en',
+      liveChar?.sections?.player?.data?.class ?? cached?.job)}}
     if (isAchievementSection(field)) return {id, achievements: achievementDetail()}
     if (['location', 'pos', 'position', 'where'].includes(field)) {
       const where = locationObservation(liveChar, args, now, db)
@@ -691,7 +694,12 @@ function priceNow(d, live, args, now, db, reference, scanRecord) {
   const saved = character && /^(gr:)?[0-9:]+$/.test(args.item ?? '') ? query(d, 'price', args) : null
   const history = () => priceHistory(live, d, {...args, days: 1}, now, db, reference)
   const quotes = h => Object.fromEntries(['faction', 'neutral'].map(house => {
-    const latest = h.series?.[house]?.latest
+    const latest = h.series?.[house]?.latest, newer = h.series?.[house]?.quote
+    // An addon read of a later day carries no quantities, but it is the newer price of this house.
+    if (newer?.day && newer.house === house && newer.kind === 'lowest' && newer.current && !newer.notInNewestScan) return [house,
+      {copper: newer.copper, kind: newer.kind, unitsAtLowest: null, totalUnits: null, src: newer.source, as_of: newer.day,
+        why: 'Newer than the last full scan. Quantities on sale are unknown.' + steps('auction_scan:' + house),
+        ...(latest ? {lastFullScan: {copper: latest.copper, kind: latest.kind, totalUnits: latest.totalUnits ?? null, src: latest.source, as_of: latest.seen ?? null}} : {})}]
     return [house, latest ? {copper: latest.copper, kind: latest.kind, unitsAtLowest: latest.unitsAtLowest ?? null,
       ...(latest.estimate ? {estimate: latest.estimate} : {}),
       totalUnits: latest.totalUnits ?? null, src: latest.source ?? 'ForeverLink auction scan', as_of: latest.seen ?? null} : null]

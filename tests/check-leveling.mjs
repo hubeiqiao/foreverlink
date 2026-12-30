@@ -100,7 +100,8 @@ test('one public lookup compares competing green baskets after inventory', async
   }, now * 1000)
   assert.equal(calls, 1)
   assert.equal(result.structuredContent.leveling.steps[0].recipeId, 889900)
-  assert.equal(result.structuredContent.shoppingList.totalCopper, 150)
+  assert.equal(result.structuredContent.shoppingList.pricedSubtotalCopper, 75, 'five points, because nobody knows where the green ends')
+  assert.equal(result.structuredContent.shoppingList.totalCopper, null)
 })
 
 test('old, missing, stale and mismatched windows request new colors and never invent a purchase', () => {
@@ -127,7 +128,7 @@ test('unknown spells use only the observed color, avoid grey, take the cheaper o
   r.recipes = [10, 20, 2, 1].map((n, i) => ({id: 888100 + i, name: 'Test ' + i, mats: [[2589, n]]}))
   const scan = state.live.characters[owner].sections.ahScan.data
   scan.items = [[2589, 100, 1000, 1000, 100, [[100, 1000]]]]
-  for (const [colors, id, crafts, cost] of [['yogg', 0, 15, 14400], ['tygg', 1, 15, 29400], ['oogg', 0, 10, 9400], ['ytgg', 0, 15, 14400], ['gtgg', 3, 30, 2400]]) {
+  for (const [colors, id, crafts, cost] of [['yogg', 0, 15, 14400], ['tygg', 1, 15, 29400], ['oogg', 0, 10, 9400], ['ytgg', 0, 15, 14400], ['gtgg', 3, 15, null]]) {
     r.colors = colors
     const {leveling, shoppingList} = read(state).structuredContent
     assert.deepEqual(leveling.steps.map(s => [s.recipeId, s.crafts]), [[888100 + id, crafts]])
@@ -241,6 +242,22 @@ test('missing colors use exact Forever spell ranges, with boundaries, source and
   const observed = (await f.run(fixture())).structuredContent.leveling.steps[0]
   assert.equal(observed.colorSource, 'observed_in_game')
   assert.equal(f.calls.length, 1)
+})
+
+test('an observed green recipe never carries the plan past the skill where it turns grey', async () => {
+  const state = fixture(35)
+  window(state).data.colors = 'g'
+  const f = rangeFixture()
+  const {leveling, shoppingList} = (await f.run(state, {recipe: 'leveling 75'})).structuredContent
+  const [step] = leveling.steps
+  assert.deepEqual([step.color, step.colorSource, step.from, step.to, step.crafts], ['green', 'observed_in_game', 35, 45, 30])
+  assert.equal(step.thresholds.grey, 45)
+  assert.deepEqual([leveling.status, leveling.target, shoppingList.totalCopper], ['route_incomplete', 75, null])
+  assert.ok(leveling.outline, 'the public order shows what comes next')
+  assert.deepEqual(f.calls.map(call => call.id).filter(Boolean), ['spell:3275'], 'one lookup, for the recipe that matters')
+  const blind = (await rangeFixture(() => null).run(state, {recipe: 'leveling 75'})).structuredContent.leveling.steps[0]
+  assert.deepEqual([blind.to, blind.crafts, blind.greyAt], [40, 15, null])
+  assert.match(blind.why, /turns grey/)
 })
 
 test('a list older than a day keeps its recipes, and client ranges replace its expired colors', async () => {

@@ -9,6 +9,14 @@ The addon and the helper update by hand. ForeverLink Cloud updates by itself, so
 - When another addon provides prices through Auctionator’s API, ForeverLink only uses prices confirmed for the auction house you visited. Regional estimates no longer count as local quotes.
 - `/flk sync` now also sends vendor lists and bag slots again. The first login removes crafter names that addons before 0.4.80 kept in links in your local saved file. They were never uploaded.
 
+## Cloud, December 30, 2026
+
+- If Auctionator saw a price after your last full scan, the price answer now uses it and still shows the scan. Crafting advice names the newer price next to the older one. Quantities still come from a full scan.
+- A leveling plan with a green recipe now stops where the recipe turns grey. If that point is unknown, it plans five points at a time and shows what the public guide does next.
+- Ask which dungeons your Legacy challenges still need. The full list of challenges now has an answer of its own, so it no longer gets cut.
+- One unreadable listing in Blizzard’s auction data no longer stops a whole auction house from updating.
+- 问「传承挑战还差哪些地下城」，现在会给出完整清单，不再被截断。冲专业时，绿色配方只算到变灰为止。拍卖价格优先用更新的那一次。
+
 ## Cloud, December 29, 2026
 
 - Ask “How did that dungeon go?” or “What did I do this week?”. The answer covers bosses, deaths, loot and gold, and compares only runs that match. It works without a dungeon timer addon. For two days after the weekly reset, it starts with the week that just ended.

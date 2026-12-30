@@ -920,6 +920,14 @@ export function latestItemQuote(c, char, snapshot, history, item, now) {
   return candidates.sort((a, b) => compareInstants(b.as_of, a.as_of))[0] ?? null
 }
 
+// Costs and profit need quantities, which only a full scan has. A later price without them is named beside the scan
+// instead of being hidden by it.
+export function laterRead(read, scan, house = 'faction') {
+  if (!read?.day || read.kind !== 'lowest' || !(read.copper > 0) || !scan?.seen || read.day <= scan.seen.slice(0, 10)) return null
+  return {copper: read.copper, ...(read.house === unknownHouse ? {house: unknownHouse} : {}), src: read.source, as_of: read.day,
+    why: 'Newer than the full scan used here, but without quantities on sale.' + steps('auction_scan:' + house)}
+}
+
 const differs = (a, b) => Math.max(a.copper, b.copper) > 3 * Math.min(a.copper, b.copper)
 
 function warnings(item, p, need = 1, resale = true) {
@@ -2489,7 +2497,9 @@ function compactCraftCost({x, r, recipe, qty, limit, makes, onlyAt, mats, incomp
     if (discount && !paid) observe(discount.src, discount.as_of)
   }
   const flags = new Set()
+  const newerPrices = new Map()
   const observePrice = (item, price, count) => {
+    if (price.newerPrice) newerPrices.set(item, {item, ...price.newerPrice})
     observe(price.source, price.seen ?? price.day ?? null)
     for (const {code} of warnings(item, price, count, false)) flags.add(code)
     if (price.stale) flags.add('stale_price')
@@ -2533,7 +2543,7 @@ function compactCraftCost({x, r, recipe, qty, limit, makes, onlyAt, mats, incomp
     reagentCostCopper: fullCost, missingReagentCostCopper: missingCost,
     ...(missingDepth ? {missingDepth: true} : {}),
     stock: {bags: inventoryStamp(bags), bank: inventoryStamp(bank), mail: inventoryStamp(mail)},
-    priceSources: [...priceSources.values()], warnings: [...flags], note,
+    priceSources: [...priceSources.values()], ...(newerPrices.size ? {newerPrices: [...newerPrices.values()]} : {}), warnings: [...flags], note,
     ...(excludedRecipes.size ? {excludedRecipes:[...excludedRecipes]} : {}),
     ...shopping,
     ...(onlyAt ? {onlyAt} : {})}
@@ -2731,6 +2741,8 @@ function craftPlan(live, snapshot, args, now, db, reference, news, context) {
       }
       const {hourly, left, removals, ...fields} = quote
       view[item] = source[item]?.seen === fields.seen ? {...source[item], ...fields} : fields
+      const later = laterRead(source[item], fields, house)
+      if (later) view[item].newerPrice = later
     }
     return view
   }
@@ -3074,6 +3086,7 @@ function craftPlan(live, snapshot, args, now, db, reference, news, context) {
       balanceStep: readAgain(c), refresh: recommend && refresh, markets: context?.auctionMarkets, requestedIds: context?.auctionQuoteIds,
       plans: plans.map(p => historical.get(p) ?? p).filter(p => p.reagents), captured, news, db,
       eventRecipes: Object.values(learnedCraftSets(c)).flatMap(row => row.data.recipes), eventNames: snapshot?.auctionItems?.itemNames, ...scans, scanProblem: scanProblem(c), scanSteps: scanMarks(c),
+      newerPrice: (item, house, scan) => laterRead((house === 'neutral' ? nbook : book)[item], {seen: scan}, house),
       captures: {bags, bank, mail}, saved: snapChar, facts, own, itemName, makers, recipeName: rname,
       stationOf: plan => planStations.get(planKey(plan.recipeId, plan.product.item)) ?? null,
       stationPrices: (price, named) => {

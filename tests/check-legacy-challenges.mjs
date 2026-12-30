@@ -17,10 +17,10 @@ const capture = (items, extra = {}) => ({currentCharacter: id, characters: {[id]
 }}}})
 const challenge = id => challenges.find(row => row.id === id)
 
-async function invoke(live, lang = 'zh') {
-  const args = {view: 'talents', lang}
+async function invoke(live, lang = 'zh', read = {view: 'talents'}, name = 'character') {
+  const args = {...read, lang}
   const response = await dispatchMcp({jsonrpc: '2.0', id: 'fixture', method: 'tools/call',
-    params: {name: 'character', arguments: args}}, 'https://fixture.example', {}, {state: assembleState(null, live), now})
+    params: {name, arguments: args}}, 'https://fixture.example', {}, {state: assembleState(null, live), now})
   assert.equal(response.status, 200)
   const body = await response.text()
   const {error, result: compact} = JSON.parse(body)
@@ -150,4 +150,29 @@ test('all 65 challenges and their criteria fit the 48 KiB response with both loc
   assert.equal(data.legacy.trees.flatMap(tree => tree.nodes).length, 30)
   assert.equal(data.legacy.challenges.total, 65)
   assert.ok(data.legacy.challenges.criteriaOmitted || data.legacy.challenges.itemsOmitted)
+})
+
+test('a list dropped from the talents answer has a read of its own with every dungeon by name', async () => {
+  const items = challenges.map(row => ({id: row.id, completed: false, criteriaCount: row.criteria.length,
+    criteria: row.criteria.map((c, i) => ({i: i + 1, id: c.ids[row.id][0], done: i === 0, have: i === 0 ? 1 : 0, need: 1}))}))
+  const crowded = nodes => capture(items, {legacy: sec({trees: [1, 2, 3].map(tree => ({name: String(tree), nodes: Array.from({length: nodes}, (_, i) =>
+    ({id: i, rank: 2, x: 1, y: i, desc: '试'.repeat(330), name: 'Fixture node'}))}))})})
+  const partly = []
+  for (let nodes = 1; nodes < 6; nodes++) partly.push((await invoke(crowded(nodes), 'en')).data.legacy.challenges)
+  assert.ok(partly.some(row => row.criteriaOmitted > 0))
+  for (const row of partly) assert.equal(Boolean(row.more), Boolean(row.criteriaOmitted || row.itemsOmitted))
+  const live = crowded(5), {data} = await invoke(live, 'en')
+  assert.equal(data.legacy.challenges.itemsOmitted, 65)
+  const {tool, args} = data.legacy.challenges.more
+  for (const lang of ['en', 'zh']) {
+    const focused = (await invoke(live, lang, args, tool)).data
+    const rows = focused.legacy.challenges.items
+    assert.equal(rows.length, 65)
+    const dungeon = rows.find(row => row.id === 62031)
+    assert.deepEqual([dungeon.criteria.length, dungeon.criteria.filter(c => c.done).length], [6, 1])
+    assert.equal(dungeon.criteria[3].name, lang === 'zh' ? '死亡矿井' : 'The Deadmines')
+    assert.equal(focused.talents, undefined)
+  }
+  const none = (await invoke(capture(), 'en', args, tool)).data.legacy.challenges
+  assert.deepEqual([none.status, none.earned], ['unknown', null])
 })

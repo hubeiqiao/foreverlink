@@ -12,6 +12,7 @@ const factors = {orange: 1, yellow: 1.5, green: 3}
 const freshWindow = 'Open your own profession window with ForeverLink enabled to refresh learned recipes, colors and reagent counts.'
 // These rise by use. They have no recipe window, crafting route or shopping list.
 const gathering = {Fishing: 'fishing', Herbalism: 'picking herbs', Skinning: 'skinning beasts', Lockpicking: 'picking locks'}
+const UNKNOWN_GREY_STEP = 5 // starting value
 const training = 'Visit the trainer, check available recipes and reopen your profession window before continuing.'
 // The last number is the target: "leveling", "leveling 300" or a range such as "leveling 1-300".
 const levelingText = /^(?:leveling|levelling|冲级)(?:\s*(?:\d{1,3}\s*(?:[-–—~～到至]|to)\s*)?(\d{1,3}))?$/i
@@ -21,15 +22,20 @@ export const levelingRequest = (name, args) => name === 'craft_plan' && typeof a
 
 // Learn can be blank in the client. The captured roster already proves the spell was learned.
 function colorAt(row, rank, skillLine, professionZh, ranges) {
-  if (row.color) return {...row, colorSource: 'observed_in_game'}
+  const range = clientRange(row, rank, skillLine, professionZh, ranges)
+  // The game shows today's color, not where it ends. Use the client's threshold only when both agree on today.
+  if (row.color) return {...row, colorSource: 'observed_in_game', ...(range?.color === row.color ? {until: range.until, thresholds: range.range} : {})}
+  return range ? {...row, ...range} : row
+}
+function clientRange(row, rank, skillLine, professionZh, ranges) {
   const match = ranges.get(row.id ?? row.spell)
   if (!match || (skillLine ? match.skillLine !== skillLine : match.profession !== professionZh) ||
-      (row.item && match.item && row.item !== match.item)) return row
+      (row.item && match.item && row.item !== match.item)) return null
   const {learn, yellow, green, grey} = match.skillLevels
   if (![yellow, green, grey].every(n => Number.isSafeInteger(n) && n > 0) ||
-      yellow > green || green > grey || (learn && (learn > rank || learn > yellow))) return row
+      yellow > green || green > grey || (learn && (learn > rank || learn > yellow))) return null
   const color = rank >= grey ? 'grey' : rank >= green ? 'green' : rank >= yellow ? 'yellow' : 'orange'
-  return {...row, color, colorSource: 'forever_client_range',
+  return {color, colorSource: 'forever_client_range',
     range: {...match.source, as_of: match.as_of, ...match.skillLevels},
     until: [yellow, green, grey].find(n => n > rank)}
 }
@@ -190,7 +196,10 @@ export function levelingPlan({args, prof, skill, roster, review, stock, inventor
     return colorAt(r, from, roster.data.skillLine, professionZh, ranges)
   })
   const missing = resolved.filter(r => !r.color)
-  if (lookup) Object.assign(lookup, {from, target, rows: resolved, missing, skillLine: roster.data.skillLine, profession: professionZh})
+  // Green is the last color before grey. Without the skill where it ends, one recipe would seem to reach any target.
+  const usable = resolved.filter(r => Object.hasOwn(factors, r.color))
+  const endless = usable.length && usable.every(r => r.color === 'green') ? usable.filter(r => !r.until) : []
+  if (lookup) Object.assign(lookup, {from, target, rows: resolved, missing: [...missing, ...endless], skillLine: roster.data.skillLine, profession: professionZh})
   const guide = catalog?.guide
   const band = guide?.bands.find(b => b.from <= from && from < b.to)
   // A guide recipe ID is not a game spell ID. Only an exact page mapping
@@ -208,9 +217,12 @@ export function levelingPlan({args, prof, skill, roster, review, stock, inventor
     leveling.why = catalog?.pending ? 'Forever client skill ranges are refreshing. Retry shortly.'
       : 'Some colors lack a fresh observation or a matching Forever client range within the lookup limit.'
   }
-  const candidates = resolved.filter(r => Object.hasOwn(factors, r.color))
+  const candidates = usable
+  // The public order names recipes a trainer still has to teach. It is no proof of what this character can make.
+  const outline = () => Object.assign(leveling, {outline: guideOutline({skillLine: roster.data.skillLine ?? skillLine, from}, target, catalog, itemName, recipeName)})
   if (!candidates.length) {
     if (missing.length) return stop('needs_capture', leveling.why, catalog?.pending ? 'Retry shortly.' : undefined)
+    outline()
     return stop('route_incomplete', 'No usable non-grey learned recipe with complete reagents can advance this skill.', training)
   }
 
@@ -221,7 +233,9 @@ export function levelingPlan({args, prof, skill, roster, review, stock, inventor
   // before crossing it. A shorter alternative cannot truncate a verified band.
   const stopAt = preferred ? [guided.until ?? Infinity, band.to]
     : candidates.filter(r => factors[r.color] === tier && r.until).map(r => r.until)
-  const to = Math.min(target, bracket, max || 300, ...stopAt)
+  // An unknown grey point allows only a short step: a few points, then look at the color again.
+  const greyUnknown = tier === factors.green && !stopAt.length
+  const to = Math.min(target, bracket, max || 300, ...stopAt, ...(greyUnknown ? [from + UNKNOWN_GREY_STEP] : []))
   const craftsOf = r => Math.ceil((to - from) * factors[r.color])
   const prices = costBook(planBook(book, publicPrices), facts)
   const shop = (mats, quantity) => craftShopping({mats, quantity, basketOnly: true,
@@ -240,6 +254,8 @@ export function levelingPlan({args, prof, skill, roster, review, stock, inventor
   const alternatives = new Set()
   for (const r of candidates.toSorted((a, b) => factors[a.color] - factors[b.color])) {
     if (factors[r.color] > widest || (r.until && r.until < to)) continue
+    // Next to a green recipe with a known end, one without it proves nothing about this step.
+    if (r.color === 'green' && !r.until && !greyUnknown && r !== guided) continue
     const candidate = basket(r)
     const {items, unpriced} = candidate.shoppingList
     for (const row of [...(unpriced ?? []), ...items]) {
@@ -265,10 +281,12 @@ export function levelingPlan({args, prof, skill, roster, review, stock, inventor
       learned: true, color: best.color, colorSource: best.colorSource, crafts: craftsOf(best), ...(beside(best) ? {station: beside(best)} : {}),
       ...(best === guided ? {guideCheck: {url: guide.url, as_of: guide.as_of, recipeId: band.recipeId,
         from: band.from, to: band.to, color: band.color, agrees}} : {}),
-      ...(best.range ? {range: best.range} : {colorAsOf: best.colorAsOf})}], trainAt: partial && max === to ? [to] : [],
+      ...(best.range ? {range: best.range} : {colorAsOf: best.colorAsOf, ...(best.thresholds ? {thresholds: best.thresholds} : {})}),
+      ...(greyUnknown ? {greyAt: null, why: 'Green gives skill only until the recipe turns grey, and that point is not known. Never plan more points with it.'} : {})}], trainAt: partial && max === to ? [to] : [],
     needsFreshCapture: missing.length > 0 && !covered,
     nextAction: partial && (to === bracket || to === max) ? training : 'Reopen the profession window when skill or color changes and recalculate before buying more.',
     assumptions: 'Current color only. Estimated crafts per point are 1 orange, 1.5 yellow or 3 green. Recheck at color changes. Skill gains are estimates. Training fees excluded.'})
+  if (partial && tier === factors.green) outline()
   const {shoppingList, craftSteps, stockUsed} = chosen
   for (const row of shoppingList.items) if (row.source === 'auction') Object.assign(row, priceAge(prices[row.item], now))
   shoppingList.stockUsed = stockUsed.map(({item, quantity}) => {

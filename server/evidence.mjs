@@ -2,6 +2,7 @@ import {buffRead, craftCounts, craftPageReferences, feedStatus, profName, rankPl
 import {referenceLookup, referenceScope, REFERENCE_SOURCE} from './reference-prices.mjs'
 import {isLiveSection, liveKind, needsCatalog, needsEquipmentNames} from './tool-query.mjs'
 import {isExplorationSection} from './exploration.mjs'
+import {legacyChallengePointer} from './legacy-challenges.mjs'
 import {isAchievementSection} from './achievements.mjs'
 import {isPanelSection} from './panels.mjs'
 import {collectionSources, isCollectionSection} from './journals.mjs'
@@ -735,11 +736,11 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
           const {criteria, ...row} = item
           return row
         })
-        return withChallenges({...progress, items, criteriaOmitted: count - keep})
+        return withChallenges({...progress, items, criteriaOmitted: count - keep, more: legacyChallengePointer})
       })
       if (best) return best.result
       const {items: omitted, ...summary} = progress
-      const summarized = withChallenges({...summary, itemsOmitted: omitted.length})
+      const summarized = withChallenges({...summary, itemsOmitted: omitted.length, more: legacyChallengePointer})
       if (fits(summarized)) return summarized
     }
   }
