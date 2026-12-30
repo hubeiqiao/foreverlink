@@ -1,3 +1,4 @@
+import {readLayout} from './bag-layout.mjs'
 import {compareInstants, inventoryCapture, mailboxCapture} from './live-tools.mjs'
 
 const iso = t => Number.isFinite(t) && t > 0 ? new Date(t * 1000).toISOString() : null
@@ -34,13 +35,14 @@ const visitedPlaces = saved => new Set(['bags', 'equipped', ...Object.values(sav
 // How many of one item the character has. Each place counts from its newest read: the live one, or the Syndicator
 // save. {owned, atLeast, missing}: owned is null while a place that could hold more is unread, so 0 means that
 // bags, bank and worn gear were all looked at. A visited mailbox adds its items. An unvisited one is not asked for.
-// The live bags leave out the key ring. For an item that can be on it (key, the default), not seeing it live says
-// nothing, and only Syndicator can answer 0.
+// Addons before 0.4.83 leave out the key ring. For an item that can be on it (key, the default), not seeing it live then
+// says nothing, and only Syndicator can answer 0. A later addon lists the key ring as a container of its own.
 export function ownedCounter(snapshot, char, c, now) {
   const saved = char?.context?.bindings, savedAt = char?.context?.saved_at?.bindings ?? null
   const captures = placeReads(snapshot, char, c, now)
-  const visited = visitedPlaces(saved)
-  return (item, {key = true} = {}) => {
+  const visited = visitedPlaces(saved), ringRead = readLayout(c?.sections?.bagLayout?.data?.slots)?.some(([bag]) => bag < 0)
+  return (item, {key: onRing = true} = {}) => {
+    const key = onRing && !ringRead
     const parts = {}
     let more = 0 // seen in a place that was only partly read
     for (const [place, capture] of Object.entries(captures)) {

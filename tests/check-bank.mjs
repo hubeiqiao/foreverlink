@@ -5,6 +5,7 @@ import {expanded} from './provenance.mjs'
 import {resolveTool} from '../server/tool-query.mjs'
 import {projectLive} from '../server/live-schema.mjs'
 import {mergeSavedBank} from '../server/bank.mjs'
+import {ownedCounter} from '../server/known.mjs'
 import worker from '../server/worker.mjs'
 const callTool = expanded(compactCallTool)
 
@@ -338,6 +339,16 @@ test('bag and bank rows name the bag and slot of each item', () => {
   // Classic Era numbers the bank from -1 and its bags from 5.
   const era = section(placed({bank: [[2589, 2]], layouts: {bankLayout: ['-1:2589;5:,2589']}}), 'bank')
   assert.equal(era.items[0].where, 'built-in bank slot 1 (1), bank bag 1 slot 2 (1)')
+})
+
+test('a key ring the addon listed is a place of its own, and settles that a key is missing', () => {
+  const layouts = {bagLayout: ['0:2589x20;-2:,16309', now - 40]}, held = {bags: [[2589, 20], [16309, 1]], layouts}
+  assert.equal(section(placed(held), 'bags').items.find(row => row.id === 16309).where, 'key ring slot 2 (1)')
+  const owned = ({snapshot, live}, item) => ownedCounter(snapshot, snapshot.characters[0], live.characters[id], now)(item)
+  const place = (doc, item) => owned(doc, item).missing.includes('bags')
+  assert.equal(place(placed(held), 13704), false, 'the ring was read and has no such key')
+  assert.equal(place(placed({...held, layouts: {bagLayout: ['0:2589x20;-2:', now - 40]}}), 13704), false, 'an empty ring was read too')
+  assert.equal(place(placed({...held, layouts: {bagLayout: ['0:2589x20', now - 40]}}), 13704), true, 'an older addon never saw the ring')
 })
 
 test('looking up one item also says which bag and slot holds it', () => {

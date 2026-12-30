@@ -501,7 +501,8 @@ function queryTool(name, args, input, now, reference = null) {
     if (compact === 'stat') return selectedStat(args.stat, current, saved, d, input.armory, confirmedAt)
     const [cash_copper, as_of, src, kind] = characterCashObservation(d, saved, current)
     return {status: cash_copper === null ? 'unknown' : 'known', cash_copper, src, as_of,
-      ...sectionFreshness(current, kind, confirmedAt)}
+      // Gold changes without a new player record, so only a bag read can confirm it.
+      ...(kind === 'bags' ? sectionFreshness(current, kind, confirmedAt) : {})}
   }
   if (companionNames.has(name)) return companionQuery(d, live, name, args, now, {
     owner: id ?? combat?.id, encounters: combat?.encounters ?? [], raid: name === 'raid_combat' ? raid ?? localRaid(combat) : null, histories, db, gear, tools: toolViews,

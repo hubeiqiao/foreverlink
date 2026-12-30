@@ -134,3 +134,22 @@ test('a malformed record is dropped whole', () => {
   assert.equal(stored(totals, {parts: ['{"from":1', 'broken']}), undefined)
   assert.doesNotMatch(JSON.stringify(stored({...totals, character: 'PrivatePlayer', items: ['PrivateItem']})), /Private/)
 })
+
+test('without Journalator the auction mail still gives the exact prices paid and received', () => {
+  const wire = live(undefined)
+  const c = wire.characters[id], letter = {eventTime: now - 60, lineTime: now - 60, observedAt: now - 60, source: 'general.log'}
+  c.sections.auctionResults = {...letter, data: {items: [
+    {status: 'bought', item: 2589, name: 'Linen Cloth', quantity: 20, pricePaid: 1200, at: now - DAY},
+    {status: 'bought', item: 2592, name: 'Wool Cloth', quantity: 5, at: now - 2 * DAY},
+    {status: 'sold', item: 8831, name: 'Purple Lotus', quantity: 2, net: 9000, at: now - 3 * DAY},
+    {status: 'bought', item: 4306, name: 'Silk Cloth', quantity: 9, pricePaid: 77, at: now - 40 * DAY}]}}
+  const out = ask(snapshot(), wire)
+  assert.deepEqual([out.status, out.net_copper, out.ledger.status], ['unknown', null, 'nothing_recorded'])
+  const mail = out.auctionMail
+  assert.deepEqual([mail.paidCopper, mail.receivedCopper, mail.withoutPrice, mail.as_of], [1200, 9000, 1, iso(now - 60)])
+  assert.deepEqual(mail.purchases.map(r => [r.item, r.name, r.quantity, r.pricePaid]), [[2589, 'Linen Cloth', 20, 1200], [2592, 'Wool Cloth', 5, null]])
+  assert.deepEqual(mail.sales.map(r => [r.item, r.net]), [[8831, 9000]])
+  assert.match(mail.note, /not all income/)
+  assert.equal(ask(snapshot(dropped), live(totals)).auctionMail, undefined, 'Journalator has the full record')
+  assert.equal(ask(snapshot(), live(undefined)).auctionMail, undefined)
+})

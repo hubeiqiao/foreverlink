@@ -50,7 +50,16 @@ const EVENT_DRIVEN_SECTIONS = {
   auras: ['UNIT_AURA (player)', 'PLAYER_REGEN_ENABLED'],
   equip: ['UNIT_INVENTORY_CHANGED (player)', 'PLAYER_EQUIPMENT_CHANGED', 'UPDATE_INVENTORY_DURABILITY'],
   bags: ['UNIT_INVENTORY_CHANGED (player)', 'PLAYER_EQUIPMENT_CHANGED', 'BAG_UPDATE_DELAYED', 'PLAYER_MONEY'],
+  player: ['PLAYER_LEVEL_UP', 'PLAYER_XP_UPDATE', 'ZONE_CHANGED_NEW_AREA'],
+  quests: ['QUEST_LOG_UPDATE', 'QUEST_ACCEPTED', 'QUEST_REMOVED', 'QUEST_TURNED_IN'],
+  skills: ['SKILL_LINES_CHANGED', 'CHAT_MSG_SKILL'],
+  rep: ['UPDATE_FACTION', 'CHAT_MSG_COMBAT_FACTION_CHANGE'],
+  talents: ['CHARACTER_POINTS_CHANGED', 'PLAYER_TALENT_UPDATE', 'TRAIT_CONFIG_UPDATED'],
 }
+// The player record also holds values without an event of their own, such as rested XP and the subzone.
+const confirmedPart = {player: 'level, XP and zone '}
+// The feed text names these. Every other section says it in its own freshness.
+const STATED = ['stats', 'auras', 'equip', 'bags'], FEED_SECTIONS = [...STATED, 'player']
 
 const props = {
   id: {type: 'string', description: 'Character id from summary. Omit for the character currently or last played.'},
@@ -158,13 +167,16 @@ export function sectionFreshness(c, kind, confirmedAt) {
   if (!sec || !Object.hasOwn(EVENT_DRIVEN_SECTIONS, kind)) return {}
   const at = sec.eventTime || sec.lineTime
   const lastChangedAt = iso(at)
+  // These only say something when they are confirmed. Their own date already says the rest.
+  const quiet = !STATED.includes(kind)
+  if (quiet && hiddenSince(c, kind)) return {}
   if (hiddenSince(c, kind)) return {state: 'as_of', lastChangedAt, explain: hiddenText(c, kind) + ' These are the last values it could read.'}
   if (!confirmedAt || !lastChangedAt || lastChangedAt > confirmedAt ||
       sec.source === 'savedvariables' || c.unavailable?.[kind]?.eventTime >= at) {
-    return {state: 'as_of', lastChangedAt}
+    return quiet ? {} : {state: 'as_of', lastChangedAt}
   }
   return {state: 'current', lastChangedAt, confirmedAt,
-    explain: `unchanged since ${lastChangedAt}, confirmed current at ${confirmedAt}`}
+    explain: `${confirmedPart[kind] ?? ''}unchanged since ${lastChangedAt}, confirmed current at ${confirmedAt}`}
 }
 
 // Without a live current character, fall back to the saved character whose recipes were seen last, then the highest level.
@@ -312,7 +324,7 @@ export function feedStatus(live, c, now) {
   // A successful pull arrives through the same capture path and advances updatedAt.
   const confirmedAt = status === 'live' && now - hb.at <= HEARTBEAT_OK && captureIsCurrent ? iso(live.updatedAt) : null
   if (confirmedAt) {
-    for (const kind of Object.keys(EVENT_DRIVEN_SECTIONS)) {
+    for (const kind of FEED_SECTIONS) {
       const section = sectionFreshness(c, kind, confirmedAt)
       if (section.explain) explain += ` ${kind}: ${section.explain}.`
     }

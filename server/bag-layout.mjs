@@ -19,7 +19,7 @@ export function keepBankLayout(sections, previous) {
 }
 
 // The first container is the backpack or the built-in bank. Forever's bank tabs follow it, Era's bank bags start at 5.
-export const containerName = (kind, id, first) => id === first ? kind === 'bank' ? 'built-in bank' : 'backpack'
+export const containerName = (kind, id, first) => kind === 'bags' && id < 0 ? 'key ring' : id === first ? kind === 'bank' ? 'built-in bank' : 'backpack'
   : kind === 'bank' ? `bank bag ${first < 0 ? id - 4 : id - first}` : id === 5 ? 'reagent bag' : `bag ${id}`
 
 // Item ID to its total and its places, such as "bag 2 slot 5 (20)".

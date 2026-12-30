@@ -3,6 +3,7 @@ import {englishQuest, englishStanding, factionName, placeName} from './name-cata
 import {blockedInstance, blockedQuest, classicOrigin, closedQuest, questOrigin, questRule, foreverRaids, gateBeforeOpen, instanceInfo, raidGateFor, raidSummary} from './forever-content.mjs'
 import { characterCashObservation, characterCurrencies, characterLevelObservation, defaultCharacter, feedStatus, loadedAddonVersion, locationObservation, englishItem, itemNames, mailboxCapture, ownAuctionData, ownListingPricer, pendingAuctionSales, priceBook, restedXpGuide, turnoverFor, vendorFacts } from './live-tools.mjs'
 import { gearUpgrades } from './gear-tools.mjs'
+import {auctionPurchases} from './auction-purchases.mjs'
 import {canTrade} from './feasibility.mjs'
 import {recordedGold} from './histories.mjs'
 import {ownedCounter, sumKnown, unboundStock} from './known.mjs'
@@ -234,6 +235,22 @@ function ledgerNote({ctx, c}, {source, daily}) {
     ' Journalator’s own window also has the totals.'}
 }
 
+// Without Journalator, the auction mail that ForeverLink read still has the exact prices paid and received.
+function auctionMoney({ctx, c, now, args, db, zh}) {
+  const section = c?.sections?.auctionResults
+  const bought = auctionPurchases(c, {context: ctx}, now)
+  const sold = (section?.data?.items ?? []).filter(r => r.status === 'sold' && r.net > 0 && r.at >= now - 30 * DAY && r.at <= now)
+  if (!bought.length && !sold.length) return {}
+  const paid = bought.filter(r => r.pricePaid)
+  const row = r => ({at: iso(r.at), item: r.item, name: zh ? db?.items?.[r.item]?.zn ?? r.name : englishItem(db, r.item, r.name), quantity: r.quantity ?? null})
+  const newest = rows => limit([...rows].sort((a, b) => b.at - a.at), args)
+  return {auctionMail: {src: 'ForeverLink/auctionResults', as_of: iso(section?.eventTime),
+    paidCopper: sum(paid, r => r.pricePaid), receivedCopper: sum(sold, r => r.net), includesReturnedDeposits: true,
+    purchases: newest(bought).map(r => ({...row(r), pricePaid: r.pricePaid})), sales: newest(sold).map(r => ({...row(r), net: r.net})),
+    ...(bought.length > paid.length ? {withoutPrice: bought.length - paid.length} : {}),
+    note: 'From auction letters ForeverLink read in the last 30 days, with the exact price paid. Letters opened before ForeverLink was installed are missing, so this is not all income or spending.'}}
+}
+
 function income({ctx, c, now, args, db, zh}) {
   const view = ledgerView({ctx, c, now})
   const {entries, days} = view
@@ -289,6 +306,7 @@ function income({ctx, c, now, args, db, zh}) {
       return {instance: zh ? r.instance : placeName(db, r.instance, r.instanceID, 'instances'), enter: iso(r.enter), leave: iso(r.leave), net_copper: net,
         copper_per_hour: net != null ? copper(net * HOUR / duration) : null}
     }),
+    ...(ledgerKnown ? {} : auctionMoney({ctx, c, now, args, db, zh})),
     window: runWindow(ctx.runs, now), unreadable_archives: ctx.ledger?.unreadable_archives ?? null,
     notes: 'Sessions use a 30-minute gap between ledger events. Instance rates use observed cash flows during recorded enter and leave times.',
   }

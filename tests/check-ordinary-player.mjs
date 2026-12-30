@@ -130,11 +130,19 @@ function sequence(seed) {
   return ops
 }
 
+// The last release did not confirm level, XP and zone. The times and values themselves must still match.
+const newer = 'level, XP and zone unchanged since '
+const unconfirmed = entry => {
+  if (typeof entry === 'string') return entry.replace(/ player: level, XP and zone unchanged since \S+ confirmed current at \S+Z\./, '')
+  if (!entry?.explain?.startsWith?.(newer)) return entry
+  const {state, lastChangedAt, confirmedAt, explain, ...rest} = entry
+  return rest
+}
 const clean = value => JSON.parse(JSON.stringify(value, (key, entry) =>
   // Advice to the assistant may be reworded between releases. The observations may not change.
   key.startsWith('!FLK2:owner') || ['why', 'addonHint', 'guide', 'how', 'playerSteps', 'refreshPrice', 'say'].includes(key) ||
     (key === 'explain' && /The companion has never reported live data\./.test(entry)) ||
-    (key === 'message' && /^(Waiting for your first save|Your AI is connected)\./.test(entry)) ? undefined : entry))
+    (key === 'message' && /^(Waiting for your first save|Your AI is connected)\./.test(entry)) ? undefined : unconfirmed(entry)))
 // The last release let a proven login of another character wait three minutes for a save. Now it switches at once. Where
 // that happened, the reference gets the same upload after its wait, so everything that follows is still compared.
 // It also asked for a scan again while a switch was under way. Now the scan is held, so the reference gets it with the

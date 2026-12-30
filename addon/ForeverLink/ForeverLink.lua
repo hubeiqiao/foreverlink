@@ -1338,7 +1338,13 @@ local function collectBags()
   -- An initialized backpack has slots even when every slot is empty.
   if (containerSlots(0) or 0) <= 0 then return nil, "backpack not initialized" end
   local list = containerLists()
-  local items, gear, names, layout = countBags(list, true, containerUse.names)
+  -- The key ring is no bag: it counts for items and places, never for free slots.
+  local held, ring = { unpack(list) }, Enum and Enum.BagIndex and Enum.BagIndex.Keyring or KEYRING_CONTAINER
+  -- A client that refuses this container must not lose the bags.
+  if type(ring) == "number" and ring < 0 and (itemNumber((api(containerSlots, ring)), 0, 200) or 0) > 0 and pcall(containerItem, ring, 1) then
+    held[#held + 1] = ring
+  end
+  local items, gear, names, layout = countBags(held, true, containerUse.names)
   containerUse.arranged("bagLayout", layout)
   local slots = containerUse.rows(list, containerUse.worn)
   local itemNames = containerUse.named("names", names, slots)

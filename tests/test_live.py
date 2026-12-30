@@ -1282,7 +1282,7 @@ class LiveTest(unittest.TestCase):
         self.assertEqual([(e['eventTime'], e['data']) for e in events], [(at + 30, {'instance': 'Cavern'})])
 
     def test_container_layouts_split_bags_and_bank(self):
-        expected = {'bags-forever': ([[2453, 8], [8831, 12]], [[4306, 20], [10249, 1], [13463, 4]]),
+        expected = {'bags-forever': ([[2453, 8], [8831, 12], [9998, 1]], [[4306, 20], [10249, 1], [13463, 4]]),
                     'bags-era': ([[2453, 8], [3030, 70]], [[4306, 20], [8831, 12], [13463, 4]])}
         for scenario, (bags, bank) in expected.items():
             with self.subTest(layout=scenario):

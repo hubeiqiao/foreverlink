@@ -73,6 +73,9 @@ test('a current capture confirms unchanged stats, hit, bags and cash without red
     {src: 'general.log/stats', as_of: at(-300), state: 'current', lastChangedAt: at(-300), confirmedAt: at(0), explain})
   const sources = (await invoke(call, 'character', {view: 'sources'})).data
   assert.equal(sources.sources.live.stats.explain, explain)
+  // Level and XP stay the same for hours at the auction house. Without this the player looks half an hour old.
+  assert.deepEqual([sources.sources.live.player.state, sources.sources.live.player.confirmedAt], ['current', at(0)])
+  assert.match(sources.sources.live.player.explain, /^level, XP and zone unchanged since /)
   const cashResult = (await invoke(call, 'economy', cash)).data
   assert.equal(cashResult.cash_copper, 12345)
   assert.equal(cashResult.state, 'current')

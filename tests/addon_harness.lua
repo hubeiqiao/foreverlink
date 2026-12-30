@@ -6431,7 +6431,7 @@ if containers then
     assert(not bank:find("8831", 1, true), "reagent bag counted as bank")
     assert(bank:find("[4306,20]", 1, true) and bank:find("[13463,3]", 1, true), "bank tab items missing")
     assert(not bank:find("9999", 1, true) and not bags:find("9999", 1, true), "legacy bank container scanned")
-    assert(not bags:find("9998", 1, true), "keyring scanned")
+    assert(bags:find("[9998,1]", 1, true), "key ring item missing from bags")
     -- Container, size, used, bag item, family.
     assert(bags:find('"slots":[[0,16,1,0,0],[1,20,0,22251,32],[5,12,1,184937,0]]', 1, true), "bag slots: " .. bags)
     -- Names of stored items and of the bank bags themselves. One name arrives after the bank was read.
