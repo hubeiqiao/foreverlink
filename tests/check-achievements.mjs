@@ -26,7 +26,7 @@ test('the achievements section says the game has none and names what it has inst
       const {achievements, evidence} = read(query, live, {lang})
       assert.equal(achievements.status, 'not_in_game')
       assert.match(achievements.why, /no achievement/)
-      assert.match(achievements.instead.legacyChallenges, /talents/)
+      assert.match(achievements.instead.legacyChallenges, /section legacyChallenges/)
       assert.match(achievements.instead.statistics, /section statistics/)
       assert.doesNotMatch(JSON.stringify([achievements, evidence]), /Stranglethorn|general\.log|"completed"/)
     }
