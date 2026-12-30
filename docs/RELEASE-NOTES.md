@@ -22,6 +22,8 @@ The addon and the helper update by hand. ForeverLink Cloud updates by itself, so
 - One unreadable listing in Blizzard’s auction data no longer stops a whole auction house from updating.
 - Level, XP, quests, skills, reputation and talents now say when they were last confirmed. Before, a level that had not changed for half an hour could look out of date.
 - Without Journalator, the income answer now lists the auction purchases and sales ForeverLink read from your mail, with the exact prices.
+- If the network drops while an AI app renews its sign-in, the app now has 60 seconds instead of 10 to try again before you must sign in again.
+- AI 应用续期登录时如果断网，现在有 60 秒可以重试，以前只有 10 秒，超时就要重新登录。
 - 等级、经验、任务、技能、声望和天赋没变化时，现在会注明刚确认过，不再被当成旧数据。没装 Journalator，也能查到邮件里记录的拍卖买入价和卖出收入。
 - 问「传承挑战还差哪些地下城」，现在会给出完整清单，不再被截断。冲专业时，绿色配方只算到变灰为止。拍卖价格优先用更新的那一次。
 

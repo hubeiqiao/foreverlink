@@ -3386,7 +3386,15 @@ await test('immediate refresh retry returns identical tokens, expired retry revo
   const [one, two] = await Promise.all([first.json(), second.json()])
   assert.ok(one.access_token === two.access_token && one.refresh_token === two.refresh_token)
   const stub = await f.account(account.account_id)
-  const grantKey = Object.keys((await stub.inspect()).data).find(key => key.startsWith('grant:'))
+  const data = (await stub.inspect()).data
+  const grantKey = Object.keys(data).find(key => key.startsWith('grant:'))
+  const left = data[grantKey].previousUntil - Date.now()
+  assert.ok(left > 30_000 && left <= 60_000, 'a client on a slow network has up to a minute: ' + left)
+  // 45 seconds later the lost answer can still be asked for again.
+  await stub.expire(grantKey, {previousUntil: data[grantKey].previousUntil - 45_000})
+  const late = await f.refresh(client, tokens.refresh_token)
+  assert.equal(late.status, 200)
+  assert.equal((await late.json()).refresh_token, one.refresh_token)
   await stub.expire(grantKey, {previousUntil: Date.now() - 1})
   assert.equal((await f.refresh(client, tokens.refresh_token)).status, 400)
   assert.equal((await f.mcp(one.access_token, 'ping')).status, 401)

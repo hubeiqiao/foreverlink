@@ -29,7 +29,9 @@ export const accessTTL = 15 * 60_000
 // Meta AI (Muse) refuses access tokens that last under an hour, so only its callbacks get one.
 export const accessLifetime = redirect => redirectProvider(redirect) === 'Meta AI' ? 60 * 60_000 : accessTTL
 export const refreshTTL = 90 * day
-export const refreshRetryTTL = 10_000
+// A client that lost the answer to a renewal sends the old token again and gets the same new tokens. Slow networks and
+// clients need up to half a minute for that. After this time the old token ends the sign-in.
+export const refreshRetryTTL = 60_000
 export const clientTTL = 365 * day
 export const unusedClientTTL = 30 * day
 export const scope = 'mcp:read'
