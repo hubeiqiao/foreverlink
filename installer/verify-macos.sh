@@ -22,7 +22,9 @@ app="$mount/ForeverLink.app"
 [[ -d "$app" && ! -L "$app" ]]
 verify_signature "$app"
 spctl -a -t execute "$app"
-for arch in arm64 x86_64; do lipo "$app/Contents/MacOS/ForeverLink" -verify_arch "$arch"; done
+for name in ForeverLink ForeverLinkWindow; do
+  for arch in arm64 x86_64; do lipo "$app/Contents/MacOS/$name" -verify_arch "$arch"; done
+done
 plist="$app/Contents/Info.plist"
 version=$(python3 -c 'import json; print(json.load(open("data/helper-release.json"))["version"])')
 [[ $(plutil -extract CFBundleIdentifier raw "$plist") == com.wowforeverlink.ForeverLink ]]

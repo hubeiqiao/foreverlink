@@ -7,6 +7,7 @@ from pathlib import Path
 import plistlib
 import stat
 import subprocess
+import threading
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -603,6 +604,117 @@ class InstallerTest(unittest.TestCase):
             self.assertEqual(setup.main([]), 0)
             window.assert_called_once()
             self.assertEqual(list(self.root.iterdir()), [])
+
+    def setup_page(self, *, remove=False, installed=False, **api):
+        """The installer page and its server, with every installer step replaced."""
+        from installer import setup_page
+        game = self.make_game(self.root / 'Page')
+        calls = SimpleNamespace(
+            TEXT=setup.TEXT, PAYLOAD=setup.PAYLOAD, SetupFailure=setup.SetupFailure, game_folder=setup.game_folder,
+            configured_game=lambda: game, discover_game=lambda: [], installed_program=lambda: self.root / ('.' if installed else 'none'),
+            installed_app=lambda: self.root / 'none', launch_agent=SimpleNamespace(launchd_location=lambda: (self.root / 'none', '')),
+            run_setup=Mock(return_value=0), remove_install=Mock(), delete_account=Mock(), home_url=Mock(return_value='http://127.0.0.1:1/?ticket=x'))
+        calls.__dict__.update(api)
+        page = setup_page.Page(calls, setup.TEXT['zh-CN'], remove=remove)
+        server = setup_page.Server(page, setup.PAYLOAD)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return page, server, calls
+
+    def request_page(self, server, path='', *, body=None, host=None, origin=None, prefix=None):
+        import http.client
+        connection = http.client.HTTPConnection('127.0.0.1', server.server_port, timeout=10)
+        headers = {'Host': host or server.host}
+        if body is not None:
+            headers |= {'Content-Type': 'application/json', 'Origin': origin or 'http://' + server.host}
+        connection.request('POST' if body is not None else 'GET', (prefix or f'/{server.token}/') + path,
+                           None if body is None else json.dumps(body), headers)
+        answer = connection.getresponse()
+        content = answer.read()
+        connection.close()
+        return answer, content
+
+    def test_installer_page_answers_only_its_own_window(self):
+        page, server, calls = self.setup_page()
+        answer, body = self.request_page(server)
+        self.assertEqual(answer.status, 200)
+        self.assertIn("default-src 'none'", answer.headers['Content-Security-Policy'])
+        self.assertIn('把你的角色连到 AI', body.decode())
+        for name in ('hero.jpg', 'cinzel.woff2', 'kai.ttf', 'icon.png'):
+            answer, body = self.request_page(server, name)
+            self.assertEqual((answer.status, len(body) > 1000), (200, True), name)
+        install = {'name': 'install'}
+        for refused in (dict(prefix='/wrong/'), dict(prefix='/'), dict(host='evil.example'), dict(host=f'localhost:{server.server_port}'),
+                        dict(origin='http://evil.example'), dict(origin='null')):
+            self.assertEqual(self.request_page(server, 'act', body=install, **refused)[0].status, 403, refused)
+        self.assertEqual(self.request_page(server, host='evil.example')[0].status, 404)
+        self.assertEqual(self.request_page(server, '../../installer/setup_page.py')[0].status, 404)
+        self.assertEqual(self.request_page(server, 'act', body=['install'])[0].status, 400)
+        self.assertTrue(page.jobs.empty())
+        calls.run_setup.assert_not_called()
+
+    def test_installer_page_installs_once_and_then_opens_the_home_page(self):
+        def run(*_, progress, **__):
+            for key in (*setup.STEPS, 'restart_wow'):
+                progress(key)
+        page, server, calls = self.setup_page(run_setup=Mock(side_effect=run))
+        for _ in range(2):
+            self.assertEqual(self.request_page(server, 'act', body={'name': 'install'})[0].status, 200)
+        page.run(*page.jobs.get_nowait())
+        self.assertTrue(page.jobs.empty())
+        self.assertEqual((page.screen, page.status, page.notes), ('done', 0, ['restart']))
+        self.assertFalse(calls.run_setup.call_args.kwargs['addon_only'])
+        page.act('open', None)
+        page.run(*page.jobs.get_nowait())
+        self.assertEqual(json.loads(self.request_page(server, 'state?n=0')[1])['go'], 'http://127.0.0.1:1/?ticket=x')
+
+    def test_installer_page_explains_a_failure_and_lets_the_player_retry(self):
+        page, _, _ = self.setup_page(run_setup=Mock(side_effect=setup.SetupFailure('repair')))
+        page.act('install', None)
+        page.run(*page.jobs.get_nowait())
+        self.assertEqual((page.screen, page.status, page.busy), ('main', 1, None))
+        self.assertIn(page.text['repair'], page.html())
+        self.assertIn('data-act="install"', page.html())
+        page.act('change', str(self.root / 'missing'))
+        page.run(*page.jobs.get_nowait())
+        self.assertIn(page.text['game_error'], page.html())
+
+    def test_installer_page_removes_only_what_was_ticked_and_confirms_cloud_deletion(self):
+        page, _, calls = self.setup_page(remove=True, installed=True)
+        self.assertEqual(page.status, 2)
+        page.act('delete', None)
+        self.assertTrue(page.jobs.empty())
+        page.act('ask_delete', None)
+        calls.delete_account.assert_not_called()
+        page.act('back', None)
+        page.act('data', True)
+        page.act('remove', None)
+        page.run(*page.jobs.get_nowait())
+        calls.remove_install.assert_called_once_with(page.game, remove_addon=False, remove_data=True)
+        self.assertEqual((page.screen, page.status), ('removed', 0))
+
+    def test_installer_page_falls_back_to_the_plain_window_and_ends_when_closed(self):
+        from installer import setup_page
+        _, _, calls = self.setup_page()
+        with patch.object(setup_page.setup_window, 'show', return_value=7) as plain:
+            self.assertEqual(setup_page.show(calls, setup.TEXT['en'], opener=lambda _: False), 7)
+            with patch.object(setup_page, 'FIRST', .3):
+                self.assertEqual(setup_page.show(calls, setup.TEXT['en'], opener=lambda _: True), 7)
+            self.assertEqual(plain.call_count, 2)
+
+            def visit(url):
+                def close():
+                    import urllib.request
+                    with urllib.request.urlopen(url) as page:
+                        page.read()
+                    origin = url.split('/', 3)
+                    urllib.request.urlopen(urllib.request.Request(url + 'act', b'{"name":"close"}', {
+                        'Content-Type': 'application/json', 'Origin': '/'.join(origin[:3])})).read()
+                threading.Thread(target=close, daemon=True).start()
+                return True
+            self.assertEqual(setup_page.show(calls, setup.TEXT['en'], opener=visit), 0)
+            self.assertEqual(plain.call_count, 2)
 
     def test_a_second_copy_of_the_app_opens_the_home_page_unless_it_is_newer(self):
         here = Path('/Applications/ForeverLink.app')

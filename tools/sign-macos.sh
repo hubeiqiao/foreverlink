@@ -30,6 +30,7 @@ if [[ -d "$framework" ]]; then
     codesign --force --timestamp --options runtime --sign "$identity" "$component"
   done
 fi
+codesign --force --timestamp --options runtime --sign "$identity" "$app/Contents/MacOS/ForeverLinkWindow"
 codesign --force --timestamp --options runtime --entitlements installer/macos.entitlements --sign "$identity" "$app"
 codesign --verify --deep --strict "$app"
 ditto -c -k --keepParent "$app" "$RUNNER_TEMP/app.zip"

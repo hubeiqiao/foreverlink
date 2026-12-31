@@ -1,4 +1,4 @@
-"""The installer window is imported only for a user-initiated, interactive launch."""
+"""The plain installer window, for a computer where the page in setup_page.py cannot open."""
 import queue
 import sys
 import threading
@@ -7,6 +7,7 @@ import webbrowser
 
 COPY = {
     'install': ('Agree and install', '同意并安装'), 'update': ('Update', '更新'), 'remove': ('Remove', '卸载'),
+    'bye': ('You can close this page.', '可以关闭这个页面了。'),
     'cancel': ('Cancel', '取消'), 'change': ('Change', '更改'), 'close': ('Close', '关闭'),
     'open': ('Open ForeverLink', '打开 ForeverLink'), 'addon_only': ('Addon only', '仅安装插件'),
     'title': ('Connect your character to AI', '把你的角色连到 AI'),
@@ -90,6 +91,19 @@ def load_font(path):
         pass  # The system's own Kai face remains.
 
 
+def ask_folder(title, game):
+    """The system's folder dialog, from the main thread."""
+    import tkinter as tk
+    from tkinter import filedialog
+    root = tk.Tk()
+    try:
+        root.withdraw()
+        root.attributes('-topmost', True)
+        return filedialog.askdirectory(parent=root, title=title, mustexist=True, initialdir=game.parent if game else None)
+    finally:
+        root.destroy()
+
+
 class Window:
     def __init__(self, root, setup, t, *, remove=False):
         from tkinter import PhotoImage, ttk
@@ -109,8 +123,6 @@ class Window:
         self.root.bind('<Escape>', lambda _: self.close())
         # Use real buttons, checkboxes and focus rings, including at non-default display scales.
         from tkinter import font
-        # The Chinese game client is set in an Arphic Kai face; its free sibling comes with the installer.
-        load_font(setup.PAYLOAD / 'site/assets/gkai00mp.ttf')
         families = set(font.families(root))
         system = font.nametofont('TkDefaultFont').actual('family')
         self.faces = {zh: next((name for name in names if name in families), system) for zh, names in (
@@ -369,6 +381,9 @@ class Window:
 
 def show(setup, t, *, remove=False):
     import tkinter as tk
+    # The Chinese game client is set in an Arphic Kai face; its free sibling comes with the installer.
+    # macOS shows only fonts that were there before Tk started.
+    load_font(setup.PAYLOAD / 'site/assets/gkai00mp.ttf')
     root = tk.Tk()
     root.withdraw()
     window = Window(root, setup, t, remove=remove)

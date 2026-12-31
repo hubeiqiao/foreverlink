@@ -944,12 +944,22 @@ def delete_account():
         manage_cloud(home / CONFIG, 'delete')
 
 
+def home_url(wait=20):
+    deadline = time.monotonic() + wait
+    while not (url := pair_page.launch_url(permanent_home() / CONFIG, pair_page.PORT)) and time.monotonic() < deadline:
+        time.sleep(1)
+    return url
+
+
 def open_home():
+    from installer.setup_page import app_window
+    if current_app() and (url := home_url()) and app_window(url):
+        return 0
     return pair_page.open_page(permanent_home() / CONFIG, wait=20, serve=False, report_errors=False)
 
 
 def run_window(t, *, remove=False):
-    from installer.setup_window import show
+    from installer.setup_page import show
     return show(sys.modules[__name__], t, remove=remove)
 
 
