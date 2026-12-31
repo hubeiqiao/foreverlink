@@ -17,10 +17,6 @@ import threading
 import time
 
 CREATE_NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0x08000000)
-if getattr(sys, 'frozen', False):
-    # Whatever this app starts can start the app again: a window, the updater, a browser. That copy must unpack its own
-    # files. Otherwise it runs from this one's temporary folder, which is deleted when this one ends.
-    os.environ['PYINSTALLER_RESET_ENVIRONMENT'] = '1'
 SID = re.compile(rb'S-1-(?:\d+-)+\d+')
 
 
@@ -34,9 +30,16 @@ def run(args, **options):
     return subprocess.run(args, **hidden(options))
 
 
+def fresh_env():
+    """For a program that opens this app again. That copy must unpack its own files: this one's temporary folder is
+    deleted when this one ends. The snapshot worker is the exception. It shares the folder, so never set this for
+    the whole helper."""
+    return {**os.environ, 'PYINSTALLER_RESET_ENVIRONMENT': '1'}
+
+
 def launch_window(args, **options):
     """A player-requested native GUI must stay visible even when started from the scheduler."""
-    return subprocess.Popen(args, **options)
+    return subprocess.Popen(args, env=fresh_env(), **options)
 
 
 def check_output(args, **options):

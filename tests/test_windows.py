@@ -625,14 +625,12 @@ class HiddenConsoleTest(unittest.TestCase):
             self.assertEqual(processes.hidden({'creationflags': 0x10}),
                              {'creationflags': 0x10 | processes.CREATE_NO_WINDOW})
 
-    def test_a_program_the_app_starts_can_open_the_app_again(self):
-        """PyInstaller's variables pass down. A new copy would run from this one's folder, which is deleted when it ends."""
-        code = "import os, sys; {}import processes; print(os.environ.get('PYINSTALLER_RESET_ENVIRONMENT'))"
-        folder = Path(processes.__file__).parent
-        env = {key: value for key, value in os.environ.items() if key != 'PYINSTALLER_RESET_ENVIRONMENT'}
-        for frozen, expected in (('sys.frozen = True; ', '1'), ('', 'None')):
-            output = subprocess.check_output([sys.executable, '-c', code.format(frozen)], cwd=folder, env=env, text=True)
-            self.assertEqual(output.strip(), expected)
+    def test_a_program_that_opens_the_app_again_does_not_use_its_temporary_folder(self):
+        with patch.dict(os.environ), patch.object(processes.subprocess, 'Popen') as start:
+            os.environ.pop('PYINSTALLER_RESET_ENVIRONMENT', None)
+            processes.launch_window(['fixture'])
+            self.assertNotIn('PYINSTALLER_RESET_ENVIRONMENT', os.environ)  # The snapshot worker needs the shared folder.
+        self.assertEqual(start.call_args.kwargs['env']['PYINSTALLER_RESET_ENVIRONMENT'], '1')
 
     def test_background_commands_go_through_the_hidden_runner(self):
         # Every console program the background companion or setup can start must use processes.run/check_output.

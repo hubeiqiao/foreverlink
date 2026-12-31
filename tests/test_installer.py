@@ -39,6 +39,7 @@ def system_utility(name):
 
 class InstallerTest(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.dict(os.environ))  # Setup changes its own environment.
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         self.root = Path(scratch.name).resolve()
@@ -604,6 +605,21 @@ class InstallerTest(unittest.TestCase):
             self.assertEqual(setup.main([]), 0)
             window.assert_called_once()
             self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_only_setup_resets_the_environment_for_everything_it_starts(self):
+        seen = []
+
+        def record(*_args, **_options):
+            seen.append(os.environ.get('PYINSTALLER_RESET_ENVIRONMENT'))
+            return 0
+
+        with patch.object(setup, 'FROZEN', True), patch.object(setup.sys, 'platform', 'win32'), patch.object(setup, 'ensure_streams'), \
+                patch.object(setup, 'wow_running', return_value=False), \
+                patch.object(setup, 'run_companion', side_effect=record), patch.object(setup, 'run_window', side_effect=record):
+            for argv in (['--companion'], ['--update']):
+                with patch.dict(os.environ):
+                    setup.main(argv)
+        self.assertEqual(seen, [None, '1'])  # The helper's snapshot worker shares its temporary folder.
 
     def setup_page(self, *, remove=False, installed=False, **api):
         """The installer page and its server, with every installer step replaced."""

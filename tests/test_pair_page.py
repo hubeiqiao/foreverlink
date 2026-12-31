@@ -241,6 +241,7 @@ class PairingPageTests(Settings):
             run.assert_not_called()
             self.assertEqual(self.call('POST', '/uninstall', origin, body=b'csrf=' + session['csrf'].encode())[0].status, 303)
             self.assertEqual(run.call_args.args[0], ['/usr/bin/open', '-n', str(app), '--args', '--remove'])
+            self.assertEqual(run.call_args.kwargs['env']['PYINSTALLER_RESET_ENVIRONMENT'], '1')
 
     def authorize(self):
         url = urlsplit(pair_page.launch_url(self.settings, self.port))

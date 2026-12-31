@@ -1,5 +1,6 @@
 """Synthetic installer transitions and native updater boundaries."""
 import base64
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -10,6 +11,7 @@ from installer import foreverlink_setup as setup
 
 class Updates(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.dict(os.environ))  # Setup changes its own environment.
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         self.root = Path(scratch.name)

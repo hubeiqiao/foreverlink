@@ -1166,6 +1166,8 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ['--companion']:
         return run_companion(argv[1:])
+    if FROZEN:  # Setup starts no worker, but its window or a browser can open this app again.
+        os.environ.update(processes.fresh_env())
     if FROZEN and sys.platform == 'win32':
         if len(argv) == 2 and argv[0] == '--check-update':
             return updater.windows_main(argv[1])
