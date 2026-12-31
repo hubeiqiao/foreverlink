@@ -162,11 +162,6 @@
           "sections": ["legacy", "legacyChallenges", "legacyTrack"], "sent": "always", "how": null, "addon": null
         },
         {
-          "id": "achievements", "name": ["Achievements", "成就"],
-          "what": ["When available, points, completed and total counts, unfinished achievements, categories and individual criteria progress.", "游戏提供时，记录点数、完成数、总数、未完成的成就、分类及各项条件进度。"],
-          "sections": ["achievements"], "sent": "always", "how": null, "addon": null
-        },
-        {
           "id": "collections", "name": ["Collections", "收藏"],
           "what": ["Mounts, companion and battle pets, toys, titles, current title and appearance counts by category.", "坐骑、小宠物、战斗宠物、玩具、头衔、当前头衔和各类外观的数量。"],
           "sections": ["collections", "mountList", "petList", "toyList", "appearances", "titles"], "sent": "always", "how": null, "addon": null
@@ -174,7 +169,7 @@
         {
           "id": "statistics", "name": ["Statistics", "统计数据"],
           "what": ["All counts in the game’s Statistics tab, including kills, deaths, quests, travel and gold.", "游戏统计页的全部计数，包括击杀、死亡、任务、旅行和金币。"],
-          "sections": ["statistics"], "sent": "always", "how": null, "addon": null
+          "sections": ["statistics", "achievements"], "sent": "always", "how": null, "addon": null
         },
         {
           "id": "time", "name": ["Play history", "游玩记录"],

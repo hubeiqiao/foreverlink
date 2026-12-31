@@ -71,8 +71,13 @@ for (const [i, path, home, guide, mac, win, html] of [[0, '/data', en, guideEn, 
   for (const addon of catalog.addons) assert.ok(html.includes(addon.url) && html.includes(addon.adds[i]), addon.id)
   for (const doc of [home, guide, mac, win, html]) {
     assert.ok(doc.split('<footer>')[1].includes('href="' + path + '"'))
-    assert.doesNotMatch(doc, /Terminal|终端|curl -|npm ci|git clone|mac1-|banned|封号/)
+    assert.doesNotMatch(doc, /Terminal|终端|curl -|mac1-/)
+    // Self-hosting commands and the ban answer belong on the home page and nowhere else.
+    if (doc !== home) assert.doesNotMatch(doc, /npm ci|git clone|banned|封号/)
   }
+  assert.match(home, i ? /会不会被封号？/ : /Can it get my account banned\?/)
+  assert.match(home, /npm run deploy -- --self-host/)
+  assert.doesNotMatch(html, /成就|achievement/i)
   for (const doc of [guide, mac, win]) assert.ok(doc.split('<footer>')[0].includes('href="' + path + '"'))
   for (const doc of [html, mac, win]) for (const version of versions) assert.ok(doc.includes(version))
   assert.ok(html.includes('mailto:support@wowforeverlink.com'))
@@ -359,6 +364,11 @@ for (const {lang, home, guide, homePath, armory, features, restart} of [
 }
 
 const config = `{"mcpServers": {"foreverlink": {"type": "http", "url": "${MCP_URL}"}}}`
+const sourceCommands = 'git clone https://github.com/hubeiqiao/foreverlink.git && cd foreverlink\nnpm ci'
+const hostingSnippets = [
+  ['deploy', `${sourceCommands}\nnpm run deploy -- --self-host`],
+  ['source', sourceCommands],
+]
 for (const [lang, home, guide, anchors] of [
   ['en', en, guideEn, ['#self-hosted-cloudflare-setup', '#local-client-setup']],
   ['zh', zh, guideZh, ['#自托管-cloudflare-设置', '#本地客户端设置']],
@@ -367,7 +377,9 @@ for (const [lang, home, guide, anchors] of [
   assert.equal((hosting.match(/<article class="card host-option">/g) ?? []).length, 2, lang)
   for (const anchor of anchors) assert.ok(hosting.includes(`href="${anchor}`) || hosting.includes(`${anchor}"`), anchor)
   assert.ok(guide.includes(`href="${lang === 'en' ? '/' : '/zh'}#hosting"`), lang)
-  assert.doesNotMatch(hosting, /<pre|copy-button/)
+  for (const [kind, value] of hostingSnippets) {
+    assert.ok(hosting.includes(`copy-${kind}"><pre tabindex="0">${value.replaceAll('&', '&amp;')}</pre>`), kind)
+  }
 }
 // Gemini, Grok, Perplexity and Le Chat. ChatGPT connects from its plugin directory, with no URL to paste.
 const remoteUrls = Array(4).fill(['url', MCP_URL])
@@ -395,8 +407,8 @@ const zhSetupCopies = [['url', MCP_URL], ['name', 'ForeverLink'], ['url', MCP_UR
 const useCopies = lang => uses[lang].map(([, , question]) => ['use', question])
 const prompt = `把远程 MCP 服务器 ${MCP_URL} 做成个人插件。id 用 foreverlink，显示名称用 ForeverLink。服务器使用标准 MCP OAuth 登录，不要设置 token 或 header。验证通过后，把它注册到我的个人插件市场。`
 for (const [path, html, lang, expected] of [
-  ['/', en, 'en', [...useCopies('en'), ...remoteUrls, ]],
-  ['/zh', zh, 'zh', [...useCopies('zh'), ...zhSetupCopies, ]],
+  ['/', en, 'en', [...useCopies('en'), ...remoteUrls, ...hostingSnippets]],
+  ['/zh', zh, 'zh', [...useCopies('zh'), ...zhSetupCopies, ...hostingSnippets]],
   ['/guide', guideEn, 'en', [...remoteUrls, ...useCopies('en'), ['shortcuts', shortcutPrompts.en]]],
   ['/zh/guide', guideZh, 'zh', [...zhSetupCopies, ...useCopies('zh'), ['shortcuts', shortcutPrompts.zh]]],
 ]) {
@@ -925,7 +937,26 @@ async function checkSetupInChrome() {
             cards.map(card => card.getBoundingClientRect().top))
           assert.equal(tops.length, 2)
           assert.equal(tops[0] === tops[1], viewportWidth === 1440, path)
-          assert.equal(await rendered.locator('#hosting .host-link:visible').count(), 2)
+          for (const [kind, expected] of hostingSnippets) {
+            const block = rendered.locator(`#hosting .copy-${kind}`)
+            const pre = block.locator('pre')
+            assert.ok(await pre.evaluate(element => {
+              const style = getComputedStyle(element)
+              const overflows = element.scrollWidth > element.clientWidth
+              element.scrollLeft = element.scrollWidth
+              return style.whiteSpace === 'pre' && style.overflowX === 'auto' && (!overflows || element.scrollLeft > 0)
+            }), `${path} ${viewportWidth} ${kind}`)
+            const copy = block.locator('button')
+            assert.ok(await copy.isVisible(), kind)
+            assert.ok((await copy.boundingBox()).height >= hit, kind)
+            assert.ok(await copy.evaluate(button => {
+              const codeBox = button.previousElementSibling.getBoundingClientRect()
+              const buttonBox = button.getBoundingClientRect()
+              return buttonBox.top >= codeBox.bottom - 0.5 && Math.abs(buttonBox.right - codeBox.right) <= 0.5
+            }), `${path} ${viewportWidth} ${kind}`)
+            await copy.click()
+            assert.equal(await rendered.evaluate(() => window.copyValue), expected, kind)
+          }
         }
         for (const [id, name, url, menus] of remoteApps) {
           await rendered.locator(`label[for="app-${id}"]`).click()
@@ -1080,7 +1111,7 @@ for (const html of [en, zh]) {
   for (const type of ['Organization', 'WebSite', 'SoftwareApplication', 'FAQPage']) assert.ok(types.includes(type), type)
   const faq = ldJson['@graph'].find(node => node['@type'] === 'FAQPage').mainEntity
   assert.equal(faq.length, (html.match(/<details><summary>/g) || []).length)
-  assert.equal(faq.length, 12)
+  assert.equal(faq.length, 13)
   // The Statistics tab counts one or two bosses per dungeon, so the page never promises every boss.
   const totals = faq.find(item => /Statistics tab|统计面板/.test(item.acceptedAnswer.text)).acceptedAnswer.text
   assert.match(totals, /one or two bosses per dungeon|每个副本一般只统计一两个首领/)
@@ -1193,8 +1224,8 @@ assert.doesNotMatch(llmsBody, oldFlow)
 assert.ok(llmsBody.includes('Windows details (https://github.com/hubeiqiao/foreverlink/blob/main/docs/WINDOWS.md)'))
 assert.doesNotMatch(llmsBody, mainlandApps)
 assert.doesNotMatch(llmsBody, /ForeverLinkCopy|foreverlinkCopy|Copied/)
-assert.ok(llmsBody.includes('Email feedback (mailto:support@wowforeverlink.com)'))
-assert.ok(llmsBody.includes('发邮件反馈 (mailto:support@wowforeverlink.com)'))
+assert.ok(llmsBody.includes('Email support@wowforeverlink.com (mailto:support@wowforeverlink.com) or open an issue on GitHub (https://github.com/hubeiqiao/foreverlink/issues)'))
+assert.ok(llmsBody.includes('在 GitHub (https://github.com/hubeiqiao/foreverlink/issues) 提 issue'))
 const sitemap = await (await get('/sitemap.xml')).text()
 assert.match(sitemap, /hreflang="zh-CN" href="https:\/\/wowforeverlink\.com\/zh"/)
 assert.match(sitemap, /<loc>https:\/\/wowforeverlink\.com\/zh\/privacy<\/loc>/)
@@ -1637,8 +1668,8 @@ eval "$(cat)"
     })
     assert.doesNotMatch(blocks[0][1], /joespeaking|private server|私服/i)
   }
-  for (const [html, questions] of [[en, ['Why do I need the ForeverLink client?', 'Does it read game memory?', 'How do I update ForeverLink?', 'Does it work with Claude?', 'Is ForeverLink free?']],
-    [zh, ['为什么要装 ForeverLink 客户端？', '会读取游戏内存吗？', '怎么更新 ForeverLink？', '能用 Claude 吗？', 'ForeverLink 免费吗？']]]) {
+  for (const [html, questions] of [[en, ['Why do I need the ForeverLink client?', 'Is it safe? Does it read game memory?', 'Can it get my account banned?', 'How do I update ForeverLink?', 'Does it work with Claude?', 'Is ForeverLink free?']],
+    [zh, ['为什么要装 ForeverLink 客户端？', '安全吗？会读取游戏内存吗？', '会不会被封号？', '怎么更新 ForeverLink？', '能用 Claude 吗？', 'ForeverLink 免费吗？']]]) {
     for (const question of questions) assert.ok(html.includes(`<summary>${question}</summary>`), question)
   }
   assert.doesNotMatch(en.replace(/<head>[\s\S]*?<\/head>/, ''), mainlandApps)

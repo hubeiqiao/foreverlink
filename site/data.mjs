@@ -20,7 +20,7 @@ export function dataBody(zh) {
   const groups = catalog.groups.filter(g => g.rows[0].sent !== 'never')
   const local = catalog.groups.filter(g => g.rows[0].sent === 'never')
   const row = r => `<div class="record"><dt>${r.name[i]}${r.addon ? `<a href="#addon-${r.addon}">${label(byId.get(r.addon))}</a>` : ''}</dt>
-    <dd>${r.what[i]}${r.sent === 'not_in_china' ? ` <strong>${zh ? '中国大陆客户端不发送此项。' : 'Not sent by China clients.'}</strong>` : ''}
+    <dd>${r.what[i]}${r.sent === 'not_in_china' ? ` ${zh ? '部分地区不发送。' : 'Not sent in every region.'}` : ''}
     ${r.how ? `<p>${r.how[i]}</p>` : ''}</dd></div>`
   const links = [['records', zh ? '同步内容' : 'Synced data'], ['addons', zh ? '支持的插件' : 'Supported addons'],
     ['local', zh ? '仅限本机' : 'Local only'], ['updates', zh ? '更新' : 'Updates'], ['removal', zh ? '启动与卸载' : 'Startup and removal']]

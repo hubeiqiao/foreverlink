@@ -65,6 +65,8 @@ https://github.com/user-attachments/assets/9fe9014c-0eaf-4876-add5-532d7f06450b
 
 这是非官方的玩家项目，与暴雪娱乐无关。见[暴雪政策](#暴雪政策)。
 
+**会被封号吗？** 插件只用正常的插件 API。ForeverLink 客户端读取游戏日志、SavedVariables 和已安装插件的目录数据，并写入插件的 `Helper.lua` 标记，让插件识别已安装的 ForeverLink 客户端。它从不读取内存、注入代码、发送按键，也不会替你玩。客户端由你自己安装，每个 AI 都要你批准才能连接。在国服只保留你自己角色的数据，不保留队友的。全部代码以 MIT 许可证[在 GitHub 公开](https://github.com/hubeiqiao/foreverlink)，谁都可以查看它读什么、发什么，也可以自己部署。暴雪没有批准 ForeverLink，规则怎么适用由暴雪决定。国服运营方会处罚使用某些第三方数据 App 的账号，ForeverLink 也会发送游戏数据。详见[暴雪政策](#暴雪政策)。
+
 **[ForeverLink 会读取什么](https://wowforeverlink.com/zh/data)** 列出各项同步内容、其他插件能提供的资料和只留在本机的数据。客户端和插件都不会自行更新。[查看最新版本、更新和卸载方法](https://wowforeverlink.com/zh/data#updates) · [邮件反馈](mailto:support@wowforeverlink.com)
 
 ## 可以问什么
@@ -325,6 +327,10 @@ ForeverLink 读的是你自己电脑上的游戏数据，国服和美服、欧�
 - 你自己的市场价格来自你在游戏里做的扫描。支持的查询也可能显示 TradeSkillMaster 的区域参考价。打开拍卖行时，ForeverLink 插件会查询一次你自己的上架物品，从不搜索市场。
 
 暴雪的[最终用户许可协议](https://www.blizzard.com/en-us/legal/08b946df-660a-40e4-a072-1fbde65173b1/blizzard-end-user-license-agreement)限制读取或收集平台数据的未授权软件。使用 ForeverLink 前，请先了解你所玩服务的规则。暴雪可能修改或移除本项目依赖的插件 API。
+
+暴雪没有明确批准读取游戏文件的ForeverLink 客户端。它的[服务终止协议](https://www.blizzard.com/en-gb/legal/b8a1574a-8137-44ad-acf0-11c92e90b26f/null)禁止“拦截、‘挖掘’或以其他方式从游戏中或通过游戏收集信息”的第三方软件。我们的理解是，这一条针对的是读取内存或网络流量的工具，ForeverLink 两样都不读。它没有点名日志读取工具，具体如何适用由暴雪决定。使用 ForeverLink 的风险由你自己承担。如果暴雪要求这类工具停止，本项目会照办。
+
+国服运营方在 [2026 年 12 月 23 日的公告](https://ds.163.com/feed/6b2b7f2587dbcb2cef22f10a/)中说明，有账号因游戏时运行第三方传输、储存数据的 App，或上传含其他玩家数据的日志而被封停。公告没有点名任何 App。ForeverLink 会传输游戏数据，没有获得运营方授权。对国服角色，它不保存其他玩家的战斗数据。
 
 ## 常见问题
 
