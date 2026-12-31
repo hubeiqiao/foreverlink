@@ -6,16 +6,18 @@ import webbrowser
 
 
 COPY = {
-    'install': ('Install', '安装'), 'update': ('Update', '更新'), 'remove': ('Remove', '卸载'),
+    'install': ('Agree and install', '同意并安装'), 'update': ('Update', '更新'), 'remove': ('Remove', '卸载'),
     'cancel': ('Cancel', '取消'), 'change': ('Change', '更改'), 'close': ('Close', '关闭'),
     'open': ('Open ForeverLink', '打开 ForeverLink'), 'addon_only': ('Addon only', '仅安装插件'),
-    'title': ('WoW Forever', '魔兽世界：无限'),
+    'title': ('Connect your character to AI', '把你的角色连到 AI'),
+    'next': ('Log in to WoW Forever. Click “Client installed: save character” in the ForeverLink guide or type /reload.',
+             '登录《魔兽世界：无限》，在 ForeverLink 教程里点「客户端已装好，保存角色」，或输入 /reload。'),
     'startup': ('Install the WoW addon and desktop helper. The helper starts now and whenever you sign in.',
                 '将安装游戏插件和桌面客户端。客户端会立即启动，以后每次登录电脑时自动启动。'),
     'disclosure': ('The helper sends character, inventory, quest, auction and combat data to ForeverLink Cloud for ChatGPT '
-                   'and other AI apps you connect. Boss fights include group names and combat numbers except on China clients.',
+                   'and other AI apps you connect. Boss fights include group names and combat numbers (not in every region).',
                    '客户端会将角色、物品、任务、拍卖和战斗数据发送到 ForeverLink 云端。经你授权后，ChatGPT 等 AI 应用可读取这些数据。'
-                   '首领战还会发送队友名字和战斗数据，国服客户端不发送这些队友信息。'),
+                   '首领战还会发送队友名字和战斗数据（部分地区不发送）。'),
     'offline': ('The addon alone sends nothing.', '单独使用插件不会发送数据。'),
     'keep': ('Addon only leaves the existing helper and sync settings unchanged.', '仅安装插件会保留现有客户端和同步设置。'),
     'data': ('What gets synced', '查看同步内容'), 'privacy': ('Privacy policy', '隐私政策'),
@@ -29,7 +31,7 @@ COPY = {
     'task': ('Setting up sign-in startup…', '正在设置登录时自动启动…'),
     'start': ('Starting ForeverLink…', '正在启动 ForeverLink…'),
     'opening': ('Opening ForeverLink…', '正在打开 ForeverLink…'),
-    'done': ('Done', '完成'), 'addon_done': ('Addon ready', '插件已就绪'),
+    'done': ('ForeverLink is ready', '装好了'), 'addon_done': ('Addon ready', '插件已就绪'),
     'restart': ('Quit WoW completely and reopen it to load the addon.', '请完全退出游戏后重新打开，以加载插件。'),
     'shortcut_error': ('To add the missing desktop shortcut, run setup again.', '请重新打开安装程序来补上桌面快捷方式。'),
     'remove_title': ('Remove ForeverLink?', '卸载 ForeverLink？'),
@@ -84,13 +86,68 @@ class Window:
         self.root.resizable(False, False)
         self.root.protocol('WM_DELETE_WINDOW', self.close)
         self.root.bind('<Escape>', lambda _: self.close())
-        self.body = ttk.Frame(root, padding=(26, 20, 26, 22))
+        # Use real buttons, checkboxes and focus rings, including at non-default display scales.
+        from tkinter import font
+        # The Chinese game client is set in a Kai face. Windows and macOS each bring their own.
+        families = set(font.families(root))
+        system = font.nametofont('TkDefaultFont').actual('family')
+        self.faces = {zh: next((name for name in names if name in families), system) for zh, names in (
+            (True, ('KaiTi', 'Kaiti SC', 'STKaiti', 'Songti SC')), (False, ('Palatino Linotype', 'Palatino', 'Georgia')))}
+        self.style = style = ttk.Style(root)
+        if 'clam' in style.theme_names():
+            style.theme_use('clam')
+        ink, gold, ground, bronze = '#f7ead0', '#ffd24a', '#23190f', '#bc8d48'
+        root.configure(background=bronze)
+        style.configure('.', foreground=ink, background=ground, bordercolor=bronze, focuscolor='#fff3c4')
+        style.configure('TButton', padding=(9, 6), background='#45311a', foreground=ink,
+                        lightcolor='#957247', darkcolor='#170e07')
+        style.map('TButton', background=[('pressed', '#221609'), ('active', '#644721')])
+        style.configure('Primary.TButton', foreground=gold, background='#891708', lightcolor='#df6446',
+                        padding=(16, 8))
+        style.map('Primary.TButton', background=[('pressed', '#600d03'), ('active', '#b82911')])
+        style.configure('TCheckbutton', indicatorbackground='#130e08', indicatorforeground=gold)
+        style.map('TCheckbutton', background=[('active', '#45311a')], foreground=[('active', gold)])
+        style.configure('Horizontal.TProgressbar', background='#a24edd', troughcolor='#0c0804')
+        style.configure('Heading.TLabel', foreground=gold)
+        style.configure('Brand.TLabel', font=('Georgia', 16, 'bold'), foreground=gold)
+        border = ttk.Frame(root, padding=5, borderwidth=3, relief='ridge')
+        border.pack(padx=3, pady=3, fill='both', expand=True)
+        self.body = ttk.Frame(border, padding=(18, 10, 18, 14))
         self.body.pack(fill='both', expand=True)
-        self.width = round(root.winfo_fpixels('415p'))
+        self.width = min(round(root.winfo_fpixels('375p')), root.winfo_screenwidth() - 86)
+        self.banner = self.artwork() if not remove else None
         self.icon = PhotoImage(file=str(setup.PAYLOAD / 'public/icon.png')).subsample(14)
         if sys.platform == 'win32':
             root.iconphoto(True, self.icon)
         self.render()
+
+    def artwork(self):
+        """Tk 8.6 needs a PNG. A smaller screen keeps the entire consent form in view."""
+        import tkinter as tk
+        if self.root.winfo_screenheight() < self.root.winfo_fpixels('620p'):
+            return None
+        assets = self.api.PAYLOAD / 'site/assets'
+        try:
+            banner = tk.PhotoImage(file=str(assets / 'setup.png'))
+            if banner.width() <= self.width:
+                return banner
+        except tk.TclError:
+            pass
+        try:
+            from PIL import Image, ImageOps, ImageTk
+            with Image.open(assets / 'hero.jpg') as image:
+                cropped = ImageOps.fit(image, (self.width, round(self.width * .29)), centering=(.8, .34))
+                return ImageTk.PhotoImage(cropped)
+        except (ImportError, OSError, tk.TclError):
+            return None
+
+    def brand(self):
+        top = self.row()
+        self.ttk.Label(top, image=self.icon).pack(side='left')
+        self.ttk.Button(top, text='English' if self.zh else '简体中文', command=self.toggle).pack(side='right')
+        self.ttk.Label(top, text='ForeverLink', style='Brand.TLabel').pack(expand=True)
+        if self.banner and not self.remove:
+            self.ttk.Label(self.body, image=self.banner).pack(pady=(0, 10))
 
     def close(self):
         if not self.busy:
@@ -101,13 +158,9 @@ class Window:
             child.destroy()
 
     def label(self, key, *, heading=False):
-        from tkinter import font
-        options = {}
-        if heading:
-            face = font.nametofont('TkDefaultFont')
-            options['font'] = (face.actual('family'), 19, 'bold')
-        label = self.ttk.Label(self.body, text=self.text[key], justify='left', wraplength=self.width, **options)
-        label.pack(anchor='w', pady=(0, 10))
+        label = self.ttk.Label(self.body, text=self.text[key], justify='center' if heading else 'left',
+                               style='Heading.TLabel' if heading else 'TLabel', wraplength=self.width)
+        label.pack(anchor='center' if heading else 'w', pady=(0, 6))
         return label
 
     def row(self):
@@ -116,22 +169,26 @@ class Window:
         return frame
 
     def button(self, row, key, action, side='left'):
-        button = self.ttk.Button(row, text=self.text[key], command=action)
-        button.pack(side=side, padx=(0, 5))
+        primary = key in ('install', 'update', 'open') or (key == 'remove' and self.remove)
+        button = self.ttk.Button(row, text=self.text[key], command=action,
+                                 style='Primary.TButton' if primary else 'TButton')
+        button.pack(side=side, padx=4, expand=side == 'top')
         return button
 
     def render(self):
         import tkinter as tk
         self.clear()
         self.text = words(self.zh)
-        top = self.row()
-        self.ttk.Label(top, image=self.icon).pack(side='left', padx=(0, 10))
-        self.ttk.Label(top, text=self.text['remove_title'] if self.remove else self.text['title'],
-                       font=('Segoe UI' if sys.platform == 'win32' else 'Helvetica Neue', 19, 'bold')).pack(side='left')
-        self.ttk.Button(top, text='English' if self.zh else '简体中文', command=self.toggle).pack(side='right')
+        face, size = self.faces[self.zh], 14 if sys.platform == 'darwin' else 11
+        self.style.configure('.', font=(face, size))
+        self.style.configure('Primary.TButton', font=(face, size + 1, 'bold'))
+        self.style.configure('Heading.TLabel', font=(face, size + 6, 'bold'))
+        self.brand()
+        self.label('remove_title' if self.remove else 'title', heading=True)
         if self.remove:
             self.label('remove_what')
-            self.addon, self.data = tk.BooleanVar(), tk.BooleanVar()
+            if not hasattr(self, 'addon'):
+                self.addon, self.data = tk.BooleanVar(), tk.BooleanVar()
             if self.game:
                 self.ttk.Checkbutton(self.body, text=self.text['remove_addon'], variable=self.addon).pack(anchor='w')
                 self.ttk.Label(self.body, text=str(self.game), wraplength=self.width).pack(anchor='w', pady=(0, 6))
@@ -140,7 +197,7 @@ class Window:
             self.label('deleted' if self.deleted else 'cloud')
             actions = self.row()
             if not self.deleted:
-                self.button(actions, 'delete', self.delete)
+                self.button(self.row(), 'delete', self.delete, 'top')
             self.button(actions, 'remove', self.uninstall, 'right')
             self.button(actions, 'cancel', self.close, 'right')
             return
@@ -155,11 +212,10 @@ class Window:
         self.button(folder, 'change', self.change, 'right')
         self.ttk.Label(folder, text=str(self.game) if self.game else self.text['choose'],
                        wraplength=self.width - 105).pack(side='left', fill='x', expand=True)
-        self.ttk.Separator(self.body).pack(fill='x', pady=10)
+        primary = self.button(self.row(), 'update' if self.installed else 'install', lambda: self.install(False), 'top')
         actions = self.row()
         if self.installed and sys.platform == 'darwin':
             self.button(actions, 'remove', self.confirm_removal)
-        primary = self.button(actions, 'update' if self.installed else 'install', lambda: self.install(False), 'right')
         primary.configure(default='active')
         primary.bind('<Return>', lambda _: self.install(False))
         self.button(actions, 'addon_only', lambda: self.install(True), 'right')
@@ -190,6 +246,8 @@ class Window:
         from tkinter import messagebox
         self.busy = True
         self.clear()
+        if self.banner and not self.remove:
+            self.ttk.Label(self.body, image=self.banner).pack(pady=(0, 12))
         label = self.label(first, heading=True)
         bar = self.ttk.Progressbar(self.body, mode='indeterminate', length=self.width)
         bar.pack(pady=8)
@@ -243,9 +301,13 @@ class Window:
         def done(notes):
             self.status = 0
             self.clear()
+            if self.banner:
+                self.ttk.Label(self.body, image=self.banner).pack(pady=(0, 12))
             self.label('addon_done' if addon_only else 'done', heading=True)
             for note in notes:
                 self.label(note)
+            if not addon_only:
+                self.label('next')
             row = self.row()
             if not addon_only:
                 self.button(row, 'open', self.open, 'right').configure(default='active')

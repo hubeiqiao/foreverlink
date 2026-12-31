@@ -638,6 +638,15 @@ class InstallerTest(unittest.TestCase):
             setup.sys.stderr.close()
             setup.sys.stdout.close()
 
+    def test_setup_consent_and_next_click(self):
+        from installer.setup_window import words
+        for zh, consent, heading in ((True, '同意并安装', '把你的角色连到 AI'),
+                                     (False, 'Agree and install', 'Connect your character to AI')):
+            copy = words(zh)
+            self.assertEqual(copy['install'], consent)
+            self.assertEqual(copy['title'], heading)
+            self.assertIn('/reload', copy['next'])
+
     def test_consent_is_bilingual_and_separates_both_removal_choices(self):
         from installer.setup_window import words
         en, zh = words(False), words(True)

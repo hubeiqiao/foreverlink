@@ -319,6 +319,150 @@ class PairingPageTests(Settings):
                 'apps': [{'name': 'ChatGPT', 'connected_at': now * 1000}], 'received': {'bags': (now - 30) * 1000},
                 'linked_computers': 2, 'latest_helper': '0.0.0', 'latest_addon': '0.0.0', 'secret': TOKEN}
 
+    def test_portal_catalog_and_presets(self):
+        import home_page
+        catalog = home_page.load_catalog()
+        summary = self.home_fixture()
+        with patch('cloud_client.cloud_request', return_value=summary), patch('home_page.load_catalog', return_value=catalog):
+            response, page = self.call('GET', '/')
+        self.assertEqual(response.getheader('Referrer-Policy'), 'no-referrer')
+        self.assertIn("img-src 'self' data: wow.zamimg.com;", response.getheader('Content-Security-Policy'))
+        self.assertIn("img-src 'self' data: https://wow.zamimg.com", page)
+        self.assertEqual(page.count('class="sl"'), 6)
+        self.assertIn('prefers-reduced-motion', page)
+        for group in catalog['groups']:
+            for row in group['rows']:
+                self.assertEqual(page.count(f'data-row="{row["id"]}"'), 1, row['id'])
+        for key in ('chatgpt', 'claude', 'gemini', 'grok', 'perplexity', 'lechat', 'qwen', 'workbuddy', 'doubao', 'kimi'):
+            self.assertIn(f'data-logo="{key}"', page)
+            if key != 'chatgpt':
+                self.assertIn('/guide#app-' + key, page)
+        self.assertNotIn('Its AI can read', page)
+        self.assertNotIn('style="', page)
+
+    def test_daily_versions_and_summary_cache(self):
+        import home_page
+        summary = self.home_fixture()
+        cache = load_config(self.settings).state_dir / 'latest-versions.json'
+        with patch('cloud_client.cloud_request', return_value=summary) as remote:
+            self.call('GET', '/')
+            data = json.loads(cache.read_text())
+            self.assertEqual(data, dict(helper='0.0.0', addon='0.0.0', at=data['at']))
+            self.assertLess(abs(data['at'] - time.time()), 5)
+            home_page.check_versions(self.settings)
+            self.assertEqual(remote.call_count, 1)
+            cache.unlink()
+            remote.return_value = {'latest_helper': 'bad', 'latest_addon': '0.0.1'}
+            home_page.check_versions(self.settings)
+            home_page.check_versions(self.settings)
+            self.assertEqual(remote.call_count, 2)
+            self.assertFalse(cache.exists())
+
+    def home_action(self, path, page, **fields):
+        csrf = re.search(r'name="csrf" value="([\w-]+)"', page)[1]
+        return self.call('POST', path, {'Origin': f'http://127.0.0.1:{self.port}'},
+                         body=urlencode(dict(csrf=csrf, **fields)).encode())[0].status
+
+    def test_home_delete_requires_current_owner_and_confirmation(self):
+        summary = self.home_fixture()
+        with patch('cloud_client.cloud_request', side_effect=[summary, None]) as remote:
+            page = self.call('GET', '/')[1]
+            session = self.server.sessions[self.cookie.split('=', 1)[1]]
+            session['until'] = deadline = time.monotonic() + 20
+            self.assertIn('action="/delete-account"', page)
+            self.assertEqual(self.home_action('/delete-account', page), 403)
+            self.assertEqual(self.home_action('/delete-account', page, confirm='yes'), 303)
+            self.assertLessEqual(session['until'], deadline)
+            self.assertEqual(self.home_action('/delete-account', page, confirm='yes'), 403)
+            self.assertNotIn('cloud_token', json.loads(self.settings.read_text()))
+            self.assertEqual(remote.call_args.args[1:3], ('/v1/accounts/me', 'DELETE'))
+            page = self.call('GET', '/')[1]
+            self.assertNotIn('FixtureMage', page)
+            self.assertIn('Cloud account deleted', page)
+
+    def test_home_keeps_owner_check_when_local_inventory_is_unreadable(self):
+        summary = self.home_fixture()
+        with patch('cloud_client.cloud_request', return_value=summary), patch('home_page.addon_status', side_effect=OSError):
+            self.assertIn('FixtureMage', self.call('GET', '/')[1])
+            data = json.loads(self.settings.read_text())
+            self.settings.write_text(json.dumps({**data, 'cloud_token': 'synthetic-changed'.ljust(64, 'x')}))
+            self.assertFalse('FixtureMage' in self.call('GET', '/')[1])
+
+    def test_reader_removal_uses_the_answering_origin_without_a_link_or_upload_token(self):
+        import cloud_client
+        origin = 'https://cloud.fixture.example'
+        proof = 'fixture.' + 'x' * 102
+        with patch('cloud_client.urllib.request.build_opener') as opener:
+            send = opener.return_value.open
+            send.return_value.__enter__.return_value.status = 200
+            cloud_client.remove_reader(origin, proof)
+            request = send.call_args.args[0]
+            self.assertEqual(request.full_url, origin + '/computer/remove')
+            self.assertEqual(request.data, ('t=' + proof).encode())
+            self.assertEqual(request.get_header('Origin'), origin)
+            self.assertIsNone(request.get_header('Authorization'))
+            self.assertEqual(request.get_header('User-agent'), 'ForeverLink/1.0')
+
+    def test_home_reader_without_direct_grants(self):
+        summary = self.home_fixture()
+        proof = 'fixture.' + 'x' * 102
+        summary.update(apps=[], readers=[{'linked_at': 1000000000000, 'remove': proof}])
+        with patch('cloud_client.cloud_request', return_value=summary), patch('pair_page.remove_reader', create=True) as remove:
+            page = self.call('GET', '/')[1]
+            self.assertIn('Its AI can read this computer', page)
+            self.assertNotIn(proof, page)
+            self.assertNotIn('data-status="no_ai"', page)
+            self.assertEqual(self.home_action('/remove-reader', page, reader='0'), 403)
+            self.assertEqual(self.home_action('/remove-reader', page, reader='0', confirm='yes'), 303)
+            remove.assert_called_once()
+            self.assertNotIn('Its AI can read', self.call('GET', '/')[1])
+
+    def test_home_updater_click_then_fallback(self):
+        from unittest.mock import Mock
+        summary = self.home_fixture()
+        summary.update(latest_helper='9.9.9')
+        updater = Mock()
+        updater.start.return_value = False
+        with patch.dict('sys.modules', updater=updater), patch('cloud_client.cloud_request', return_value=summary):
+            page = self.call('GET', '/')[1]
+            self.assertIn('ForeverLink has a new version', page)
+            self.assertIn('action="/update"', page)
+            updater.start.assert_not_called()
+            self.assertEqual(self.press('/update', {'Origin': 'null'})[0].status, 403)
+            self.assertEqual(self.press('/update')[0].status, 303)
+            updater.start.assert_called_once_with()
+            self.assertIn('/download/mac/start', self.call('GET', '/')[1] if pair_page.sys.platform == 'darwin'
+                          else pair_page.home_page.download_url('macOS', False))
+            self.assertIn('/zh/download/windows/start', pair_page.home_page.download_url('Windows', True))
+
+    def test_home_update_available_only_for_helper_and_explicit_click(self):
+        from unittest.mock import Mock
+        updater = Mock()
+        summary = self.home_fixture()
+        with patch.dict('sys.modules', updater=updater), patch('cloud_client.cloud_request', return_value=summary):
+            summary.update(latest_addon='9.9.9')
+            page = self.call('GET', '/')[1]
+            self.assertIn('CurseForge → World of Warcraft → Forever → ForeverLink → Update', page)
+            self.assertNotIn('action="/update"', page)
+            self.assertEqual(self.press('/update')[0].status, 403)
+            self.authorize()
+            summary.update(latest_helper='9.9.9', apps=[], linked_computers=0)
+            page = self.call('GET', '/')[1]
+            self.assertIn('ForeverLink has a new version', page)
+            updater.start.assert_not_called()
+            self.assertEqual(self.press('/update')[0].status, 303)
+            updater.start.assert_called_once_with()
+            self.assertIn('Check the update window', self.call('GET', '/')[1])
+
+    def test_malformed_reader_rows_are_not_access_evidence(self):
+        summary = self.home_fixture()
+        summary.update(readers=['bad', {'remove': 'invalid'}], apps=[])
+        with patch('cloud_client.cloud_request', return_value=summary):
+            page = self.call('GET', '/')[1]
+            self.assertIn('FixtureMage', page)
+            self.assertNotIn('action="/remove-reader"', page)
+            self.assertNotIn('Its AI can read', page)
+
     def test_home_missing_catalog_and_snapshot_evidence(self):
         import home_page
         summary = self.home_fixture()

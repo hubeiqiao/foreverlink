@@ -520,9 +520,10 @@ export class CloudAccount extends DurableObject {
 
   // Read only owner records. A normal LiveState constructor creates tables, prunes history and schedules
   // alarms, even on a cold read. Reuse its checkpoint/delta decoder without running any of that maintenance.
-  homeSummary(upload) {
+  homeSummary(upload, versionsOnly = false) {
     const account = this.#account()
     if (!this.#owns(account, upload) || account.armory) return null
+    if (versionsOnly) return {}
     const now = Date.now()
     const apps = []
     for (const [, grant] of this.#kv.list({prefix: 'grant:'})) {
@@ -532,13 +533,16 @@ export class CloudAccount extends DurableObject {
       apps.push({name: appName(grant), connected_at: connected > 0 && connected <= now ? connected : null})
       if (apps.length === 64) break
     }
-    const computers = new Set(this.#computers())
+    const computers = new Set(this.#computers()), incoming = []
     const keys = signingKeys(this.env)
     for (const [key, reader] of this.#kv.list({prefix: 'reader:'})) {
-      if (reader.usedAt + refreshTTL > now && keys.some(k => k.id === reader.keyId)) computers.add(key.slice(7))
+      if (reader.usedAt + refreshTTL > now && keys.some(k => k.id === reader.keyId)) {
+        computers.add(key.slice(7))
+        if (reader.nonce && !this.#reviewer()) incoming.push([key.slice(7), reader.nonce, reader.createdAt])
+      }
     }
     const characters = [], received = {}, observed = {}
-    const result = {characters, received, observed, apps, linked_computers: computers.size,
+    const result = {characters, received, observed, apps, incoming, linked_computers: computers.size,
       sync_stopped: Boolean(this.#usage().uploadFailure)}
     const {sql} = this.ctx.storage
     if (!sql.exec("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='live'").toArray().length) return result

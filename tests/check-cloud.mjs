@@ -682,6 +682,9 @@ await test('owner home summary is bounded, read-only and separate from app acces
   assert.deepEqual(empty.characters, [])
   assert.deepEqual(empty.apps, [])
   assert.equal(empty.linked_computers, 0)
+  assert.deepEqual(empty.readers, [])
+  const versions = await f.request(path + '?versions=1', {headers: auth(owner.upload_token)})
+  assert.deepEqual(await versions.json(), {latest_helper: empty.latest_helper, latest_addon: empty.latest_addon})
   assert.equal(empty.latest_helper, helperRelease.version)
   assert.equal(empty.latest_addon, (await readFile(join(project, 'addon/ForeverLink/ForeverLink.toc'), 'utf8')).match(/^## Version: (\S+)/m)[1])
   const link = async callback => f.link(owner, await (await f.register(callback)).json())
@@ -7618,6 +7621,20 @@ const linked = async f => {
   assert.equal((await c.accept(await c.offer(), b)).response.status, 200)
   return {...c, b}
 }
+
+await test('owner home shows only incoming access and supports removing it', () => runtime(async f => {
+  const {a, b} = await linked(f)
+  const summary = async owner => (await f.request('/v1/accounts/me/summary', {headers: auth(owner.token)})).json()
+  assert.deepEqual((await summary(a)).readers, [])
+  const {readers} = await summary(b)
+  assert.equal(readers.length, 1)
+  assert.ok(readers[0].linked_at > 0)
+  assert.deepEqual(Object.keys(readers[0]).sort(), ['linked_at', 'remove'])
+  const result = await f.fieldPost('/computer/remove', {t: readers[0].remove}, {Origin: host})
+  assert.equal(result.status, 200)
+  assert.deepEqual((await summary(b)).readers, [])
+  assert.equal((await summary(a)).linked_computers, 0)
+}, connectVars))
 
 await test('second computer: one approval lets the connected app read whichever computer is played', () => runtime(async f => {
   const c = await computers(f), {a} = c, b = await c.b()

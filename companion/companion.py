@@ -330,7 +330,7 @@ def run(args):
                     return
                 if refresh_snapshot(config, current, retry=retry) and config.cloud:
                     try:
-                        mark_helper(config.game)
+                        mark_helper(config.game, config.state_dir)
                     except OSError as error:
                         print(f'Could not update the addon marker ({upload_status(error)})', file=sys.stderr)
                 if not retry.delay:

@@ -64,10 +64,24 @@ async function signup(req, env) {
 async function homeSummary(req, env) {
   const token = await ownerToken(req, env)
   if (!token) return uploadDenied()
-  const summary = await accountStub(env, token.account).homeSummary(token.hash)
-  if (!summary) return uploadDenied()
-  return json(200, {...summary, latest_helper: helperRelease.version,
-    latest_addon: addonToc.match(/^## Version: (\S+)/m)?.[1] ?? null})
+  const url = new URL(req.url)
+  const versionsOnly = url.searchParams.get('versions') === '1'
+  const result = await accountStub(env, token.account).homeSummary(token.hash, versionsOnly)
+  if (!result) return uploadDenied()
+  const versions = {latest_helper: helperRelease.version, latest_addon: addonToc.match(/^## Version: (\S+)/m)?.[1] ?? null}
+  if (versionsOnly) return json(200, versions)
+  // Keep account keys inside the Worker. Both sides must still agree on the link.
+  const {incoming, ...summary} = result
+  if (incoming) {
+    const readers = []
+    for (const [id, nonce, linked_at] of incoming) {
+      if (await accountStub(env, id).hasComputer(token.account, nonce)) {
+        readers.push({linked_at, remove: await sealComputer(env, url.origin, 'remove', [id, token.account, nonce])})
+      }
+    }
+    summary.readers = readers
+  }
+  return json(200, {...summary, ...versions})
 }
 
 async function pair(req, env) {
