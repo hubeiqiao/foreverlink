@@ -3,7 +3,7 @@
 import {afterCut} from './auction-deposits.mjs'
 import {MIN_SALES_PER_DAY, THIN_UNITS, median, round2, weekHistory} from './auction-economics.mjs'
 import {EVIDENCE_WEIGHT, EXIT_DROP, HOLD_DAYS, THIN_LISTINGS} from './auction-flips.mjs'
-import {PUBLIC_AUCTION_SOURCE} from './public-auctions.mjs'
+import {AUCTION_STALE, PUBLIC_AUCTION_SOURCE} from './public-auctions.mjs'
 
 const houses = ['faction', 'neutral']
 const columns = ['item', 'name', 'house', 'buyUpTo', 'units', 'cash', 'sellAt', 'normal', 'netEach', 'profitTotal', 'daysToSell', 'stopAt', 'kind', 'check']
@@ -36,14 +36,33 @@ function sizeLot({limits, house, deposit, loss, vendor, salesPerDay}, cash) {
   return {best, watchAt}
 }
 
+// The hourly snapshot has no listing depth. A scan of the last three hours keeps its levels while the snapshot agrees:
+// levels under its lowest price are sold. A cheaper new listing means the price is still falling.
+function confirmedScan({quote, older, levels}) {
+  if (quote.source !== PUBLIC_AUCTION_SOURCE) return {q: quote, levels}
+  if (!older || older.estimate || !levels?.length || older.ageSeconds * 1000 >= AUCTION_STALE) return {q: quote}
+  if (quote.low < older.low) return {code: 'price_still_falling'}
+  const left = levels.filter(([price]) => price >= quote.low)
+  if (!left.length) return {code: 'cheap_listings_gone'}
+  const gone = levels.reduce((sum, [price, units]) => sum + (price < quote.low ? units : 0), 0)
+  return {q: {...older, low: left[0][0], copper: Math.max(older.copper, left[0][0]), totalUnits: older.totalUnits - gone, listings: quote.listings,
+    hourly: quote.hourly, left: quote.left, supply: quote.totalUnits}, levels: left, recheck: true}
+}
+
 export function sameHouseResale({items, reserved = new Set(), quotes, assess, facts, cash, changedOn, name, now, zh = false}) {
   const passed = [], misses = [], rejectedCounts = {}, rows = []
   const screened = new Set(), history = new Set(), evidence = new Set(), depth = new Set(), priced = new Set()
   const reject = code => { rejectedCounts[code] = (rejectedCounts[code] ?? 0) + 1 }
   const evaluate = (item, house) => {
-    const {quote: q, levels, days, day, dailyLows, disagreement} = quotes(item, house)
-    if (!q) return
+    const view = quotes(item, house), {days, dailyLows, disagreement} = view
+    if (!view.quote) return
     priced.add(house)
+    const {q, levels, recheck, code} = confirmedScan(view), day = view.day
+    if (code) {
+      depth.add(house)
+      if (!reserved.has(item)) reject(code)
+      return
+    }
     const real = q.source !== PUBLIC_AUCTION_SOURCE && !q.estimate && levels?.length
     if (real) depth.add(house)
     if (reserved.has(item)) return
@@ -61,7 +80,7 @@ export function sameHouseResale({items, reserved = new Set(), quotes, assess, fa
     const recent = earlier.slice(-3).map(row => row[1])
     const falling = recent[0] > recent[1] && recent[1] > recent[2]
     if (falling && recent[2] > price) return reject('slide')
-    if (medianUnits != null && q.totalUnits > 1.5 * medianUnits) return reject('supply_flood')
+    if (medianUnits != null && Math.max(q.totalUnits, q.supply ?? 0) > 1.5 * medianUnits) return reject('supply_flood')
     const normal = Math.floor(Math.min(medianCopper, median(recent)))
     const low = levels[0][0]
     if (afterCut(normal, house) <= low) return reject('no_margin')
@@ -99,7 +118,7 @@ export function sameHouseResale({items, reserved = new Set(), quotes, assess, fa
     const candidate = {item, house, low, normal, limits, deposit, loss, salesPerDay,
       watchFloor: Math.max(dailyLows && falling ? recent[2] : 1,
         levels[0][1] <= 2 && levels.length > 1 ? Math.floor(levels[1][0] / 2) + 1 : 1),
-      vendor: facts[item]?.sellObserved ? facts[item].sell : 0, check: pace === 'region_best_case' ? pace : 'passes'}
+      vendor: facts[item]?.sellObserved ? facts[item].sell : 0, check: [pace === 'region_best_case' && pace, recheck && 'recheck_price'].filter(Boolean).join(', ') || 'passes'}
     const {best, watchAt} = sizeLot(candidate, cash)
     if (!best) return miss(candidate, watchAt, cash)
     passed.push({candidate, best, score: best.profitTotal * EVIDENCE_WEIGHT[salesBasis]})
@@ -140,7 +159,7 @@ export function sameHouseResale({items, reserved = new Set(), quotes, assess, fa
     screened: screened.size, withWeek: history.size, withSales: evidence.size},
     resaleRules: 'Copper. Top 10 by evidence-weighted profit. Count all funded lots once at most per day. Cash includes deposits. ' +
       'Normal is the lower 7/3-day median. Instant undercuts below normal. Recovery bets on a rebound. Skip slides, supply floods and recent changes. ' +
-      'Size for 3 days of sales and at most 5% loss at stopAt. Check region_best_case first. watchAt assumes unchanged supply and demand. ' +
+      'Size for 3 days of sales and at most 5% loss at stopAt. Check region_best_case first. recheck_price: listings come from a scan older than the latest hourly prices, so look before buying. watchAt assumes unchanged supply and demand. ' +
       'Counts are distinct items with depth, enough history, then potentially profitable dips with sales evidence.'}
 }
 

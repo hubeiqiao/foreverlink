@@ -160,11 +160,32 @@ test('only real depth from the newest source can fund a purchase', () => {
   const read = age => callTool('vendor_flips', {}, {...input, auctionMarkets: [
     {house: 'faction', current, history, observedAt: (now - age) * 1000, complete: true},
   ]}, now).structuredContent
+  // A newer hourly snapshot has no levels. It confirms the levels of a recent scan.
   const newer = read(60)
-  assert.match(newer.resale.unavailable.faction, /depth/)
-  assert.ok(newer.playerSteps.procedures.some(row => row.id === 'auction_scan'))
-  assert.equal(newer.goldPerDay.resale, null)
+  assert.equal(newer.resale.unavailable.faction, undefined)
+  assert.equal(newer.resale.rows[0][3], 600)
+  assert.match(newer.resale.rows[0].at(-1), /recheck_price/)
   assert.equal(read(3600).resale.rows[0][3], 600)
+})
+
+test('a snapshot newer than the scan drops sold levels, stops at a falling price and never stretches an old scan', () => {
+  const later = (low, extra = {}) => {
+    const depth = [[600, 3], [700, 5], [980, 32]]
+    const older = {house: 'faction', source: 'full scan', low: 600, copper: 700, totalUnits: 40, ageSeconds: 1800, warnings: [], ...extra}
+    return screen({depth, view: {quote: {house: 'faction', source: PUBLIC_AUCTION_SOURCE, low, copper: 980, totalUnits: 40, listings: 8, warnings: []}, older}})
+  }
+  assert.equal(later(600).row.buyUpTo, 700)
+  assert.deepEqual([later(700).row.units, later(700).row.cash], [5, 3525])
+  assert.equal(later(700).row.check, 'recheck_price')
+  for (const [low, code] of [[550, 'price_still_falling'], [990, 'cheap_listings_gone']]) {
+    const {row, resale} = later(low)
+    assert.equal(row, null)
+    assert.equal(resale.rejectedCounts[code], 1)
+    assert.equal(resale.unavailable.faction, undefined)
+  }
+  const old = later(600, {ageSeconds: 4 * 3600})
+  assert.equal(old.row, null)
+  assert.match(old.resale.unavailable.faction, /depth/)
 })
 
 test('evidence weights decide who gets scarce gold and reserves exclude both houses', () => {
