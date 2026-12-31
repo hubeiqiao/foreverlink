@@ -1,9 +1,11 @@
 // Web setup follows the cloud consent and local helper labels.
 import {player} from './player.mjs'
 
+export const macCommand = 'curl -fsSL https://wowforeverlink.com/mac | bash'
+
 const copyLabels = {
-  en: {copy: 'Copy', copied: 'Copied', shortcuts: 'custom instructions', url: 'server URL', deploy: 'Cloudflare deploy commands', upload: 'companion upload commands', source: 'local setup commands', stdio: 'local MCP configuration'},
-  zh: {copy: '复制', copied: '已复制', shortcuts: '自定义指令', url: '服务器地址', name: '连接器名称', kimi: 'Kimi 插件提示词', json: 'WorkBuddy JSON 配置', deploy: 'Cloudflare 部署命令', upload: 'ForeverLink 客户端上传命令', source: '本地安装命令', stdio: '本地 MCP 配置'},
+  en: {copy: 'Copy', copied: 'Copied', shortcuts: 'custom instructions', url: 'server URL', mac: 'Mac install command', deploy: 'Cloudflare deploy commands', upload: 'companion upload commands', source: 'local setup commands', stdio: 'local MCP configuration'},
+  zh: {copy: '复制', copied: '已复制', shortcuts: '自定义指令', url: '服务器地址', mac: 'Mac 安装命令', name: '连接器名称', kimi: 'Kimi 插件提示词', json: 'WorkBuddy JSON 配置', deploy: 'Cloudflare 部署命令', upload: 'ForeverLink 客户端上传命令', source: '本地安装命令', stdio: '本地 MCP 配置'},
 }
 const escapeText = text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;')
 
@@ -208,7 +210,7 @@ const flowCopy = {
     character: 'Level 60 Hunter',
     allow: 'Allow and connect',
     stuck: 'Approval didn’t work?',
-    pairing: ['Go back to the ForeverLink consent page. On the computer where you play, open <strong>ForeverLink Pairing</strong> from the desktop and get a pairing code.',
+    pairing: ['Go back to the ForeverLink consent page. On the computer where you play, open <strong>ForeverLink</strong> (formerly <strong>ForeverLink Pairing</strong>) from the desktop and get a pairing code.',
       'Paste it on the consent page, click <strong>Continue</strong>, then <strong>Allow read access</strong>.'],
     ask: 'Ask about <em>your character</em>',
     askLine: 'Start a new chat. In ChatGPT, type <code>@</code> and pick ForeverLink.',
@@ -228,7 +230,7 @@ const flowCopy = {
     character: '60 级猎人',
     allow: '允许并连接',
     stuck: '批准没成功？',
-    pairing: ['回到 ForeverLink 授权页。在玩游戏的电脑上打开桌面上的 <strong>ForeverLink Pairing</strong>，获取配对码。',
+    pairing: ['回到 ForeverLink 授权页。在玩游戏的电脑上打开桌面上的 <strong>ForeverLink</strong>（旧版叫 <strong>ForeverLink Pairing</strong>），获取配对码。',
       '把配对码填到授权页，点<strong>「继续」</strong>，再点<strong>「允许读取」</strong>。'],
     ask: '试着问问<em>你的角色</em>',
     askLine: '新开对话。用 ChatGPT 时，输入 <code>@</code> 选择 ForeverLink。豆包选「工作」模式。',
@@ -391,12 +393,13 @@ const addonArt = a => `<div class="addon-art" aria-hidden="true">
 
 const arrowLink = (href, label) => `<a class="host-link" href="${href}">${label} <span aria-hidden="true">→</span></a>`
 
-export function setupScene(id, lang, macGlyph) {
-  const mac = id === 'download' ? `<span class="mac-download" aria-hidden="true"><span class="btn gold">${macGlyph}${lang === 'zh' ? '下载 Mac 版' : 'Download for Mac'}</span>ForeverLink-macos.dmg</span>` : ''
+export function setupScene(id, lang, macGlyph, app) {
+  const label = lang === 'zh' ? (app ? '下载 Mac 版' : '在 Mac 上安装') : (app ? 'Download for Mac' : 'Install on Mac')
+  const mac = id === 'download' ? `<span class="mac-download" aria-hidden="true"><span class="btn gold">${macGlyph}${label}</span>${app ? 'ForeverLink-macos.dmg' : ''}</span>` : ''
   return `<span class="scene scene-${id}"><img src="${pictureSrc(id, lang)}" width="1024" height="512" alt="" loading="lazy">${mac}</span>`
 }
 
-export function addonFlow(lang, {home, downloads, glyphs, sites, releases, labels}) {
+export function addonFlow(lang, {home, downloads, glyphs, sites, releases, labels, app}) {
   const a = addonCopy[lang]
   const get = `<div class="addon-get"><a class="btn gold" href="${downloads.windows}">${glyphs.windows}<span>${labels.windows}</span></a><a class="btn ghost" href="${downloads.mac}">${glyphs.mac}<span>${labels.mac}</span></a></div>`
   const siteCard = `<div class="card addon-card">
@@ -404,7 +407,7 @@ export function addonFlow(lang, {home, downloads, glyphs, sites, releases, label
     <ul class="addon-sites">${sites.map(({id, name, href}) => `<li><a href="${href}" rel="noopener"><img src="/guide/addon-${id}.webp" width="36" height="36" alt="" loading="lazy"><span>${name}<i aria-hidden="true"> ↗</i></span></a></li>`).join('')}</ul>
     ${disclosure(a.manual, a.manualLines(releases))}
   </div>`
-  const scene = (id, href) => `<a class="addon-scene" href="${href}" tabindex="-1" aria-hidden="true">${setupScene(id, lang, glyphs.mac)}</a>`
+  const scene = (id, href) => `<a class="addon-scene" href="${href}" tabindex="-1" aria-hidden="true">${setupScene(id, lang, glyphs.mac, app)}</a>`
   const voice = player(lang, {cls: 'addon-voice'})
   return `<section class="guide-step addon-flow" id="addon">
     <div class="addon-head"><h2>${a.title}</h2><p>${a.line}</p></div>
@@ -430,6 +433,7 @@ export const guideCopy = {
     windows: 'Open <strong>ForeverLinkSetup.exe</strong>. If SmartScreen appears, click <strong>More info</strong> → <strong>Run anyway</strong>.',
     windowsButton: 'Download ForeverLinkSetup.exe',
     windowsArt: 'Windows SmartScreen highlights More info and Run anyway',
+    script: 'Press <strong>⌘ Space</strong> to find Terminal. Open it, paste this command and press <strong>Return</strong>.',
     mac: 'Open <strong>ForeverLink-macos.dmg</strong> and double-click ForeverLink.',
     restart: 'If WoW was open during setup, quit it completely and reopen it. Then log in to the character you want to connect and type <code>/reload</code>.',
     stuck: 'Stuck?',
@@ -450,6 +454,7 @@ export const guideCopy = {
     windows: '打开 <strong>ForeverLinkSetup.exe</strong>。如果弹出安全提示，点<strong>「更多信息」</strong>→<strong>「仍要运行」</strong>。',
     windowsButton: '下载 ForeverLinkSetup.exe',
     windowsArt: 'Windows 安全提示中的「更多信息」和「仍要运行」按钮',
+    script: '按 <strong>⌘ 空格</strong> 搜索并打开「终端」，粘贴命令后按<strong>回车</strong>。',
     mac: '打开 <strong>ForeverLink-macos.dmg</strong>，双击 ForeverLink。',
     restart: '如果安装时游戏开着，请完全退出再重开。然后登录要连接的角色，输入 <code>/reload</code>。',
     stuck: '卡住了？',
@@ -477,7 +482,7 @@ export function guideBody(t, {ids, mcpUrl, appHref, logos, feedback, os = 'windo
     <div class="tablist os"><label for="os-windows">Windows</label><label for="os-mac">Mac</label></div>
     <div class="panels">
       <div class="panel p-windows">${block({tag: 'h2', title: g.install, line: `${g.why}<br>${g.windows}`, aside: `<a class="btn gold" href="/download/windows">${g.windowsButton}</a>${restart}`, visual: `<div class="smartscreen-art"><img src="/guide/install-${lang}.webp" width="1024" height="512" alt="${g.windowsArt}"></div>`})}</div>
-      <div class="panel p-mac">${block({tag: 'h2', title: g.install, line: `${g.why}<br>${g.mac}`, aside: `<a class="btn gold" href="${addon.downloads.mac}">${addon.labels.mac}</a>${restart}`, visual: `<a class="release-line" href="${lang === 'en' ? '/data' : '/zh/data'}#updates">${addon.versions} · ${lang === 'en' ? 'How to update' : '如何更新'} →</a>`})}</div>
+      <div class="panel p-mac">${block({tag: 'h2', title: g.install, line: `${g.why}<br>${addon.app ? g.mac : g.script}`, aside: addon.app ? `<a class="btn gold" href="${addon.downloads.mac}">${addon.labels.mac}</a>${restart}` : copyValue(lang, 'mac', macCommand, 'guide-code') + restart, visual: `<a class="release-line" href="${lang === 'en' ? '/data' : '/zh/data'}#updates">${addon.versions} · ${lang === 'en' ? 'How to update' : '如何更新'} →</a>`})}</div>
     </div>
   </section>
   <section class="guide-step" id="guide-assistant">

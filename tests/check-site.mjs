@@ -17,7 +17,12 @@ import {tools} from '../server/tool-query.mjs'
 
 const hero = await readFile(new URL('../site/assets/hero.jpg', import.meta.url))
 const font = await readFile(new URL('../site/assets/cinzel.woff2', import.meta.url))
-const get = (path, init = {}, host = 'wowforeverlink.com') => handle(new Request(`https://${host}${path}`, init), {hero, font, upstream: async () => new Response(null, {status: 503})})
+// Exercise the app artwork with a verified deploy-time image. The start page and outage tests
+// use no saved release, so they also exercise the independent script fallback.
+const appPages = new Set(['/', '/index.html', '/zh', '/zh/', '/guide', '/zh/guide'])
+const get = (path, init = {}, host = 'wowforeverlink.com') => handle(new Request(`https://${host}${path}`, init), {hero, font,
+  releases: appPages.has(path.split('?')[0]) ? JSON.stringify([{tag: 'v1.2.3', assets: {'ForeverLink-macos.dmg': {size: 3}}}]) : undefined,
+  upstream: async () => new Response(null, {status: 503})})
 const executableScripts = html => [...html.matchAll(/<script\b(?! type="application\/ld\+json")([^>]*)>([\s\S]*?)<\/script>/g)]
   .map(([, attributes, script]) => [attributes, script])
 const windowsStart = '/download/windows/start'
@@ -640,6 +645,11 @@ async function checkSetupInChrome() {
           const next = homepage.locator('.download-page')
           assert.ok(await next.locator('.mac-unavailable').isVisible(), path)
           assert.equal(await next.locator('pre').count(), 0)
+          await next.locator('a[href$="/download/mac/script"]').click()
+          assert.equal(homepage.url(), origin + prefix + '/download/mac/script')
+          assert.equal(await homepage.locator('.copy-mac pre').textContent(), 'curl -fsSL https://wowforeverlink.com/mac | bash')
+          assert.ok(await homepage.locator('.copy-mac .copy-button').isVisible())
+          assert.ok(await homepage.evaluate(() => document.documentElement.scrollWidth === innerWidth), path)
           await homepage.goto(origin + guidePath)
           assert.ok(await homepage.locator('#os-mac').isChecked(), path)
           assert.ok(await homepage.locator('#addon .mac-download').isVisible(), path)

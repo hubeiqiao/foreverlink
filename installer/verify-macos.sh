@@ -28,3 +28,15 @@ version=$(python3 -c 'import json; print(json.load(open("data/helper-release.jso
 [[ $(plutil -extract CFBundleIdentifier raw "$plist") == com.wowforeverlink.ForeverLink ]]
 [[ $(plutil -extract CFBundleShortVersionString raw "$plist") == "$version" ]]
 [[ $(plutil -extract ForeverLinkSource raw "$plist") == "$revision" ]]
+key=$(plutil -extract SUPublicEDKey raw "$plist" 2>/dev/null || true)
+[[ "$key" == "${FOREVERLINK_UPDATE_PUBLIC_KEY:-}" ]]
+if [[ -n "$key" ]]; then
+  lipo "$app/Contents/MacOS/ForeverLinkUpdate" -verify_arch arm64 x86_64
+  [[ $(plutil -extract SUFeedURL raw "$plist") == "https://wowforeverlink.com/updates/mac/$version.xml" ]]
+  for setting in SUEnableAutomaticChecks SUAllowsAutomaticUpdates SUSendProfileInfo SUAllowsKeyRotationBeforeExtraction; do
+    [[ $(plutil -extract "$setting" raw "$plist") == false ]]
+  done
+  for setting in SUVerifyUpdateBeforeExtraction SURequireSignedFeed SURequireFeedBundleIdentifier; do
+    [[ $(plutil -extract "$setting" raw "$plist") == true ]]
+  done
+fi

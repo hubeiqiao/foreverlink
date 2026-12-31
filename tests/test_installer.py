@@ -916,6 +916,128 @@ class InstallerTest(unittest.TestCase):
             status = setup.run_setup(str(game), False, uninstall, setup.TEXT[language])
         return status, errors.getvalue()
 
+    @unittest.skipIf(os.name == 'nt', 'Run historical installers on the isolated POSIX fixture, never the runner desktop')
+    def test_upgrade_public_installer_tags(self):
+        import io
+        import zipfile
+        from tests.legacy_addon import pinned_repo
+        tags = {'0.4.51': '814667b36cabe236cb4f8b3aedb32a04b6a0ae73',
+                '0.4.72': '092459370028ad47e1e45458dcf2203da337ddd8',
+                '0.4.78': '7448c8b7f1b889ddc9ab11458facc68055e42e3f',
+                '0.4.81': '447f612f152d9379ed64986bf102cd53003d816e'}
+        interpreter = setup.sys.executable
+        for version, commit in tags.items():
+            with self.subTest(version=version):
+                source = self.root / 'released'
+                source.mkdir()
+                repo = pinned_repo(commit, source)
+                archive = subprocess.check_output(['git', 'archive', '--format=zip', commit, 'installer',
+                                                   'companion', 'addon/ForeverLink', 'data/helper-release.json',
+                                                   'data/forever_content.json', str(setup.EXAMPLE)], cwd=repo)
+                with zipfile.ZipFile(io.BytesIO(archive)) as files:
+                    files.extractall(source)
+                windows, exe, game = self.windows_setup()
+                exe.unlink()
+                desktop = self.root / 'Desktop'
+                config = exe.with_name(setup.CONFIG)
+                config.write_text(json.dumps({'mode': 'cloud', 'account': 'Fixture', 'wow_dir': str(game),
+                                              'cloud_token': TOKEN, 'custom': 42, 'linked': ['fixture']}))
+                history = exe.with_name('history.fixture')
+                history.write_bytes(b'local history')
+                subprocess.run([interpreter, '-I', 'tests/legacy_installer.py', source, game, desktop],
+                               check=True, env={**os.environ, 'HOME': str(self.root)})
+                original = config.read_bytes()
+                task = (source / 'task.xml').read_bytes()
+                self.assertEqual(json.loads((exe.parent / 'data/helper-release.json').read_bytes())['version'], version)
+                self.assertTrue((desktop / 'ForeverLink Pairing.lnk').exists())
+                old = windows.add_helper(exe)
+                scheduler = windows.schtasks
+
+                def call(action, *args, **opts):
+                    result = scheduler(action, *args, **opts)
+                    if action == '/Query':
+                        result.stdout = task
+                    return result
+
+                with patch.object(windows, 'schtasks', side_effect=call), patch.object(setup, 'register_uninstall'), \
+                        patch.object(setup.sys, 'frozen', True, create=True):
+                    self.assertEqual(setup.previous_job_config(), config)
+                    with patch.object(launch_agent, 'install_windows_task', side_effect=KeyboardInterrupt()):
+                        with self.assertRaises(KeyboardInterrupt):
+                            self.run_windows_setup(game)
+                    self.assertEqual(exe.read_bytes(), b'old program')
+                    self.assertEqual(config.read_bytes(), original)
+                    self.assertEqual((exe.parent / 'data/helper-release.json').read_bytes(),
+                                     (source / 'data/helper-release.json').read_bytes())
+                    self.assertEqual(self.run_windows_setup(game), (0, ''))
+                self.assertEqual(windows.alive(*old), [])
+                self.assertEqual(windows.task, 'running')
+                self.assertIn('/Create', windows.log)
+                self.assertEqual(exe.read_bytes(), b'new program')
+                self.assertEqual(config.read_bytes(), original)
+                self.assertEqual(history.read_bytes(), b'local history')
+                self.doCleanups()
+                self.setUp()
+
+    def test_task_failure_and_interruption_restore_previous_payload_and_launcher(self):
+        for error in [KeyboardInterrupt(), launch_agent.InstallError('fixture')]:
+            with self.subTest(error=type(error).__name__):
+                windows, exe, game = self.windows_setup()
+                windows.add_helper(exe)
+                self.enterContext(patch.object(setup.sys, 'frozen', True, create=True))
+                self.enterContext(patch.object(setup, 'register_uninstall'))
+                launcher = exe.with_name('ForeverLink-start.js')
+                launcher.write_bytes(b'old launcher')
+                marker = exe.parent / 'data/helper-release.json'
+                marker.parent.mkdir()
+                marker.write_bytes(b'old marker')
+                with patch.object(launch_agent, 'install_windows_task', side_effect=error):
+                    if isinstance(error, KeyboardInterrupt):
+                        with self.assertRaises(KeyboardInterrupt):
+                            self.run_windows_setup(game)
+                    else:
+                        self.assertEqual(self.run_windows_setup(game)[0], 1)
+                self.assertEqual(exe.read_bytes(), b'old program')
+                self.assertEqual(marker.read_bytes(), b'old marker')
+                self.assertEqual(launcher.read_bytes(), b'old launcher')
+                self.assertEqual(windows.task, 'running')
+                self.doCleanups()
+                self.setUp()
+
+    def test_failed_job_restores_settings_rewritten_during_setup(self):
+        windows, exe, game = self.windows_setup()
+        windows.add_helper(exe)
+        config = exe.with_name(setup.CONFIG)
+        original = {'mode': 'cloud', 'account': 'Fixture', 'wow_dir': str(game),
+                    'custom': 37, 'account_pending': True, 'cloud_token': TOKEN}
+        config.write_text(json.dumps(original))
+        with patch.object(setup, 'install_task', side_effect=launch_agent.InstallError('fixture')):
+            self.assertEqual(self.run_windows_setup(game)[0], 1)
+        self.assertTrue(json.loads(config.read_bytes()) == original)
+        self.assertEqual(exe.read_bytes(), b'old program')
+        self.assertEqual(windows.task, 'running')
+
+    def test_stale_installer_cannot_replace_a_newer_helper(self):
+        windows, exe, game = self.windows_setup()
+        marker = exe.parent / 'data/helper-release.json'
+        marker.parent.mkdir()
+        marker.write_text('{"version":"99.0.0"}')
+        self.assertEqual(self.run_windows_setup(game)[0], 1)
+        self.assertEqual(exe.read_bytes(), b'old program')
+        self.assertNotIn('/End', windows.log)
+
+    @unittest.skipIf(os.name == 'nt', 'Unprivileged fixture symlinks')
+    def test_linked_personal_addon_survives_helper_upgrade(self):
+        windows, exe, game = self.windows_setup()
+        target = self.root / 'managed'
+        target.mkdir()
+        link = game / 'Interface/AddOns/ForeverLink'
+        link.symlink_to(target)
+        self.assertEqual(self.run_windows_setup(game), (0, ''))
+        self.assertEqual(exe.read_bytes(), b'new program')
+        self.assertEqual(link.readlink(), target)
+        self.assertEqual(list(target.iterdir()), [])
+
     def test_upgrade_replaces_a_helper_that_outlives_its_task(self):
         for task in ('running', 'stopped', None):
             with self.subTest(task=task):
@@ -948,6 +1070,7 @@ class InstallerTest(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertIn('ValueError', errors)
         self.assertEqual(windows.alive(*old), [])
+        self.assertEqual(exe.read_bytes(), b'old program')
         self.assertEqual((windows.log[-1], windows.task), ('/Run', 'running'))
         self.assertEqual(config.read_text(), '{"cloud_token":"synthetic"}')
 

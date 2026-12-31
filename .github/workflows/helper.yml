@@ -21,6 +21,7 @@ jobs:
     outputs:
       reuse: ${{ steps.plan.outputs.reuse }}
       tag: ${{ steps.plan.outputs.tag }}
+      public_key: ${{ steps.updates.outputs.public_key }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -30,9 +31,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: node tools/helper-release.mjs plan
+      - id: updates
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          ENABLED: ${{ secrets.FOREVERLINK_UPDATE_PRIVATE_KEY != '' }}
+          PUBLIC_KEY: ${{ vars.FOREVERLINK_UPDATE_PUBLIC_KEY }}
+        run: |
+          if [[ "$ENABLED" == true ]]; then
+            [[ "$PUBLIC_KEY" =~ ^[A-Za-z0-9+/]{43}=$ ]]
+            echo "public_key=$PUBLIC_KEY" >> "$GITHUB_OUTPUT"
+          fi
 
   build:
     needs: plan
+    env:
+      FOREVERLINK_UPDATE_PUBLIC_KEY: ${{ needs.plan.outputs.public_key }}
     runs-on: windows-latest
     timeout-minutes: 20
     permissions:
@@ -46,7 +59,7 @@ jobs:
         with:
           python-version-file: installer/python-version
       - name: Check installer and Windows companion
-        run: python -m unittest tests.test_installer tests.test_windows tests.test_helper_survives -v
+        run: python -m unittest tests.test_installer tests.test_updater tests.test_windows tests.test_helper_survives -v
       - name: Build the Windows helper
         if: needs.plan.outputs.reuse != 'true'
         shell: pwsh
@@ -279,6 +292,10 @@ jobs:
 
   build-macos:
     needs: plan
+    outputs:
+      image: ${{ steps.image.outputs.verified }}
+    env:
+      FOREVERLINK_UPDATE_PUBLIC_KEY: ${{ needs.plan.outputs.public_key }}
     runs-on: macos-latest
     timeout-minutes: 15
     permissions:
@@ -295,18 +312,14 @@ jobs:
           SSL_CERT_FILE: /etc/ssl/cert.pem
         run: |
           export PATH=/opt/homebrew/opt/node@22/bin:$PATH
-          python3 -m unittest tests.test_installer tests.test_config -v
+          python3 -m unittest tests.test_installer tests.test_updater tests.test_config -v
       - name: Build the macOS helper
         if: needs.plan.outputs.reuse != 'true'
         env:
           SSL_CERT_FILE: /etc/ssl/cert.pem
         run: bash installer/build-macos.sh
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: needs.plan.outputs.reuse != 'true'
-        with:
-          name: ForeverLink-macos-unsigned
-          path: dist/ForeverLink-macos-unsigned.dmg
-          if-no-files-found: error
+      - name: Reject unsigned disk image output
+        run: test ! -e dist/ForeverLink-macos-unsigned.dmg
       - name: Take the published macOS helper
         if: needs.plan.outputs.reuse == 'true'
         env:
@@ -316,6 +329,7 @@ jobs:
           node tools/helper-release.mjs fetch ForeverLinkSetup-macos "$TAG"
           chmod +x dist/ForeverLinkSetup-macos
       - name: Verify the operator-signed disk image
+        id: image
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         env:
           REUSE: ${{ needs.plan.outputs.reuse }}
@@ -329,16 +343,22 @@ jobs:
           image=dist/ForeverLink-macos.dmg
           revision=$(git rev-parse HEAD)
           if [[ "$REUSE" == true ]]; then
+            gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets > "$RUNNER_TEMP/assets.json"
+            if ! jq -e 'any(.assets[]; .name == "ForeverLink-macos.dmg")' "$RUNNER_TEMP/assets.json" >/dev/null; then
+              exit 0
+            fi
             node tools/helper-release.mjs fetch ForeverLink-macos.dmg "$TAG"
             revision=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
           else
+            if [[ -z "$IMAGE_URL" && -z "$IMAGE_SHA" ]]; then exit 0; fi
             [[ "$IMAGE_SHA" =~ ^[0-9a-f]{64}$ ]]
             curl -q --proto '=https' --proto-redir '=https' -fsSL "${IMAGE_URL:?}" -o "$image"
             printf '%s  %s\n' "$IMAGE_SHA" "$image" | shasum -a 256 -c
           fi
           bash installer/verify-macos.sh "$image" "$TEAM" "$revision"
+          echo 'verified=true' >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        if: steps.image.outputs.verified == 'true'
         with:
           name: ForeverLink-macos-signed
           path: dist/ForeverLink-macos.dmg
@@ -418,6 +438,7 @@ jobs:
       - name: Build and check the AI plugin
         run: |
           npm ci
+          node --test tests/check-updates.mjs
           node tools/build-plugin.mjs
           node tests/check-plugin.mjs dist/ForeverLink-plugin.zip
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -441,6 +462,10 @@ jobs:
       attestations: write
       artifact-metadata: write
     steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          path: source
+          persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: ForeverLinkSetup
@@ -448,6 +473,7 @@ jobs:
         with:
           name: ForeverLinkSetup-macos
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: needs.build-macos.outputs.image == 'true'
         with:
           name: ForeverLink-macos-signed
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
@@ -464,37 +490,43 @@ jobs:
           subject-path: |
             ForeverLinkSetup.exe
             ForeverLinkSetup-macos
-            ForeverLink-macos.dmg
-      - name: Verify provenance and publish the complete release
+      - name: Attest a new signed image
+        if: needs.plan.outputs.reuse != 'true' && needs.build-macos.outputs.image == 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
+        with:
+          subject-path: ForeverLink-macos.dmg
+      - name: Verify provenance before signing
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HELPER_TAG: ${{ needs.plan.outputs.tag }}
+          IMAGE: ${{ needs.build-macos.outputs.image }}
+        run: |
+          set -euo pipefail
+          helpers=(ForeverLinkSetup.exe ForeverLinkSetup-macos)
+          if [[ "$IMAGE" == true ]]; then helpers+=(ForeverLink-macos.dmg); fi
+          for file in "${helpers[@]}"; do
+            gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/helper.yml" --source-ref "refs/tags/$HELPER_TAG"
+          done
+          sha256sum "${helpers[@]}" > SHA256SUMS.txt
+      - name: Create immutable helper manifest
+        env:
+          TAG: ${{ github.ref_name }}
+          HELPER_TAG: ${{ needs.plan.outputs.tag }}
+          FOREVERLINK_UPDATE_PRIVATE_KEY: ${{ secrets.FOREVERLINK_UPDATE_PRIVATE_KEY }}
+          FOREVERLINK_UPDATE_PUBLIC_KEY: ${{ needs.plan.outputs.public_key }}
+        run: |
+          set -euo pipefail
+          files=(addon/*.zip ForeverLinkSetup.exe ForeverLinkSetup-macos SHA256SUMS.txt ForeverLink-plugin.zip)
+          if [[ "${{ needs.build-macos.outputs.image }}" == true ]]; then files+=(ForeverLink-macos.dmg); fi
+          node source/tools/helper-release.mjs manifest "${files[@]}"
+      - name: Publish the complete release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
-          # A reused file keeps the attestation of the release that built it.
-          HELPER_TAG: ${{ needs.plan.outputs.tag }}
         run: |
           set -euo pipefail
-          for file in ForeverLinkSetup.exe ForeverLinkSetup-macos ForeverLink-macos.dmg; do
-            gh attestation verify "$file" --repo "$GITHUB_REPOSITORY"               --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/helper.yml" --source-ref "refs/tags/$HELPER_TAG"
-          done
-          sha256sum ForeverLinkSetup.exe ForeverLinkSetup-macos ForeverLink-macos.dmg > SHA256SUMS.txt
-          python3 - <<'PYTHON'
-          import hashlib
-          import json
-          import os
-          from pathlib import Path
-
-          assets = {}
-          for name in ('ForeverLinkSetup.exe', 'ForeverLinkSetup-macos', 'ForeverLink-macos.dmg', 'SHA256SUMS.txt', 'ForeverLink-plugin.zip'):
-              path = Path(name)
-              with path.open('rb') as stream:
-                  digest = hashlib.file_digest(stream, 'sha256').hexdigest()
-              assets[name] = {'size': path.stat().st_size, 'sha256': digest}
-          Path('helper-manifest.json').write_text(json.dumps({
-              'tag': os.environ['TAG'], 'version': 1, 'assets': assets,
-          }) + '\n')
-          PYTHON
-
-          files=(addon/*.zip ForeverLinkSetup.exe ForeverLinkSetup-macos ForeverLink-macos.dmg SHA256SUMS.txt ForeverLink-plugin.zip helper-manifest.json)
+          files=(addon/*.zip ForeverLinkSetup.exe ForeverLinkSetup-macos SHA256SUMS.txt ForeverLink-plugin.zip helper-manifest.json)
+          if [[ "${{ needs.build-macos.outputs.image }}" == true ]]; then files+=(ForeverLink-macos.dmg); fi
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft > release.json; then
             gh api "repos/$GITHUB_REPOSITORY/contents/docs/RELEASE-NOTES.md?ref=$TAG" -H 'Accept: application/vnd.github.raw+json' > release-notes.md
             awk -v head="## ${TAG#v}" '$0 == head { on = 1; next } /^## / { on = 0 } on' release-notes.md > notes.md

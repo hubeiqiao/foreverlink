@@ -20,6 +20,16 @@ trap 'rm -rf -- "$RUNNER_TEMP"' EXIT
 FOREVERLINK_IDENTITY="$identity" FOREVERLINK_RELEASE=1 bash installer/build-macos.sh
 app=dist/ForeverLink.app
 image="$RUNNER_TEMP/ForeverLink-macos.dmg"
+framework="$app/Contents/Frameworks/Sparkle.framework"
+if [[ -d "$framework" ]]; then
+  # Sign from the inside out, preserving the vendor XPC sandbox entitlements.
+  for component in "$framework"/Versions/B/XPCServices/*.xpc; do
+    codesign --force --timestamp --options runtime --preserve-metadata=entitlements --sign "$identity" "$component"
+  done
+  for component in "$framework"/Versions/B/{Autoupdate,Updater.app} "$framework" "$app/Contents/MacOS/ForeverLinkUpdate"; do
+    codesign --force --timestamp --options runtime --sign "$identity" "$component"
+  done
+fi
 codesign --force --timestamp --options runtime --entitlements installer/macos.entitlements --sign "$identity" "$app"
 codesign --verify --deep --strict "$app"
 ditto -c -k --keepParent "$app" "$RUNNER_TEMP/app.zip"

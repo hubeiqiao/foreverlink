@@ -51,9 +51,9 @@ export function dataBody(zh) {
     </section>
     <section id="updates"><h2>${zh ? '如何更新' : 'How to update'}</h2>
       <p class="release-line">${versions(zh)}</p>
-      <p>${zh ? '客户端和插件都不会自行更新。先完全退出游戏。' : 'Neither updates itself. Quit WoW completely before updating.'}</p>
+      <p>${zh ? '客户端和插件都不会自行更新。先完全退出游戏。打开桌面上的 ForeverLink（旧版叫 ForeverLink Pairing），点击「更新」。如果没有这个按钮，请按下面的方法安装一次。' : 'Neither updates itself. Quit WoW completely. Open ForeverLink (formerly ForeverLink Pairing) on your desktop and click Update. If there’s no Update button, use the installer below once.'}</p>
       <dl><div class="record"><dt>${installer('windows')}</dt><dd>${zh ? '下载并打开 ForeverLinkSetup.exe，点击「更新」。' : 'Download and open ForeverLinkSetup.exe, then click Update.'}</dd></div>
-      <div class="record"><dt>${installer('mac')}</dt><dd>${zh ? '下载并打开 ForeverLink-macos.dmg，双击 ForeverLink，点击「更新」。' : 'Download and open ForeverLink-macos.dmg, double-click ForeverLink and click Update.'}</dd></div>
+      <div class="record"><dt>${installer('mac')}</dt><dd>${zh ? '打开 Mac 安装页。按页面提示运行安装脚本，或打开下载的应用，点击「更新」。' : 'Open the Mac install page. Follow the script instructions or open the downloaded app and click Update.'}</dd></div>
       <div class="record"><dt>${zh ? '只更新插件' : 'Addon only'}</dt><dd>CurseForge → World of Warcraft → Forever → ForeverLink → ${zh ? '更新' : 'Update'}</dd></div></dl>
       <p>${zh ? '重新启动游戏，登录你的角色。' : 'Reopen WoW and log in to your character.'}</p>
     </section>

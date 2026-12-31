@@ -14,11 +14,13 @@ Double-click **ForeverLinkSetup.exe**. Check the game folder. To find it, open B
 
 **Addon only** installs the addon without adding a helper. The addon alone sends nothing. An existing helper keeps its settings and continues syncing. **Cancel** leaves the installation unchanged.
 
-Choose **Open ForeverLink** to see your characters, sync and AI connections. If WoW was open, quit fully and reopen it. Log in and log out of your character to save. Choose **Connect** in [ChatGPT](https://chatgpt.com/plugins/plugin_asdk_app_6b19c25d84688191a7457cb7cdf257aa) or another supported AI app, then review the character before allowing access. Reopen **ForeverLink** from your desktop at any time.
+Choose **Open ForeverLink** to see your characters, sync and AI connections. If WoW was open, quit fully and reopen it. Log in and log out of your character to save. Choose **Connect** in [ChatGPT](https://chatgpt.com/plugins/plugin_asdk_app_6b19c25d84688191a7457cb7cdf257aa) or another supported AI app, then review the character before allowing access. Reopen **ForeverLink** (formerly **ForeverLink Pairing**) from your desktop at any time.
 
 ## Update
 
-Quit WoW. Open the [Windows download](https://wowforeverlink.com/download/windows), double-click the new installer and choose **Update**. Keep your settings and AI connections. For just the addon, open **CurseForge → World of Warcraft → Forever → ForeverLink → Update**. Neither component updates itself. Their versions can differ.
+Quit WoW Forever. Open **ForeverLink** and click **Update**. Review the version and notes, then choose **Install update**. Click **Update** in setup.
+
+If the button is missing or takes you to the [Windows download page](https://wowforeverlink.com/download/windows/start), open **ForeverLinkSetup.exe** and choose **Update**. Keep your settings and AI connections. For just the addon, open **CurseForge → World of Warcraft → Forever → ForeverLink → Update**. Neither component updates itself. Their versions can differ.
 
 If setup reports an old helper still running, end **ForeverLink** in Task Manager. A previous elevated installation may require a one-time repair. Use **Run as administrator** only if setup explicitly requests it.
 
@@ -48,9 +50,11 @@ Open **Settings → Apps → Installed apps → ForeverLink → Uninstall**. If 
 
 **仅安装插件** 不会新增客户端。插件本身不发送数据。已有客户端会按原设置继续同步。选 **取消** 不会更改安装。
 
-点 **打开 ForeverLink** 可查看角色、同步状态和已连接的 AI 应用。若游戏开着，请完全退出再重开。登录角色后返回角色选择画面即可保存。在 [ChatGPT](https://chatgpt.com/plugins/plugin_asdk_app_6b19c25d84688191a7457cb7cdf257aa) 或其他支持的 AI 应用中点 **连接**，核对角色后授权。以后双击桌面上的 **ForeverLink** 即可打开主页。
+点 **打开 ForeverLink** 可查看角色、同步状态和已连接的 AI 应用。若游戏开着，请完全退出再重开。登录角色后返回角色选择画面即可保存。在 [ChatGPT](https://chatgpt.com/plugins/plugin_asdk_app_6b19c25d84688191a7457cb7cdf257aa) 或其他支持的 AI 应用中点 **连接**，核对角色后授权。以后双击桌面上的 **ForeverLink**（旧版叫 **ForeverLink Pairing**）即可打开主页。
 
-更新时请退出游戏，下载新版安装程序，双击后选 **更新**。设置和 AI 连接会保留。单独更新插件可打开 **CurseForge → World of Warcraft → Forever → ForeverLink → Update**。客户端和插件版本可能不同，两者都不会自行更新。若提示旧客户端仍在运行，请在任务管理器中结束 **ForeverLink**。只有安装程序明确提示修复时，才需右键选择 **以管理员身份运行**。
+完全退出《魔兽世界：无限》。打开 **ForeverLink**，点击 **更新**。查看版本和更新说明，确认安装，在安装程序中点击 **更新**。
+
+如果没有这个按钮，或点击后打开了 [Windows 下载页](https://wowforeverlink.com/zh/download/windows/start)，请双击下载的 **ForeverLinkSetup.exe**，选择 **更新**。设置和 AI 连接会保留。单独更新插件可打开 **CurseForge → World of Warcraft → Forever → ForeverLink → Update**。客户端和插件版本可能不同，两者都不会自行更新。若提示旧客户端仍在运行，请在任务管理器中结束 **ForeverLink**。只有安装程序明确提示修复时，才需右键选择 **以管理员身份运行**。
 
 任务计划程序沿用 **Forever MCP Companion**，作者和说明标明 ForeverLink。它通过 Windows 脚本宿主在登录时启动客户端，退出后会重试。可禁用此任务来关闭登录启动。要停止运行，请先结束任务，再在任务管理器中结束 **ForeverLink**。客户端和设置位于 `%LOCALAPPDATA%\ForeverLink`，日志位于 `%LOCALAPPDATA%\forever-mcp`，插件位于 `_forever_\Interface\AddOns\ForeverLink`。如果使用共享插件目录，更改会同步到其他副本。
 

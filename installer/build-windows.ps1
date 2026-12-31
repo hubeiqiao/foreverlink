@@ -13,4 +13,5 @@ $log = Join-Path $env:RUNNER_TEMP 'foreverlink-bootloader-build.log'
 if (!(Select-String -Path $log -Pattern 'Linking .*\brelease[\\/]runw\.exe\b' -Quiet)) {
   throw 'The PyInstaller build did not link the Windows release windowed bootloader.'
 }
+& $python installer/update_dependencies.py
 & $python -m PyInstaller --noconfirm installer/ForeverLink.spec

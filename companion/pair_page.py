@@ -1465,6 +1465,9 @@ def create_shortcut(config, platform=sys.platform, folder=None, *, executable=No
     if platform == 'win32':
         if (target.exists() or target.is_symlink()) and not owned(target):
             return None
+        if executable and previous and not target.exists() and not old.exists() and not old.is_symlink():
+            # The player removed or renamed a receipted shortcut. Its target is still the stable exe.
+            return True
         windows_shortcut(target, args)
         digest = hashlib.sha256(target.read_bytes()).hexdigest()
     elif platform == 'darwin':
@@ -1480,7 +1483,9 @@ def create_shortcut(config, platform=sys.platform, folder=None, *, executable=No
             digest = 'app'
         else:
             import tempfile
-            if target.exists() or target.is_symlink():
+            app_link = (target.is_symlink() and receipt.is_file() and not receipt.is_symlink()
+                        and receipt.read_bytes() == b'app' and target.readlink() == Path.home() / 'Applications/ForeverLink.app')
+            if not app_link and (target.exists() or target.is_symlink()):
                 return None
             launcher = ('#!/bin/sh\nexec ' + shlex.join(args) + '\n').encode()
             info = plistlib.dumps({'CFBundleName': 'ForeverLink', 'CFBundleExecutable': 'ForeverLink',
@@ -1492,7 +1497,14 @@ def create_shortcut(config, platform=sys.platform, folder=None, *, executable=No
                 program.write_bytes(launcher)
                 program.chmod(0o700)
                 (staged / 'Contents/Info.plist').write_bytes(info)
-                staged.rename(target)
+                if app_link:
+                    target.rename(Path(directory) / 'previous')
+                try:
+                    staged.rename(target)
+                except OSError:
+                    if app_link:
+                        (Path(directory) / 'previous').rename(target)
+                    raise
             digest = hashlib.sha256(info + launcher).hexdigest()
     else:
         # Desktop Entry Exec uses double quotes and its own escaping, independent of a shell.

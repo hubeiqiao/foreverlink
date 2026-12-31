@@ -47,6 +47,7 @@ import companion
 import launch_agent
 import pair_page
 import processes
+import updater
 from cloud_client import write_private_config
 from forever_config import (CLOUD_ACCOUNT_FIELDS, account_scope, cloud_origin, default_game_dirs, find_game,
                             has_game_link, save_account_settings, validate_save_folders)
@@ -525,7 +526,9 @@ def previous_cloud_connection(config, game, origin):
 def prepare_config(config, game, choose, recovery):
     try:
         current = read_owned_config(config)
+        original = current
     except FileNotFoundError:
+        original = None
         current = config_defaults(game)
     origin = cloud_origin(current)
     installed = matching_cloud_connection(current, config, game, origin)
@@ -536,6 +539,10 @@ def prepare_config(config, game, choose, recovery):
     connection = installed or previous_cloud_connection(config, game, origin)
     if current.get('cloud_token'):
         pause_existing_companion(recovery)
+    if original is not None and recovery is not None:
+        # Keep the previous private settings in memory only, until the new job has started.
+        current = json.loads(json.dumps(original))
+        recovery.callback(write_private_config, config, original)
     if connection and not installed:
         for key in (*CLOUD_ACCOUNT_FIELDS, 'cloud_identities', 'cloud_switch_from'):
             current.pop(key, None)
@@ -631,7 +638,28 @@ def made_by_administrator(home):
     return False
 
 
-def copy_program(home, recovery):
+def save_replacement(target, cleanup, recovery, *, program=False):
+    """Register rollback before committing a replacement. Keep the old file through task registration."""
+    try:
+        info = target.lstat()
+    except FileNotFoundError:
+        recovery.callback(target.unlink, missing_ok=True)
+        return
+    if redirected(info) or not stat.S_ISREG(info.st_mode):
+        raise PermissionError
+    backup = Path(cleanup.enter_context(tempfile.TemporaryDirectory(dir=target.parent))) / target.name
+    shutil.copy2(target, backup)
+
+    def restore():
+        # Task registration can already have restarted the previous job using the new image.
+        if program and sys.platform == 'win32':
+            launch_agent.stop_windows_helper(task_call, target)
+        retry_sharing(backup.replace, target)
+
+    recovery.callback(restore)
+
+
+def copy_program(home, recovery, cleanup):
     source = Path(sys.executable)
     mac = sys.platform == 'darwin'
     target = home / launch_agent.helper_program(sys.platform)
@@ -642,17 +670,22 @@ def copy_program(home, recovery):
     with tempfile.TemporaryDirectory(dir=home) as staging:
         staged = Path(staging) / target.name
         shutil.copyfile(source, staged)
+        if not mac and target.exists():
+            stop_helper(recovery)
+        # Register only after a successful swap. A locked image must remain untouched.
+        rollback = ExitStack()
+        save_replacement(target, cleanup, rollback, program=True)
         if mac:
             staged.chmod(0o700)
             staged.replace(target)
+            recovery.callback(rollback.close)
             return
-        if target.exists():
-            stop_helper(recovery)
         # Windows or an antivirus scan can hold the image open briefly after the process has ended.
         deadline = time.monotonic() + 10
         while True:
             try:
                 staged.replace(target)
+                recovery.callback(rollback.close)
                 return
             except PermissionError:
                 if time.monotonic() >= deadline:
@@ -660,8 +693,23 @@ def copy_program(home, recovery):
                 time.sleep(0.1)
 
 
-def copy_payload(home):
+def helper_version(root):
+    try:
+        path = root / 'data/helper-release.json'
+        with open(path, 'rb', opener=open_regular_file) as stream:
+            version = json.load(stream)['version']
+        if isinstance(version, str) and re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version):
+            return tuple(map(int, version.split('.')))
+    except (FileNotFoundError, ValueError, KeyError, TypeError):
+        pass
+    return None
+
+
+def copy_payload(home, cleanup=None, recovery=None):
     paths = [EXAMPLE, Path('data/forever_content.json'), Path('data/helper-release.json')]
+    for notice in ('COPYING', 'COPYING.expat'):
+        if (PAYLOAD / 'native-update' / notice).is_file():
+            paths.append(Path('native-update') / notice)
     if (PAYLOAD / 'data/data-catalog.json').is_file():
         paths.append(Path('data/data-catalog.json'))
     paths.extend(path.relative_to(PAYLOAD) for path in (PAYLOAD / 'addon' / ADDON).rglob('*') if path.is_file())
@@ -671,6 +719,8 @@ def copy_payload(home):
             target.parent.mkdir(parents=True, exist_ok=True)
             staged = Path(staging) / 'payload'
             shutil.copyfile(PAYLOAD / relative, staged)
+            if recovery is not None:
+                save_replacement(target, cleanup, recovery)
             retry_sharing(staged.replace, target)
 
 
@@ -825,13 +875,14 @@ def remove_install(game, *, remove_addon, remove_data):
                 remove_tree(addons, ADDON)
         for name in ('ForeverLink-start.js', 'pair-shortcut.sha256'):
             (home / name).unlink(missing_ok=True)
-        for name in ('addon', 'examples', 'data'):
+        for name in ('addon', 'examples', 'data', 'native-update'):
             with suppress(FileNotFoundError):
                 folder = root.child(stack, name, name)
                 if name == 'addon':
                     remove_tree(folder, ADDON)
                 else:
-                    for file in (('forever_content.json', 'helper-release.json', 'data-catalog.json')
+                    for file in (('COPYING', 'COPYING.expat') if name == 'native-update' else
+                                 ('forever_content.json', 'helper-release.json', 'data-catalog.json')
                                  if name == 'data' else (EXAMPLE.name,)):
                         with suppress(FileNotFoundError):
                             os.unlink(folder.entry(file), dir_fd=folder.fd)
@@ -850,7 +901,7 @@ def remove_install(game, *, remove_addon, remove_data):
             if app.exists():
                 check_app(app)
                 shutil.rmtree(app)
-    for name in ('addon', 'examples', 'data'):
+    for name in ('addon', 'examples', 'data', 'native-update'):
         with suppress(OSError):
             (home / name).rmdir()
     with suppress(OSError):
@@ -983,10 +1034,13 @@ def run_setup(game_option, dry_run, uninstall, t, *, choose=False, addon_only=Fa
                 unlink_startup()
                 print(t['removed'], flush=True)
                 return 0
+            upgrading = installed_program().is_file() or (sys.platform == 'darwin' and installed_app().is_dir())
+            if upgrading and (helper_version(home) or ()) > (helper_version(PAYLOAD) or ()):
+                return fail(t['setup_again'])
             app = install_app(current_app(), recovery, cleanup) if current_app() else None
             if not app:
-                copy_program(home, recovery)
-            copy_payload(home)
+                copy_program(home, recovery, cleanup)
+            copy_payload(home, cleanup, recovery)
             show('game')
             game = select_game()
             if not game:
@@ -996,7 +1050,12 @@ def run_setup(game_option, dry_run, uninstall, t, *, choose=False, addon_only=Fa
             show('addon')
             repair_addon(game, player)
             restart = f"{t['restart_wow']} " if wow_running() else ''
-            install_addon(PAYLOAD / 'addon' / ADDON, game)
+            try:
+                install_addon(PAYLOAD / 'addon' / ADDON, game)
+            except UnsafeLink as error:
+                # An individually linked addon is managed elsewhere. Never traverse or replace it.
+                if not upgrading or error.section != ADDON:
+                    raise
             show('config')
             config = home / CONFIG
             with file_lock(config.with_name(config.name + '.lock'), timeout=5) as locked:
@@ -1010,16 +1069,18 @@ def run_setup(game_option, dry_run, uninstall, t, *, choose=False, addon_only=Fa
             if app or (sys.platform == 'win32' and (progress or getattr(sys, 'frozen', False))):
                 with suppress(OSError, ValueError, launch_agent.InstallError, plistlib.InvalidFileException, ET.ParseError):
                     previous = previous_job_config()
+            show('task')
+            if sys.platform == 'win32' and (progress or getattr(sys, 'frozen', False)):
+                for name in ('ForeverLink-start.js', 'ForeverLink-remove.js'):
+                    save_replacement(home / name, cleanup, recovery)
+                register_uninstall(home)
+            install_task(config)
+            recovery.pop_all()
             try:
                 shortcut = pair_page.create_shortcut(config, sys.platform, executable=app or installed_program(),
                                                      previous_config=previous)
             except (OSError, subprocess.SubprocessError):
                 shortcut = None
-            show('task')
-            if sys.platform == 'win32' and (progress or getattr(sys, 'frozen', False)):
-                register_uninstall(home)
-            install_task(config)
-            recovery.pop_all()
             if app:
                 with suppress(OSError):
                     installed_program().unlink(missing_ok=True)
@@ -1067,6 +1128,18 @@ def run_setup(game_option, dry_run, uninstall, t, *, choose=False, addon_only=Fa
         return fail(failure)
 
 
+def finish_app_update():
+    """Sparkle has atomically replaced the app. Refresh the bundled data and restart the job, never WoW."""
+    home = permanent_home()
+    if not home.is_dir():
+        return
+    with file_lock(home / 'setup.lock', wait=False) as acquired, ExitStack() as cleanup, ExitStack() as recovery:
+        if acquired and (old := helper_version(home)) and old < (helper_version(PAYLOAD) or ()):
+            copy_payload(home, cleanup, recovery)
+            install_task(home / CONFIG)
+            recovery.pop_all()
+
+
 def main(argv=None):
     ensure_streams()
     if FROZEN and sys.platform == 'darwin':
@@ -1075,9 +1148,21 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ['--companion']:
         return run_companion(argv[1:])
+    if FROZEN and sys.platform == 'win32':
+        if len(argv) == 2 and argv[0] == '--check-update':
+            return updater.windows_main(argv[1])
+        if argv == ['--update']:
+            t = messages()
+            if wow_running():
+                message = ('请完全退出《魔兽世界：无限》，然后在客户端中再次点击「更新」。' if t is TEXT['zh-CN'] else
+                           'Quit WoW Forever completely, then click Update in ForeverLink again.')
+                ctypes.windll.user32.MessageBoxW(None, message, ADDON, 0x40)
+                return 1
+            return run_window(t)
     if FROZEN and sys.platform in ('win32', 'darwin') and (not argv or argv == ['--remove']):
         if not argv and sys.platform == 'darwin' and current_app() == installed_app():
-            with suppress(OSError, ValueError, subprocess.SubprocessError):
+            with suppress(OSError, ValueError, subprocess.SubprocessError, launch_agent.InstallError):
+                finish_app_update()
                 if open_home() == 0:
                     return 0
         return run_window(messages(), remove=bool(argv))
