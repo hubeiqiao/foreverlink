@@ -616,7 +616,8 @@ class InstallerTest(unittest.TestCase):
             run_setup=Mock(return_value=0), remove_install=Mock(), delete_account=Mock(), home_url=Mock(return_value='http://127.0.0.1:1/?ticket=x'))
         calls.__dict__.update(api)
         page = setup_page.Page(calls, setup.TEXT['zh-CN'], remove=remove)
-        server = setup_page.Server(page, setup.PAYLOAD)
+        with patch('socket.getfqdn', side_effect=AssertionError('name lookup')):  # It can take 22 seconds.
+            server = setup_page.Server(page, setup.PAYLOAD)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)

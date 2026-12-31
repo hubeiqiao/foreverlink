@@ -5,7 +5,7 @@ window; on Windows it opens as an app window, or in the browser. Without any of 
 """
 from hmac import compare_digest
 from html import escape
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 import json
 import os
 from pathlib import Path
@@ -388,9 +388,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, json.dumps(page.state()).encode())
 
 
-class Server(ThreadingHTTPServer):
-    daemon_threads = True
-
+class Server(pair_page.LocalServer):
     def __init__(self, page, payload):
         super().__init__((HOST, 0), Handler)
         self.page, self.payload, self.token = page, payload, secrets.token_urlsafe(32)

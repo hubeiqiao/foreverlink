@@ -725,8 +725,17 @@ def failure_message(t, error):
     return t['failed']
 
 
-class PairingServer(ThreadingHTTPServer):
+class LocalServer(ThreadingHTTPServer):
+    """Pages for this computer only. HTTPServer would look up the name of 127.0.0.1 while binding,
+    and a router that never answers held the window back for 22 seconds on a Mac."""
     daemon_threads = True
+
+    def server_bind(self):
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address
+
+
+class PairingServer(LocalServer):
     # Windows SO_REUSEADDR lets a second process bind the same port, so use an exclusive bind there instead.
     allow_reuse_address = os.name != 'nt'
 
@@ -787,9 +796,7 @@ class PairingServer(ThreadingHTTPServer):
     def server_bind(self):
         if os.name == 'nt' and hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-        # HTTPServer looks up the name of this address, which a router can leave unanswered for many seconds.
-        TCPServer.server_bind(self)
-        self.server_name, self.server_port = self.server_address
+        super().server_bind()
 
 
 class Handler(BaseHTTPRequestHandler):
