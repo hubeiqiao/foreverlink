@@ -308,9 +308,12 @@ export function addAddonHints(out, name, args, {snapshot, live, db, gear, armory
         recipes(out.reason)
         if (hints.length) depth()
       }
-      if (plans.some(p => (p.reagentsComplete && p.reagentCostCopper == null) ||
-          p.product.item && p.product.bindOnPickup === false && !p.product.auction && !p.product.neutralAuction)) {
-        const unscanned = lead('Auction prices are unknown.', prices())
+      // Neutral materials can price a recipe, but a missing faction quote still hides half of where it could sell.
+      const costed = plans.every(p => !p.reagentsComplete || p.reagentCostCopper != null)
+      const sellable = plans.filter(p => p.product.item && p.product.bindOnPickup !== true)
+      if (!costed || sellable.length && sellable.every(p => !p.product.auction) ||
+          sellable.some(p => p.product.bindOnPickup === false && !p.product.auction && !p.product.neutralAuction)) {
+        const unscanned = lead(costed ? 'Faction auction prices are unknown.' : 'Auction prices are unknown.', prices())
         say('why', unscanned || out.why)
         if (unscanned && out.counts?.priced === 0) Object.assign(out.counts, {profitableBuyingAll: null, vendorFlips: null})
       }
