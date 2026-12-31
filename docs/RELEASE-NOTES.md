@@ -2,7 +2,7 @@
 
 The addon and the helper update by hand. ForeverLink Cloud updates by itself, so what is listed under Cloud needs nothing from you.
 
-## Next addon version
+## 0.4.83
 
 - The addon also reads your key ring, so AI knows which dungeon keys you have without another addon.
 - 插件现在也会读钥匙链。不装别的插件，AI 也知道你有哪些副本钥匙。
