@@ -1,7 +1,7 @@
 // Legacy ID pairs are used only to identify an already applied enchant on older uploads.
 import legacy from '../data/enchant_effects.json' with {type: 'json'}
 
-export const ENCHANT_RULE = "Never infer an enchant's stat amount from its name; use effect."
+export const ENCHANT_RULE = "Never infer an enchant's stat amount from its name; use effect. crit is critical strike, never hit."
 export const UNKNOWN_EFFECT = 'effect unknown — check in game'
 
 export function appliedSpell(db, id, slot) {

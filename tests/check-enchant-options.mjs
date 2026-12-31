@@ -105,6 +105,10 @@ test('equipped sniper scope offers the different crit effect with a dated detect
   assert.deepEqual([option.kind, option.spell, option.recipeId, option.target.item, option.learnedAt, option.schematic.item],
     ['scope', 1306546, 58903, 720, 300, 279321])
   assert.deepEqual([option.effect.stat, option.effect.amount, option.effect.unit], ['crit', 2, 'percent'])
+  // A player was told this scope gives 2% hit and that it makes up for lost hit gear.
+  assert.match(option.comparison, /2% critical strike/)
+  assert.match(option.comparison, /not hit/)
+  assert.match(enchants.rule, /crit is critical strike, never hit/)
   assert.deepEqual([option.productPrice.copper, option.productPrice.source, option.productPrice.as_of, option.productPrice.house],
     [409000, '无限图鉴 wuxianwow.com', seen, 'cn/normal/alliance'])
   assert.equal(option.canCraft, null)

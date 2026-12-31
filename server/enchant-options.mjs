@@ -228,7 +228,7 @@ export function addEnchantOptions(summary, targets, input, now, itemName, job, l
           [applied.name, applied.text].some(text => ['狙击瞄准镜', 'Sniper Scope'].includes(text))
         if (scope && fromSniper && product.item === 279272 && effect?.stat === 'crit' && effect.unit === 'percent' &&
             (!applied.effect || applied.effect.stat === 'damage')) {
-          upgrade = 'Sniper Scope replacement: crit instead of flat damage. DPS gain unverified.'
+          upgrade = `Sniper Scope replacement: ${effect.amount}% critical strike, not hit, instead of flat damage. It does not replace lost hit. DPS gain unverified.`
         }
         if (!upgrade) continue
       }
