@@ -13,6 +13,7 @@ import {canonicalClass, identityWarning} from './character-records.mjs'
 import {baseId} from './namesakes.mjs'
 import {craftShopping} from './craft-shopping.mjs'
 import {crossHouseFlips} from './auction-flips.mjs'
+import {slowLotScreen} from './auction-slow-lots.mjs'
 import {goldPerDay, sameHouseResale} from './auction-resale.mjs'
 import {PUBLIC_AUCTION_SOURCE, SELL_ITEM_LIMIT, validAuctionItem} from './public-auctions.mjs'
 import {herbs, priceEvents, recipeKey, reviewRecipes} from './market-impact.mjs'
@@ -1793,8 +1794,8 @@ function recipeGaps(c, sets, args, db) {
 // The planner, vendor comparisons and profession roster price the same
 // captures. Resolve their English names independently of the display locale.
 export function marketNotesRequested(name, snapshot, live) {
-  if (name === 'craft_plan' || name === 'price_history' || name === 'price') return true
-  if (name !== 'vendor_flips' && name !== 'professions') return false
+  if (name === 'craft_plan' || name === 'price_history' || name === 'price' || name === 'vendor_flips') return true
+  if (name !== 'professions') return false
   const saved = snapshot?.characters?.[0]
   return Boolean(saved?.savedRecipes?.professions || live?.characters?.[saved?.id ?? live.currentCharacter]?.recipes)
 }
@@ -2106,7 +2107,8 @@ function vendorFlips(live, snapshot, args, now, db, reference, news, context) {
     if (used.has(key)) return used.get(key)
     const scan = scans.books[house][item]
     const quote = price(item, house), older = depthPrice(scan, house)
-    const view = {quote, older, levels: scan?.depth, ...dailySeries(own, byHouse.get(house), item, house, quote),
+    const assumed = quote?.source === PUBLIC_AUCTION_SOURCE && byHouse.get(house)?.selection === 'assumed'
+    const view = {quote, older, assumed, levels: scan?.depth, ...dailySeries(own, byHouse.get(house), item, house, quote),
       day: quote ? dayOf(Date.parse(quote.seen) / 1000) : null,
       // A wide gap to the player's own scan of the last day means two houses were mixed up, or one of the two is bait.
       disagreement: books[house][item]?.comparison === 'source_disagreement' ||
@@ -2137,7 +2139,15 @@ function vendorFlips(live, snapshot, args, now, db, reference, news, context) {
   const plan = craftPlan(live, snapshot, {id, lang: args.lang}, now, db, reference, news, context)
   const budget = plan.sellRecommendations.capitalPlan
   const reserved = new Set(budget.rows.flatMap(r => [r.item, ...r.materialsToBuy.map(m => m.item)]))
-  const flips = crossHouseFlips({zh: zh(args), items: items.filter(i => !reserved.has(i)), quotes, assess, facts, cash: budget.remainingCopper == null ? null : budget.remainingCopper - budget.trialReserveCopper, changedOn, consumable, name: itemName, now,
+  const category = item => {
+    if (consumable(item)) return 'consumable'
+    const label = englishName(item) ?? ''
+    if (/^(schematic|plans|recipe|pattern|formula|design):|^(结构图|设计图|食谱|图样|公式|配方)[：:]/i.test(label)) return 'recipe'
+    const entry = db?.items?.[item] ?? db?.gear?.items?.[item]
+    return entry?.class ?? entry?.[4] ?? 'other'
+  }
+  const slow = slowLotScreen({now, own, quotes, facts, name: itemName, category, zh: zh(args)})
+  const flips = crossHouseFlips({considerSlow: slow.considerSlow, zh: zh(args), items: items.filter(i => !reserved.has(i)), quotes, assess, facts, cash: budget.remainingCopper == null ? null : budget.remainingCopper - budget.trialReserveCopper, changedOn, consumable, name: itemName, now,
     regionPerDay: item => reference?.soldPerDay(item, true)})
   // A capped rate is the region's own number, so count it as shown and cite it.
   for (const row of flips.crossHouse) if (row.marketSalesCap && reference.soldPerDay(row.item) != null) row.regionSales = reference.stamp(row.item)
@@ -2158,10 +2168,27 @@ function vendorFlips(live, snapshot, args, now, db, reference, news, context) {
     warnings: vendorWarnings(p), recommendBuy: !vendorWarnings(p).length && !!p.product.vendorObserved && !reserved.has(p.product.item)}))
   const buyAndVendor = list(books.faction, 'faction'), buyAtNeutralAndVendor = list(books.neutral, 'neutral')
   for (const row of flips.crossHouse ?? []) if (row.recommendBuy) reserved.add(row.item)
-  const {resale, resaleRules, remainingCopper, fundedItems} = sameHouseResale({items, quotes, assess, facts, reserved,
+  const {resale, resaleRules, remainingCopper, fundedItems} = sameHouseResale({items, quotes, assess, facts, reserved, considerSlow: slow.considerSlow,
     cash: flips.remainingCopper, changedOn, name: itemName, now, zh: zh(args)})
-  flips.remainingCopper = remainingCopper
   for (const item of fundedItems) reserved.add(item)
+  const stockStep = (zh(args) ? '在售金额未知。请查看阵营和中立两边的拍卖列表。' :
+    'Outstanding listing value is unknown. Check your own auctions at both houses.') + steps('own_auctions')
+  const changesChecked = (news?.checkedAt || news?.marketCheckedAt) && !news.marketUnavailable
+  const unavailable = remainingCopper == null ? (zh(args) ? '现金未知。' : 'Cash is unknown.') + readAgain(c)
+    : !resale.screened && (unpriced.length || !items.length) ? (zh(args) ? '缺少可比价格。' : 'No comparable prices.') + scanMarks(c)
+    : !own.houses.faction || !own.houses.neutral ? stockStep
+    : !c?.sections?.auctionResults?.data?.items ? (zh(args) ? '缺少成交和退货记录。' : 'Sale and return records are missing.') + steps('mailbox')
+    : !changesChecked ? (zh(args) ? '未核实官方改动，稍后再试。' : 'Official changes could not be checked. Try again later.') : null
+  const slowLots = slow.fund(remainingCopper, reserved, unavailable, stockStep)
+  flips.remainingCopper = remainingCopper == null ? null : remainingCopper - (slowLots.tiedUpCopper ?? 0)
+  // A fast-screen miss can now be a funded slow order. Never label it "avoid" too.
+  if (slowLots.rows.length) {
+    const funded = new Set(slowLots.rows.map(r => r[0]))
+    flips.rejected = flips.rejected.filter(r => !funded.has(r.item))
+    flips.board.rows = flips.board.rows.filter(r => !funded.has(r[0]))
+    for (const key of ['neutral_to_faction', 'faction_to_neutral'])
+      if (flips.byDirection) flips.byDirection[key] = flips.byDirection[key].filter(r => !funded.has(r[0]))
+  }
   if (resale.why) resale.why += remainingCopper == null ? readAgain(c) : scanMarks(c)
   for (const house of Object.keys(resale.unavailable)) resale.unavailable[house] += scanMarks(c, [house])
   const consumed = new Map()
@@ -2186,13 +2213,16 @@ function vendorFlips(live, snapshot, args, now, db, reference, news, context) {
   }
   // A recipe held back for a changed ingredient was checked. One without a single cost was not.
   const uncosted = plan.plans.length > 0 && plan.plans.every(p => !p.copper && !p.warnings.some(w => w.code.startsWith('recipe_')))
-  const daily = goldPerDay({budget, crossHouse: flips.crossHouse, resale, vendor, remainingCopper: flips.remainingCopper, zh: zh(args)})
-  if (daily.why) daily.why += flips.remainingCopper == null ? readAgain(c) : scanMarks(c)
-  return {goldPerDay: daily, resale, resaleRules, character: id, buyAndVendor, buyAtNeutralAndVendor, craftReserveCopper: budget.totalCashCopper == null ? null :
+  const daily = goldPerDay({budget, goal: snapshot?.goals?.gold_target_copper, crossHouse: flips.crossHouse, resale, slowLots, vendor, remainingCopper: flips.remainingCopper, zh: zh(args)})
+  if (daily.why) {
+    if (flips.remainingCopper == null) daily.why += readAgain(c)
+    else if (daily.resale == null || daily.crossHouse == null || daily.crafts == null) daily.why += scanMarks(c, unpriced.length ? unpriced : undefined)
+  }
+  return {goldPerDay: daily, slowLots, resale, resaleRules, character: id, buyAndVendor, buyAtNeutralAndVendor, craftReserveCopper: budget.totalCashCopper == null ? null :
       budget.totalCashCopper + budget.depositCopper + budget.trialReserveCopper + (budget.repairCopper ?? 0),
     sellGuidance, priceSources: priceSources(markets, {...scans, scanProblem: scanProblem(c), scanSteps: scanMarks(c)}, nowMs, {requested: !!context?.auctionMarkets, late: markets.late}),
     ...flips, craftAndVendor: uncosted ? null : crafts,
-    ...((news?.checkedAt || news?.marketCheckedAt) && !news.marketUnavailable ? {} : {officialChanges: 'Official change notes were not available, so the 72-hour check did not run.'}),
+    ...(changesChecked ? {} : {officialChanges: 'Official change notes were not available, so the 72-hour check did not run.'}),
     ...(reference?.used ? {regionReference: reference.summary()} : {}),
     directionNote: 'Use buyHouse and sellHouse as shown. Ask which direction only if the player did not specify it. Never swap the houses.',
     depositNote: depositNote + ' Vendor sales have no auction deposit. Cross-house profitEach includes the sale cut and excludes the refundable deposit. netProfitEach also subtracts expected lost deposits.',

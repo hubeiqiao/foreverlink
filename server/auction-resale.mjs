@@ -51,7 +51,7 @@ function confirmedScan({quote, older, levels}) {
     hourly: quote.hourly, left: quote.left, supply: quote.totalUnits}, levels: left, recheck: true}
 }
 
-export function sameHouseResale({items, reserved = new Set(), quotes, assess, facts, cash, changedOn, name, now, zh = false}) {
+export function sameHouseResale({items, reserved = new Set(), quotes, assess, facts, cash, changedOn, name, now, considerSlow, zh = false}) {
   const passed = [], misses = [], rejectedCounts = {}, rows = []
   const screened = new Set(), history = new Set(), evidence = new Set(), depth = new Set(), priced = new Set()
   const reject = code => { rejectedCounts[code] = (rejectedCounts[code] ?? 0) + 1 }
@@ -109,7 +109,14 @@ export function sameHouseResale({items, reserved = new Set(), quotes, assess, fa
     const {quote, liquidity} = assess(item, q)
     const {salesPerDay, salesBasis, marketSalesPerDay, pace} = liquidity
     if (!(salesPerDay > 0) || !EVIDENCE_WEIGHT[salesBasis]) return reject('no_sales_evidence')
-    if (Math.max(marketSalesPerDay ?? 0, salesBasis === 'own_sales' ? salesPerDay : 0) < MIN_SALES_PER_DAY) return reject('slow_market')
+    if (Math.max(marketSalesPerDay ?? 0, salesBasis === 'own_sales' ? salesPerDay : 0) < MIN_SALES_PER_DAY) {
+      // Buying one cheap unit only creates a trade if it clears that entire level.
+      const first = limits[0]
+      if (considerSlow && !first.priorUnits && first.count <= 2 && !falling && !view.assumed && !view.quote.bait)
+        considerSlow({item, buyHouse: house, sellHouse: house, buy: q, sell: view.quote, view, quote, liquidity,
+          buyPrice: low, sellPrice: first.sellAt, required: first.count, recheck})
+      return reject('slow_market')
+    }
     evidence.add(item)
     if (salesPerDay * HOLD_DAYS < 1) return reject('slow_for_you')
     if (cash == null) return reject('gold_unknown')
@@ -171,20 +178,30 @@ export function sameHouseResale({items, reserved = new Set(), quotes, assess, fa
 const daily = (profit, days) => Number.isFinite(days) && days > 0 && Number.isFinite(profit) ? profit / Math.max(1, days) : null
 const sum = values => values.every(Number.isFinite) ? Math.round(values.reduce((a, b) => a + b, 0)) : null
 // Nothing passed is 0. Not checked is null, with the reason.
-export function goldPerDay({budget, crossHouse, resale, vendor, remainingCopper, zh = false}) {
+export function goldPerDay({budget, crossHouse, resale, slowLots, vendor, remainingCopper, goal, zh = false}) {
   const cash = remainingCopper != null
   const parts = {
     crafts: cash && budget.totalCashCopper != null ? sum(budget.rows.map(r => daily(r.expectedProfitCopper, r.daysToSell))) : null,
     crossHouse: cash && crossHouse ? sum(crossHouse.filter(r => r.recommendBuy).map(r => daily(r.profitTotal, r.daysToSell))) : null,
-    resale: cash && resale.screened ? resale.profitPerDay : null}
+    resale: cash && resale.screened ? resale.profitPerDay : null,
+    slowLots: cash && slowLots ? slowLots.profitPerDay : null}
   const vendorOneOff = cash && vendor.length ? sum(vendor.filter(r => r.recommendBuy && r.unitsToBuy).map(r => (r.profitEach ?? r.profitPerCraft) * r.unitsToBuy)) : null
   const known = Object.values(parts).filter(Number.isFinite)
   const missing = Object.entries({...parts, vendorOneOff}).filter(([, v]) => v === null).map(([k]) => k)
   const tiedUpCopper = !cash ? null :
     budget.totalCashCopper + budget.depositCopper + budget.remainingCopper - budget.trialReserveCopper - remainingCopper
-  return {...parts, vendorOneOff, total: known.length ? sum(known) : null, tiedUpCopper,
+  const total = known.length ? sum(known) : null
+  const target = Number.isSafeInteger(goal) && goal > 0
+  const daysToGoal = !target || budget.onHandCopper == null ? null : budget.onHandCopper >= goal ? 0 :
+    total > 0 ? round2((goal - budget.onHandCopper) / total) : null
+  return {...parts, vendorOneOff, total, tiedUpCopper, slowLotsTiedUpCopper: slowLots?.tiedUpCopper ?? null,
+    ...(target ? {goalCopper: goal, cashCopper: budget.onHandCopper ?? null, daysToGoal} : {}),
     screened: resale.screened, withWeek: resale.withWeek, withSales: resale.withSales,
-    ...(missing.length ? {why: `Not checked: ${missing.join(', ')}. ${cash ? 'Prices, sale times or listing depth are missing' : 'The gold on hand is unknown'}${known.length ? ', so the total leaves them out' : ''}.`} : {}),
-    say: zh ? '这是当前筛过的市场能支持的每日净利上限（铜），前提是全部按所示价格卖出。更高的目标没有数据支持，切勿把目标拆成虚构的分类收入。' :
-      'Upper estimate in net copper/day if everything sells at the prices shown. This is what the screened market supports now. Higher targets have no support in the data. Never split a goal into invented category amounts.'}
+    ...(missing.length || (target && daysToGoal == null) ? {why: [
+      missing.length && (zh ? `未核算 ${missing.join(', ')}，合计不含这些项目。` : `Not checked: ${missing.join(', ')}. The total leaves them out.`),
+      slowLots?.why,
+      target && daysToGoal == null && (zh ? '现金或每日正收益不足以估算天数。' : 'A cash balance and positive daily profit are required to estimate days.')
+    ].filter(Boolean).join(' ')} : {}),
+    say: zh ? '这是当前筛过的市场能支持的每日净利上限（铜），前提是全部按所示价格卖出。天数假设每天都有同样机会。切勿把目标拆成虚构的分类收入。' :
+      'Upper estimate in net copper/day if everything sells at the prices shown. Goal days assume the same opportunities recur. Never split a goal into invented category amounts.'}
 }

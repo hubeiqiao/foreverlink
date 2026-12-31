@@ -39,8 +39,9 @@ function resultItems(name, args, out) {
   const items = name === 'craft_plan'
     ? (out.plans ?? [out]).flatMap(row => [row.product?.item, ...reagents(row)])
     : name === 'vendor_flips'
-      ? [...(out.buyAndVendor?.items ?? []), ...(out.buyAtNeutralAndVendor?.items ?? []), ...(out.crossHouse ?? [])]
-        .map(row => row.item).concat((out.craftAndVendor ?? []).flatMap(reagents))
+      ? (out.slowLots?.rows ?? []).map(([item]) => item).concat(
+        [...(out.buyAndVendor?.items ?? []), ...(out.buyAtNeutralAndVendor?.items ?? []), ...(out.crossHouse ?? [])].map(row => row.item),
+        (out.craftAndVendor ?? []).flatMap(reagents))
       : [out.item ?? (/^\d{1,9}$/.test(String(args.item)) ? Number(args.item) : null), ...reagents(out.foreverRecipe)]
   return [...new Set(items.filter(validAuctionItem))].slice(0, AUCTION_ITEM_LIMIT)
 }

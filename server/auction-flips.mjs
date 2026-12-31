@@ -22,7 +22,7 @@ const NEAR_CODES = new Set(['oversupplied', 'thin_margin', 'slow_market', 'no_sa
 
 // quotes(item, house) gives {buy, sell, own, days, dropped, disagreement}: the newest trusted view and the older own view.
 // assess(item, quote) gives the shared turnover and deposit estimate at the selling house.
-export function crossHouseFlips({items, quotes, assess, facts, cash, regionPerDay, changedOn, consumable, name, now, zh = false}) {
+export function crossHouseFlips({items, quotes, assess, facts, cash, regionPerDay, changedOn, consumable, name, now, considerSlow, zh = false}) {
   const passed = [], rejected = []
   const evaluate = (item, buyHouse, sellHouse) => {
     const from = quotes(item, buyHouse), to = quotes(item, sellHouse)
@@ -51,17 +51,27 @@ export function crossHouseFlips({items, quotes, assess, facts, cash, regionPerDa
     near = {buyCopper: buy.copper, sellCopper: sellPrice, netCopper: round2(net(sellPrice)), salesPerDay}
     if (!(salesPerDay > 0)) return reject(salesBasis === 'none' && regionPerDay(item) > 0 ? 'region_rate_only' : 'no_sales_evidence')
     const marketSales = Math.max(liquidity.marketSalesPerDay ?? 0, salesBasis === 'own_sales' ? salesPerDay : 0)
-    if (marketSales < MIN_SALES_PER_DAY) return reject('slow_market')
-    const daysOfSupply = sell.totalUnits / marketSales
-    near.daysOfSupply = round2(daysOfSupply)
-    if (daysOfSupply > MAX_SUPPLY_DAYS) return reject('oversupplied')
-    if (stats.price === 'down' && stats.supply === 'up') return reject('falling_price_rising_supply')
-    if (stats.price === 'down' && stats.supply === 'down') return reject('watch_falling_price')
-    if (net(sellPrice) < MIN_RETURN * buy.copper) return reject('thin_margin')
+    const slow = marketSales < MIN_SALES_PER_DAY
+    if (slow && !considerSlow) return reject('slow_market')
+    const daysOfSupply = marketSales > 0 ? sell.totalUnits / marketSales : Infinity
+    near.daysOfSupply = Number.isFinite(daysOfSupply) ? round2(daysOfSupply) : null
     const stopCopper = Math.floor(sellPrice * (1 - EXIT_DROP))
-    if (net(stopCopper) < 0) return reject('no_safety_margin')
-    if (changedOn(item)) return reject('official_change')
-    if (buy.accessible < MIN_BUY_DEPTH) return reject('thin_buy_depth')
+    // Preserve the fast screen's first-failure counts while checking the other
+    // gates before allowing a longer holding period.
+    const failure = daysOfSupply > MAX_SUPPLY_DAYS ? 'oversupplied'
+      : stats.price === 'down' && stats.supply === 'up' ? 'falling_price_rising_supply'
+      : stats.price === 'down' && stats.supply === 'down' ? 'watch_falling_price'
+      : net(sellPrice) < MIN_RETURN * buy.copper ? 'thin_margin'
+      : net(stopCopper) < 0 ? 'no_safety_margin'
+      : changedOn(item) ? 'official_change'
+      : buy.accessible < MIN_BUY_DEPTH ? 'thin_buy_depth' : null
+    if (slow) {
+      if (!failure && !thin && stats.price !== 'down' && !buy.bait && !sell.bait && !from.assumed && !to.assumed &&
+          !buy.warnings?.includes('insufficient_depth') && !sell.warnings?.includes('insufficient_depth'))
+        considerSlow({...base, buy, sell, view: to, quote, liquidity, buyPrice: buy.copper, sellPrice})
+      return reject('slow_market')
+    }
+    if (failure) return reject(failure)
     const affordable = cash == null ? Infinity : Math.floor(cash * GOLD_SHARE / buy.copper)
     if (affordable < 1) return reject('over_budget')
     const unitsToBuy = Math.min(buy.accessible, affordable,
@@ -141,7 +151,7 @@ export function crossHouseFlips({items, quotes, assess, facts, cash, regionPerDa
   }
   return {remainingCopper: remaining, crossHouse: flips.map(f => f.row), byDirection, rejected: shown, rejectedCounts,
     rejectedCodes: Object.fromEntries([...new Set(shown.map(r => r.code))].map(code => [code, guidance.flips[zh ? 'zh' : 'en'][code]])),
-    ...(flips.length ? {} : {crossHouseResult: zh ? '目前没有值得跨行倒卖的物品。' : 'No cross-house flip passes every check now. An empty list is a complete answer.'}),
+    ...(flips.length ? {} : {crossHouseResult: zh ? '目前没有通过短期筛选的跨行交易。' : 'No short-term cross-house flip passes every check now. An empty list is a complete answer.'}),
     flipRules: `sellPrice is the lower of the current p25 and the 7-day median, and of the last earlier day when under ${THIN_LISTINGS} listings are up. ` +
       `Market sales are half of the units that left the house, as cancelled listings leave too, and never above the region’s daily sales. region_best_case: that cap applied, so nobody knows this house’s own sales. Check first. unitsToBuy is the smallest of ${SIZE_OF_SALES * 100}% of ${SIZE_DAYS} days of sales, ${SIZE_DAYS} days of your expected share, ` +
       `the units at that price and ${GOLD_SHARE * 100}% of the balance after crafts and repairs (${CONSUMABLE_GOLD_SHARE * 100}% for all herbs and potions together). Stop at stopCopper (a ${EXIT_DROP * 100}% fall), after ${HOLD_DAYS} days unsold, or when an official change ` +
