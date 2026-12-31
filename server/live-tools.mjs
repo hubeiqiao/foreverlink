@@ -13,6 +13,7 @@ import {canonicalClass, identityWarning} from './character-records.mjs'
 import {baseId} from './namesakes.mjs'
 import {craftShopping} from './craft-shopping.mjs'
 import {crossHouseFlips} from './auction-flips.mjs'
+import {goldPerDay, sameHouseResale} from './auction-resale.mjs'
 import {PUBLIC_AUCTION_SOURCE, SELL_ITEM_LIMIT, validAuctionItem} from './public-auctions.mjs'
 import {herbs, priceEvents, recipeKey, reviewRecipes} from './market-impact.mjs'
 import {knownRecipeName} from './wuxian-recipes.mjs'
@@ -2103,8 +2104,9 @@ function vendorFlips(live, snapshot, args, now, db, reference, news, context) {
   const quotes = (item, house) => {
     const key = house + item
     if (used.has(key)) return used.get(key)
-    const quote = price(item, house), older = depthPrice(scans.books[house][item], house)
-    const view = {quote, older, ...dailySeries(own, byHouse.get(house), item, house, quote),
+    const scan = scans.books[house][item]
+    const quote = price(item, house), older = depthPrice(scan, house)
+    const view = {quote, older, levels: scan?.depth, ...dailySeries(own, byHouse.get(house), item, house, quote),
       day: quote ? dayOf(Date.parse(quote.seen) / 1000) : null,
       // A wide gap to the player's own scan of the last day means two houses were mixed up, or one of the two is bait.
       disagreement: books[house][item]?.comparison === 'source_disagreement' ||
@@ -2156,8 +2158,14 @@ function vendorFlips(live, snapshot, args, now, db, reference, news, context) {
     warnings: vendorWarnings(p), recommendBuy: !vendorWarnings(p).length && !!p.product.vendorObserved && !reserved.has(p.product.item)}))
   const buyAndVendor = list(books.faction, 'faction'), buyAtNeutralAndVendor = list(books.neutral, 'neutral')
   for (const row of flips.crossHouse ?? []) if (row.recommendBuy) reserved.add(row.item)
+  const {resale, resaleRules, remainingCopper, fundedItems} = sameHouseResale({items, quotes, assess, facts, reserved,
+    cash: flips.remainingCopper, changedOn, name: itemName, now, zh: zh(args)})
+  flips.remainingCopper = remainingCopper
+  for (const item of fundedItems) reserved.add(item)
+  for (const house of Object.keys(resale.unavailable)) resale.unavailable[house] += scanMarks(c, [house])
   const consumed = new Map()
-  for (const row of [...buyAndVendor.items, ...buyAtNeutralAndVendor.items, ...crafts]) {
+  const vendor = [...buyAndVendor.items, ...buyAtNeutralAndVendor.items, ...crafts]
+  for (const row of vendor) {
     if (!row.recommendBuy) continue
     const inputs = row.reagents ?? [{item: row.item, need: 1}]
     const cost = row.buyPrice ?? row.reagentCost + (row.stationCostCopper ?? 0)
@@ -2177,7 +2185,8 @@ function vendorFlips(live, snapshot, args, now, db, reference, news, context) {
   }
   // A recipe held back for a changed ingredient was checked. One without a single cost was not.
   const uncosted = plan.plans.length > 0 && plan.plans.every(p => !p.copper && !p.warnings.some(w => w.code.startsWith('recipe_')))
-  return {character: id, buyAndVendor, buyAtNeutralAndVendor, craftReserveCopper: budget.totalCashCopper == null ? null :
+  const daily = goldPerDay({budget, crossHouse: flips.crossHouse, resale, vendor, remainingCopper: flips.remainingCopper, zh: zh(args)})
+  return {goldPerDay: daily, resale, resaleRules, character: id, buyAndVendor, buyAtNeutralAndVendor, craftReserveCopper: budget.totalCashCopper == null ? null :
       budget.totalCashCopper + budget.depositCopper + budget.trialReserveCopper + (budget.repairCopper ?? 0),
     sellGuidance, priceSources: priceSources(markets, {...scans, scanProblem: scanProblem(c), scanSteps: scanMarks(c)}, nowMs, {requested: !!context?.auctionMarkets, late: markets.late}),
     ...flips, craftAndVendor: uncosted ? null : crafts,

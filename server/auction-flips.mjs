@@ -1,7 +1,7 @@
 import guidance from '../data/auction-guidance.json' with {type: 'json'}
 // Buy at one house, sell at the other. Every check below must pass. A gap that fails one is reported with its code,
 // so the assistant can say why it is bait. Fees were measured on Forever; the thresholds are starting values.
-import {auctionDeposit, saleCutPercent} from './auction-deposits.mjs'
+import {afterCut, auctionDeposit, saleCutPercent} from './auction-deposits.mjs'
 import {CHANGE_COOLDOWN_HOURS, MAX_SUPPLY_DAYS, MIN_SALES_PER_DAY, board, boardRow, money, round2, weekStats} from './auction-economics.mjs'
 
 export const MIN_RETURN = 0.15 // net profit over the buy price
@@ -14,7 +14,7 @@ export const SIZE_DAYS = 2
 export const SIZE_OF_SALES = 0.1 // of the selling house's daily sales
 export const GOLD_SHARE = 0.05 // per item
 export const CONSUMABLE_GOLD_SHARE = 0.2 // herbs, potions, elixirs and flasks together
-const EVIDENCE_WEIGHT = {own_sales: 1, public_removals: 0.7, market_drops: 0.5}
+export const EVIDENCE_WEIGHT = {own_sales: 1, public_removals: 0.7, market_drops: 0.5}
 const REJECTED_ROWS = 8
 const DIRECTION_ROWS = 10
 const NEAR_MARGIN = 0.05 // net over the buy price that still makes a rejected flip worth naming
@@ -28,9 +28,9 @@ export function crossHouseFlips({items, quotes, assess, facts, cash, regionPerDa
     const from = quotes(item, buyHouse), to = quotes(item, sellHouse)
     const seenBuy = from.quote ?? from.older, seenSell = to.quote ?? to.older
     if (!seenBuy || !seenSell) return
-    const cut = saleCutPercent[sellHouse], afterCut = copper => copper - Math.floor(copper * cut / 100)
+    const cut = saleCutPercent[sellHouse]
     // The naive reading, lowest against lowest, is what a player or an addon would call a flip.
-    const gap = Math.max(afterCut(seenSell.low), afterCut(seenSell.copper)) - Math.min(seenBuy.low, seenBuy.copper)
+    const gap = Math.max(afterCut(seenSell.low, sellHouse), afterCut(seenSell.copper, sellHouse)) - Math.min(seenBuy.low, seenBuy.copper)
     if (gap <= 0) return
     const base = {item, buyHouse, sellHouse}
     let near = {}
@@ -47,7 +47,7 @@ export function crossHouseFlips({items, quotes, assess, facts, cash, regionPerDa
     const sellPrice = Math.round(Math.min(sell.copper, quote.unitPriceCopper ?? Infinity, stats.medianCopper ?? Infinity, (thin ? stats.previousCopper : null) ?? Infinity))
     const {salesPerDay, salesBasis} = liquidity
     const loss = quote.expectedDepositLossCopper ?? 0
-    const net = copper => afterCut(copper) - loss - buy.copper
+    const net = copper => afterCut(copper, sellHouse) - loss - buy.copper
     near = {buyCopper: buy.copper, sellCopper: sellPrice, netCopper: round2(net(sellPrice)), salesPerDay}
     if (!(salesPerDay > 0)) return reject(salesBasis === 'none' && regionPerDay(item) > 0 ? 'region_rate_only' : 'no_sales_evidence')
     const marketSales = Math.max(liquidity.marketSalesPerDay ?? 0, salesBasis === 'own_sales' ? salesPerDay : 0)
@@ -106,6 +106,7 @@ export function crossHouseFlips({items, quotes, assess, facts, cash, regionPerDa
       remaining -= units * each
       if (grouped) consumableGold -= units * row.buyPrice
     }
+    row.profitTotal = round2(row.netProfitEach * row.unitsToBuy)
     flips.push(candidate)
     if (flips.length === 30) break
   }

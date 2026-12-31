@@ -18,9 +18,9 @@ When a result says that a value needs another addon, name that addon and say it 
 
 ## Read the market before the item
 
-1. `economy` with `view: "flips"`. Read `board` and `rejected`. Buy, sell, break-even and stop prices are in `crossHouse`. For the full row, call again with `offset` set to `nextOffset`.
+1. `economy` with `view: "flips"`. Read `resale`, `board` and `rejected`. Buy, sell, break-even and stop prices are in `crossHouse`. For the full row, call again with `offset` set to `nextOffset`.
 2. `journal` with `view: "news"` for official changes to the item, its reagents or the recipes that use it.
-3. `economy` with `view: "history"` and `days: 7` for each candidate, one `house` at a time: both together can leave out the public prices.
+3. For a gold goal, compare `goldPerDay.total` with the goal in the first sentence, then show the few largest `profitTotal` trades worth one trip. The market is already screened, so skip individual searches, trivial profits and invented category targets.
 4. Check whether a vendor sells the item: `vendorBuy` when present, otherwise a search. When a vendor is cheaper than the auction house, plan from the vendor price and tell the player to check it first. When nothing confirms a vendor price, say so.
 
 Ask only for what no tool returns, such as how much gold the player will risk.

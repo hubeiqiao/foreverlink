@@ -6,6 +6,7 @@
 // Whole-stack rounding and the Forever minimum:
 // https://maxdps.com/forever/auction-house#the-deposit-5-of-the-vendor-price-per-2-hours
 export const saleCutPercent = {faction: 5, neutral: 15}
+export const afterCut = (price, house) => price - Math.floor(price * saleCutPercent[house] / 100)
 const depositPercent = {faction: 5, neutral: 25}
 const hours = [2, 8, 24]
 export const depositNote = 'Forever rates (wowfah.com, maxdps.com). Classic assumptions unverified for Forever include the 2/8/24h schedule and deposits returned when the auction sells or lost on expiry. Estimates in copper.'

@@ -167,7 +167,7 @@ export function expectedSales({own = null, dropsPerDay = null, dropsBasis = 'mar
 }
 
 // Labels describe the quote. They never gate or rank a craft.
-export const MIN_SALES_PER_DAY = 5 // cross-house flips only
+export const MIN_SALES_PER_DAY = 5 // minimum market turnover for flips
 export const MAX_SUPPLY_DAYS = 3
 export function salesPace(rates, units) {
   if (rates.salesPerDay == null || rates.salesBasis === 'region_reference') return {pace: 'uncounted', orderWeight: 1}
@@ -267,12 +267,12 @@ export const TREND_MOVE = 0.05 // smaller changes against the week count as flat
 const MEDIAN_DAYS = 3 // fewer earlier days give no median
 const VOLATILITY_DAYS = 4
 const BARS = '▁▂▃▄▅▆▇█'
-const median = values => {
+export const median = values => {
   const sorted = [...values].sort((a, b) => a - b), n = sorted.length
   return n ? (sorted[n >> 1] + sorted[(n - 1) >> 1]) / 2 : null
 }
 
-export function weekStats(days, {price = null, units = null, observedDay, now}) {
+export function weekHistory(days, {price = null, units = null, observedDay, now}) {
   const today = dayOf(now)
   const prices = new Map(days.filter(([d, p]) => d >= today - 7 && d <= today && positive(p)).map(row => [row[0], row]))
   if (positive(price) && observedDay <= today) prices.set(observedDay, [observedDay, price, units])
@@ -280,6 +280,12 @@ export function weekStats(days, {price = null, units = null, observedDay, now}) 
   const medianCopper = earlier.length >= MEDIAN_DAYS ? median(earlier.map(row => row[1])) : null
   const supply = earlier.map(row => row[2]).filter(Number.isFinite)
   const medianUnits = supply.length >= MEDIAN_DAYS ? median(supply) : null
+  return {today, prices, earlier, medianCopper, medianUnits}
+}
+
+export function weekStats(days, options) {
+  const {price = null, units = null} = options
+  const {today, prices, earlier, medianCopper, medianUnits} = weekHistory(days, options)
   const shown = Array.from({length: 7}, (_, i) => prices.get(today - 6 + i)?.[1])
   const seen = shown.filter(positive), low = Math.min(...seen), high = Math.max(...seen)
   const spark = shown.map(p => !positive(p) ? '·' : high === low ? BARS[3] : BARS[Math.round((p - low) / (high - low) * 7)]).join('')

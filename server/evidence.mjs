@@ -233,7 +233,7 @@ export function buildCompactResult(out, replacer, lang, firstStep) {
 }
 
 const flipFields = ['item', 'name', 'buyHouse', 'sellHouse', 'buyPrice', 'sellPrice', 'breakEvenCopper', 'stopCopper', 'unitsToBuy',
-  'netProfitEach', 'salesPerDay', 'vendorBuy', 'recommendBuy']
+  'netProfitEach', 'profitTotal', 'salesPerDay', 'vendorBuy', 'recommendBuy']
 
 export function buildToolResult(out, evidence, offset = 0, card = null, replacer, {craft, grounding, followUp, visual, lang, firstStep} = {}) {
   let truncated = false
@@ -288,6 +288,8 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
     if (typeof v === 'number' && v === 0) return 0
     if (typeof v === 'string') return limitString(v)
     if (typeof v !== 'object') return v
+    // The resale table and daily budget cover all pages, including later vendor offsets.
+    if (v === out.goldPerDay || v === out.resale) return v
     // The BiS table and the scanned gear bound themselves. Never cut it.
     if (panels.has(v) || v === out.bis || v === out.activeSets || v === out.ownedFixes || v === out.auctionGear) return v
     if (depth > 16) { truncated = true; return null }
@@ -416,7 +418,11 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
       ? (({notLive, playerSteps, sellRecommendations, ...rest}) => ({...(notLive ? {notLive} : {}), ...(playerSteps ? {playerSteps} : {}),
         sellRecommendations, ...rest}))(ready) : ready
     if (followUp) result.followUp = followUp
-    const both = data => ({content: [{type: 'text', text: JSON.stringify(data, replacer)}], structuredContent: card ? {...data, card} : data})
+    const both = data => {
+      // The daily estimate leads flips. Missing-data instructions still come second.
+      if (data.goldPerDay) data = {goldPerDay: data.goldPerDay, ...(data.playerSteps && {playerSteps: data.playerSteps}), ...data}
+      return {content: [{type: 'text', text: JSON.stringify(data, replacer)}], structuredContent: card ? {...data, card} : data}
+    }
     // Charts repeat values of the answer, so they give way before any of its rows.
     // They come before the values: with the charts last, ChatGPT printed a table and drew only when asked.
     // Only a warning about old data and the player's own steps come before them.
@@ -700,7 +706,7 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
       }
     }
   }
-  for (const cap of [64, 24, 8, 2, ...(out.crossHouse?.length ? [1] : [])]) {
+  for (const cap of [64, 24, 8, 2, ...(out.goldPerDay || out.crossHouse?.length ? [1] : [])]) {
     if (gearLists.length) break
     truncated = false
     hasMore = false
@@ -750,6 +756,16 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
     const recentDeaths = out.recentDeaths.map(({diedAt, summary}) => visit({diedAt, summary}, out.recentDeathsSource, Infinity, 2))
     const result = finish({...visit(head, evidence, 8), recentDeaths, page: {src: 'ForeverLink/response budget',
       as_of: evidence.as_of, truncated: true, why: 'Only recorded death summaries fit. Healing and unused defenses are unknown.'}})
+    if (fits(result)) return result
+  }
+  // A single vendor recipe can exceed the budget. Keep the funded screen and
+  // scan instructions even when there is no room for that recipe or its board.
+  if (out.goldPerDay) {
+    const {goldPerDay, resale, resaleRules, character, notLive, crossHouseResult, officialChanges, remainingCopper} = out
+    const summary = {goldPerDay, resale, resaleRules, character, remainingCopper, ...(notLive && {notLive}),
+      ...(crossHouseResult && {crossHouseResult}), ...(officialChanges && {officialChanges}),
+      page: {truncated: true, why: 'Other flip details exceeded the response budget.'}}
+    const result = finish(withEvidence(visit(summary, evidence, 8)))
     if (fits(result)) return result
   }
   // Even two rows or a single location can exhaust the budget. Keep the dated recap and warnings.
