@@ -36,7 +36,7 @@ import home_page
 import processes
 from wow_paths import UnsafeLink
 from cloud_client import (
-    choose_cloud_origin, cloud_request, ensure_cloud_account, link_browser, pairing, request_browser_link, revoke_cloud_connections,
+    delete_account, remove_reader, choose_cloud_origin, cloud_request, ensure_cloud_account, link_browser, pairing, request_browser_link, revoke_cloud_connections,
     valid_renewed_token, write_private_bytes, write_private_config,
 )
 from forever_config import (
@@ -855,6 +855,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.command != 'GET':
             return self.send(204)
         if self.path == '/?refresh':
+            session['csrf'] = secrets.token_urlsafe(24)
             session.pop('home', None)
             return self.send(303, headers={'Location': '/'})
         if session.get('home', {}).get('target'):
@@ -873,16 +874,27 @@ class Handler(BaseHTTPRequestHandler):
             return self.expired()
         nonce = secrets.token_urlsafe(16)
         page = home_page.render(facts, self.choose_language(session) == 'zh', nonce, session['csrf'],
-                                remaining, session.pop('revoke_error', False))
+                                remaining, session.pop('home_error', False))
         self.send(200, page.encode(), {'Content-Type': 'text/html; charset=utf-8',
             'Content-Security-Policy': f"default-src 'none'; style-src 'nonce-{nonce}'; script-src 'nonce-{nonce}'; "
+                                       "img-src 'self' data: wow.zamimg.com; font-src data:; connect-src 'self'; "
                                        "form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
-            'Cross-Origin-Resource-Policy': 'same-origin'})
+            'Referrer-Policy': 'no-referrer', 'Cross-Origin-Resource-Policy': 'same-origin'})
 
-    def disconnect(self, session, fields):
+    def home_action(self, session, fields):
         facts = session.get('home', {})
-        if fields.get('confirm') != ['yes'] or not facts.get('target'):
+        summary = facts.get('summary', {})
+        update = self.path == '/update'
+        if not facts.get('target') or (not update and fields.get('confirm') != ['yes']):
             return self.send(403)
+        if update and not home_page.newer(summary.get('latest_helper'), facts.get('helper')):
+            return self.send(403)
+        if self.path == '/remove-reader':
+            choice = fields.get('reader', [])
+            readers = summary.get('readers') or []
+            if len(choice) != 1 or choice[0] not in map(str, range(len(readers))):
+                return self.send(403)
+            reader = readers[int(choice[0])]
         with self.server.private_lock:
             if fields.get('csrf') != [session['csrf']]:
                 return self.send(403)
@@ -895,20 +907,47 @@ class Handler(BaseHTTPRequestHandler):
                 if (not config.cloud or not config.write_token or
                         cloud_target(config.origin, config.write_token) != facts['target']):
                     return self.send(403)
-                revoke_cloud_connections(config.origin, config.write_token)
-            # Do not fetch again after a POST. Reflect the confirmed result, including in other open sessions.
+                if update:
+                    facts['download'] = not home_page.updater_action(start=True)
+                    facts['started'] = not facts['download']
+                    return self.send(303, headers={'Location': '/'})
+                if self.path == '/delete-account':
+                    data = read_json(self.server.config)
+                    if data.get('cloud_rotation_id'):
+                        raise ValueError()
+                    delete_account(self.server.config, data, config.origin, config.write_token)
+                elif self.path == '/remove-reader':
+                    remove_reader(facts['summary_origin'], reader.get('remove'))
+                else:
+                    revoke_cloud_connections(config.origin, config.write_token)
             with self.server.private_lock:
+                deadline = session['until']
                 for active in self.server.sessions.values():
                     cached = active.get('home', {})
-                    if cached.get('target') == facts['target']:
-                        if cached.get('summary'):
-                            cached['summary'].update(apps=[], linked_computers=0)
+                    if cached.get('target') != facts['target']:
+                        continue
+                    if self.path == '/delete-account':
+                        active.clear()
+                        active.update(until=0)
+                    elif self.path == '/remove-reader':
+                        # Other sessions can have a different ordering or a newer grant.
+                        if active is session:
+                            summary['readers'] = [r for r in readers if r is not reader]
+                            summary.pop('linked_computers', None)
                         else:
-                            cached['disconnected'] = True
-        except (*UPLOAD_ERRORS, OSError, ValueError, TypeError) as error:
+                            active.pop('home', None)
+                        active['csrf'] = secrets.token_urlsafe(24)
+                    elif cached.get('summary'):
+                        cached['summary'].update(apps=[], readers=[], linked_computers=0)
+                    else:
+                        cached['disconnected'] = True
+                if self.path == '/delete-account':
+                    session.update(until=min(deadline, time.monotonic() + 60), csrf=secrets.token_urlsafe(24),
+                                   lang=self.lang, home={'deleted': True})
+        except (*UPLOAD_ERRORS, OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError) as error:
             if isinstance(error, urllib.error.HTTPError):
                 error.close()
-            session['revoke_error'] = True
+            session['home_error'] = self.path
         return self.send(303, headers={'Location': '/'})
 
     def do_GET(self):
@@ -949,7 +988,7 @@ class Handler(BaseHTTPRequestHandler):
         if not chosen and self.path not in ('/', '/?refresh', '/pair', APPROVAL_STATUS) and not re.fullmatch(r'/\?m=[\w-]{12}', self.path):
             return self.send(404)
         session = self.session()
-        if not session:
+        if not session or (session.get('home', {}).get('deleted') and self.path != '/'):
             return self.expired(200, chosen[1] if chosen else None)
         if chosen:
             return self.set_language(session, chosen[1], '/pair' if pair_lang else '/')
@@ -1021,9 +1060,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(400)
             return self.connect_post()
         session = self.session()
-        if not session:
+        if not session or session.get('home', {}).get('deleted'):
             return self.expired()
-        if self.path not in ('/code', '/new', '/link', '/approve', '/disconnect'):
+        if self.path not in ('/code', '/new', '/link', '/approve', '/disconnect', '/remove-reader', '/delete-account', '/update'):
             return self.send(404)
         t = TEXT[self.choose_language(session)]
         if self.path == '/approve':
@@ -1034,8 +1073,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(403)
         if fields.get('csrf') != [session['csrf']]:
             return self.send(403)
-        if self.path == '/disconnect':
-            return self.disconnect(session, fields)
+        if self.path in ('/disconnect', '/delete-account', '/remove-reader', '/update'):
+            return self.home_action(session, fields)
         if self.path == '/link':
             try:
                 return self.send(303, headers={'Location': link_browser(self.server.config)})
@@ -1301,6 +1340,13 @@ def serve_in_background(config, port=PORT, *, retry=60):
                     warned = True
                 time.sleep(retry)
                 continue
+            def versions():
+                while True:
+                    time.sleep(60)
+                    home_page.check_versions(config)
+                    time.sleep(86400 - 60)
+
+            threading.Thread(target=versions, daemon=True, name='release-versions').start()
             server.serve_forever()
             return
 

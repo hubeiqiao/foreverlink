@@ -11,45 +11,33 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'companion'))
 import home_page
 import pair_page
 
-STATES = ('healthy', 'closed', 'no_character', 'no_ai', 'helper_update', 'addon_update', 'stopped', 'offline', 'unknown')
+STATES = ('healthy', 'closed', 'no_character', 'no_ai', 'helper_update', 'addon_update', 'stopped', 'offline', 'unknown',
+          'single', 'two', 'ten', 'game', 'addon', 'restart', 'reader', 'legacy', 'both_updates')
 
 
 def fixture(state):
     now = int(time.time() * 1000)
-    def row(key, name, what, how=None, sent='always'):
-        return dict(id=key, name=name, what=what, how=how, sections=[key], sent=sent, addon=None)
-    groups = [
-        dict(id='items', name=['Gear and storage', '装备与物品'], rows=[
-            row('bags', ['Bags', '背包'], ['Items, quantities and bag slots.', '物品、数量和背包位置。']),
-            row('bank', ['Bank', '银行'], ['Items and bank slots.', '物品和银行位置。'],
-                ['Open your bank in the game.', '在游戏里打开银行。'])]),
-        dict(id='trade', name=['Professions and auctions', '专业与拍卖行'], rows=[
-            row('recipes:*', ['Recipes', '配方'], ['Learned recipes and materials.', '已学配方和所需材料。'],
-                ['Open a profession window.', '打开专业窗口。'])]),
-        dict(id='combat', name=['Boss fights', '首领战斗'], rows=[
-            row('raid', ['Group details', '团队详情'], ['Group names and combat totals.', '团队成员名称和战斗统计。'],
-                sent='not_in_china')]),
-        dict(id='local', name=['On this computer only', '仅保存在这台电脑上'], rows=[
-            row('folders', ['Addon folders', '插件文件夹'], ['Which supported addons are installed.', '已安装的受支持插件。'],
-                sent='never')])]
-    addons = [dict(id='fixture-bags', name='Fixture Bags', nameZh='示例背包', folders=['FixtureBags'],
-                   url='https://example.invalid/bags', adds=['Saved inventory and bank items.', '上次保存的背包和银行物品。']),
-              dict(id='fixture-market', name='Fixture Market', nameZh='示例拍卖行', folders=['FixtureMarket'],
-                   url='https://example.invalid/market', adds=['Prices from your scans.', '你扫描过的拍卖行价格。'])]
-    summary = dict(characters=[dict(name='FixtureMage', level=60, job='MAGE', synced_at=now - 120000),
-                               dict(name='FixtureDruid', level=42, job='DRUID', synced_at=now - 86400000)],
-                   apps=[dict(name='ChatGPT', connected_at=now - 5 * 86400000), dict(name='Claude', connected_at=now - 86400000)],
-                   received={'bags': now - 120000, 'recipes:*': now - 3600000}, latest_helper='0.1.2',
-                   latest_addon='0.1.4', linked_computers=1)
-    facts = dict(catalog=dict(groups=groups, addons=addons), summary=summary, os='Windows', region='US',
-                 helper='0.1.2', addon='0.1.4', installed={'fixture-bags': True, 'fixture-market': False},
-                 running=True, reads={'bags': now - 180000, 'recipes:*': now - 3600000})
+    catalog = home_page.load_catalog()
+    jobs = ('HUNTER', 'MAGE', 'PRIEST', 'WARRIOR', 'DRUID', 'ROGUE', 'WARLOCK', 'SHAMAN', 'PALADIN', 'HUNTER')
+    count = {'single': 1, 'two': 2, 'ten': 10}.get(state, 6)
+    characters = [dict(name=f'Alt {chr(65 + i)}', level=(60, 13, 42, 60, 28, 19, 34, 42, 50, 60)[i],
+                       job=job, synced_at=now - 120000 if i == 0 else None,
+                       as_of=None if i == 0 else now - i * 3600000) for i, job in enumerate(jobs[:count])]
+    received = {key: now - 120000 for group in catalog['groups'] for row in group['rows']
+                if row['id'] != 'guildbank' for key in row['sections']}
+    summary = dict(characters=characters, apps=[dict(name=name, connected_at=now - 86400000)
+                                              for name in ('ChatGPT', 'Claude', 'Doubao')],
+                   received=received, latest_helper='0.1.2', latest_addon='0.1.4', linked_computers=1,
+                   readers=[dict(linked_at=now - 86400000, remove=True)])
+    facts = dict(catalog=catalog, summary=summary, os='Windows', region='US', helper='0.1.2', addon='0.1.4',
+                 installed={a['id']: i < 4 for i, a in enumerate(catalog['addons'])},
+                 running=True, reads={'bags': now - 180000}, data_owner=characters[0]['name'])
     if state == 'closed':
         facts.update(running=False)
     elif state == 'no_character':
         facts.update(step='save', pending=True, reads={}, summary={})
     elif state == 'no_ai':
-        summary.update(apps=[], linked_computers=0)
+        summary.update(apps=[], readers=[], linked_computers=0)
     elif state == 'helper_update':
         facts.update(helper='0.1.1')
     elif state == 'addon_update':
@@ -58,7 +46,16 @@ def fixture(state):
         facts.update(stopped=True)
     elif state in ('offline', 'unknown'):
         facts.update(offline=state == 'offline', local=[{**summary['characters'][0], 'synced_at': None}], summary={})
-    assert home_page.status(facts) == state
+    elif state in ('game', 'addon', 'restart'):
+        facts.update(step=state, pending=True, reads={}, summary={})
+    elif state == 'reader':
+        summary.update(apps=[])
+    elif state == 'legacy':
+        summary.pop('readers')
+    elif state == 'both_updates':
+        facts.update(helper='0.1.1', addon='0.1.3')
+    if state in STATES[:9]:
+        assert home_page.status(facts) == state
     return facts
 
 
@@ -108,7 +105,13 @@ class Preview(pair_page.Handler):
         if fields.get('csrf') != [session['csrf']]:
             return self.send(403)
         if self.path == '/disconnect' and fields.get('confirm') == ['yes']:
-            session['home']['summary'].update(apps=[], linked_computers=0)
+            session['home']['summary'].update(apps=[], readers=[], linked_computers=0)
+            return self.send(303, headers={'Location': '/'})
+        if self.path in ('/remove-reader', '/delete-account') and fields.get('confirm') == ['yes']:
+            if self.path == '/remove-reader':
+                session['home']['summary'].update(readers=[], linked_computers=0)
+            else:
+                session['home'] = {'deleted': True}
             return self.send(303, headers={'Location': '/'})
         if self.path in ('/code', '/new'):
             session['code'] = dict(code='PREVIEW', uses_left=1, expires_in=600)

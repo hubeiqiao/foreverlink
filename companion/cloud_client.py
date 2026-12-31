@@ -18,6 +18,7 @@ from state_files import NoRedirect, file_lock, read_json, retry_sharing
 from sync import UPLOAD_ERRORS, http_detail, retry_after, upload_status
 
 SUMMARY = '/v1/accounts/me/summary'
+REMOVAL = re.compile(r'[\w-]{1,24}\.[\w-]{102}', re.ASCII)
 PAIR_PATTERN = re.compile(r'[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{8}')
 PAIR_ID_PATTERN = re.compile(r'[A-Za-z0-9_-]{16}')
 
@@ -34,7 +35,7 @@ def cloud_request(origin, path, method, token=None, *, idempotency_key=None, bod
         body = json.dumps(body, separators=(',', ':')).encode()
     request = urllib.request.Request(origin + path, data=body, headers=headers, method=method)
     opener = urllib.request.build_opener(NoRedirect)
-    timeout = 4 if path == SUMMARY else 20
+    timeout = 4 if path.partition('?')[0] == SUMMARY else 20
     with (opener.open(request, timeout=timeout) if only else cloud_route.send(opener.open, request, timeout=timeout)) as response:
         if response.status == 204 and (method == 'DELETE' or path == '/v1/accounts/me/revoke-connections'):
             return None
@@ -277,6 +278,29 @@ def revoke_cloud_connections(origin, token):
         raise ValueError('Cloud could not revoke the previous account’s connections.')
 
 
+def delete_account(path, data, origin, token):
+    """Called with the settings lock held by either the command or the local home."""
+    cloud_request(origin, '/v1/accounts/me', 'DELETE', token)
+    data.pop('cloud_token', None)
+    data.pop('cloud_live_interval', None)
+    data.pop('cloud_pairing', None)
+    if data.get('mode') == 'cloud':
+        data['mode'] = 'local'
+    write_private_config(path, data)
+
+
+def remove_reader(origin, proof):
+    """Submit the existing removal form after local confirmation. Never put its proof in a URL."""
+    if not isinstance(proof, str) or not REMOVAL.fullmatch(proof):
+        raise ValueError('Invalid removal proof.')
+    request = urllib.request.Request(origin + '/computer/remove', data=('t=' + proof).encode('ascii'),
+                                     headers={'Origin': origin, 'User-Agent': 'ForeverLink/1.0',
+                                              'Content-Type': 'application/x-www-form-urlencoded'})
+    with urllib.request.build_opener(NoRedirect).open(request, timeout=10) as response:
+        if response.status != 200:
+            raise ValueError('Could not remove this connection.')
+
+
 def manage_cloud(path, action):
     path = path.expanduser().resolve()
     cloud_route.remember(path)
@@ -327,13 +351,7 @@ def manage_cloud(path, action):
         if action == 'delete':
             if not registered:
                 raise ValueError('There is no Cloud account in these settings.')
-            cloud_request(origin, '/v1/accounts/me', 'DELETE', token)
-            data.pop('cloud_token', None)
-            data.pop('cloud_live_interval', None)
-            data.pop('cloud_pairing', None)
-            if data.get('mode') == 'cloud':
-                data['mode'] = 'local'
-            write_private_config(path, data)
+            delete_account(path, data, origin, token)
             print('ForeverLink Cloud account deleted.')
             return
         if data.get('account_pending'):
