@@ -10,13 +10,13 @@ ForeverLink is listed in the ChatGPT plugin directory. Plugin access depends on 
 
 ForeverLink Cloud is run by the ForeverLink author. Your character data is stored on the author’s Cloudflare server, not in your own account, so you don’t need a Cloudflare account. [Privacy](https://mcp.wowforeverlink.com/privacy)
 
-1. Get the helper from [wowforeverlink.com](https://wowforeverlink.com). On Windows, download and double-click [ForeverLinkSetup.exe](https://wowforeverlink.com/download/windows). On Mac, paste `curl -fsSL https://wowforeverlink.com/mac | bash` into Terminal and press Return.
+1. Get the helper from [wowforeverlink.com](https://wowforeverlink.com). On Windows, download and double-click [ForeverLinkSetup.exe](https://wowforeverlink.com/download/windows). On Mac, follow [wowforeverlink.com/go](https://wowforeverlink.com/go). If the page offers the command, paste `curl -fsSL https://wowforeverlink.com/mac | bash` into Terminal and press Return.
 2. If WoW was open during setup, fully quit and reopen it. Log in to the character you want to connect and type `/reload` to save it.
 3. [Add ForeverLink to ChatGPT](#add-foreverlink-to-chatgpt) and click **Connect**.
 4. On the ForeverLink consent page, click **Approve on this computer**. In the local ForeverLink page, check your character and WoW account folder, then click **Allow and connect**. You return to ChatGPT automatically.
 5. [Check the connection](#check-the-connection) in a new chat.
 
-If approval doesn’t work, or your AI is on another device, open **ForeverLink Pairing** from the desktop of the computer where you play. Click **Get pairing code**, copy the code, then go back to the consent page and paste it there. Click **Continue**, check your character, then click **Allow read access**.
+If approval doesn’t work, or your AI is on another device, double-click **ForeverLink** (formerly **ForeverLink Pairing**) on your game computer’s desktop. Click **Connect another AI** if shown, then **Get pairing code**, copy the code, then go back to the consent page and paste it there. Click **Continue**, check your character, then click **Allow read access**.
 
 Connectors added with the earlier `https://foreverlink-cloud.hubeiqiao.workers.dev/mcp` URL keep working; their consent page stays on that host.
 

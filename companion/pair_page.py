@@ -50,7 +50,7 @@ from sync import UPLOAD_ERRORS, cloud_target, refresh
 HOST = '127.0.0.1'
 PORT = 47615
 PORT_BUSY = 2
-SHORTCUT = 'ForeverLink Pairing'
+SHORTCUT = 'ForeverLink'
 COOKIE = 'ForeverLinkLocal'
 CONNECT_COOKIE = 'ForeverLinkConnect'
 # Each open connect page keeps its own cookie, so a second page does not disable the first.
@@ -101,7 +101,7 @@ TEXT = {
         'approved': 'WoW account approved',
         'cloud_linked': 'ForeverLink Cloud connected',
         'choose_failed': 'Could not approve this account. Review your selection and try again.',
-        'public': 'Open ForeverLink from your desktop again.',
+        'public': 'Open ForeverLink from your desktop again. Older shortcuts say ForeverLink Pairing.',
         'get': 'Get pairing code', 'copy': 'Copy', 'copied': 'Copied', 'new': 'New code',
         'paste': 'Paste it on the ForeverLink page your AI app opened.',
         'left': lambda uses, until: f'Connects {uses} more app{"s" if uses != 1 else ""} until {until}.',
@@ -112,7 +112,7 @@ TEXT = {
         'choose_account': 'Choose your WoW account folder',
         'choose_hint': 'Only the selected account’s data will be uploaded.',
         'restart_wow': 'If WoW was open during setup, quit it completely and reopen it.',
-        'port_busy': 'Another ForeverLink or program is using pairing port {port}. Quit it or restart your Mac, then double-click ForeverLink Pairing on your desktop.',
+        'port_busy': 'Another ForeverLink or program is using pairing port {port}. Quit it or restart your Mac, then double-click ForeverLink (formerly ForeverLink Pairing) on your desktop.',
     },
     'zh': {
         'lang': 'zh-CN', 'title': 'ForeverLink 配对页',
@@ -125,7 +125,7 @@ TEXT = {
         'approved': '魔兽账号已批准',
         'cloud_linked': 'ForeverLink Cloud 已连接',
         'choose_failed': '无法批准此账号。请核对所选账号后重试。',
-        'public': '请从桌面重新打开 ForeverLink。',
+        'public': '请从桌面重新打开 ForeverLink（旧版叫 ForeverLink Pairing）。',
         'get': '获取配对码', 'copy': '复制', 'copied': '已复制', 'new': '换一个配对码',
         'paste': '粘贴到 AI 应用打开的 ForeverLink 授权页面。',
         'left': lambda uses, until: f'{until} 前还可以连接 {uses} 个应用。',
@@ -137,7 +137,7 @@ TEXT = {
         'choose_account': '选择你的魔兽账号文件夹',
         'choose_hint': '仅上传所选账号的数据。',
         'restart_wow': '如果安装时魔兽世界开着，请完全退出再重新启动。',
-        'port_busy': '另一个 ForeverLink 实例或程序正在使用配对端口 {port}。请退出该程序或重启 Mac，再双击桌面上的 ForeverLink Pairing。',
+        'port_busy': '另一个 ForeverLink 实例或程序正在使用配对端口 {port}。请退出该程序或重启 Mac，再双击桌面上的 ForeverLink（旧版叫 ForeverLink Pairing）。',
     },
 }
 

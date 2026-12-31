@@ -32,6 +32,7 @@ guide:SetSize(180, 26)
 guide:SetPoint("TOPLEFT", helper, "BOTTOMLEFT", 0, -12)
 guide:SetText(t.voice.button)
 guide:SetScript("OnClick", function()
+  if InCombatLockdown and InCombatLockdown() then return end
   -- Hiding the Blizzard settings frame directly from addon code taints the UI panel manager,
   -- which later blocks protected actions. Close it through Blizzard's own path instead.
   local settingsFrame = modern and SettingsPanel or InterfaceOptionsFrame
@@ -39,7 +40,7 @@ guide:SetScript("OnClick", function()
     if settingsFrame.Close then settingsFrame:Close(true)
     elseif HideUIPanel then HideUIPanel(settingsFrame) end
   end
-  ForeverLinkGuideShow()
+  ForeverLinkGuideShow("intro")
 end)
 
 local heading = label("GameFontNormalLarge", t.voice.head, guide, 24)
@@ -69,7 +70,7 @@ local above = feedback
 for _, row in ipairs({
   { "combatLogEnabled", zh = "进地下城和团本自动打开战斗记录，BOSS 战会包含队友的名字和战斗数据",
     en = "Turn on combat logging in dungeons and raids. Boss fights include your group's names and combat numbers" },
-  { "hintsEnabled", zh = "在聊天里提示可以问 AI 的问题", en = "Suggest questions for your AI in chat" },
+  { "hintsEnabled", zh = "在聊天里提示 AI 问题和版本更新", en = "Show AI questions and update reminders in chat" },
 }) do
   local setting = type(addon) == "table" and addon[row[1]]
   if setting then

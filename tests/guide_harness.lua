@@ -10,11 +10,16 @@ local function frame(name)
   function f:UnregisterEvent(e) self.events[e] = nil end
   function f:SetScript(k, fn) self.scripts[k] = fn end
   function f:SetText(t) self.text = t end
+  function f:GetFont() return "fixture", 16, "" end
+  function f:SetFont(_, size) self.size = size end
+  function f:GetUnboundedStringWidth() return self.text == "" and 0 or 212 end
+  function f:SetWidth(width) self.width = width end
   function f:GetText() return self.text end
   function f:SetPoint(_, x, y, relativeX, relativeY)
     self.x, self.y = relativeX or x, relativeY or y
   end
   function f:SetSize(width, height) self.width, self.height = width, height end
+  function f:SetScale(scale) self.scale = scale end
   function f:SetHeight(height) self.height = height end
   function f:SetShown(visible) self.visible = visible end
   function f:LockHighlight() self.highlighted = true end
@@ -48,9 +53,128 @@ if state == "helper" or state == "helperdone" or state == "helperreload" or stat
 local watcher
 local real = CreateFrame
 function CreateFrame(kind, name, ...) local f = real(kind, name, ...); watcher = watcher or f; return f end
-assert(loadfile(path))("ForeverLink", { china = state:match("^cn") ~= nil })
+local addon = { china = state:match("^cn") ~= nil }
+function addon.hintsEnabled(value)
+  if value ~= nil then ForeverLinkDB.hintsOff = not value or nil end
+  return not ForeverLinkDB.hintsOff
+end
+assert(loadfile(path))("ForeverLink", addon)
 assert(watcher.events.PLAYER_ENTERING_WORLD, "guide does not watch login")
 local api = arg[4]
+if state == "oldguide" or state == "oldmarker" then
+  dofile(api)
+  assert(ForeverLinkGuideText().installed)
+  if state == "oldguide" then
+    assert(ForeverLinkHelper.latestHelper == "1.2.4")
+    ForeverLinkGuideShow()
+    assert(ForeverLinkGuide.page == 4)
+  else
+    ForeverLinkDB = {guideDone = true}
+    watcher.scripts.OnEvent(watcher, "PLAYER_ENTERING_WORLD", true)
+    for _, fn in ipairs(timers) do fn() end
+    assert(#printed == 0 and not ForeverLinkGuide)
+    ForeverLinkGuideShow()
+    assert(ForeverLinkHome.client.text:find("0%.") == nil)
+    assert(not ForeverLinkHome.update.visible)
+  end
+  return
+end
+if api == "status" then
+  local zh = locale == "zhCN"
+  local combat = state == "combat"
+  function InCombatLockdown() return combat end
+  function IsInInstance() return state == "instance" end
+  function IsMacClient() return zh end
+  function GetAddOnMetadata() return "0.9.99" end
+  function UIParent:GetWidth() return 640 end
+  function UIParent:GetHeight() return 384 end
+  local character = zh and "测试测试测试测试测试测试" or "WWWWWWWWWWWW"
+  function UnitName(unit) assert(unit == "player"); return character end
+  local saved = {guideDone = true, guideClient = true, hintsOff = state == "disabled", retained = 42, nudged = true}
+  ForeverLinkDB = saved
+  if state ~= "missing" then
+    ForeverLinkHelper = {installed = true, helper = "1.9.2"}
+    if state == "equal" then
+      ForeverLinkHelper.latestHelper, ForeverLinkHelper.latestAddon = "1.9.2", "0.9.9"
+    elseif state ~= "status" then
+      ForeverLinkHelper.latestHelper, ForeverLinkHelper.latestAddon = "1.10.0", "0.10.0"
+    end
+  end
+  local function login()
+    timers = {}
+    watcher.scripts.OnEvent(watcher, "PLAYER_ENTERING_WORLD", true)
+    for _, fn in ipairs(timers) do fn() end
+  end
+  if state == "delayed" then
+    saved.guideDone = nil
+    watcher.scripts.OnEvent(watcher, "PLAYER_ENTERING_WORLD", true)
+    combat = true
+    for _, fn in ipairs(timers) do fn() end
+    assert(not ForeverLinkGuide and not ForeverLinkHome and #printed == 0)
+    io.write("verified\n")
+    return
+  end
+  login()
+  assert(not ForeverLinkGuide and not ForeverLinkHome and saved.guideDone and saved.retained == 42)
+  assert(ForeverLinkDB == saved and saved.guideClient)
+  if combat or state == "instance" or state == "disabled" then assert(#printed == 0) end
+  if state == "updates" then
+    assert(#printed == 1 and printed[1]:find("1.10.0", 1, true) and printed[1]:find("0.10.0", 1, true))
+    login()
+    assert(#printed == 1)
+    ForeverLinkHelper.latestAddon = "0.10.1"
+    login()
+    assert(#printed == 2 and printed[2]:find("0.10.1", 1, true) and not printed[2]:find("1.10.0", 1, true))
+  end
+  if state == "status" then
+    assert(#printed == 1 and printed[1]:find("/flk"))
+    login()
+    assert(#printed == 1)
+  end
+  SlashCmdList, time = {}, os.time
+  assert(loadfile(path:match("^(.*[/])") .. "ForeverLink.lua"))("ForeverLink")
+  SlashCmdList.FOREVERLINK("")
+  if combat then
+    assert(not ForeverLinkHome)
+    combat = false
+    SlashCmdList.FOREVERLINK("")
+  end
+  local home = assert(ForeverLinkHome, "completed guide should open status")
+  assert(not ForeverLinkGuide and not home.scripts.OnUpdate)
+  assert(home.scale * home.height <= UIParent:GetHeight() and home.scale * home.width <= UIParent:GetWidth())
+  assert(home.character.size < 16 and 212 * home.character.size / 16 <= home.character.width)
+  assert(home.character.text == character and home.addon.text:find("0.9.99", 1, true))
+  assert(home.detail.text:find("ForeverLink Pairing", 1, true))
+  if state == "missing" then
+    assert(home.client.text:find(zh and "未检测到" or "Not detected"))
+  else
+    assert(home.client.text:find("1.9.2", 1, true))
+  end
+  if state == "updates" then
+    assert(home.update.visible and home.update.text:find("1.10.0", 1, true))
+    assert(home.update.text:find("0.10.1", 1, true) and home.update.text:find("CurseForge"))
+  elseif state == "equal" or state == "status" then
+    assert(not home.update.visible)
+  end
+  for _, key in ipairs({"character", "addon", "client", "detail", "update", "guide", "ask", "reminders", "settings"}) do
+    io.write(key, "\t", home[key].text:gsub("\n","\\n"), "\n")
+  end
+  local opened
+  function ForeverLinkOptionsOpen() opened = true end
+  home.settings.scripts.OnClick()
+  assert(opened)
+  local before = saved.hintsOff
+  home.reminders.scripts.OnClick(home.reminders)
+  assert(not saved.hintsOff == not not before)
+  home.ask.scripts.OnClick()
+  assert(ForeverLinkGuide.page == 8)
+  home.guide.scripts.OnClick()
+  assert(ForeverLinkGuide.page == 1)
+  SlashCmdList.FOREVERLINK("guide")
+  assert(ForeverLinkGuide.page == 1)
+  io.write("verified\n")
+  return
+end
 if api then
   local panel, opens, registrations = nil, 0, 0
   local settingsFrame = { Hide = function() error("addon code must not hide the settings frame directly") end }
@@ -184,6 +308,9 @@ if guide then
       ForeverLinkUnsaved, ForeverLinkDB.guideClient = true, nil
     else
       guide.client.scripts.OnClick()
+      assert(guide.page == 1, "no guide navigation in combat")
+      combat = false
+      guide.client.scripts.OnClick()
       assert(reloads == 0 and guide.page == 4 and ForeverLinkDB.guideClient == true, "an earlier save needs no reload")
       ForeverLinkDB.guideClient = nil
     end
@@ -195,6 +322,18 @@ if guide then
   local selections = {}
   for page = first, last do
     assert(guide.page == page)
+    if page == 2 and state == "mac" then
+      assert(guide.box.value == "wowforeverlink.com/go" and guide.fallback.visible)
+      guide.fallback.scripts.OnClick()
+      assert(guide.art.texture:find("terminal-", 1, true), "show how to open Terminal only on the fallback")
+      io.write("head2=", guide.head.text, " copy2=", tostring(rawget(guide.box, "value")), "\n")
+      guide.next.scripts.OnClick()
+      assert(guide.art.texture:find("command-", 1, true), "the Mac fallback picture must show the command")
+      io.write("fallback= ", guide.box.value, "\n")
+      guide.prev.scripts.OnClick()
+      guide.fallback.scripts.OnClick()
+      assert(guide.box.value == "wowforeverlink.com/go")
+    end
     if page == 2 then
       io.write("head2=", guide.head.text, " copy2=", tostring(rawget(guide.box, "value")), "\n")
     end

@@ -8,7 +8,7 @@ The ForeverLink addon records your own character's state while you play, so the 
 
 **Why a separate client?** WoW addons can’t go online. The game writes what the addon records to files on your computer, and the open-source ForeverLink client (the helper) reads them and passes on what your AI needs. You don’t have to use ForeverLink Cloud: host everything yourself in [your own Cloudflare account](../README.md#self-hosted-cloudflare-setup), where the free plan is enough, or keep it [on your computer](../README.md#local-client-setup).
 
-Get the helper from [wowforeverlink.com](https://wowforeverlink.com). On Windows, download and double-click [ForeverLinkSetup.exe](https://wowforeverlink.com/download/windows). On Mac, run `curl -fsSL https://wowforeverlink.com/mac | bash` in Terminal. Setup installs both the helper and addon. Follow the [picture guide](https://wowforeverlink.com/guide) to add ForeverLink in your AI app and approve the connection.
+Get the helper from [wowforeverlink.com](https://wowforeverlink.com). On Windows, download and double-click [ForeverLinkSetup.exe](https://wowforeverlink.com/download/windows). On Mac, follow [wowforeverlink.com/go](https://wowforeverlink.com/go). If the page offers the command, run `curl -fsSL https://wowforeverlink.com/mac | bash` in Terminal. Setup installs both the helper and addon. Follow the [picture guide](https://wowforeverlink.com/guide) to add ForeverLink in your AI app and approve the connection.
 
 For an addon-only install, use one of these sites. Pick the **Forever** game version where the site asks.
 
@@ -89,6 +89,10 @@ Every answer from ForeverLink includes when each source was last observed. Ask *
 
 ## Questions to ask, at the right moment
 
+After setup, type `/flk` to see the current character, addon version and the helper detected when the game loaded. Updating either part keeps your guide progress. A missing marker can also mean the helper hasn’t written it yet. Double-click **ForeverLink** (formerly **ForeverLink Pairing**) on the desktop to check uploads and connected AI apps. If you only see pairing, follow [the download page](https://wowforeverlink.com/go) to update the helper.
+
+**Reminders** switches both question suggestions and update notices on or off. For an addon update, quit the game, open CurseForge, choose **World of Warcraft → Forever → ForeverLink → Update**, then reopen the game. You can also use the addon sites above or rerun the installer.
+
 `/flk ask` opens the page with questions worth asking: what to sell, what to flip, how your last fight went, what to improve next, and, outside China in English, why the raid wiped. Each one has a copy box.
 
 Once the ForeverLink client is installed, the addon also suggests one of these in chat when it helps:
@@ -121,7 +125,7 @@ Settings are saved for your account.
 | `/flk ask` | Opens the questions you can ask your AI. |
 | `/flk settings` | Opens the ForeverLink page in the game's options. |
 | `/flk copy` | Shows a text snapshot of your character to read, copy and paste into any AI. It works without the ForeverLink client and leaves out your character name, realm, guild and other players. |
-| `/flk` | Shows the version, the command list, and whether chat and combat logging are on. Any unknown command shows the same. |
+| `/flk` | After setup, opens the character, helper and addon status. Shows the version, the command list, and whether chat and combat logging are on. Any unknown command shows the same. |
 | `/flk sync` | Sends a full copy of every record now. Use it when an answer looks out of date. |
 | `/flk probe` | Writes a test marker to each output channel. The companion log reports which log files received it and how late. |
 | `/flk sinks` | Lists the output channels in use. The default is `clog` (`General.log`). |
@@ -141,7 +145,7 @@ Settings are saved for your account.
 
 **Other addons' data are old.** Saved data reaches the companion only after `/reload` or logout. Wait up to 5 minutes afterwards.
 
-**It shows the wrong character.** With ForeverLink Cloud, log in to the character you want on the same WoW account and type `/reload`. To switch WoW accounts, run the installed helper with `--choose-account` and approve the new account in ForeverLink Pairing. For local source installs, see [character discovery](../README.md#quick-start).
+**It shows the wrong character.** With ForeverLink Cloud, log in to the character you want on the same WoW account and type `/reload`. To switch WoW accounts, run the installed helper with `--choose-account` and approve the new account in ForeverLink (formerly ForeverLink Pairing). For local source installs, see [character discovery](../README.md#quick-start).
 
 **Combat log shows `false` in `/flk`.** That is normal outside dungeons and raids.
 

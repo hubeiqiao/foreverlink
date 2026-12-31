@@ -8119,11 +8119,15 @@ SlashCmdList.FOREVERLINK = function(msg)
   local cmd, arg = (msg or ""):match("^(%S*)%s*(.-)$")
   local locale = GetLocale and GetLocale()
   local chinese = locale == "zhCN" or locale == "zhTW"
+  if cmd == "" and ForeverLinkGuideShow and ForeverLinkDB and ForeverLinkDB.guideDone then
+    if InCombatLockdown and InCombatLockdown() then return end
+    ForeverLinkGuideShow()
+  end
   if cmd == "guide" or cmd == "ask" or cmd == "copy" then
     local show = ForeverLinkGuideShow
     if cmd == "copy" then show = ForeverLinkCopyShow end
     if type(show) == "function" then
-      show(cmd == "ask" and "questions" or nil)
+      show(cmd == "ask" and "questions" or (cmd == "guide" and "intro" or nil))
     else
       print(chinese and "如果安装时魔兽世界开着，请完全退出再重新启动（首次仅输入 /reload 不够）。"
         or "If WoW was open during setup, quit it completely and reopen it (/reload isn’t enough the first time).")

@@ -501,13 +501,13 @@ export async function setup({yes = false, dryRun = false, repo = root, env = pro
     }
     if (!installAtLogin || dryRun) note('Start at sign-in', installAtLogin ? 'installation planned' : 'skipped')
     if (cloud && dryRun) {
-      print('Would open the local ForeverLink Pairing page and add its desktop shortcut.')
+      print('Would open the local ForeverLink Pairing page on older helpers or the home page on this version and add the ForeverLink desktop shortcut.')
     } else if (cloud) {
       const companion = join(repo, 'companion', 'companion.py')
       const shortcut = run(python, [companion, '--pairing-shortcut'], pythonOptions)
       const opened = run(python, [companion, '--pair-page', '--open-only'], pythonOptions)
-      note('ForeverLink Pairing', opened.status === 0 ? 'opened for pairing-code fallback'
-        : shortcut.status === 0 ? 'open the desktop shortcut' : `open ${pairPage} while the companion runs`)
+      note('ForeverLink / older ForeverLink Pairing', opened.status === 0 ? 'opened for pairing-code fallback'
+        : shortcut.status === 0 ? 'open ForeverLink (formerly ForeverLink Pairing) on the desktop' : `open ${pairPage} while the companion runs`)
     }
     print('\nSetup checklist')
     checklist.forEach(print)
@@ -521,7 +521,7 @@ export async function setup({yes = false, dryRun = false, repo = root, env = pro
       print(`Add ${connector} as a custom connector with OAuth in your AI app and click Connect.`)
       print('On the consent page, choose Approve on this computer. Check your character on the local page,')
       print('then click Allow and connect. You return to your AI app automatically.')
-      print('If nothing happens, open ForeverLink Pairing on this computer, copy the pairing code and paste it on the consent page.')
+      print('If nothing happens, double-click ForeverLink (formerly ForeverLink Pairing) on the desktop. Click Connect another AI if shown, then Get pairing code. Now copy the pairing code and paste it on the consent page.')
     }
     if (deployed && !installAtLogin) {
       print(`When ready to start uploading, run ${platform === 'win32' ? 'python' : 'python3'} companion/companion.py from the ForeverLink folder.`)

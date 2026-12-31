@@ -20,17 +20,17 @@ This needs no tool. Nothing is broken, so never say that something failed, and n
 
 1. Start with one sentence that fits the question and says why connecting helps. For “what should I sell?”: “I can work that out from your own recipes, stock and auction prices as soon as ForeverLink is connected.” For “what can you do?”: “I can read your own gear, bags, gold, quests and boss fights, so you never have to type them in.” Say it once.
 2. Give the steps for the computer where they play, in the player's language. They are the same on Windows and Mac:
-   1. Install ForeverLink: open https://wowforeverlink.com on that computer and follow the steps for Windows or Mac. This takes a few minutes and also installs the game addon. Skip this if ForeverLink Pairing is already on the desktop.
+   1. Install ForeverLink: open https://wowforeverlink.com on that computer and follow the steps for Windows or Mac. This takes a few minutes and also installs the game addon. Skip this if ForeverLink (formerly ForeverLink Pairing) is already on the desktop.
    2. If World of Warcraft is open, quit it fully. Start it and log in to your character. Press Enter, type /reload and press Enter again.
    3. Come back to this chat and click Connect for ForeverLink. No Connect button here? Open this app's settings, find ForeverLink in the list of plugins, apps or connectors, and click Connect there.
    4. In the page that opens, click Approve on this computer. Choose the line with your character's name and click Allow and connect.
    5. It worked when your browser returns to this app. Ask the same question again. The answer then names your character. If bags or gold are still missing, wait 5 minutes and ask once more.
 3. Add only what fits the player:
-   - On a phone: do steps 1 and 2 on the computer and step 3 on the phone. Then double-click ForeverLink Pairing on the computer's desktop, click Get pairing code, and enter the code on the page on the phone. Click Continue, then Allow read access.
-   - The browser shows an error page after Approve on this computer: ForeverLink is not running. Double-click ForeverLink Pairing on the desktop, go back to the page, reload it and click Approve on this computer again.
+   - On a phone: do steps 1 and 2 on the computer and step 3 on the phone. Then double-click ForeverLink (formerly ForeverLink Pairing) on the computer’s desktop, click Connect another AI if shown, then Get pairing code, and enter the code on the page on the phone. Click Continue, then Allow read access.
+   - The browser shows an error page after Approve on this computer: ForeverLink is not running. Double-click ForeverLink (formerly ForeverLink Pairing) on the desktop, go back to the page, reload it and click Approve on this computer again.
    - No addon, or not at the computer now: click Connect and use “No addon? Use your Armory character”. Enter the name and surname and choose US or EU. The character must be level 10 or higher and logged out. This gives gear, talents, stats and professions, but no bags, gold, quests, auctions or boss fights. It does not work for characters in China.
 
-In Chinese, the buttons are 连接, 在这台电脑上批准, 允许并连接, 获取配对码, 继续, 允许读取 and 没装插件？使用英雄榜角色. ForeverLink Pairing keeps its English name. The site is https://wowforeverlink.com/zh. Pairing codes go only on the ForeverLink page. Never ask for one in chat.
+In Chinese, the buttons are 连接, 在这台电脑上批准, 允许并连接, 连接其他 AI, 获取配对码, 继续, 允许读取 and 没装插件？使用英雄榜角色. Call the desktop shortcut ForeverLink（旧版叫 ForeverLink Pairing）. The site is https://wowforeverlink.com/zh. Pairing codes go only on the ForeverLink page. Never ask for one in chat.
 
 ## Show it works, then offer the uses
 

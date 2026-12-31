@@ -1332,6 +1332,7 @@ class ShortcutTests(Settings):
             for shortcut in (mac, windows, linux):
                 self.assertNotIn(key.read_bytes(), shortcut.read_bytes())
             self.assertIn(b'Type=Application', linux.read_bytes())
+            self.assertIn('Name=ForeverLink', linux.read_text().splitlines())
             if pair_page.os.name != 'nt':
                 self.assertEqual(key.stat().st_mode & 0o777, 0o600)
             self.assertIsNone(pair_page.create_shortcut(self.settings, 'darwin', self.root / 'missing'))

@@ -69,7 +69,7 @@ def main():
     cloud.add_argument('--pair', action='store_const', const='pair', dest='cloud_action',
                        help='Display a fresh ForeverLink Cloud pairing code and the active connection count')
     cloud.add_argument('--pair-page', action='store_const', const='page', dest='cloud_action',
-                       help='Open ForeverLink Pairing, a page on this computer that shows a pairing code')
+                       help='Open ForeverLink on this computer. Click Connect another AI if shown, then Get pairing code')
     cloud.add_argument('--link-browser', action='store_const', const='link', dest='cloud_action',
                        help='Link your default browser, so AI apps connect there with one Allow and no code')
     cloud.add_argument('--pairing-shortcut', action='store_const', const='shortcut', dest='cloud_action',
@@ -97,7 +97,7 @@ def main():
             return 1
         # The URL is a one-time secret, so it goes to the browser and never to the terminal.
         if not webbrowser.open(url):
-            print('Could not open a browser. To connect an AI app, start in the app or get a code from ForeverLink Pairing.', file=sys.stderr)
+            print('Could not open a browser. To connect an AI app, start in the app or double-click ForeverLink (formerly ForeverLink Pairing) on the desktop. Click Connect another AI if shown, then Get pairing code.', file=sys.stderr)
             return 1
         print('ForeverLink opened in your browser to link it. Then, in ChatGPT, Claude or another AI app, choose Connect and Allow read access.')
         return 0
@@ -112,9 +112,9 @@ def main():
         try:
             made = pair_page.create_shortcut(args.config, executable=sys.executable if getattr(sys, "frozen", False) else None)
         except (OSError, subprocess.SubprocessError) as error:
-            print(f'Could not create the ForeverLink Pairing shortcut ({type(error).__name__})', file=sys.stderr)
+            print(f'Could not create the ForeverLink shortcut ({type(error).__name__})', file=sys.stderr)
             return 1
-        print(f'ForeverLink Pairing shortcut: {made}' if made else 'No desktop folder for the ForeverLink Pairing shortcut.')
+        print(f'ForeverLink shortcut: {made}' if made else 'No desktop folder for the ForeverLink shortcut.')
         return 0
     if args.cloud_action:
         from cloud_client import cloud_command

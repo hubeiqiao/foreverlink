@@ -210,7 +210,7 @@ def print_pairing(found, origin):
     until = time.strftime('%H:%M', time.localtime(time.time() + found['expires_in']))
     print(f'Add {origin}/mcp as a custom connector in your AI app, choose Connect, and enter the code. '
           f'It connects {found["uses_left"]} more app(s) until {until}.')
-    print('For a code without the terminal, open the ForeverLink Pairing desktop shortcut.')
+    print('For a code, double-click ForeverLink (the old ForeverLink Pairing desktop shortcut). Click Connect another AI if shown, then Get pairing code.')
 
 
 def origin_answers(origin):
@@ -337,7 +337,7 @@ def manage_cloud(path, action):
             print('ForeverLink Cloud account deleted.')
             return
         if data.get('account_pending'):
-            raise ValueError('Approve the WoW account and character in the ForeverLink Pairing guide.')
+            raise ValueError('Approve the WoW account and character in ForeverLink (formerly ForeverLink Pairing).')
         token, registered = ensure_cloud_account(data, origin)
         data.update(mode='cloud', cloud_origin=origin, cloud_token=token)
         found = registered and current_pairing(data, origin, token)

@@ -396,7 +396,7 @@ def _character_candidates(config, *, foreverlink_only=False):
     from snapshot import read, read_saved
 
     if config.account_pending:
-        raise ValueError('Approve the WoW account and character in the ForeverLink Pairing guide.')
+        raise ValueError('Approve the WoW account and character in ForeverLink (formerly ForeverLink Pairing).')
     if (config.origin or config.cloud) and not config.account:
         raise ValueError('Rerun setup to choose a WoW account before uploading.')
     region_hint = config.region or client_region(config.game)

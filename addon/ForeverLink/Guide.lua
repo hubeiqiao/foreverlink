@@ -88,11 +88,11 @@ local TEXT = {
     pages = {
       { id = "intro", head = "让 AI 读懂你的角色", extraBodyHeight = 52,
         body = "让 AI 按你的专业、库存和行情分析该卖什么，也能复盘战斗、提升角色。\n游戏插件已经装好。再在电脑上安装 ForeverLink 客户端，把角色交给 ChatGPT、豆包这些 AI，就能问自己的角色数据。只读，不碰账号密码，改不了游戏里任何东西。大约 5 分钟。" },
-      { id = "download", head = "第 1 步：下载 ForeverLink 客户端", extraBodyHeight = 44,
+      { id = "download", head = "下载 ForeverLink 客户端", extraBodyHeight = 44,
         body = WHY.zh .. "\n点一下下面的输入框，按 Ctrl+C 复制地址，全屏时按 Alt+Tab 切出去，在浏览器打开，点「下载 ForeverLinkSetup.exe」，再回来点「下一步」。", copy = SITE },
-      { id = "install", head = "第 2 步：双击安装",
-        body = "只用官网或 GitHub 的文件。双击后若出现 Windows 提示，点「更多信息」，确认是 ForeverLinkSetup.exe，再点「仍要运行」。安装完成、浏览器打开 ForeverLink 网页后，完全退出并重开魔兽世界，从第 3 步继续。" },
-      { head = "第 3 步：在 AI 里添加", tabs = {
+      { id = "install", head = "安装客户端和插件",
+        body = "双击官网或 GitHub 下载的文件。若 Windows 提示，点「更多信息」，确认是 ForeverLinkSetup.exe，再点「仍要运行」。点「同意并安装」或「安装」，再点「打开 ForeverLink」。完全退出并重开魔兽世界：无限，登录角色。" },
+      { head = "在 AI 里添加 ForeverLink", tabs = {
         { id = "chatgpt", name = "ChatGPT", copy = CHATGPT,
           body = "先在浏览器登录 ChatGPT，再打开下面的地址，点 Connect（连接）。" },
         { id = "doubao", name = "豆包", copy = MCP,
@@ -102,10 +102,10 @@ local TEXT = {
         { id = "kimi", name = "Kimi 工作", copy = KIMI,
           body = "打开 Kimi 工作，新建任务，输入 /plugin，选「创建插件」。把下面整段话复制发过去，不用看懂也不用改。做好后到 插件 → 个人 → ForeverLink → 安装。打开授权页后按下一步操作。" },
       } },
-      { id = "consent", head = "第 4 步：批准连接",
+      { id = "consent", head = "批准连接",
         body = "在 AI 里点连接后，按 Alt+Tab 切到浏览器。在授权页点「在这台电脑上批准」，核对角色和魔兽账号后，在本机页面点「允许并连接」，会自动回到 AI。" },
       { id = "approve", head = "批准没成功？用配对码",
-        body = "在玩魔兽的电脑上双击桌面上的 ForeverLink Pairing，点「获取配对码」。回到 AI 打开的 ForeverLink 授权页粘贴，点「继续」，再点「允许读取」。" },
+        body = "在玩游戏的电脑上双击桌面上的 ForeverLink（旧版叫 ForeverLink Pairing）。若有「连接其他 AI」，先点它，再点「获取配对码」。回到 AI 打开的 ForeverLink 授权页粘贴，点「继续」，再点「允许读取」。" },
       { id = "ask", head = "好了，直接问",
         body = "新开对话。ChatGPT 输入 @ 选择 ForeverLink，豆包选「工作」，千问办公开启连接器。试着问「" .. GEAR_QUESTION.zh .. "」" },
       { id = "questions", head = "试试这些问题", tabWidth = 98, tabsPerRow = 5, extraBodyHeight = 36, tabs = {
@@ -141,11 +141,11 @@ local TEXT = {
     pages = {
       { id = "intro", head = "Let your AI read your character", extraBodyHeight = 68,
         body = "Find out what to sell from your professions, stock and prices, review your fights and improve your character.\nInstall the ForeverLink client to connect your AI, then ask about your character. Read-only: no password, and it can’t change anything in the game. About 5 minutes." },
-      { id = "download", head = "Step 1: download the ForeverLink client", extraBodyHeight = 80,
+      { id = "download", head = "Download the ForeverLink helper", extraBodyHeight = 80,
         body = WHY.en .. "\nClick the box below and press Ctrl+C to copy the address. If WoW is fullscreen, press Alt+Tab. Open it in your browser, click “Download ForeverLinkSetup.exe”, then come back and click Next.", copy = SITE },
-      { id = "install", head = "Step 2: double-click it",
-        body = "Use the file from wowforeverlink.com or GitHub. If Windows warns you, click “More info”, check it’s ForeverLinkSetup.exe, then “Run anyway”. When setup finishes and your browser opens ForeverLink, fully quit and reopen WoW, then continue at step 3." },
-      { head = "Step 3: add ForeverLink", tabs = {
+      { id = "install", head = "Install the helper and addon",
+        body = "Double-click ForeverLinkSetup.exe from the site or GitHub. If warned, click More info, check the file name, then Run anyway. Click Agree and install or Install, then Open ForeverLink. Now fully quit and reopen WoW and log in." },
+      { head = "Add ForeverLink", tabs = {
         { id = "chatgpt", name = "ChatGPT", copy = CHATGPT,
           body = "Sign in to ChatGPT in your browser, open the address below, then click Connect." },
         { id = "claude", name = "Claude", copy = MCP,
@@ -159,10 +159,10 @@ local TEXT = {
         { id = "lechat", name = "Le Chat by Mistral", width = 148, copy = MCP,
           body = "Open Connectors → + Add Connector → Custom MCP Connector. Paste the URL below, leave the client secret empty, and sign in." },
       } },
-      { id = "consent", head = "Step 4: approve the connection",
+      { id = "consent", head = "Approve the connection",
         body = "After Connect in your AI, press Alt+Tab to see your browser. Click “Approve on this computer”. Check your character and WoW account, then click “Allow and connect” on the local page. You return to your AI automatically." },
       { id = "approve", head = "Approval didn’t work? Use a pairing code",
-        body = "On your WoW computer, double-click ForeverLink Pairing on the desktop and click Get pairing code. Go back to the ForeverLink page your AI opened, paste the code, click “Continue”, then “Allow read access”." },
+        body = "On your game computer, double-click ForeverLink (formerly ForeverLink Pairing). Click Connect another AI if shown, then Get pairing code. Paste it on the page your AI opened. Click Continue, then Allow read access." },
       { id = "ask", head = "Done. Just ask",
         body = "Start a new chat. In ChatGPT, type @ and pick ForeverLink. Ask “" .. GEAR_QUESTION.en .. "”" },
       { id = "questions", head = "Try these questions", tabWidth = 98, tabsPerRow = 5, extraBodyHeight = 104, tabs = {
@@ -190,23 +190,34 @@ local TEXT = {
   },
 }
 
--- On a Mac the helper is installed with one Terminal command instead of an .exe.
+-- Keep the previous copyable instructions available when the Mac page offers the command.
 local MAC_CMD = "curl -fsSL https://wowforeverlink.com/mac | bash"
-local MAC = {
+local FALLBACK = {
   zh = {
-    { id = "mac1", head = "第 1 步：打开「终端」", extraBodyHeight = 36,
+    { id = "mac1", art = "terminal", head = "第 1 步：打开「终端」", extraBodyHeight = 36,
       body = WHY.zh .. "\n在 Mac 上同时按 Command 和空格，输入「终端」，回车打开。终端是 Mac 自带的程序。" },
-    { id = "mac2", head = "第 2 步：粘贴命令，回车",
-      body = "点下面的输入框，按 Command+C 复制命令，粘贴到终端并回车，安装 ForeverLink 客户端和插件。安装完成、浏览器打开 ForeverLink 网页后，完全退出并重开魔兽世界，从第 3 步继续。", copy = MAC_CMD },
+    { id = "mac2", art = "command", head = "第 2 步：粘贴命令，回车",
+      body = "点下面的输入框，按 Command+C 复制命令，粘贴到终端并回车，安装 ForeverLink 客户端和插件。安装完成、浏览器打开 ForeverLink 网页后，完全退出并重开魔兽世界，登录角色。", copy = MAC_CMD },
   },
   en = {
-    { id = "mac1", head = "Step 1: open Terminal", extraBodyHeight = 56,
+    { id = "mac1", art = "terminal", head = "Step 1: open Terminal", extraBodyHeight = 56,
       body = WHY.en .. "\nOn your Mac press Command and Space together, type Terminal and press Return. Terminal comes with every Mac." },
-    { id = "mac2", head = "Step 2: paste one line, press Return",
-      body = "Click the box and press Command+C. Paste into Terminal and press Return. When ForeverLink opens in your browser, fully quit and reopen WoW. Continue at step 3.", copy = MAC_CMD },
+    { id = "mac2", art = "command", head = "Step 2: paste one line, press Return",
+      body = "Click the box and press Command+C. Paste into Terminal and press Return. When ForeverLink opens in your browser, fully quit and reopen WoW. Log in to your character.", copy = MAC_CMD },
   },
 }
-for lang, pages in pairs(MAC) do TEXT[lang].macPages = pages end
+TEXT.zh.macPages = {
+  { id = "mac1", head = "在 Mac 上安装客户端", extraBodyHeight = 52, copy = SITE,
+    body = WHY.zh .. "\n点下方地址，按 Command+C 复制。按 Command+Tab 切到浏览器，打开地址，按网页提示操作。若网页提供命令，点「复制命令」查看用法。" },
+  { id = "mac2", head = "打开 ForeverLink",
+    body = "按网页提示操作。若出现安装窗口，点「同意并安装」或「安装」，完成后点「打开 ForeverLink」。完全退出并重开魔兽世界：无限，登录角色。" },
+}
+TEXT.en.macPages = {
+  { id = "mac1", head = "Get the Mac helper", extraBodyHeight = 80, copy = SITE,
+    body = WHY.en .. "\nClick the address and press Command+C. Press Command+Tab to switch to your browser. Open the address and follow the page. If it offers a command, click Command help here." },
+  { id = "mac2", head = "Open ForeverLink",
+    body = "Follow the website. If an installer opens, click Agree and install or Install, then Open ForeverLink. Now fully quit and reopen WoW and log in to your character." },
+}
 TEXT.zh.macCopy, TEXT.en.macCopy = "Command+C 复制", "Command+C to copy"
 
 local resolved
@@ -235,7 +246,7 @@ local function text()
 end
 
 local function helperInstalled()
-  return ForeverLinkHelper and ForeverLinkHelper.installed
+  return type(ForeverLinkHelper) == "table" and ForeverLinkHelper.installed == true
 end
 
 -- The player said the client is installed ("resume" until the guide reopens after the save).
@@ -256,27 +267,207 @@ local W, H, ART_W, ART_H = 560, 500, 512, 256
 local CONNECT = 4
 local TABS_PER_ROW, TAB_GAP, TAB_ROW_HEIGHT = 4, 4, 26
 
-local panel
-local function build()
-  local t = text()
-  local ok, f = pcall(CreateFrame, "Frame", "ForeverLinkGuide", UIParent, "BasicFrameTemplateWithInset")
-  if not ok then f = CreateFrame("Frame", "ForeverLinkGuide", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil) end
-  f:SetSize(W, H)
-  f:SetPoint("CENTER", 0, 40)
+local function inCombat()
+  return InCombatLockdown and InCombatLockdown()
+end
+
+local function fit(f, width, height)
+  local w = UIParent.GetWidth and UIParent:GetWidth()
+  local h = UIParent.GetHeight and UIParent:GetHeight()
+  if w and h and w > 32 and h > 32 then
+    f:SetScale(math.min(1, (w - 24) / width, (h - 24) / height))
+  end
+end
+
+local function version(s)
+  if type(s) ~= "string" or #s > 20 then return end
+  local a, b, c = s:match("^(%d+)%.(%d+)%.(%d+)$")
+  if a and #a <= 6 and #b <= 6 and #c <= 6 then return s end
+end
+
+local function newer(candidate, installed)
+  if not (version(candidate) and version(installed)) then return end
+  local parts = installed:gmatch("%d+")
+  for part in candidate:gmatch("%d+") do
+    local a, b = tonumber(part), tonumber(parts())
+    if a > b then return candidate end
+    if a < b then return end
+  end
+end
+
+local function versions()
+  local metadata = (C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata
+  local current = metadata and version(metadata("ForeverLink", "Version"))
+  local mark = helperInstalled() and ForeverLinkHelper or {}
+  return current, version(mark.helper), newer(mark.latestAddon, current), newer(mark.latestHelper, mark.helper)
+end
+
+local function window(name, width, height, title)
+  local ok, f = pcall(CreateFrame, "Frame", name, UIParent, "BasicFrameTemplateWithInset")
+  if not ok then f = CreateFrame("Frame", name, UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil) end
+  f:SetSize(width, height)
+  f:SetPoint("CENTER", 0, 0)
   f:SetFrameStrata("DIALOG")
   f:SetMovable(true)
   f:EnableMouse(true)
+  f:SetClampedToScreen(true)
   f:RegisterForDrag("LeftButton")
-  f:SetScript("OnDragStart", f.StartMoving)
+  f:SetScript("OnDragStart", function(self) if not inCombat() then self:StartMoving() end end)
   f:SetScript("OnDragStop", f.StopMovingOrSizing)
-  if f.SetBackdrop and not ok then
-    f:SetBackdrop({ bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background", edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
-      tile = true, tileSize = 32, edgeSize = 32, insets = { left = 11, right = 12, top = 12, bottom = 11 } })
+  if not ok then
+    if f.SetBackdrop then
+      f:SetBackdrop({ bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background", edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
+        tile = true, tileSize = 32, edgeSize = 32, insets = { left = 11, right = 12, top = 12, bottom = 11 } })
+    end
+    local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
+    close:SetPoint("TOPRIGHT")
   end
+  local caption = f:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+  caption:SetPoint("TOP", 0, -4)
+  caption:SetText(title)
+  table.insert(UISpecialFrames, name)
+  return f
+end
 
-  local title = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-  title:SetPoint("TOP", 0, -6)
-  title:SetText(t.title)
+local function click(button, action)
+  button:SetScript("OnClick", function(...)
+    if not inCombat() then action(...) end
+  end)
+end
+
+local panel, home
+local function buildHome(zh)
+  local f = window("ForeverLinkHome", 620, 402, "ForeverLink")
+  local function picture(layer, path, x, y, w, h)
+    local art = f:CreateTexture(nil, layer)
+    art:SetSize(w, h)
+    art:SetPoint("TOP", x, -y)
+    if path then art:SetTexture(path) end
+    return art
+  end
+  local function label(x, y, width, value, font)
+    local s = f:CreateFontString(nil, "OVERLAY", font or "GameFontHighlightLarge")
+    s:SetPoint("TOP", x, -y)
+    s:SetWidth(width)
+    s:SetJustifyH("CENTER")
+    if value then s:SetText(value) end
+    return s
+  end
+  picture("ARTWORK", MEDIA .. "home", 0, 31, 596, 182):SetTexCoord(0, 1, 0.18, 0.79)
+  picture("ARTWORK", nil, 0, 31, 596, 182):SetColorTexture(0, 0, 0, 0.32)
+  picture("ARTWORK", nil, 0, 127, 596, 86):SetColorTexture(0, 0, 0, 0.62)
+  for _, y in ipairs({30, 213}) do
+    picture("ARTWORK", nil, 0, y, 596, 1):SetColorTexture(0.78, 0.55, 0.22, 1)
+  end
+  for _, x in ipairs({-99, 99}) do
+    picture("ARTWORK", nil, x - 11, 83, 86, 2):SetColorTexture(0.42, 0.96, 0.90, 1)
+    label(x + 39, 75, 24, "→")
+  end
+  local portrait = picture("OVERLAY", "Interface\\Icons\\INV_Misc_QuestionMark", -198, 51, 64, 64)
+  if SetPortraitTexture then SetPortraitTexture(portrait, "player") end
+  picture("OVERLAY", MEDIA .. "computer", 0, 45, 80, 80)
+  picture("OVERLAY", "Interface\\Icons\\Spell_Arcane_PortalIronForge", 198, 53, 60, 60)
+  f.character = label(-198, 136, 188, nil, "GameFontNormalLarge")
+  f.character:SetMaxLines(1)
+  f.character:SetNonSpaceWrap(false)
+  f.addon = label(-198, 167, 188)
+  label(0, 136, 188, zh and "这台电脑" or "This computer", "GameFontNormalLarge")
+  f.client = label(0, 167, 192)
+  label(198, 136, 188, zh and "AI 应用" or "AI apps", "GameFontNormalLarge")
+  label(198, 167, 188, zh and "ChatGPT 等" or "ChatGPT or others")
+  f.detail = label(0, 230, 564)
+  f.detail:SetSpacing(3)
+  f.update = label(0, 281, 564, nil, "GameFontNormalLarge")
+  f.update:SetSpacing(3)
+  local divider = f:CreateTexture(nil, "ARTWORK")
+  divider:SetSize(596, 1)
+  divider:SetPoint("BOTTOM", 0, 90)
+  divider:SetColorTexture(0.78, 0.55, 0.22, 1)
+  local function action(x, icon, title, fn)
+    local b = CreateFrame("Button", nil, f)
+    b:SetSize(146, 74)
+    b:SetPoint("BOTTOM", x, 12)
+    local texture = b:CreateTexture(nil, "ARTWORK")
+    texture:SetSize(40, 40)
+    texture:SetPoint("TOP", 0, -4)
+    texture:SetTexture("Interface\\Icons\\" .. icon)
+    b:SetNormalFontObject("GameFontNormal")
+    b:SetHighlightFontObject("GameFontHighlight")
+    local caption = b:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    caption:SetPoint("CENTER", 0, -22)
+    b:SetFontString(caption)
+    b:SetText(title)
+    b:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
+    click(b, fn)
+    return b
+  end
+  f.guide = action(-219, "INV_Misc_Book_09", zh and "设置教程" or "Setup guide", function() ForeverLinkGuideShow("intro") end)
+  f.ask = action(-73, "INV_Scroll_03", zh and "试试这些问题" or "Questions", function() ForeverLinkGuideShow("questions") end)
+  f.reminders = action(73, "INV_Misc_PocketWatch_01", "", function(self)
+    addon.hintsEnabled(not addon.hintsEnabled())
+    self:SetText(f:ReminderText())
+  end)
+  function f:ReminderText()
+    if addon.hintsEnabled() then return zh and "提醒：开" or "Reminders: on" end
+    return zh and "提醒：关" or "Reminders: off"
+  end
+  f.settings = action(219, "Trade_Engineering", zh and "设置" or "Settings", function()
+    if ForeverLinkOptionsOpen then f:Hide(); ForeverLinkOptionsOpen() end
+  end)
+  return f
+end
+
+local function showHome()
+  local zh = text().lang == "zh"
+  if panel then panel:Hide() end
+  home = home or buildHome(zh)
+  local current, helper, nextAddon, nextHelper = versions()
+  home.character:SetText((UnitName and UnitName("player")) or (zh and "当前角色" or "Character"))
+  home.character:SetFontObject("GameFontNormalLarge")
+  local nameWidth = home.character.GetUnboundedStringWidth and home.character:GetUnboundedStringWidth()
+  local scale = nameWidth and math.min(1, 184 / math.max(1, nameWidth)) or 1
+  if scale < 1 then
+    local font, size, flags = home.character:GetFont()
+    if font then home.character:SetFont(font, math.floor(size * scale), flags) end
+  end
+  home.addon:SetText((zh and "插件 " or "Addon ") .. (current or "?"))
+  home.client:SetText(helper and ((zh and "客户端 " or "Helper ") .. helper)
+    or (helperInstalled() and (zh and "客户端已安装" or "Helper installed") or (zh and "未检测到客户端" or "Not detected")))
+  home.reminders:SetText(home:ReminderText())
+  local detail = zh and "双击桌面上的 ForeverLink（旧版叫 ForeverLink Pairing）\n查看上传状态和已连接的 AI。"
+    or "Double-click ForeverLink (formerly ForeverLink Pairing) on your desktop to check uploads and connected AI apps."
+  if not helperInstalled() then
+    detail = zh and "在桌面找 ForeverLink（旧版叫 ForeverLink Pairing）。找不到就点下方「设置教程」。"
+      or "Look for ForeverLink (formerly ForeverLink Pairing) on your desktop. If it’s missing, click Setup guide below."
+  elseif not helper then
+    detail = zh and "双击桌面上的 ForeverLink（旧版叫 ForeverLink Pairing）。旧版只显示配对页，新版首页可查看上传状态和已连接的 AI。"
+      or "Double-click ForeverLink (formerly ForeverLink Pairing) on your desktop. Older helpers show only pairing. The new home shows uploads and connected AI apps."
+  end
+  home.detail:SetText(detail)
+  local updates = {}
+  if nextHelper then
+    table.insert(updates, zh and ("客户端 " .. nextHelper .. "：退出游戏，在客户端首页点「怎么更新」，按提示操作。")
+      or ("Helper " .. nextHelper .. ": quit WoW. Click How to update on the ForeverLink home page and follow the prompts."))
+  end
+  if nextAddon then
+    local quit = nextHelper and "" or (zh and "退出游戏，" or "Quit WoW. ")
+    table.insert(updates, zh and ("插件 " .. nextAddon .. "：" .. quit .. "在 CurseForge 选魔兽世界 → 无限 → ForeverLink → 更新，再重开游戏。")
+      or ("Addon " .. nextAddon .. ": " .. quit .. "In CurseForge, choose World of Warcraft → Forever → ForeverLink → Update. Reopen WoW."))
+  end
+  home.update:SetShown(#updates > 0)
+  home.update:SetText(table.concat(updates, "\n"))
+  local top = 230 + (home.detail:GetStringHeight() or 44) + 10
+  home.update:SetPoint("TOP", 0, -top)
+  local updateHeight = #updates > 0 and (home.update:GetStringHeight() or 54 * #updates) or 0
+  local height = math.max(402, top + updateHeight + 104)
+  home:SetHeight(height)
+  fit(home, 620, height)
+  home:Show()
+end
+
+local function build()
+  local t = text()
+  local f = window("ForeverLinkGuide", W, H, t.title)
 
   f.head = f:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
   f.head:SetPoint("TOPLEFT", 24, -38)
@@ -291,7 +482,7 @@ local function build()
   f.tabs, f.selectedTabs = {}, {}
   for i = 1, maxTabs do
     local tab = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
-    tab:SetScript("OnClick", function() f.selectedTabs[f.page] = i; f:Render() end)
+    click(tab, function() f.selectedTabs[f.page] = i; f:Render() end)
     f.tabs[i] = tab
   end
 
@@ -304,11 +495,14 @@ local function build()
     f.otherAssistant:SetText(t.otherAssistant)
   end
 
-  f.body = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+  f.body = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge")
+  local font, _, flags = f.body:GetFont()
+  if font then f.body:SetFont(font, 15, flags) end
   f.body:SetPoint("TOPLEFT", f.art, "BOTTOMLEFT", 0, -12)
   f.body:SetWidth(ART_W)
   f.body:SetJustifyH("LEFT")
   f.body:SetSpacing(3)
+  f.body:SetNonSpaceWrap(true)
 
   local box = CreateFrame("EditBox", nil, f, "InputBoxTemplate")
   box:SetSize(380, 24)
@@ -316,9 +510,11 @@ local function build()
   box:SetAutoFocus(false)
   box:SetScript("OnTextChanged", function(self) if self.value and self:GetText() ~= self.value then self:SetText(self.value); self:HighlightText() end end)
   box:SetScript("OnEditFocusGained", function(self) self:HighlightText() end)
+  box:SetScript("OnMouseUp", function(self) self:HighlightText() end)
+  f:SetScript("OnHide", function() box:ClearFocus() end)
   box:SetScript("OnEscapePressed", function(self) self:ClearFocus(); f:Hide() end)
   f.box = box
-  f.hint = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+  f.hint = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
   f.hint:SetPoint("LEFT", box, "RIGHT", 10, 0)
   f.hint:SetText(t.copy)
 
@@ -327,14 +523,14 @@ local function build()
   f.copyForAI:SetSize(140, 24)
   f.copyForAI:SetPoint("BOTTOMLEFT", 24, 52)
   f.copyForAI:SetText(t.copyForAI)
-  f.copyForAI:SetScript("OnClick", function() ForeverLinkCopyShow() end)
+  click(f.copyForAI, function() ForeverLinkCopyShow() end)
 
   -- Page 1 only. The first save needs a reload, which the game allows only on a click.
   f.client = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
   f.client:SetSize(230, 24)
   f.client:SetPoint("BOTTOMRIGHT", -24, 52)
   f.client:SetScript("OnClick", function()
-    if ForeverLinkUnsaved and InCombatLockdown and InCombatLockdown() then
+    if inCombat() then
       print(t.saveCombat)
       return
     end
@@ -352,22 +548,29 @@ local function build()
   f.prev:SetSize(100, 24)
   f.prev:SetPoint("BOTTOMLEFT", 24, 16)
   f.prev:SetText(t.prev)
-  f.prev:SetScript("OnClick", function() f.page = math.max(1, f.page - 1); f:Render() end)
+  click(f.prev, function() f.page = math.max(1, f.page - 1); f:Render() end)
 
   f.next = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
   f.next:SetSize(120, 24)
   f.next:SetPoint("BOTTOMRIGHT", -24, 16)
-  f.next:SetScript("OnClick", function()
+  click(f.next, function()
     if f.page < #t.pages then
       f.page = f.page + 1
       f:Render()
     else
       ForeverLinkDB = ForeverLinkDB or {}
       ForeverLinkDB.guideDone = true
+      ForeverLinkDB.homeSeen = true
       f:Hide()
     end
   end)
 
+  if IsMacClient and IsMacClient() then
+    f.fallback = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+    f.fallback:SetSize(150, 24)
+    f.fallback:SetPoint("BOTTOMRIGHT", -24, 86)
+    click(f.fallback, function() f.command = not f.command; f:Render() end)
+  end
   f.dots = {}
   for i = 1, #t.pages do
     local dot = f:CreateTexture(nil, "OVERLAY")
@@ -378,6 +581,13 @@ local function build()
 
   function f:Render()
     local page = t.pages[self.page]
+    if self.fallback then
+      if self.page == 1 then self.command = false end
+      if self.command then page = FALLBACK[t.lang][self.page - 1] or page end
+      self.fallback:SetShown(self.page == 2)
+      self.fallback:SetText(self.command and (t.lang == "zh" and "返回网页安装" or "Website help")
+        or (t.lang == "zh" and "复制命令" or "Command help"))
+    end
     local tabs = page.tabs
     local selected = self.selectedTabs[self.page] or 1
     local item = tabs and tabs[selected] or page
@@ -387,7 +597,8 @@ local function build()
     local tabHeight = math.max(0, math.ceil(tabCount / perRow) - 1) * TAB_ROW_HEIGHT
     local unsaved = self.page == 1 and ForeverLinkUnsaved
     local lineHeight = (unsaved or page.id == "voice") and 24 or 0 -- one more wrapped line
-    self:SetHeight(H + (page.extraBodyHeight or 0) + lineHeight + (tabHeight > 0 and tabHeight + 18 or 0))
+    local height = H + (page.extraBodyHeight or 0) + lineHeight + (tabHeight > 0 and tabHeight + 18 or 0)
+    if self.fallback and self.page == 2 then height = height + 36 end
     self.art:SetPoint("TOP", 0, -92 - tabHeight)
     if t.otherAssistant then self.otherAssistant:SetShown(self.page == CONNECT) end
     local tabX = 24
@@ -412,6 +623,14 @@ local function build()
     self.art:SetTexture(MEDIA .. art .. "-" .. t.lang)
     self.art:SetTexCoord(0, 1, 0, 1)
     self.body:SetText(unsaved and item.body .. "\n" .. t.saveNote or item.body)
+    local bodyHeight = self.body:GetStringHeight()
+    if bodyHeight then
+      local footer = (self.fallback and self.page == 2 or self.page == CONNECT) and 120 or 88
+      height = math.max(height, 92 + tabHeight + ART_H + 12 + bodyHeight + footer)
+    end
+    self:SetHeight(height)
+    fit(self, W, height)
+    self.box:ClearFocus()
     self.box.value = item.copy
     self.box:SetShown(item.copy ~= nil)
     self.hint:SetShown(item.copy ~= nil)
@@ -426,19 +645,21 @@ local function build()
     end
   end
 
-  -- Escape and the close button hide it for this session; finishing the last page counts as done.
-  table.insert(UISpecialFrames, "ForeverLinkGuide")
   return f
 end
 
 local function show(page)
+  if home then home:Hide() end
   panel = panel or build()
+  panel.command = false
   panel.page = page or 1
   panel:Render()
   panel:Show()
 end
 -- With a page id (/flk ask passes "questions") it opens that page.
 ForeverLinkGuideShow = function(id)
+  if inCombat() then return end
+  if not id and ForeverLinkDB and ForeverLinkDB.guideDone then return showHome() end
   local start = hasClient() and not ForeverLinkUnsaved and CONNECT or 1
   for i, page in ipairs(text().pages) do
     if id and page.id == id then start = i end
@@ -451,6 +672,34 @@ local function done()
   return ForeverLinkDB and ForeverLinkDB.guideDone
 end
 
+local function notify()
+  local db = ForeverLinkDB
+  if inCombat() or (IsInInstance and IsInInstance()) or not db or db.hintsOff then return end
+  local _, helper, nextAddon, nextHelper = versions()
+  local zh, changes = text().lang == "zh", {}
+  if nextHelper and (not version(db.helperNotice) or newer(nextHelper, db.helperNotice)) then
+    db.helperNotice = nextHelper
+    table.insert(changes, (zh and "客户端 " or "helper ") .. nextHelper)
+  end
+  if nextAddon and (not version(db.addonNotice) or newer(nextAddon, db.addonNotice)) then
+    db.addonNotice = nextAddon
+    table.insert(changes, (zh and "插件 " or "addon ") .. nextAddon)
+  end
+  local line
+  if #changes > 0 then
+    line = (zh and "可更新：" or "Update available: ") .. table.concat(changes, zh and "、" or ", ")
+      .. (zh and "。输入 /flk 查看。" or ". Type /flk for details.")
+    db.homeSeen = true
+  elseif helper and not db.homeSeen then
+    db.homeSeen = true
+    line = zh and "输入 /flk 查看新的角色和客户端状态页。" or "Type /flk for the new character and helper view."
+  elseif not helperInstalled() and not db.nudged then
+    db.nudged = true
+    line = text().nudge
+  end
+  if line then print("|cff88ccffForeverLink|r " .. line) end
+end
+
 local watcher = CreateFrame("Frame")
 watcher:RegisterEvent("PLAYER_ENTERING_WORLD")
 watcher:SetScript("OnEvent", function(_, _, isLogin)
@@ -461,11 +710,10 @@ watcher:SetScript("OnEvent", function(_, _, isLogin)
   if isLogin == false and (done() or not (resume or helperInstalled())) then return end
   watcher:UnregisterEvent("PLAYER_ENTERING_WORLD")
   if done() then
-    if not helperInstalled() and not ForeverLinkDB.nudged then
-      ForeverLinkDB.nudged = true
-      print("|cff88ccffForeverLink|r " .. text().nudge)
-    end
+    if isLogin then notify() end
   else
-    C_Timer.After(4, function() ForeverLinkGuideShow() end)
+    C_Timer.After(4, function()
+      if not inCombat() and not done() then ForeverLinkGuideShow() end
+    end)
   end
 end)

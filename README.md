@@ -46,16 +46,16 @@ More in [real ChatGPT conversations](docs/EXAMPLES.md).
 ### ForeverLink Cloud setup
 
 1. Download the ForeverLink helper for [Windows](https://wowforeverlink.com/download/windows/start) or [Mac](https://wowforeverlink.com/download/mac/start).
-2. On Windows, double-click **ForeverLinkSetup.exe**. On Mac, open **ForeverLink-macos.dmg** and double-click **ForeverLink**. Follow the prompts to install the helper and addon.
+2. On Windows, double-click **ForeverLinkSetup.exe**. On Mac, follow the [download page](https://wowforeverlink.com/go). If it offers **ForeverLink-macos.dmg**, open it and double-click **ForeverLink**. In the installer, click **Agree and install** or **Install**, then **Open ForeverLink**.
 3. If WoW was open during setup, fully quit and reopen it. Log in to the character you want to connect and type `/reload` to save it.
 4. In ChatGPT, open [ForeverLink in the plugin directory](https://chatgpt.com/plugins/plugin_asdk_app_6b19c25d84688191a7457cb7cdf257aa) and choose **Connect**. Plugin access depends on your ChatGPT plan and region. Added ForeverLink as a custom server before? It keeps working.
 
    In Claude, download [ForeverLink-plugin.zip](https://wowforeverlink.com/download/plugin), open **Customize → Plugins → Add → Upload plugin**, then choose **Connect** under **ForeverLink → Connectors**. In other AI apps that support remote MCP, add the same server URL with OAuth and click **Connect**.
 5. On the ForeverLink consent page, click **Approve on this computer**. In the local ForeverLink page, check your character and WoW account folder, then click **Allow and connect**. You return to your AI app automatically; ask a question. In a new ChatGPT chat, type `@` and pick ForeverLink.
 
-If approval doesn’t work, or your AI is on another device, open **ForeverLink Pairing** from the desktop of the computer where you play. Click **Get pairing code**, copy the code, then go back to the consent page and paste it there. Click **Continue**, check your character, then click **Allow read access**.
+If approval doesn’t work, or your AI is on another device, double-click **ForeverLink** (formerly **ForeverLink Pairing**) on your game computer’s desktop. Click **Connect another AI** if shown, then **Get pairing code**, copy the code, then go back to the consent page and paste it there. Click **Continue**, check your character, then click **Allow read access**.
 
-See the [web picture guide](https://wowforeverlink.com/guide) or [ChatGPT setup guide](docs/CHATGPT.md). Type `/flk guide` in WoW chat to reopen the in-game picture guide.
+See the [web picture guide](https://wowforeverlink.com/guide) or [ChatGPT setup guide](docs/CHATGPT.md). After setup, type `/flk` for your character and versions. Type `/flk guide` in WoW chat to reopen the in-game picture guide.
 
 ### Other ways to try it
 

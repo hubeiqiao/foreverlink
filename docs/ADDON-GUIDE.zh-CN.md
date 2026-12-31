@@ -8,7 +8,7 @@ ForeverLink 插件在你游戏时记录你自己角色的状态，ForeverLink �
 
 **为什么要单独装客户端？** 魔兽插件不能联网。插件记录的内容会由游戏写进你电脑上的文件，开源的 ForeverLink 客户端读取这些文件，把 AI 需要的部分交过去。不一定要用 ForeverLink Cloud：可以全部部署在[你自己的 Cloudflare 账号](../README.zh-CN.md#自托管-cloudflare-设置)里（免费版就够），或者[只在自己电脑上运行](../README.zh-CN.md#本地客户端设置)。
 
-到 [wowforeverlink.com/zh](https://wowforeverlink.com/zh) 安装ForeverLink 客户端，插件也会一起装好。Windows 下载并双击 [ForeverLinkSetup.exe](https://wowforeverlink.com/download/windows)。Mac 在「终端」运行 `curl -fsSL https://wowforeverlink.com/mac | bash`。按[图文教程](https://wowforeverlink.com/zh/guide)在 AI 应用里添加 ForeverLink 并批准连接。
+到 [wowforeverlink.com/zh](https://wowforeverlink.com/zh) 安装ForeverLink 客户端，插件也会一起装好。Windows 下载并双击 [ForeverLinkSetup.exe](https://wowforeverlink.com/download/windows)。Mac 请按 [wowforeverlink.com/go](https://wowforeverlink.com/go) 的提示操作。如果网页提供命令，在「终端」运行 `curl -fsSL https://wowforeverlink.com/mac | bash`。按[图文教程](https://wowforeverlink.com/zh/guide)在 AI 应用里添加 ForeverLink 并批准连接。
 
 如果只想装插件，可以从下面任意一个网站安装。网站要求选择游戏版本时，选 **Forever**。
 
@@ -89,6 +89,10 @@ ForeverLink 的每个回答都会注明每个数据源最后一次观察到的�
 
 ## 什么时候问什么
 
+完成设置后，输入 `/flk` 查看当前角色、插件版本和游戏载入时检测到的客户端。更新后会保留教程进度。没检测到客户端也可能是因为客户端还没写入安装标记。双击桌面上的 **ForeverLink**（旧版叫 **ForeverLink Pairing**）查看上传状态和已连接的 AI。如果只看到配对页，请按[下载页](https://wowforeverlink.com/go)提示更新客户端。
+
+「提醒」同时控制聊天里的提问建议和更新提示。更新插件时，先退出游戏，在 CurseForge 选择「魔兽世界 → 无限 → ForeverLink → 更新」，再重开游戏。也可以用上面列出的插件网站，或重新运行安装程序。
+
 输入 `/flk ask`，会打开一页可以直接问 AI 的问题：今天卖什么、倒卖什么、上一场打得怎么样、角色先补什么。每个问题都能复制。
 
 装好 ForeverLink 客户端以后，插件还会在用得上的时候，在聊天框里提示一句：
@@ -121,7 +125,7 @@ ForeverLink 的每个回答都会注明每个数据源最后一次观察到的�
 | `/flk ask` | 打开可以问 AI 的问题。 |
 | `/flk settings` | 打开游戏选项里的 ForeverLink 页面。 |
 | `/flk copy` | 打开一个窗口，显示你角色现在的文字快照。看过以后复制，粘贴给任何 AI 都行。不用装 ForeverLink 客户端，里面没有角色名、服务器、公会和其他玩家的名字。 |
-| `/flk` | 显示版本、命令列表，以及聊天记录和战斗记录是否开着。输入不认识的命令也显示这些。 |
+| `/flk` | 完成设置后打开角色、客户端和插件的状态页。显示版本、命令列表，以及聊天记录和战斗记录是否开着。输入不认识的命令也显示这些。 |
 | `/flk sync` | 立刻把所有记录完整发送一遍。回答看起来过时时用它。 |
 | `/flk probe` | 往每个输出通道写一个测试标记。ForeverLink 客户端的日志会报告哪些日志文件收到了标记、延迟多久。 |
 | `/flk sinks` | 列出正在使用的输出通道。默认是 `clog`（`General.log`）。 |
@@ -141,7 +145,7 @@ ForeverLink 的每个回答都会注明每个数据源最后一次观察到的�
 
 **其他插件的数据是旧的。** 保存的数据要在 `/reload` 或登出后才会到ForeverLink 客户端，之后最多等 5 分钟。
 
-**显示的是另一个角色。** 使用 ForeverLink Cloud 时，在同一个魔兽账号内登录想问的角色并输入 `/reload`。切换魔兽账号时，用 `--choose-account` 运行已安装的ForeverLink 客户端，再在配对页批准新账号。源码本地模式的角色设置见[快速开始](../README.zh-CN.md#快速开始)。
+**显示的是另一个角色。** 使用 ForeverLink Cloud 时，在同一个魔兽账号内登录想问的角色并输入 `/reload`。切换魔兽账号时，用 `--choose-account` 运行已安装的ForeverLink 客户端，再在 ForeverLink（旧版叫 ForeverLink Pairing）里批准新账号。源码本地模式的角色设置见[快速开始](../README.zh-CN.md#快速开始)。
 
 **`/flk` 显示战斗记录为 `false`。** 在地下城和团队副本外，这是正常的。
 

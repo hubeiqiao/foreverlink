@@ -307,13 +307,13 @@ const strings = {
     approveHere: 'Approve on this computer',
     approveHint: 'Opens ForeverLink on this computer. <a href="https://wowforeverlink.com" target="_blank" rel="noopener">Install it first</a>. If your browser shows an error, go back to this page and open the steps below.',
     pairOther: 'Approval didn’t work, or your AI is on another device?',
-    pairFallback: 'AI on another device? On the computer where you play, open <strong>ForeverLink Pairing</strong>, choose Connect another AI if shown, then click Get pairing code and paste it here.',
+    pairFallback: 'AI on another device? On the computer where you play, open <strong>ForeverLink</strong> (formerly <strong>ForeverLink Pairing</strong>), choose Connect another AI if shown, then click Get pairing code and paste it here.',
     phone: [
-      'On the computer where you play, double-click <strong>ForeverLink Pairing</strong> on the desktop. If it is not there, open <strong>wowforeverlink.com</strong> on that computer and install ForeverLink first.',
+      'On the computer where you play, double-click <strong>ForeverLink</strong> (formerly <strong>ForeverLink Pairing</strong>) on the desktop. If it is not there, open <strong>wowforeverlink.com</strong> on that computer and install ForeverLink first.',
       'Choose <strong>Connect another AI</strong> if shown, then click <strong>Get pairing code</strong>.',
       'Enter the code here.',
     ],
-    hint: `On the computer where you play, open <strong>ForeverLink Pairing</strong> from its desktop shortcut. Choose Connect another AI if shown, then Get pairing code. One code connects up to ${pairUses} apps for ${pairTTL / 60_000} minutes.`,
+    hint: `On the computer where you play, open <strong>ForeverLink</strong> or the older <strong>ForeverLink Pairing</strong> from its desktop shortcut. Choose Connect another AI if shown, then Get pairing code. One code connects up to ${pairUses} apps for ${pairTTL / 60_000} minutes.`,
     allow: 'Allow read access', next: 'Continue', cancel: 'Cancel',
     armory: 'No addon? Use your Armory character', region: 'Region',
     armoryLevel: (level, job) => [`level ${level}`, job].filter(Boolean).join(' '),
@@ -326,7 +326,7 @@ const strings = {
     linkedTitle: 'This browser is linked',
     linkedBody: 'Go back to your AI app and click Connect.',
     expiredTitle: 'This link has expired',
-    expiredBody: 'Start a new connection in your AI app. If you need a pairing code, open ForeverLink Pairing on the computer where you play.',
+    expiredBody: 'Start a new connection in your AI app. If you need a pairing code, double-click ForeverLink (formerly ForeverLink Pairing) on the computer where you play. Click Connect another AI if shown, then Get pairing code.',
     signInExpired: ['This sign-in expired', 'Go back to your AI app and click Connect again.'],
     signInInvalid: ['This sign-in request could not be used', 'Try connecting again from your AI app. If the problem continues, contact the app’s support team.'],
     signInRegistration: ['This sign-in request could not be used', 'Remove ForeverLink from your AI app, add it again, then connect.'],
@@ -343,7 +343,7 @@ const strings = {
       phone: 'Open this link on the computer where you play.',
       help: 'Nothing opened?',
       steps: [
-        'If ForeverLink is not on this computer yet, open <a href="https://wowforeverlink.com" target="_blank" rel="noopener">wowforeverlink.com</a> and install it. If it is, double-click <strong>ForeverLink Pairing</strong> on the desktop.',
+        'If ForeverLink is not on this computer yet, open <a href="https://wowforeverlink.com" target="_blank" rel="noopener">wowforeverlink.com</a> and install it. If it is, double-click <strong>ForeverLink</strong> (formerly <strong>ForeverLink Pairing</strong>) on the desktop.',
         'If the game is open, quit it fully. Start it and log in to your character. Press Enter, type /reload and press Enter again.',
         'Come back to this page, reload it and click <strong>Approve on this computer</strong>.',
         'Choose the line with your character’s name and click <strong>Allow and connect</strong>.',
@@ -371,13 +371,13 @@ const strings = {
     approveHere: '在这台电脑上批准',
     approveHint: '会打开这台电脑上的 ForeverLink 客户端，需要<a href="https://wowforeverlink.com/zh" target="_blank" rel="noopener">先安装</a>。如果浏览器显示出错，请返回这个页面，展开下面的步骤。',
     pairOther: '批准没成功，或 AI 在另一台设备上？',
-    pairFallback: 'AI 在另一台设备上？在玩游戏的电脑上打开桌面上的 <strong>ForeverLink Pairing</strong>。如果看到「连接其他 AI」，先点它，再点「获取配对码」，粘贴到这里。',
+    pairFallback: 'AI 在另一台设备上？在玩游戏的电脑上打开桌面上的 <strong>ForeverLink</strong>（旧版叫 <strong>ForeverLink Pairing</strong>）。如果看到「连接其他 AI」，先点它，再点「获取配对码」，粘贴到这里。',
     phone: [
-      '在你玩游戏的电脑上，双击桌面上的 <strong>ForeverLink Pairing</strong>。如果没有这个图标，先在那台电脑上打开 <strong>wowforeverlink.com/zh</strong> 安装 ForeverLink。',
+      '在你玩游戏的电脑上，双击桌面上的 <strong>ForeverLink</strong>（旧版叫 <strong>ForeverLink Pairing</strong>）。如果没有这个图标，先在那台电脑上打开 <strong>wowforeverlink.com/zh</strong> 安装 ForeverLink。',
       '如果看到「连接其他 AI」，先点它，再点<strong>「获取配对码」</strong>。',
       '把配对码填到这里。',
     ],
-    hint: `在你玩游戏的电脑上，从桌面快捷方式打开 <strong>ForeverLink Pairing</strong>。如果看到「连接其他 AI」，先点它，再点「获取配对码」。一个配对码 ${pairTTL / 60_000} 分钟内最多可连接 ${pairUses} 个应用。`,
+    hint: `在你玩游戏的电脑上，双击桌面上的 <strong>ForeverLink</strong>，旧版请从桌面快捷方式打开 <strong>ForeverLink Pairing</strong>。如果看到「连接其他 AI」，先点它，再点「获取配对码」。一个配对码 ${pairTTL / 60_000} 分钟内最多可连接 ${pairUses} 个应用。`,
     allow: '允许读取', next: '继续', cancel: '取消',
     armory: '没装插件？使用英雄榜角色', region: '地区',
     armoryLevel: (level, job, separator = ' ') => {
@@ -398,7 +398,7 @@ const strings = {
     linkedTitle: '此浏览器已关联',
     linkedBody: '请回到 AI 应用点「连接」。',
     expiredTitle: '链接已过期',
-    expiredBody: '请在 AI 应用里重新发起连接。如果需要配对码，请在玩游戏的电脑上打开 ForeverLink Pairing。',
+    expiredBody: '请在 AI 应用里重新发起连接。如果需要配对码，请在玩游戏的电脑上双击 ForeverLink（旧版叫 ForeverLink Pairing）。若有「连接其他 AI」，先点它，再点「获取配对码」。',
     signInExpired: ['授权已过期', '请回到 AI 应用，重新点「连接」。'],
     signInInvalid: ['无法使用这个授权请求', '请回到 AI 应用重新连接。如果仍然无法连接，请联系该应用的客服。'],
     signInRegistration: ['无法使用这个授权请求', '请在 AI 应用里移除 ForeverLink，重新添加后再连接。'],
@@ -407,8 +407,8 @@ const strings = {
     signInUnavailable: ['ForeverLink 暂时无法使用', '请稍后回到 AI 应用重试。'],
     messages: {
       'This browser is no longer linked. Use a pairing code.': '此浏览器已不再关联。请使用配对码。',
-      'That code is invalid or expired. Open ForeverLink Pairing for a new code.': '配对码无效或已过期。请打开 ForeverLink Pairing 获取新的配对码。',
-      'That code has expired or used all its connections. Open ForeverLink Pairing for a new code.': '配对码已过期或连接次数已用完。请打开 ForeverLink Pairing 获取新的配对码。',
+      'That code is invalid or expired. Open ForeverLink or, on older installs, ForeverLink Pairing for a new code. Click Connect another AI if shown, then Get pairing code.': '配对码无效或已过期。请打开 ForeverLink（旧版叫 ForeverLink Pairing），若有「连接其他 AI」，先点它，再点「获取配对码」。',
+      'That code has expired or used all its connections. Open ForeverLink or, on older installs, ForeverLink Pairing for a new code. Click Connect another AI if shown, then Get pairing code.': '配对码已过期或连接次数已用完。请打开 ForeverLink（旧版叫 ForeverLink Pairing），若有「连接其他 AI」，先点它，再点「获取配对码」。',
       'Complete the browser verification, then try again.': '请完成浏览器验证后重试。',
       'New Armory enrollment is temporarily limited. Try again after the indicated time.': '英雄榜新账号注册暂缓，请在提示的时间后重试。',
       'Too many lookups. Try again in a minute.': '查询次数过多，请一分钟后再试。',
@@ -428,7 +428,7 @@ const strings = {
       phone: '请在你玩游戏的电脑上打开这个链接。',
       help: '点了没反应？',
       steps: [
-        '这台电脑还没装 ForeverLink：打开 <a href="https://wowforeverlink.com/zh" target="_blank" rel="noopener">wowforeverlink.com</a> 安装。已经装了：双击桌面上的 <strong>ForeverLink Pairing</strong>。',
+        '这台电脑还没装 ForeverLink：打开 <a href="https://wowforeverlink.com/zh" target="_blank" rel="noopener">wowforeverlink.com</a> 安装。已经装了：双击桌面上的 <strong>ForeverLink</strong>（旧版叫 <strong>ForeverLink Pairing</strong>）。',
         '如果游戏开着，先完全退出。启动游戏，登录你的角色。按回车，输入 /reload，再按回车。',
         '回到这个页面，刷新一下，再点<strong>「在这台电脑上批准」</strong>。',
         '选择有你角色名字的那一行，点<strong>「允许并连接」</strong>。',
@@ -445,8 +445,8 @@ const strings = {
     },
   },
 }
-const invalidPairMessage = 'That code is invalid or expired. Open ForeverLink Pairing for a new code.'
-const usedPairMessage = 'That code has expired or used all its connections. Open ForeverLink Pairing for a new code.'
+const invalidPairMessage = 'That code is invalid or expired. Open ForeverLink or, on older installs, ForeverLink Pairing for a new code. Click Connect another AI if shown, then Get pairing code.'
+const usedPairMessage = 'That code has expired or used all its connections. Open ForeverLink or, on older installs, ForeverLink Pairing for a new code. Click Connect another AI if shown, then Get pairing code.'
 
 // With an entry, the form repeats what was typed and holds the message, so the focus lands beside it.
 function armoryForm(t, entry, message, challenge) {

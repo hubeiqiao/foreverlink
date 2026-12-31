@@ -295,7 +295,8 @@ export function reportSaveWait(feed, armoryOnly, saved, brief) {
     'A readable ForeverLinkDB.last.player record is sufficient. If /reload updates the file but your account ' +
     'still does not appear, older helpers may be unable to read a UTF-8 BOM. Check companion.log for a save-reading error. ' +
     'For Cloud, click Connect in your AI app, choose Approve on this computer, ' +
-    'select that account and click Allow and connect. Older helpers can use a code from ForeverLink Pairing. ' +
+    'select that account and click Allow and connect. For a code, double-click ForeverLink (formerly ForeverLink Pairing) on the desktop. ' +
+    'Click Connect another AI if shown, then Get pairing code. ' +
     feed.explain + steps(...armoryOnly ? ['helper_install'] : saved ? ['helper_restart'] : ['login', 'save'])
 }
 

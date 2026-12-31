@@ -429,7 +429,7 @@ def render(facts, zh, nonce, csrf, expires, error=False):
             version += t(f' ({latest} available)', f'（可更新至 {latest}）')
         versions.append(version)
     draft = escape(feedback(facts, zh, code, synced))
-    expired = t('Open ForeverLink from your desktop again.', '请从桌面重新打开 ForeverLink。')
+    expired = t('Open ForeverLink from your desktop again. Older shortcuts say ForeverLink Pairing.', '请从桌面重新打开 ForeverLink（旧版叫 ForeverLink Pairing）。')
     language = '<a href="/?lang=en" lang="en">English</a>' if zh else '<a href="/?lang=zh" lang="zh-CN">中文</a>'
     startup = {
         'Windows': t('Windows starts ForeverLink.exe at sign-in with the “Forever MCP Companion” task.',
