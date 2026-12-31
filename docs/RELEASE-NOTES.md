@@ -1,6 +1,19 @@
 # Release notes
 
-The addon and the helper update by hand. ForeverLink Cloud updates by itself, so what is listed under Cloud needs nothing from you.
+You update the addon and the helper yourself. From helper 0.4.84, click **Update** on its home page. ForeverLink Cloud updates by itself, so what is listed under Cloud needs nothing from you.
+
+## 0.4.84
+
+- The helper has a home page. Double-click ForeverLink on your desktop to see your characters, when each record last reached the Cloud, the connected AI apps, useful addons and help.
+- 客户端有主页了。双击桌面上的 ForeverLink，就能看到你的角色、每类数据上次上传的时间、连接了哪些 AI，还有推荐插件和帮助。
+- The home page tells you when a new helper is out. Click Update and follow the setup. It never updates without your click.
+- 有新版时主页会提醒。点「更新」再按提示操作就行，不点就不会更新。
+- Setup is now a window that says what it installs and what it sends. You can also remove ForeverLink there and choose whether to keep your settings.
+- 安装改成了窗口，会写清楚装什么、发送什么。也可以在这里卸载，并选择是否保留设置。
+- In the game, the guide and settings now look like the game's own windows. `/flk` shows your addon and helper versions.
+- 游戏里的教程和设置换成了魔兽自己的窗口样式。输入 `/flk` 可以看到插件和客户端的版本。
+- Coming from an older helper: download the installer once and click Update. Your account, AI connections, settings and history stay. If the update fails, the old helper starts again.
+- 从旧版升级：下载一次安装程序，点「更新」。账号、AI 连接、设置和历史都会保留。更新失败时，旧版会自动恢复运行。
 
 ## 0.4.83
 
