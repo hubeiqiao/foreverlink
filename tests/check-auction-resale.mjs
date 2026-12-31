@@ -182,9 +182,11 @@ test('a snapshot newer than the scan drops sold levels, stops at a falling price
     return screen({depth, view: {quote: {house: 'faction', source: PUBLIC_AUCTION_SOURCE, low, copper: 980, totalUnits: 40, listings: 8, warnings: []}, older}})
   }
   assert.equal(later(600).row.buyUpTo, 700)
+  // One copper less is an ordinary undercut. The scanned levels stay, at the scanned prices.
+  for (const low of [599, 570]) assert.deepEqual([later(low).row.buyUpTo, later(low).row.cash], [700, later(600).row.cash])
   assert.deepEqual([later(700).row.units, later(700).row.cash], [5, 3525])
   assert.equal(later(700).row.check, 'recheck_price')
-  for (const [low, code] of [[550, 'price_still_falling'], [990, 'cheap_listings_gone']]) {
+  for (const [low, code] of [[569, 'price_still_falling'], [990, 'cheap_listings_gone']]) {
     const {row, resale} = later(low)
     assert.equal(row, null)
     assert.equal(resale.rejectedCounts[code], 1)

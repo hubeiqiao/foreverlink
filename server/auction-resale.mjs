@@ -37,11 +37,13 @@ function sizeLot({limits, house, deposit, loss, vendor, salesPerDay}, cash) {
 }
 
 // The hourly snapshot has no listing depth. A scan of the last three hours keeps its levels while the snapshot agrees:
-// levels under its lowest price are sold. A cheaper new listing means the price is still falling.
+// levels under its lowest price are sold. Sellers undercut each other by a little all day.
+// Only a new low more than 5% cheaper means the price is still falling.
+const UNDERCUT = 0.05
 function confirmedScan({quote, older, levels}) {
   if (quote.source !== PUBLIC_AUCTION_SOURCE) return {q: quote, levels}
   if (!older || older.estimate || !levels?.length || older.ageSeconds * 1000 >= AUCTION_STALE) return {q: quote}
-  if (quote.low < older.low) return {code: 'price_still_falling'}
+  if (quote.low < older.low * (1 - UNDERCUT)) return {code: 'price_still_falling'}
   const left = levels.filter(([price]) => price >= quote.low)
   if (!left.length) return {code: 'cheap_listings_gone'}
   const gone = levels.reduce((sum, [price, units]) => sum + (price < quote.low ? units : 0), 0)
