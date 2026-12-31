@@ -113,6 +113,14 @@ class Settings(unittest.TestCase):
         self.settings.write_text(json.dumps({'mode': 'cloud', 'cloud_token': TOKEN}))
 
 
+class PageStartTests(Settings):
+    def test_opens_without_a_name_lookup(self):
+        """A router that never answers a reverse lookup held the page back for 22 seconds on a Mac."""
+        with patch('socket.getfqdn', side_effect=AssertionError('name lookup')), \
+                pair_page.PairingServer(self.settings, 0) as server:
+            self.assertEqual(server.port, server.server_address[1])
+
+
 class PairingReuseTests(Settings):
     def test_current_code_is_reused_while_cloud_still_accepts_it(self):
         with patch('cloud_client.cloud_request', side_effect=[MINTED, status()]) as remote:

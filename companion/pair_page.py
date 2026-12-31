@@ -23,6 +23,7 @@ import shlex
 import subprocess
 import secrets
 import socket
+from socketserver import TCPServer
 import sys
 import threading
 import time
@@ -786,7 +787,9 @@ class PairingServer(ThreadingHTTPServer):
     def server_bind(self):
         if os.name == 'nt' and hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-        super().server_bind()
+        # HTTPServer looks up the name of this address, which a router can leave unanswered for many seconds.
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address
 
 
 class Handler(BaseHTTPRequestHandler):
