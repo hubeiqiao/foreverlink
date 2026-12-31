@@ -165,7 +165,7 @@ test('the release accepts only a verified Mac image and the Windows GUI bootload
 test('the Windows launcher waits for confirmation and exit before deleting exact files', async () => {
   const {runInNewContext} = await import('node:vm')
   const source = readFileSync(join(root, 'installer/ForeverLink-remove.js'), 'utf8')
-  for (const status of [0, 1, 2]) {
+  for (const [status, kept] of [[0, 0], [0, 1], [1, 0], [2, 0]]) {
     const removed = [], child = {Status: 0, ExitCode: status}
     const shell = {
       Exec(command) {
@@ -178,6 +178,7 @@ test('the Windows launcher waits for confirmation and exit before deleting exact
       GetParentFolderName: () => 'Fixture Folder', BuildPath: (dir, file) => dir + '/' + file,
       FileExists: path => !removed.includes(path),
       DeleteFile(path) { assert.equal(child.Status, 1); removed.push(path) },
+      GetFolder: path => ({Files: {Count: kept}, SubFolders: {Count: 0}, ParentFolder: {Path: '.'}, Delete() { removed.push(path) }}),
     }
     const script = 'Fixture Folder/ForeverLink-remove.js'
     const context = {
@@ -187,7 +188,7 @@ test('the Windows launcher waits for confirmation and exit before deleting exact
     if (status) assert.throws(() => runInNewContext(source, context), new RegExp('exit ' + status))
     else runInNewContext(source, context)
     assert.deepEqual(removed, status ? [] : ['Fixture Folder/ForeverLink.exe',
-      'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\ForeverLink\\', script])
+      'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\ForeverLink\\', script, ...kept ? [] : ['Fixture Folder']])
   }
 })
 
