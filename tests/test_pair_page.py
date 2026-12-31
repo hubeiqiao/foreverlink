@@ -363,7 +363,7 @@ class PairingPageTests(Settings):
         self.install_addon(game)
         for lang in ('en', 'zh'):
             _, page = self.call('GET', '/pair', {'Accept-Language': lang})
-            self.assertNotIn('/reload', page)
+            self.assertIn('/reload', page)
             self.assertIn('data-status="no_character"', self.call('GET', '/')[1])
 
     def test_home_bilingual_version_paths_and_no_hidden_credentials(self):

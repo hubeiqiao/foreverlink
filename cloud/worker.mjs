@@ -143,7 +143,7 @@ async function browserLinkPage(req, env, url) {
   if (!post || (previous?.id ?? '') !== (fields.previous ?? '')) {
     const result = await stub.linkOfferDetails(nonce)
     if (!result) return linkPage(lang, {status: 403})
-    return linkPage(lang, {...result, ticket, previous})
+    return linkPage(lang, {...result, ticket, previous, origin: url.origin})
   }
   const id = random(16)
   const result = await stub.redeemLink(nonce, id)
@@ -151,7 +151,7 @@ async function browserLinkPage(req, env, url) {
   return linkPage(lang, {...result, headers: {'Set-Cookie': await browserCookie(env, url.origin, account, id)}})
 }
 
-function linkPage(lang, {label, saved, ticket, previous, status = 200, headers}) {
+function linkPage(lang, {label, saved, ticket, previous, origin, status = 200, headers}) {
   const t = strings[lang] ?? strings.en
   const character = label ? t.character(escapeHtml(label)) : saved ? t.saveReceived : t.waitingForSave
   const [title, body] = ticket ? [t.confirmLinkTitle, character]
@@ -162,7 +162,12 @@ function linkPage(lang, {label, saved, ticket, previous, status = 200, headers})
     <input type="hidden" name="t" value="${ticket}">
     ${previous ? `<input type="hidden" name="previous" value="${previous.id}">` : ''}
     <div class="actions"><button class="primary" type="submit">${t.confirmLink}</button></div>
-  </form>` : ''
+  </form>
+  <details>
+    <summary>${t.copyLink}</summary>
+    <label for="copy-browser-link">${t.copyLinkHint}</label>
+    <input id="copy-browser-link" readonly value="${escapeHtml(origin + '/link?t=' + encodeURIComponent(ticket))}">
+  </details>` : ''
   return page(`<!doctype html>
 <html lang="${t.lang}">
 <meta charset="utf-8">
@@ -316,6 +321,8 @@ const strings = {
     confirmLinkTitle: 'Link this browser',
     replaceLink: label => `Confirm to switch this browser from ${label ? `<strong>${label}</strong>` : 'the previous account'}. Their uploads and existing assistant access stay in place.`,
     confirmLink: 'Confirm link',
+    copyLink: 'AI in a different web browser? Copy link',
+    copyLinkHint: 'Copy this link before confirming and open it in that browser.',
     linkedTitle: 'This browser is linked',
     linkedBody: 'Go back to your AI app and click Connect.',
     expiredTitle: 'This link has expired',
@@ -337,7 +344,7 @@ const strings = {
       help: 'Nothing opened?',
       steps: [
         'If ForeverLink is not on this computer yet, open <a href="https://wowforeverlink.com" target="_blank" rel="noopener">wowforeverlink.com</a> and install it. If it is, double-click <strong>ForeverLink Pairing</strong> on the desktop.',
-        'If the game is open, quit it fully. Start it and log in to your character. Click “Client installed: save character” in the ForeverLink guide.',
+        'If the game is open, quit it fully. Start it and log in to your character. Press Enter, type /reload and press Enter again.',
         'Come back to this page, reload it and click <strong>Approve on this computer</strong>.',
         'Choose the line with your character’s name and click <strong>Allow and connect</strong>.',
       ],
@@ -386,6 +393,8 @@ const strings = {
     confirmLinkTitle: '关联此浏览器',
     replaceLink: label => `确认后，此浏览器将切换到新角色，${label ? `<strong>${label}</strong>` : '原账号'}的存档和现有 AI 授权会保留。`,
     confirmLink: '确认关联',
+    copyLink: 'AI 在另一个浏览器的网页里？复制链接',
+    copyLinkHint: '请在确认前复制链接，并在那个浏览器中打开。豆包、千问办公、Kimi 工作电脑版不用这一步。',
     linkedTitle: '此浏览器已关联',
     linkedBody: '请回到 AI 应用点「连接」。',
     expiredTitle: '链接已过期',
@@ -420,7 +429,7 @@ const strings = {
       help: '点了没反应？',
       steps: [
         '这台电脑还没装 ForeverLink：打开 <a href="https://wowforeverlink.com/zh" target="_blank" rel="noopener">wowforeverlink.com</a> 安装。已经装了：双击桌面上的 <strong>ForeverLink Pairing</strong>。',
-        '如果游戏开着，先完全退出。启动游戏，登录你的角色。在 ForeverLink 教程里点「客户端已装好，保存角色」。',
+        '如果游戏开着，先完全退出。启动游戏，登录你的角色。按回车，输入 /reload，再按回车。',
         '回到这个页面，刷新一下，再点<strong>「在这台电脑上批准」</strong>。',
         '选择有你角色名字的那一行，点<strong>「允许并连接」</strong>。',
       ],

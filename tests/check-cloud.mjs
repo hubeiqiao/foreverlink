@@ -653,10 +653,6 @@ async function runtime(run, vars = {}, extra = {}) {
 }
 
 if (!process.argv.includes('--review-only')) {
-await test('sign-in assistance uses the game interface', () => {
-  assert.doesNotMatch(signInNeeded, /\/reload/)
-})
-
 await test('owner home summary is bounded, read-only and separate from app access', () => runtime(async f => {
   const path = '/v1/accounts/me/summary'
   const owner = await f.signUp(), other = await f.signUp()
@@ -4009,9 +4005,8 @@ await test('verified companion handoff previews without a snapshot and connects 
   }
   // A click without the helper ends on the browser’s own error page, so the way back is told before it.
   assert.match(request.html, /approve-hint">[^<]*<a href="https:\/\/wowforeverlink\.com" target="_blank" rel="noopener">Install it first<\/a>[^<]*shows an error, go back to this page/)
-  assert.match(request.html, /<details class="other">[^]*<ol>[^]*install it[^]*quit it fully[^]*Client installed: save character[^]*reload it and click <strong>Approve on this computer[^]*Allow and connect[^]*<\/ol>[^]*name="pair"/)
-  assert.match(zh.html, /approve-hint">[^]*先安装[^]*返回这个页面[^]*<ol>[^]*完全退出[^]*客户端已装好，保存角色[^]*允许并连接[^]*<\/ol>[^]*name="pair"/)
-  for (const html of [request.html, zh.html]) assert.doesNotMatch(html, /\/reload/)
+  assert.match(request.html, /<details class="other">[^]*<ol>[^]*install it[^]*quit it fully[^]*\/reload[^]*reload it and click <strong>Approve on this computer[^]*Allow and connect[^]*<\/ol>[^]*name="pair"/)
+  assert.match(zh.html, /approve-hint">[^]*先安装[^]*返回这个页面[^]*<ol>[^]*完全退出[^]*允许并连接[^]*<\/ol>[^]*name="pair"/)
   const owner = await f.signUp()
   assert.equal((await connectSummary(f, request, null)).status, 401)
   assert.equal((await connectSummary(f, {...request, handoff: 'X'.repeat(43)}, owner)).status, 404)
@@ -5644,8 +5639,9 @@ await test('link confirmation follows Chinese browser preference without relaxin
   assert.equal(response.headers.get('Content-Language'), 'zh-CN')
   const html = await response.text()
   assert.match(html, /<button[^>]+>确认关联<\/button>/)
-  assert.doesNotMatch(html, /copy-browser-link/)
-  assert.ok(!html.includes(offer.link_url))
+  assert.match(html, /AI 在另一个浏览器的网页里？复制链接/)
+  assert.match(html, /豆包、千问办公、Kimi 工作电脑版不用这一步。/)
+  assert.match(html, /id="copy-browser-link" readonly/)
   assert.equal((await f.fieldPost('/link', {t: searchParams.get('t')}, {Origin: 'https://foreign.fixture.example'})).status, 403)
   assert.equal((await f.fieldPost('/link', {t: searchParams.get('t')}, {Origin: host})).status, 200)
 }))
