@@ -195,7 +195,8 @@ CSS = home_page.THEME.replace('@FONT@', '/cinzel.woff2') + """
 body{display:grid;justify-items:center;align-content:start;padding:clamp(44px,12vh,120px) 12px 24px;font-size:1.08rem;line-height:1.4}
 main{position:relative;width:min(34rem,100%);padding:30px 24px 22px;text-align:center;border:18px solid transparent;border-image:var(--frame) 36/27px;background:var(--stone) padding-box,linear-gradient(#33261a,#1a120b) padding-box;filter:drop-shadow(0 22px 40px #000)}
 main::before,h1.plate{content:"ForeverLink";position:absolute;left:50%;top:-38px;transform:translateX(-50%);min-width:210px;height:46px;margin:0;padding:0 40px;display:grid;place-items:center;font:700 1.2rem/1 var(--h);color:var(--gold);text-shadow:0 2px 2px #000;white-space:nowrap;background:linear-gradient(#6d4c22,#352210 55%,#4b3216);clip-path:polygon(22px 0,calc(100% - 22px) 0,100% 50%,calc(100% - 22px) 100%,22px 100%,0 50%)}
-h1{margin:0 0 16px;font:800 1.5rem/1.25 var(--h);color:var(--gold);text-shadow:0 2px 2px #000;text-wrap:balance;overflow-wrap:anywhere}
+h1{margin:0 0 16px;font:800 1.5rem/1.25 var(--h);color:var(--gold);text-shadow:0 2px 2px #000}
+:is(h1,h2,h3,h4,h5,h6,legend){text-wrap:balance;word-break:keep-all;overflow-wrap:anywhere}
 p{margin:0 0 13px;color:var(--ink);text-shadow:0 1px 2px #000;text-wrap:pretty}p:last-child{margin-bottom:0}
 main a{color:var(--gold);text-underline-offset:4px;text-decoration:underline}
 form{margin:0}form+form,.quiet{margin-top:14px}
