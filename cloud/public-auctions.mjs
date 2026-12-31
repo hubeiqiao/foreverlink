@@ -3,7 +3,7 @@ import {
   AUCTION_DAY, AUCTION_HOUR, AUCTION_ITEM_LIMIT, AUCTION_MATCH_LIMIT, AUCTION_MAX_AGE, AUCTION_RETRY, AUCTION_STALE, SELL_ITEM_LIMIT, addRemoval,
   auctionCandidateKeys, auctionClient, auctionFailure, auctionSlot, auctionTargets,
   fetchAuctionData, hasAuctionCredentials, packAuctionRows, parseAuctionIndex,
-  summarizeAuctions, validAuctionItem,
+  rollupAuctionDay, summarizeAuctions, validAuctionItem,
 } from '../server/public-auctions.mjs'
 import {WuxianAuctionCache} from '../server/wuxian-auctions.mjs'
 import {WuxianRecipeCache} from '../server/wuxian-recipes.mjs'
@@ -253,6 +253,14 @@ export class PublicAuctionMarket extends DurableObject {
       }
       const salt = kv.get('salt') ?? crypto.randomUUID()
       const {items, diffRows} = await summarizeAuctions(results.map(result => result.rows), previous(), elapsed, salt)
+      // Keep the lowest observed listing and measured removals when the
+      // closing snapshot replaces an earlier one. Index 7 stays internal.
+      const previousDay = new Map()
+      if (last?.observed >= slot) {
+        for (const {data} of sql.exec('SELECT data FROM auction_summaries WHERE observed = ?', last.observed))
+          for (const [id, row] of JSON.parse(data)) previousDay.set(id, row)
+      }
+      rollupAuctionDay(items, previousDay, observed - (last?.observed ?? observed))
       const summary = packAuctionRows([...items].sort(([a], [b]) => a - b), 256)
       const diff = packAuctionRows(diffRows, 12_000)
       if (await storage.getAlarm() === null) await storage.setAlarm(fetched + AUCTION_DAY)
@@ -293,6 +301,7 @@ export class PublicAuctionMarket extends DurableObject {
     const items = new Map()
     for (const row of this.#historySql.exec('SELECT observed, data FROM auction_summaries WHERE observed > ? ORDER BY observed', observed - historyHours * AUCTION_HOUR)) {
       for (const [id, summary] of JSON.parse(row.data)) {
+        if (summary.length === 1) continue
         const removed = summary[5], entry = items.get(id)
         if (!entry) items.set(id, {at: row.observed, left: [0, 0, 1]})
         else {
@@ -318,32 +327,39 @@ export class PublicAuctionMarket extends DurableObject {
       // and only matching public IDs and summaries leave this house.
       const ids = new Set(wanted)
       for (const {data} of sql.exec('SELECT data FROM auction_summaries WHERE observed = ?', latest.observed)) {
-        for (const [id, summary] of JSON.parse(data)) if (ids.has(id)) current[id] = summary
+        for (const [id, summary] of JSON.parse(data)) if (ids.has(id) && summary.length > 1) current[id] = summary.slice(0, 7)
       }
       return {observedAt, fetchedAt: latest.fetched, current, complete: true}
     }
     if (mode) {
       // A whole recipe book would otherwise issue a SQL query per product and
       // reagent. Read each cached shard once for the last three hourly intervals
-      // (the whole day only as a count) and the closing snapshot of each of the previous seven days.
+      // (the whole day only as a count) and fourteen prior closing snapshots. Keep p25 separate from actual daily lows.
       const ids = new Set(wanted)
       const recent = sql.exec('SELECT observed FROM auction_snapshots ORDER BY observed DESC LIMIT 4').toArray().at(-1).observed
       const today = Math.floor(now / AUCTION_DAY)
       for (const {observed, daily, data} of sql.exec(`SELECT v.observed, s.daily, v.data FROM auction_summaries v
           JOIN auction_snapshots s ON s.observed = v.observed
           WHERE s.observed >= ? OR (s.daily = 1 AND s.observed >= ?)
-          ORDER BY v.observed`, recent, (today - 7) * AUCTION_DAY)) {
+          ORDER BY v.observed`, recent, (today - 14) * AUCTION_DAY)) {
         for (const [id, summary] of JSON.parse(data)) {
           if (!ids.has(id)) continue
-          if (observed === latest.observed) current[id] = summary
-          const series = history[id] ??= {hourly: [], daily: []}
-          if (observed >= recent) series.hourly.push([observed, ...summary])
-          // The wide read crosses two object calls. Send only the day, p25 and units.
-          if (daily && summary[1] > 0) series.daily.push([Math.floor(observed / AUCTION_DAY), summary[1], summary[3]])
+          if (observed === latest.observed && summary.length > 1) current[id] = summary.slice(0, 7)
+          const series = history[id] ??= {hourly: [], daily: [], lows: [], rates: []}
+          if (observed >= recent && summary.length > 1) series.hourly.push([observed, ...summary.slice(0, 7)])
+          if (!daily) continue
+          const day = Math.floor(observed / AUCTION_DAY)
+          if (summary[1] > 0 && day >= today - 7) series.daily.push([day, summary[1], summary[3]])
+          const [low, flow] = summary.length === 1 ? summary[0] : summary[7] ?? [summary[0]]
+          if (low > 0) series.lows.push([day, low])
+          if (day < today && flow?.[1] >= AUCTION_DAY / 2) series.rates.push(flow[0] * AUCTION_DAY / flow[1])
         }
       }
       const left = this.#leftToday(latest.observed)
       for (const [id, series] of Object.entries(history)) {
+        const rates = series.rates.sort((a, b) => a - b)
+        delete series.rates
+        if (rates.length >= 3) series.usualLeft = rates[Math.floor((rates.length - 1) / 2)]
         const entry = left.get(Number(id))
         if (entry?.left[1]) series.left = entry.left
       }
@@ -365,11 +381,11 @@ export class PublicAuctionMarket extends DurableObject {
         const key = row.observed + ':' + row.first
         if (!byShard.has(key)) byShard.set(key, new Map(JSON.parse(row.data)))
         const summary = byShard.get(key).get(item)
-        if (!summary) continue
-        if (row.observed === latest.observed) current[item] = summary
+        if (!summary || summary.length === 1) continue
+        if (row.observed === latest.observed) current[item] = summary.slice(0, 7)
         if (days > 0) {
           const series = history[item] ??= {hourly: [], daily: []}
-          const quote = [row.observed, ...summary, ...(summary.length === 6 ? [null] : [])]
+          const quote = [row.observed, ...summary.slice(0, 7), ...(summary.length === 6 ? [null] : [])]
           if (row.observed > hourlySince) series.hourly.push(quote)
           if (row.daily && row.observed >= dailySince) series.daily.push(quote)
         }

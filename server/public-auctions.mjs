@@ -13,6 +13,19 @@ export function addRemoval(total, gap, removed) {
   total[1] += gap
   total[2]++
 }
+// Daily rollups live at index 7, or alone when this scan has no listing.
+// A missing scan cannot erase an earlier low or add a measured interval.
+export function rollupAuctionDay(items, previous, gap) {
+  for (const [id, row] of items) {
+    const prior = previous.get(id)
+    const [low, left] = prior?.length === 1 ? prior[0] : prior?.[7] ?? [prior?.[0], [0, 0, 1]]
+    if (prior?.length > 1) addRemoval(left, gap, row[5])
+    row.push([low && row[0] ? Math.min(low, row[0]) : low ?? row[0], left])
+  }
+  for (const [id, prior] of previous) if (!items.has(id))
+    items.set(id, prior.length === 1 ? prior : [prior[7] ?? [prior[0], [0, 0, 1]]])
+}
+
 // Only the internal sell comparison reads a wider set of cached summaries.
 export const SELL_ITEM_LIMIT = 4096
 export const AUCTION_MATCH_LIMIT = 96

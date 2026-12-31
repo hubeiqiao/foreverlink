@@ -430,6 +430,10 @@ export function referenceLookup(source, now = Date.now() / 1000, limit = MAX_REF
     },
     // Region-wide units sold per day, for turnover estimates. peek reads it for ranking without counting it as shown;
     // anything returned to the player must be read without peek so it counts toward the per-call cap.
+    averageSale(item, peek = false) {
+      const values = row(item, peek)
+      return !values?.stale && values?.avgSalePrice > 0 ? values.avgSalePrice : null
+    },
     soldPerDay(item, peek = false) {
       const values = row(item, peek)
       return values?.stale ? null : values?.soldPerDay ?? null

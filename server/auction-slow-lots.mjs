@@ -30,9 +30,10 @@ function exposure(own, quotes) {
   return {listed, listedCopper, returns, sold}
 }
 
-export function slowLotScreen({now, own, quotes, facts, name, category, zh}) {
+export function slowLotScreen({now, own, quotes, facts, name, category, reference, batch, zh}) {
   const offers = []
-  let weakEvidence = 0
+  let weakEvidence = 0, regionConflicts = 0
+  const conflicts = []
   const considerSlow = ({item, buyHouse, sellHouse, buy, sell, view, quote, liquidity, buyPrice, sellPrice, required, recheck}) => {
     const {salesBasis, salesPerDay, sold, repeatDayUnits, marketSalesCap, scans} = liquidity
     const personal = salesBasis === 'own_sales' && sold > 0
@@ -45,8 +46,6 @@ export function slowLotScreen({now, own, quotes, facts, name, category, zh}) {
       weakEvidence++
       return
     }
-    if (!(salesPerDay * MAX_DAYS >= 1) || liquidity.netReturns > 0 || liquidity.unassignedFailures > 0 ||
-        quote.warnings?.includes('flooded_market')) return
     if (![buy, sell].every(q => !q.stale && Number.isFinite(q.ageSeconds) && q.ageSeconds >= 0 && q.ageSeconds * 1000 < AUCTION_STALE)) return
     if ((sell.listings ?? sell.levels ?? 0) < THIN_LISTINGS) return
     const deposit = quote.depositCopper
@@ -61,6 +60,17 @@ export function slowLotScreen({now, own, quotes, facts, name, category, zh}) {
     if (prices.length < 3) return
     const sellAt = Math.min(sellPrice, prices[2])
     if (facts[item]?.buy > 0 && facts[item].buy < Math.max(buyPrice, sellAt)) return
+    // A sale average under half the ask is a material conflict. Only paid,
+    // house-matched receipts within the 15% exit band can override it.
+    const average = reference?.averageSale?.(item, true)
+    if (average && average * 2 < sellAt && !own.results.some(r => r.item === item && r.house === sellHouse &&
+        r.status === 'sold' && r.quantity > 0 && r.gross / r.quantity >= sellAt * (1 - EXIT_DROP))) {
+      regionConflicts++
+      if (conflicts.length < 4 && reference.averageSale(item)) conflicts.push([item, sellHouse, sellAt, average])
+      return
+    }
+    if (!(salesPerDay * MAX_DAYS >= 1) || liquidity.netReturns > 0 || liquidity.unassignedFailures > 0 ||
+        quote.warnings?.includes('flooded_market')) return
     const priceDays = prices.filter(p => p >= sellAt).length
     const stopAt = Math.floor(sellAt * (1 - EXIT_DROP))
     const max = personal && repeatDayUnits > 0 && sold >= 2 ? 2 : 1
@@ -73,6 +83,11 @@ export function slowLotScreen({now, own, quotes, facts, name, category, zh}) {
       // Separate 24h listings. The last deposit is refunded on sale. Allow
       // for the worse of observed returns and waiting until the expected day.
       const loss = Math.ceil(Math.max(quote.expectedDepositLossCopper, (Math.ceil(days) - 1) * deposit))
+      const scenario = batch?.trade({item, buyHouse, sellHouse, units, buyPrice, loss, kind: 'slow', deposit: deposit + loss})
+      if (scenario?.profitLow < 0) {
+        batch.bet(scenario)
+        continue
+      }
       const net = afterCut(sellAt, sellHouse) - buyPrice - loss
       const exit = afterCut(stopAt, sellHouse) - buyPrice
       if (net <= 0 || (cross && (net < buyPrice * MIN_RETURN || exit < loss))) continue
@@ -86,7 +101,7 @@ export function slowLotScreen({now, own, quotes, facts, name, category, zh}) {
       if (single && profitTotal <= single.profitTotal) continue
       const score = daily * EVIDENCE_WEIGHT[salesBasis]
       if (single) single.score = score
-      const offer = {item, buyHouse, sellHouse, buyPrice, units, cash: units * (buyPrice + deposit + loss),
+      const offer = {scenario, item, buyHouse, sellHouse, buyPrice, units, cash: units * (buyPrice + deposit + loss),
         sellAt, profitTotal, daysToSell, stopAt, stopLoss, lostDeposits: units * loss, salesPerDay, salesBasis, sold,
         priceDays, recheck, daily, score}
       offers.push(offer)
@@ -116,13 +131,20 @@ export function slowLotScreen({now, own, quotes, facts, name, category, zh}) {
       tiedUpCopper += r.cash
       stopLossCopper += r.stopLoss
       daily += r.daily
+      batch?.fund(r.scenario)
       rows.push([r.item, [...(name(r.item) || String(r.item))].slice(0, 40).join(''), r.buyHouse, r.sellHouse, r.buyPrice,
         r.units, r.cash, r.sellAt, r.profitTotal, r.daysToSell, r.stopAt, r.stopLoss, r.lostDeposits, r.salesPerDay,
         r.salesBasis, r.sold, r.priceDays, r.recheck ? 'recheck_price' : 'passes'])
       if (rows.length === MAX_LOTS) break
     }
     return {columns, rows, profitPerDay: Math.round(daily), tiedUpCopper, listedCopper, returns, sold, capacityCopper: capacity,
-      stopLossCopper, lossLimitCopper, weakEvidence,
+      stopLossCopper, lossLimitCopper, weakEvidence, regionConflicts,
+      ...(conflicts.length ? {conflictColumns: ['item', 'house', 'ask', 'regionAvgSale'], conflicts} : {}),
+      ...(!rows.length || regionConflicts ? {why: [
+        !rows.length && (zh ? '没有慢售单通过筛选。' : 'No slow lot qualified.'),
+        regionConflicts && (zh ? '区域平均成交价不足计划售价的一半，本行没有接近该售价的自售记录。' :
+          'Region average sale below half the ask, with no own sale within 15% below it at this house.')
+      ].filter(Boolean).join(' ')} : {}),
       rules: zh ? '铜币。自售记录最可靠，拍卖行下架量可能含撤单，仅作估算。不计仅有区域上限、日库存变化或不足半天下架记录的估算。售价至少有此前三天支持。每日重挂，计入损失的押金。跌到止损价或满14天就退出。止损仍需买家。' :
         'Copper. Own sales are strongest. House removals can include cancellations and only estimate sales. Exclude regional guesses, daily stock drops and removal samples under 12h. At least three prior days support the price. Cash covers daily relists. Exit at stopAt or 14 days. A stop still requires a buyer.'}
   }

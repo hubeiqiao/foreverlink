@@ -273,3 +273,17 @@ test('an own scan of the side’s house outranks quotes from an assumed public h
   assert.equal(detected.houses[0].items[0].preferred, 'publicMarket')
   assert.equal(detected.houses[0].ownScanAgrees, undefined)
 })
+
+test('an absent item retains its intraday minimum without a fabricated listing or measured interval', async () => {
+  const {rollupAuctionDay} = await import('../server/public-auctions.mjs')
+  const earlier = new Map([[7, [100, 150, 200, 20, 5, null, true]]])
+  const absent = new Map()
+  rollupAuctionDay(absent, earlier, AUCTION_HOUR)
+  assert.deepEqual(absent.get(7), [[100, [0, 0, 1]]])
+  const back = new Map([[7, [500, 600, 700, 20, 5, 0, true]]])
+  rollupAuctionDay(back, absent, AUCTION_HOUR)
+  assert.deepEqual(back.get(7)[7], [100, [0, 0, 1]])
+  const next = new Map([[7, [450, 510, 600, 10, 4, 10, true]]])
+  rollupAuctionDay(next, back, AUCTION_HOUR)
+  assert.deepEqual(next.get(7)[7], [100, [10, AUCTION_HOUR, 2]])
+})

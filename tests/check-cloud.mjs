@@ -1552,6 +1552,8 @@ await runtime(async f => {
   assert.equal(next.history.hourly.length, 2)
   const wide = await house.quotes([...Array.from({length: 210}, (_, i) => 100 + i), 2], 0, Date.now(), true)
   assert.equal(wide.current[2][5], 6)
+  assert.equal(wide.history[2].lows.at(-1)[1], Math.min(...next.history.hourly
+    .filter(r => Math.floor(r[0] / day) === Math.floor(next.history.hourly.at(-1)[0] / day)).map(r => r[1])))
   assert.deepEqual(wide.history[2].hourly, next.history.hourly)
   assert.ok(wide.history[2].daily.length)
   assert.deepEqual(wide.history[2].daily.slice(-next.history.daily.length),

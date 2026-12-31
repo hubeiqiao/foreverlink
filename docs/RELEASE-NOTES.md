@@ -16,6 +16,7 @@ The addon and the helper update by hand. ForeverLink Cloud updates by itself, so
 
 ## Cloud, December 30, 2026
 
+- Auction flips now combine crafts and trades across both houses, show where to buy materials and compare profit at the 14-day low, usual price and current price. Bets that lose at the low stay outside the totals.
 - Auction flips now show slower trades separately, including relisting costs, gold tied up and estimated days to reach a saved gold goal.
 - Ask what to buy and resell at the same auction house and how much you could earn per day if everything sells at the prices shown.
 - If Auctionator saw a price after your last full scan, the price answer now uses it and still shows the scan. Crafting advice names the newer price next to the older one. Quantities still come from a full scan.

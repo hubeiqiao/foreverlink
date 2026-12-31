@@ -51,7 +51,7 @@ function confirmedScan({quote, older, levels}) {
     hourly: quote.hourly, left: quote.left, supply: quote.totalUnits}, levels: left, recheck: true}
 }
 
-export function sameHouseResale({items, reserved = new Set(), quotes, assess, facts, cash, changedOn, name, now, considerSlow, zh = false}) {
+export function sameHouseResale({items, reserved = new Set(), quotes, assess, facts, cash, changedOn, name, now, batch, considerSlow, zh = false}) {
   const passed = [], misses = [], rejectedCounts = {}, rows = []
   const screened = new Set(), history = new Set(), evidence = new Set(), depth = new Set(), priced = new Set()
   const reject = code => { rejectedCounts[code] = (rejectedCounts[code] ?? 0) + 1 }
@@ -151,6 +151,16 @@ export function sameHouseResale({items, reserved = new Set(), quotes, assess, fa
       continue
     }
     const lot = sized.best
+    const scenario = batch?.trade({item, buyHouse: house, sellHouse: house, kind: 'resale', units: lot.units,
+      buyPrice: lot.buyUpTo, spendCopper: lot.cash - lot.units * candidate.deposit, deposit: candidate.deposit, loss: candidate.loss})
+    if (scenario?.profitLow < 0) {
+      const first = candidate.limits[0]
+      batch.bet({...batch.trade({item, buyHouse: house, sellHouse: house, kind: 'resale', units: 1,
+        buyPrice: first.price, deposit: candidate.deposit, loss: candidate.loss}), sellAt: first.sellAt})
+      reject('loss_at_recent_low')
+      continue
+    }
+    batch?.fund(scenario)
     remainingCopper -= lot.cash
     fundedItems.add(item)
     profits.push(daily(lot.profitTotal, lot.daysToSell))

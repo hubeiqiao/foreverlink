@@ -1,6 +1,7 @@
 // All quantities are finished units except crafts and the ingredient counts. A house gets
 // its own demand and listings. Inventory, spending and ingredient depth belong to the player.
 import boosts from '../data/leveling-boosts.json' with {type: 'json'}
+import {outcomes} from './auction-batch.mjs'
 import {money, ownOutcomes, round2} from './auction-economics.mjs'
 import {auctionDeposit, saleCutPercent} from './auction-deposits.mjs'
 import {cooldownKey} from './feasibility.mjs'
@@ -101,7 +102,7 @@ export function capitalPlan(ctx, current, makes, cartFor) {
   }
   const available = Math.max(0, onHandCopper - repairCopper)
   let safetyCeilingRemaining = Math.floor(available / 2)
-  const claimed = new Set()
+  const claimed = new Set(), allocated = new Set(), inventoryApplied = new Set()
   const stock = new Map([...ctx.stock].map(([id, row]) => [id, row.availableUnits]))
   const bought = new Map(), placed = new Set(), clocks = new Set(), weights = new Map()
   const limits = {add: (text, weight = 0) => weights.set(text, (weights.get(text) ?? 0) + weight)}
@@ -116,13 +117,21 @@ export function capitalPlan(ctx, current, makes, cartFor) {
   }
   if (!makes.length && !weights.size) limits.add(say('no proven profitable demand or missing prices', '缺少有利润的需求或报价'))
   for (const m of makes) {
-    const {row, daily, trial, stock: existing, failures} = m
+    const {row, daily, trial, failures, target, window} = m
+    let existing = m.stock
     const weight = m.profit || 0
     const {item, bestHouse: house, expectedYield, recipe, liquidity} = row
     const group = substitutes.get(item) ?? item
-    if (claimed.has(group)) {
+    const route = item + ':' + house
+    // With independent demand and a full floor test each item/house gets
+    // one order. Shared inventory offsets the first route only.
+    if (allocated.has(route) || claimed.has(group) && !target) {
       stop(m, 'same_effect')
       continue
+    }
+    if (target) {
+      existing = listed(ctx, item, house) + (inventoryApplied.has(item) ? 0 : held(ctx, item))
+      m.make = Math.min(Math.max(0, target - existing), row.availableUnits ?? Infinity)
     }
     if (failures && !m.make) limits.add(say('sales and returns', '成交与退货'), weight)
     if (!liquidity.sold) limits.add(say('no recorded sales for this item here', '这件物品在本拍卖行没有成交记录'), weight)
@@ -154,9 +163,16 @@ export function capitalPlan(ctx, current, makes, cartFor) {
     const batch = crafts => {
       const cart = cartFor(plan, mats, crafts, stock, row)
       const list = cart.shoppingList
-      if (list.totalCopper == null || list.comparisonLimitReached || list.items.some(line => line.source === 'auction' &&
-          ((bought.get(line.item) ?? 0) + line.quantity > current.inputs[line.item].accessible || current.inputs[line.item].stale))) return null
+      if (list.totalCopper == null || list.comparisonLimitReached) return null
       const stations = newStations.filter(s => !(stock.get(s.item) > 0))
+      const purchases = [...list.items, ...stations.flatMap(s => s.purchases)]
+      const needed = new Map()
+      for (const line of purchases) if (line.source === 'auction') {
+        const price = current.inputs[line.item]
+        const count = (needed.get(line.item) ?? bought.get(line.item) ?? 0) + line.quantity
+        if (!price || price.stale || price.house !== line.house || count > price.accessible) return null
+        needed.set(line.item, count)
+      }
       const cashNeededCopper = list.totalCopper + stations.reduce((sum, s) => sum + s.costCopper, 0)
       const expectedUnits = round2(crafts * expectedYield)
       const deposit = listingDeposit(current, item, house, vendor?.sell, Math.ceil(expectedUnits), quote.depositCopper)
@@ -170,11 +186,15 @@ export function capitalPlan(ctx, current, makes, cartFor) {
         const owned = cart.stockUsed.reduce((sum, {item, quantity}) => {
           const p = current.inputs[item]
           const resale = p && !p.stale && ctx.facts[item]?.bop !== true ? p.listCopper : null
-          return sum + quantity * Math.max(ctx.facts[item]?.sell ?? 0, resale ? resale - Math.floor(resale * saleCutPercent.faction / 100) : 0)
+          return sum + quantity * Math.max(ctx.facts[item]?.sell ?? 0, resale ? resale - Math.floor(resale * saleCutPercent[p.house] / 100) : 0)
         }, 0)
         cost = fixed + Math.max(replacement.totalCopper, list.totalCopper + owned)
       }
-      const loss = Math.max(0, cost + deposit - (recovery ?? 0) * Math.floor(expectedUnits))
+      const scenario = window && outcomes(window, house, Math.floor(expectedUnits), cost,
+        Math.ceil(expectedUnits * quote.expectedDepositLossCopper))
+      // A covered sale reduces price risk, but the order could still go unsold.
+      const unsold = Math.max(0, cost + deposit - (recovery ?? 0) * Math.floor(expectedUnits))
+      const loss = target && scenario.profitLow >= 0 ? Math.min(unsold, deposit) : unsold
       const chance = daily && liquidity.dailyRange ? support / (support + existing + expectedUnits) : null
       const miss = 1 - (chance ?? 0)
       const mean = downside + miss * loss
@@ -187,10 +207,10 @@ export function capitalPlan(ctx, current, makes, cartFor) {
       const gain = expectedUnits * (quote.netPerUnitCopper + Math.min(0, fallback - row.profitPerUnitCopper)) - cost
       // With no rate, stress a single sale against a week of failures on both cost and proceeds.
       if (free < trialReserveCopper) return 'cash'
-      if (!repeat && loss > safetyCeilingRemaining) return 'ceiling'
+      if (!repeat && unsold > safetyCeilingRemaining) return 'ceiling'
       if (reserve > free || miss * loss ** 2 > cushion * gain * (chance ?? 1 / 49) ||
           (2 * loss > remaining && repeat < expectedUnits)) return 'risk'
-      return {cart, crafts, expectedUnits, stations, cashNeededCopper, cost, deposit, loss, mean, spread, chance, reserve}
+      return {cart, crafts, expectedUnits, stations, purchases, cashNeededCopper, cost, deposit, loss: unsold, mean, spread, chance, reserve, scenario}
     }
     let lo = 1, hi = Math.max(existing ? 0 : 1, Math.floor(m.make / expectedYield)), selected, limit = 'demand'
     while (lo <= hi) {
@@ -216,6 +236,13 @@ export function capitalPlan(ctx, current, makes, cartFor) {
     }
     const {cart, crafts, expectedUnits, stations, cashNeededCopper, cost, deposit, loss, mean, spread, chance, reserve} = selected
     const quantity = Math.floor(expectedUnits)
+    const {scenario} = selected
+    if (scenario?.profitLow < 0) {
+      if (quantity === 1) ctx.batch?.bet({item, profession: plan.profession, sellHouse: house, units: quantity,
+        spendCopper: cashNeededCopper, ...scenario})
+      stop(m, 'loss_at_recent_low')
+      continue
+    }
     const net = quote.netPerUnitCopper
     const expectedProfitCopper = Math.round(expectedUnits * net - cost)
     const recent = row.atRecentPrice
@@ -227,8 +254,7 @@ export function capitalPlan(ctx, current, makes, cartFor) {
     }
     // The range follows the recent price even when most of the profit would survive it.
     const dip = Math.max(0, quote.unitPriceCopper - (liquidity.recentCopper ?? quote.unitPriceCopper)) * (1 - saleCutPercent[house] / 100)
-    const materialsToBuy = cart.shoppingList.items.map(({item, name, quantity, source, totalCopper}) => ({item, name, quantity, source, totalCopper}))
-    for (const s of stations) materialsToBuy.push({item: s.item, name: s.name, quantity: 1, source: s.costBasis ?? 'station', totalCopper: s.costCopper})
+    const materialsToBuy = selected.purchases.map(({item, name, quantity, source, totalCopper, house}) => ({item, name, quantity, source, totalCopper, ...(house && {house})}))
     const fromStock = [...cart.stockUsed, ...newStations.filter(s => !stations.includes(s)).map(s => ({item: s.item, name: s.name, quantity: 1}))]
     const entry = {item, recipeId: recipe.id, name: row.name, house, crafts, quantity, ...(expectedUnits !== quantity ? {expectedUnits} : {}), priceCopper: quote.unitPriceCopper,
       materialsToBuy, ...(fromStock.length ? {fromStock} : {}), cashNeededCopper, costCopper: cost, depositCopper: deposit,
@@ -237,6 +263,15 @@ export function capitalPlan(ctx, current, makes, cartFor) {
       limit: limit !== 'demand' ? limit : clock ? 'cooldown' : trial ? 'trial' : failures ? 'returns' : 'demand',
       ...(row.stations?.length && !newStations.length ? {sharesStation: row.stations.map(s => s.name).join('+')} : {}),
       sold: liquidity.sold, failures, ...(liquidity.unassignedFailures ? {confidence: 'low'} : {}), ...(trial ? {trial: true} : {})}
+    ctx.batch?.fund(scenario && {item, kind: 'craft', sellHouse: house, profession: plan.profession, crafts, units: quantity,
+      spendCopper: cashNeededCopper, depositCopper: deposit, ...scenario, soldInWeek: liquidity.sold,
+      ...(cost !== cashNeededCopper && {costCopper: cost}),
+      materials: materialsToBuy.map(({name, ...line}) => {
+        const p = line.source === 'auction' && current.inputs[line.item]
+        return p ? {...line, src: p.source, as_of: p.seen} : line
+      }), ...(fromStock.length && {fromStock: fromStock.map(({item, quantity}) => ({item, quantity}))})})
+    allocated.add(route)
+    inventoryApplied.add(item)
     claimed.add(group)
     m.accepted = true
     depositCopper += deposit

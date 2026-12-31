@@ -180,8 +180,8 @@ export function craftShopping({basketOnly = false, mats, quantity, product, reci
     ...(unpriced.size ? {unpriced: quantities(unpriced)} : {}), ...(stockIncomplete ? {stockIncomplete: true} : {}),
     ...(limited ? {comparisonLimitReached: true} : {})}
   if (basketOnly) return {shoppingList, craftSteps, stockUsed: quantities(used)}
-  if (compact) return {shoppingList: {...shoppingList, items: items.map(({item, name, quantity, totalCopper, source}) =>
-    ({item, name, quantity, totalCopper, source}))}, decisions: decisions.filter(row => row.via).map(row => {
+  if (compact) return {shoppingList: {...shoppingList, items: items.map(({item, name, quantity, totalCopper, source, house}) =>
+    ({item, name, quantity, totalCopper, source, ...(house && {house})}))}, decisions: decisions.filter(row => row.via).map(row => {
     const {item, name, need, fromStock, fromSurplus, buyUnitCopper, buySource, house, as_of, makeUnitCopper, chosen, via, savingCopper} = row
     return {item, name, need, fromStock, ...(fromSurplus ? {fromSurplus} : {}), buyUnitCopper,
       ...(buySource ? {buySource, ...(house ? {house} : {}), as_of} : {}), makeUnitCopper, chosen, via, savingCopper}

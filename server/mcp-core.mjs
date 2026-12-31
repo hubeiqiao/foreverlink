@@ -49,7 +49,7 @@ const overviewHelp = growthPointer + ' This week or 本周: read weeklyRecap the
 const playbooks = {
   summary: overviewHelp, whoami: overviewHelp,
   craft_plan: 'For gold goals or general income also read economy {"view":"flips"} and use goldPerDay.total. For crafts lead with capitalPlan only. Give whole crafts, output, house, price each, cash plus deposit, stock used, profit range if sold, loss if none sell, days and limit. Explain gaps and next step. Use recipe details for exact lookups. Check journal {"view":"news"} for Blizzard changes and WoW Forever community web search if available. Send no player data. Cite source, as_of and missing facts.',
-  vendor_flips: 'For a gold goal lead with days = (goal - cash) / goldPerDay.total in copper if positive. Assume repeat deals. Show the biggest profitTotal trades, slowLots separately with evidence. Omit trivial profits relative to the goal. The market is already screened. Never scan item by item. Give approved buys, direction, quantity, prices, stop, days and risk. Check goldCheck balances first. If none pass, say so.',
+  vendor_flips: 'For a goal lead with days = (goal - cash) / goldPerDay.total in copper if positive and repeatable. Use combinedPlan once across professions and houses. Give spend, low/usual/current profit, materials by house, units, stops and days. Show slowLots with evidence. Verify gap prices before buying. Keep bets separate. Never infer sales from a stock drop. Check goldCheck first. If none pass, say so.',
   my_combat: 'Whole run: activity {"view":"dungeon"}. Next: character {"view":"detail","section":"actionbars"} for keys → search multilingual Forever guides, spells and videos for this spec (Chinese: 无限服, not 怀旧服). Lead with review; first name any newer unrecorded fight. Table: best practice + source, what I did, gap, key. Check opener, casts against cooldown limits, burst timing, debuffs, pet. Name strengths. Kiting is not idling. Compare only pulls with the same build. Top 3 changes.',
   raid_combat: 'Lead with the first death and its cause, then what repeats across attempts. At most 3 changes for the next pull, each with its number and how to tell it worked. Search Forever boss tactics if able. Judge causes, not people.',
   gear_upgrades: 'Print bis as a table, then compare each slot with a current Forever BiS guide: quests, crafting, reputation, vendors, dungeons, raids, auction house. Bank items first. Say what to do now and what to aim for. Check set bonuses, hit cap and zoneItems for the raid. Then readiness {"view":"raid"} for enchants, food, potions; price with economy {"view":"history","days":1}. One table: change, source, gain, gold, once or per raid, with totals. In Chinese search 无限服, not 怀旧服.',
@@ -123,7 +123,7 @@ const advisoryResults = new Map([
   ['reputation_plan', data => data.factions?.some(faction => faction.quests?.length)],
   ['craft_plan', data => data.plans?.length || data.sellRecommendations?.items?.length],
   ['vendor_flips', data => data.buyAndVendor?.items?.length || data.buyAtNeutralAndVendor?.items?.length ||
-    data.crossHouse?.length || data.slowLots?.rows?.length || data.resale?.rows?.length || data.craftAndVendor?.length],
+    data.combinedPlan?.funded || data.crossHouse?.length || data.slowLots?.rows?.length || data.resale?.rows?.length || data.craftAndVendor?.length],
   ['gear_upgrades', data => data.preRaid?.pieces?.length || data.preRaid?.farmInstead?.length || data.preRaid?.requiresPvpRank?.length || data.slots?.some(slot => slot.upgrades?.length)],
   ['upgrade_per_gold', data => data.upgrades?.length || data.auctionGear?.status === 'known'],
   ['my_combat', data => data.encounters?.length || data.recentDeaths?.length],
@@ -531,7 +531,7 @@ export function callTool(name, args, input, now = Date.now() / 1000, {renderCard
   if (shortcutEntries.has(name) || (name === 'raid_ready' && renderCard)) followUp.guide = shortcutGuide
   if (playbooks[name] && !(name === 'raid_combat' && input.groupBlock)) followUp.how = playbooks[name]
   if (args.lang === 'zh' && name === 'craft_plan') followUp.how = '问赚钱或有目标时也查 economy {"view":"flips"} 的 goldPerDay.total。制作先看 capitalPlan，列制作次数、产量、拍卖行、单价、花费和押金、库存消耗、售出利润范围、滞销损失、天数和停止原因。说明未知项和下一步。查单个配方用明细。用 journal {"view":"news"} 核对暴雪公告，可联网时再查魔兽世界：无限社区。不得发送玩家数据。注明来源、时间和缺失信息。'
-  if (args.lang === 'zh' && name === 'vendor_flips') followUp.how = '有目标先说天数 = (目标 - 现金) / goldPerDay.total，统一用铜币，仅限日净利为正且机会重复。列 profitTotal 最大的几笔，慢售单 slowLots 单列并注明依据。全市场已筛过，不要逐件查。只列剩余金币能买且通过检查的商品，注明买卖方向、数量、进价、售价、止损价、天数和风险。有 goldCheck 时只说明机会，提醒先核对余额。没有合适的就直说。'
+  if (args.lang === 'zh' && name === 'vendor_flips') followUp.how = '有目标先说天数 = (目标 - 现金) / goldPerDay.total，统一用铜币，仅限日净利为正且机会重复。按 combinedPlan 汇总两专业和两行，只算一次。列花费、低价/通常价/现价利润、材料来源、数量、止损和天数。慢售单 slowLots 注明依据。买前复核价差，赌单单列。库存骤减不代表成交。先核对 goldCheck。没有合适的就直说。'
   // The card is a picture already.
   const {charts, ...answer} = out
   const visual = renderCard ? undefined : charts ? charts.length ? {hint: HINT, charts} : undefined
