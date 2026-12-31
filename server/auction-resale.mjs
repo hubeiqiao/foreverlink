@@ -185,6 +185,6 @@ export function goldPerDay({budget, crossHouse, resale, vendor, remainingCopper,
   return {...parts, vendorOneOff, total: known.length ? sum(known) : null, tiedUpCopper,
     screened: resale.screened, withWeek: resale.withWeek, withSales: resale.withSales,
     ...(missing.length ? {why: `Not checked: ${missing.join(', ')}. ${cash ? 'Prices, sale times or listing depth are missing' : 'The gold on hand is unknown'}${known.length ? ', so the total leaves them out' : ''}.`} : {}),
-    say: zh ? '这是当前筛过的市场能支持的每日净利上限（铜），前提是全部按所示价格卖出。更高的目标没有数据支持，切勿把目标拆成虚构的分类收入。' :
-      'Upper estimate in net copper/day if everything sells at the prices shown. This is what the screened market supports now. Higher targets have no support in the data. Never split a goal into invented category amounts.'}
+    say: zh ? '这只是所列批次按所示价格全部卖出时的每日净利（铜）。批量取得保守，所以不是市场上限，也不能用来推算多久达标。切勿把目标拆成虚构的分类收入。' :
+      'Net copper/day of the listed batches if all sell at the prices shown. The batches are small by design, so this is not the most the market allows. Never work out the days to a goal from it. Never split a goal into invented category amounts.'}
 }

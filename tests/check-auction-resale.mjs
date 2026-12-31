@@ -44,7 +44,10 @@ test('both languages keep the actual low below p25, funded lots and totals even 
       assert.ok(body.resale.rows.every(r => r.length === body.resale.columns.length))
       assert.match(body.followUp.how, /goldPerDay.total/)
       assert.ok(Buffer.byteLength(body.followUp.how) < 500)
-      assert.match(body.goldPerDay.say, lang === 'zh' ? /上限/ : /upper/i)
+      // The batches are sized with caution, so their sum bounds neither the market nor the player.
+      assert.match(body.goldPerDay.say, lang === 'zh' ? /不是市场上限/ : /not the most/)
+      assert.doesNotMatch(body.goldPerDay.say, lang === 'zh' ? /没有数据支持/ : /upper|no support/i)
+      assert.match(body.followUp.how, lang === 'zh' ? /不是最多能赚/ : /never the most/)
       assert.equal(body.goldPerDay.tiedUpCopper, 2500000 - body.remainingCopper)
       console.log(lang, 'offset', offset, 'answer bytes', size(result), 'goldPerDay bytes', size(body.goldPerDay))
       return body

@@ -16,6 +16,7 @@ The addon and the helper update by hand. ForeverLink Cloud updates by itself, so
 
 ## Cloud, December 30, 2026
 
+- The daily gold figure now says it only covers the small batches listed. It no longer calls itself the most the market allows.
 - Ask what to buy and resell at the same auction house and how much you could earn per day if everything sells at the prices shown.
 - If Auctionator saw a price after your last full scan, the price answer now uses it and still shows the scan. Crafting advice names the newer price next to the older one. Quantities still come from a full scan.
 - A leveling plan with a green recipe now stops where the recipe turns grey. If that point is unknown, it plans five points at a time and shows what the public guide does next.
