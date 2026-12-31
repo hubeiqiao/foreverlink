@@ -16,3 +16,9 @@ if (files.FileExists(exe)) {
 }
 shell.RegDelete("HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\ForeverLink\\");
 files.DeleteFile(WScript.ScriptFullName);
+// Kept settings or anything else in the folder keep the folder too.
+var folder = files.GetFolder(home);
+if (folder.Files.Count + folder.SubFolders.Count === 0) {
+    shell.CurrentDirectory = folder.ParentFolder.Path;
+    try { folder.Delete(); } catch (busy) {}
+}

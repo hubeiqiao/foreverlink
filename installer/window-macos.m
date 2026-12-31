@@ -66,6 +66,14 @@ static NSString *const Opened = @"local.foreverlink.home-opened";
     [NSDistributedNotificationCenter.defaultCenter addObserver:self selector:@selector(otherOpened:) name:Opened
         object:nil suspensionBehavior:NSNotificationSuspensionBehaviorDeliverImmediately];
     if ([self home]) [self announce];
+    // Close a home page whose app was removed. WebKit slows the timers of a page that nobody can see.
+    __block int missing = 0;
+    NSString *info = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"Contents/Info.plist"];
+    [NSTimer scheduledTimerWithTimeInterval:3 repeats:YES block:^(NSTimer *timer) {
+        // An update swaps the app, so one missing moment proves nothing.
+        missing = [NSFileManager.defaultManager fileExistsAtPath:info] ? 0 : missing + 1;
+        if (missing > 1 && [self home]) [NSApp terminate:nil];
+    }];
 }
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)app { return YES; }
 - (void)webView:(WKWebView *)web decidePolicyForNavigationAction:(WKNavigationAction *)action
@@ -94,11 +102,6 @@ static NSString *const Opened = @"local.foreverlink.home-opened";
 - (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message {
     if (![self local:message.frameInfo.request.URL] || ![message.body isKindOfClass:NSDictionary.class]) return;
     if (message.body[@"close"]) { [NSApp terminate:nil]; return; }
-    if (message.body[@"ended"]) {
-        if (![NSFileManager.defaultManager fileExistsAtPath:[NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"Contents/Info.plist"]])
-            [NSApp terminate:nil];
-        return;
-    }
     if (message.body[@"reopen"]) {
         NSWorkspaceOpenConfiguration *again = [NSWorkspaceOpenConfiguration configuration];
         again.createsNewApplicationInstance = YES;

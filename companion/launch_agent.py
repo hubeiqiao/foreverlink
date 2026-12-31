@@ -48,6 +48,10 @@ def log_file(platform, home):
     return directory / 'forever-mcp/companion.log'
 
 
+def stack_log(log):
+    return log.with_name('companion-stacks.log')
+
+
 def launchd_plist(args, log):
     return plistlib.dumps({
         **({'AssociatedBundleIdentifiers': [APP_ID]} if args[1:2] == ['--companion'] else {}),

@@ -895,12 +895,38 @@ class InstallerTest(unittest.TestCase):
         self.assertFalse((home / 'ForeverLink-start.js').exists())
         self.assertTrue((game / 'Interface/AddOns/ForeverLink').exists())
         self.assertIsNone(windows.task)
-        setup.remove_install(game, remove_addon=True, remove_data=True)
+        registry = unittest.mock.MagicMock()
+        with patch.dict(setup.sys.modules, winreg=registry):
+            setup.remove_install(game, remove_addon=True, remove_data=True)
+        self.assertEqual(registry.DeleteKey.call_args_list[0].args, (registry.HKEY_CURRENT_USER, r'Software\ForeverLink\ForeverLink\WinSparkle'))
         self.assertTrue((home / 'unrelated').is_file())
         self.assertFalse((home / 'pair-launch.key').exists())
         self.assertFalse((game / 'Interface/AddOns/ForeverLink').exists())
         self.assertTrue(save.is_file())
         self.assertTrue(other.is_dir())
+
+    @unittest.skipIf(os.name == 'nt', 'Mac app bundle')
+    def test_mac_removal_leaves_nothing_of_ours_when_local_data_is_ticked(self):
+        def files():
+            return sorted(str(p.relative_to(self.root)) for p in self.root.rglob('*') if p.is_file())
+        library = self.root / 'Library'
+        with patch.object(setup.sys, 'platform', 'darwin'), patch.object(Path, 'home', return_value=self.root), \
+                patch.object(setup, 'unlink_startup'), patch.object(processes, 'run') as run:
+            home, log = setup.permanent_home(), launch_agent.log_file('darwin', self.root)
+            ours = [home / setup.CONFIG, home / 'language', home / 'pair-launch.key', home / '.forever-state/latest.json',
+                    log, launch_agent.stack_log(log), *(library / name / launch_agent.APP_ID / 'fixture' for name in ('Caches', 'WebKit'))]
+            theirs = library / 'Caches/other.app/fixture'
+            for path in (*ours, theirs):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.touch()
+            before = files()
+            setup.remove_install(None, remove_addon=False, remove_data=False)
+            self.assertEqual(files(), before)
+            run.assert_not_called()
+            setup.remove_install(None, remove_addon=False, remove_data=True)
+            self.assertEqual(files(), [str(theirs.relative_to(self.root))])
+            self.assertFalse(home.exists() or log.parent.exists())
+            self.assertEqual(run.call_args.args[0], ['/usr/bin/defaults', 'delete', launch_agent.APP_ID])
 
     @unittest.skipIf(os.name == 'nt', 'POSIX links')
     def test_removal_rejects_redirected_addon_and_data(self):

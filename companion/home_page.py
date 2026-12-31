@@ -87,10 +87,9 @@ function expire() {{
   if (end === Infinity) return
   end = Infinity
   document.body.replaceChildren(document.getElementById('expired').content.cloneNode(true))
-  // The Mac app's own window can open the app again by itself. It closes when the app has been removed.
+  // The Mac app's own window can open the app again by itself.
   const app = window.webkit?.messageHandlers?.foreverlink, button = document.getElementById('reopen')
   if (!app || !button.textContent) return
-  app.postMessage({{ ended: true }})
   button.hidden = false
   button.previousElementSibling.hidden = true
   button.onclick = () => {{

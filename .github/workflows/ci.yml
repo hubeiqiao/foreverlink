@@ -64,6 +64,25 @@ jobs:
         run: node --test tests/check-setup.mjs
       - name: Check Windows companion paths
         run: python -m unittest tests.test_windows tests.test_helper_survives tests.test_stalled_upload tests.test_cloud_route
+      - name: Remove a synthetic install from Windows Settings
+        shell: powershell
+        run: |
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ForeverLink'
+          foreach ($case in @(@('cancelled', 2, $false), @('kept', 0, $true), @('empty', 0, $false))) {
+            $name, $code, $settings = $case
+            $folder = Join-Path $env:RUNNER_TEMP "Remove $name"
+            New-Item -ItemType Directory $folder | Out-Null
+            New-Item -Force $key | Out-Null
+            Add-Type -TypeDefinition "class P$name { static int Main() { return $code; } }" -OutputAssembly "$folder\ForeverLink.exe" -OutputType ConsoleApplication
+            Copy-Item installer/ForeverLink-remove.js $folder
+            if ($settings) { Set-Content "$folder\forever.config.json" '{}' }
+            $run = Start-Process -Wait -PassThru -WorkingDirectory $folder cscript.exe -ArgumentList '//B', "`"$folder\ForeverLink-remove.js`""
+            if ($run.ExitCode -ne $code) { throw "$name ended with $($run.ExitCode)" }
+            $left = @(Get-ChildItem $folder -ErrorAction SilentlyContinue | ForEach-Object Name) -join ','
+            $expected = @{ cancelled = 'ForeverLink-remove.js,ForeverLink.exe'; kept = 'forever.config.json'; empty = '' }[$name]
+            if ($left -ne $expected) { throw "$name left: $left" }
+            if ((Test-Path $folder) -ne ($name -ne 'empty') -or (Test-Path $key) -ne ($name -eq 'cancelled')) { throw "$name left its folder or its Apps entry" }
+          }
       - name: Preview Windows setup against a synthetic install
         shell: pwsh
         run: |

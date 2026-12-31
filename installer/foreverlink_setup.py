@@ -864,6 +864,24 @@ def remove_tree(parent, name):
     os.rmdir(parent.entry(name), dir_fd=parent.fd)
 
 
+def remove_updater_data():
+    """What the system and the updater keep about this app: the last check, its window position and downloads."""
+    if sys.platform == 'darwin':
+        with suppress(OSError, subprocess.SubprocessError):
+            processes.run(['/usr/bin/defaults', 'delete', launch_agent.APP_ID], capture_output=True, timeout=5)
+        library = Path.home() / 'Library'
+        for name in ('Caches', 'HTTPStorages', 'WebKit'):
+            folder = library / name / launch_agent.APP_ID
+            with suppress(OSError):
+                if not redirected(folder.lstat()):
+                    shutil.rmtree(folder)
+    elif sys.platform == 'win32':
+        import winreg
+        for key in (r'Software\ForeverLink\ForeverLink\WinSparkle', r'Software\ForeverLink\ForeverLink', r'Software\ForeverLink'):
+            with suppress(OSError):  # A key that still has other keys inside stays.
+                winreg.DeleteKey(winreg.HKEY_CURRENT_USER, key)
+
+
 def remove_install(game, *, remove_addon, remove_data):
     home = permanent_home()
     with ExitStack() as stack:
@@ -902,7 +920,12 @@ def remove_install(game, *, remove_addon, remove_data):
             log = launch_agent.log_file(sys.platform, Path.home())
             with suppress(FileNotFoundError):
                 logs = Directory(stack, log.parent)
-                os.unlink(logs.entry(log.name), dir_fd=logs.fd)
+                for path in (log, launch_agent.stack_log(log)):
+                    with suppress(FileNotFoundError):
+                        os.unlink(logs.entry(path.name), dir_fd=logs.fd)
+            with suppress(OSError):  # Kept when it holds anything of the player's own.
+                log.parent.rmdir()
+            remove_updater_data()
         if sys.platform == 'darwin':
             installed_program().unlink(missing_ok=True)
             app = installed_app()

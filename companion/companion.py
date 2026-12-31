@@ -154,9 +154,9 @@ def news_loop(state_dir, region, node):
 def register_stack_dump(stack):
     if os.name != 'posix' or not hasattr(signal, 'SIGUSR1'):
         return
-    from launch_agent import log_file
+    from launch_agent import log_file, stack_log
 
-    path = log_file(sys.platform, Path.home()).with_name('companion-stacks.log')
+    path = stack_log(log_file(sys.platform, Path.home()))
     try:
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         log = stack.enter_context(path.open('a', encoding='utf-8'))
