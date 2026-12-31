@@ -57,6 +57,7 @@ CONNECT_COOKIE = 'ForeverLinkConnect'
 # Each open connect page keeps its own cookie, so a second page does not disable the first.
 CONNECT_COOKIES = [CONNECT_COOKIE + suffix for suffix in ('', *'1234567')]
 SESSION_TTL = 600
+SESSION_LIMIT = 12 * 3600  # An open home page renews its session, but never past this.
 STEP_REFRESH = 5
 LAUNCH_TTL = 30
 NONCE = re.compile(r'[A-Za-z0-9_-]{32}')
@@ -775,7 +776,7 @@ class PairingServer(LocalServer):
                 return None
             self.sessions = {k: v for k, v in self.sessions.items() if v['until'] > now}
             session = secrets.token_urlsafe(32)
-            self.sessions[session] = {'until': now + SESSION_TTL, 'flash': None, 'csrf': secrets.token_urlsafe(24)}
+            self.sessions[session] = {'until': now + SESSION_TTL, 'limit': now + SESSION_LIMIT, 'flash': None, 'csrf': secrets.token_urlsafe(24)}
             return session
 
     def begin_connect(self):
@@ -1000,7 +1001,7 @@ class Handler(BaseHTTPRequestHandler):
             if not session:
                 return self.send(403)
             headers = {'Referrer-Policy': 'no-referrer',
-                       'Set-Cookie': f'{COOKIE}={session}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_TTL}'}
+                       'Set-Cookie': f'{COOKIE}={session}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_LIMIT}'}
             if site == 'same-site':  # A redirect would stay same-site and be refused, so the page moves on by itself.
                 return self.send(200, b'<!doctype html><meta http-equiv="refresh" content="0;url=/">',
                                  {**headers, 'Content-Type': 'text/html; charset=utf-8'})
@@ -1084,7 +1085,15 @@ class Handler(BaseHTTPRequestHandler):
         session = self.session()
         if not session or session.get('home', {}).get('deleted'):
             return self.expired()
-        if self.path not in ('/code', '/new', '/link', '/approve', '/disconnect', '/remove-reader', '/delete-account', '/update'):
+        if self.path == '/alive':
+            with self.server.private_lock:
+                now = time.monotonic()
+                if session['until'] > now:  # Never bring an ended session back.
+                    session['until'] = max(session['until'], min(now + SESSION_TTL, session['limit']))
+                left = max(0, int(session['until'] - now))
+            return self.send(200, json.dumps({'left': left}).encode(), {'Content-Type': 'application/json'})
+        if self.path not in ('/code', '/new', '/link', '/approve', '/disconnect', '/remove-reader', '/delete-account', '/update',
+                             '/uninstall'):
             return self.send(404)
         t = TEXT[self.choose_language(session)]
         if self.path == '/approve':
@@ -1095,6 +1104,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(403)
         if fields.get('csrf') != [session['csrf']]:
             return self.send(403)
+        if self.path == '/uninstall':
+            if home_page.uninstaller() != 'app':
+                return self.send(403)
+            try:  # Opens the removal window. Nothing is removed until the player confirms there.
+                subprocess.run(['/usr/bin/open', '-n', str(home_page.mac_app()), '--args', '--remove'], check=True,
+                               capture_output=True, timeout=15)
+            except (OSError, subprocess.SubprocessError):
+                session['home_error'] = self.path
+            return self.send(303, headers={'Location': '/'})
         if self.path in ('/disconnect', '/delete-account', '/remove-reader', '/update'):
             return self.home_action(session, fields)
         if self.path == '/link':

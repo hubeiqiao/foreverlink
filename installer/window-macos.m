@@ -79,6 +79,15 @@
 - (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message {
     if (![self local:message.frameInfo.request.URL] || ![message.body isKindOfClass:NSDictionary.class]) return;
     if (message.body[@"close"]) { [NSApp terminate:nil]; return; }
+    if (message.body[@"reopen"]) {
+        NSWorkspaceOpenConfiguration *again = [NSWorkspaceOpenConfiguration configuration];
+        again.createsNewApplicationInstance = YES;
+        [NSWorkspace.sharedWorkspace openApplicationAtURL:NSBundle.mainBundle.bundleURL configuration:again
+            completionHandler:^(NSRunningApplication *app, NSError *error) {
+                if (!error) dispatch_async(dispatch_get_main_queue(), ^{ [NSApp terminate:nil]; });
+            }];
+        return;
+    }
     NSNumber *height = message.body[@"height"];
     if ([height isKindOfClass:NSNumber.class]) {
         [self fit:NSMakeSize(self.window.frame.size.width, MAX(380, MIN(1200, height.doubleValue)))];

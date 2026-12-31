@@ -210,6 +210,38 @@ class PairingPageTests(Settings):
         self.assertEqual(self.call('GET', '/', same_site)[0].status, 403)
         self.assertEqual(self.call('GET', '/', {'Sec-Fetch-Site': 'same-origin'})[0].status, 200)
 
+    def test_open_home_page_keeps_its_session_up_to_a_limit(self):
+        self.home_fixture()
+        self.authorize()
+        origin = {'Origin': f'http://127.0.0.1:{self.port}'}
+        session = list(self.server.sessions.values())[-1]
+        self.assertEqual(self.call('POST', '/alive', {'Origin': 'http://evil.example'})[0].status, 403)
+        session['until'] = time.monotonic() + 5
+        response, body = self.call('POST', '/alive', origin)
+        self.assertEqual(response.status, 200)
+        self.assertGreater(json.loads(body)['left'], 590)
+        session['until'], session['limit'] = time.monotonic() + 5, time.monotonic() + 30
+        self.assertLessEqual(json.loads(self.call('POST', '/alive', origin)[1])['left'], 30)
+        session['until'] = time.monotonic() - 1
+        self.assertNotEqual(self.call('POST', '/alive', origin)[0].status, 200)
+        self.assertLess(session['until'], time.monotonic())
+
+    def test_mac_home_page_opens_the_removal_window(self):
+        self.home_fixture()
+        self.authorize()
+        origin = {'Origin': f'http://127.0.0.1:{self.port}'}
+        app = self.root / 'ForeverLink.app'
+        with patch.object(pair_page.home_page, 'mac_app', return_value=app), \
+                patch.object(pair_page.home_page.sys, 'platform', 'darwin'), patch.object(pair_page.subprocess, 'run') as run:
+            session = list(self.server.sessions.values())[-1]
+            self.assertEqual(self.call('POST', '/uninstall', origin, body=b'csrf=' + session['csrf'].encode())[0].status, 403)
+            (app / 'Contents/MacOS').mkdir(parents=True)
+            (app / 'Contents/MacOS/ForeverLink').touch()
+            self.assertEqual(self.call('POST', '/uninstall', origin, body=b'csrf=wrong')[0].status, 403)
+            run.assert_not_called()
+            self.assertEqual(self.call('POST', '/uninstall', origin, body=b'csrf=' + session['csrf'].encode())[0].status, 303)
+            self.assertEqual(run.call_args.args[0], ['/usr/bin/open', '-n', str(app), '--args', '--remove'])
+
     def authorize(self):
         url = urlsplit(pair_page.launch_url(self.settings, self.port))
         target = '/?' + url.query
@@ -592,8 +624,10 @@ class PairingPageTests(Settings):
                           'Bag &lt;tag&gt;', 'More &lt;items&gt;', 'Not installed', 'Installed', 'Visit a bank.',
                           'Stays on this computer', 'ChatGPT', 'Email feedback', 'Open my email app', 'support@wowforeverlink.com'):
                 self.assertIn(label, page)
-            for secret in (TOKEN, 'javascript:', '<Alt>', '<tag>', 'Get pairing code', 'setInterval', 'http-equiv="refresh"'):
+            for secret in (TOKEN, 'javascript:', '<Alt>', '<tag>', 'Get pairing code', 'http-equiv="refresh"'):
                 self.assertNotIn(secret, page)
+            # The one timer keeps the session on this computer. Nothing polls the cloud.
+            self.assertEqual((page.count('setInterval'), page.count("fetch('/alive'")), (1, 1))
             feedback = re.search(r'<textarea[^>]*>(.*?)</textarea>', page, re.S)[1]
             for text in ('Helper', 'Addon', 'healthy', 'Bank', 'OS', 'sync'):
                 self.assertIn(text, feedback)

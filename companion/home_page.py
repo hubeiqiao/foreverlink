@@ -38,17 +38,50 @@ def class_name(key, zh):
     return JOBS[key] if zh else {'DEATHKNIGHT': 'Death Knight', 'DEMONHUNTER': 'Demon Hunter'}.get(key, key.title())
 
 
-def expiry_notice(message, nonce, expires):
-    return f"""<template id="expired"><main><h1>ForeverLink</h1><p role="alert">{escape(message)}</p></main></template>
+def expiry_notice(message, nonce, expires, reopen='', keep=False):
+    """The page ends with its session. An open home page keeps its session, and looks again when the player returns to it."""
+    alive = """
+const opened = Date.now()
+setInterval(async () => {
+  try {
+    const answer = await fetch('/alive', { method: 'POST' })
+    if (answer.ok) end = Date.now() + (await answer.json()).left * 1000
+  } catch {}
+}, 120000)
+addEventListener('focus', () => {
+  const typing = [...document.querySelectorAll('textarea')].some(field => field.value !== field.defaultValue)
+  if (Date.now() - opened > 300000 && Date.now() < end && !document.querySelector('dialog[open]') && !typing) location.replace('/?refresh')
+})""" if keep else ''
+    return f"""<template id="expired"><main class="over"><div class="f"><h1 class="plate">ForeverLink</h1><p role="alert">{escape(message)}</p>
+<button type="button" class="red" id="reopen" hidden>{escape(reopen)}</button></div></main></template>
 <script nonce="{nonce}">
-const end = Date.now() + {max(0, int(expires * 1000))}
+let end = Date.now() + {max(0, int(expires * 1000))}
 function expire() {{
   const message = document.getElementById('expired')
-  if (message) document.body.replaceChildren(message.content.cloneNode(true))
+  if (!message) return
+  document.body.replaceChildren(message.content.cloneNode(true))
+  // The Mac app's own window can open the app again by itself.
+  const app = window.webkit?.messageHandlers?.foreverlink, button = document.getElementById('reopen')
+  if (app && button) {{ button.hidden = false; button.previousElementSibling.hidden = true; button.onclick = () => app.postMessage({{ reopen: true }}) }}
+  end = Infinity
 }}
-setTimeout(expire, Math.max(0, end - Date.now()))
-addEventListener('pageshow', () => {{ if (Date.now() >= end) expire() }})
+const check = () => {{ if (Date.now() >= end) expire() }}
+setTimeout(function wait() {{ check(); if (end !== Infinity) setTimeout(wait, Math.min(30000, Math.max(0, end - Date.now()))) }},
+  Math.min(30000, Math.max(0, end - Date.now())))
+addEventListener('pageshow', check)
+{alive}
 </script>"""
+
+
+def mac_app():
+    return Path.home() / 'Applications/ForeverLink.app'
+
+
+def uninstaller():
+    """How an installed helper is removed: the Mac app's own window, Windows Settings, or by hand."""
+    if sys.platform == 'darwin' and (mac_app() / 'Contents/MacOS/ForeverLink').is_file():
+        return 'app'
+    return 'settings' if sys.platform == 'win32' and getattr(sys, 'frozen', False) else None
 
 
 def load_catalog():
@@ -217,7 +250,7 @@ def download_url(system, zh):
 
 def collect(path):
     facts = {'catalog': load_catalog(), 'helper': COMPANION_VERSION, 'reads': {}, 'installed': {},
-             'os': {'win32': 'Windows', 'darwin': 'macOS', 'linux': 'Linux'}.get(sys.platform, 'Other')}
+             'uninstall': uninstaller(), 'os': {'win32': 'Windows', 'darwin': 'macOS', 'linux': 'Linux'}.get(sys.platform, 'Other')}
     try:
         config = load_config(path)
     except GameNotFound:
@@ -588,6 +621,7 @@ def addon_rows(facts, zh):
         label = {True: ('Installed', '已安装'), False: ('Not installed', '未安装'), None: ('Unknown', '未知')}[installed][zh]
         title = escape(addon_name(addon, zh))
         image = icon(ADDON_ICONS.get(addon['id'], 'inv_misc_gear_01'), 'professions')
+        title = re.sub(r'(?<=[a-z])(?=[A-Z])', '<wbr>', title)  # DungeonsForever breaks between its words.
         body = f'{image}<div><b>{title}</b><small>{escape(addon["adds"][zh])}</small></div>'
         if installed:
             body += f'<span class="ok" role="img" aria-label="{label}">✓</span>'
@@ -676,7 +710,7 @@ def render(facts, zh, nonce, csrf, expires, error=False):
         return cn if zh else en
     lang = t('en', 'zh-CN')
     expired = t('Open ForeverLink from your desktop again.', '请从桌面重新打开 ForeverLink。')
-    end = expiry_notice(expired, nonce, expires)
+    end = expiry_notice(expired, nonce, expires, t('Open ForeverLink', '打开 ForeverLink'), keep=not facts.get('deleted'))
     if facts.get('deleted'):
         return (f'<!doctype html><html lang="{lang}"><meta charset="utf-8"><title>ForeverLink</title>'
                 f'<main role="status">{t("Cloud account deleted.", "已删除云端账号。")}</main>{end}</html>')
@@ -808,11 +842,22 @@ def render(facts, zh, nonce, csrf, expires, error=False):
                    '退出游戏。在访达中按住 Option，选择「前往」→「资源库」。将 LaunchAgents 中的 local.forever-mcp.companion.plist 移到废纸篓。注销并重新登录后，删除 Application Support 中的 ForeverLink 和桌面快捷方式。'),
     }.get(os, t('Turn off ForeverLink in your startup settings and remove the helper.', '在启动设置中关闭 ForeverLink，然后移除客户端。'))
 
+    if facts.get('uninstall'):
+        remove = {
+            'Windows': t('Quit WoW. In Windows Settings → Apps, find ForeverLink and choose Uninstall.',
+                         '退出游戏。打开 Windows「设置」→「应用」，找到 ForeverLink，点「卸载」。'),
+            'macOS': t('Quit WoW, then click Remove. You choose what to delete before anything happens.',
+                       '退出游戏，再点「卸载」。删除前可以选择要删哪些内容。'),
+        }[os]
+        if os == 'macOS':
+            remove += (f'</p><form method="post" action="/uninstall"><input type="hidden" name="csrf" value="{csrf}">'
+                       f'<button class="red s">{t("Remove", "卸载")}</button></form><p>')
+    by_hand = '' if facts.get('uninstall') else '<p>' + t('To remove the addon, delete ForeverLink from the game’s Interface → AddOns folder.', '如需移除插件，请删除游戏目录下 Interface → AddOns 中的 ForeverLink 文件夹。') + '</p>'
     removal = f"""<details open><summary>{t('What starts at sign-in', '登录时会启动什么')}</summary>
 <p>{startup} {t('The helper stays open to sync game files and serve this page on this computer.', '客户端在后台运行，同步游戏文件，并在这台电脑上提供此页面。')}</p></details>
 <details><summary>{t('How to remove ForeverLink', '如何卸载 ForeverLink')}</summary>
 <p>{t('Disconnect all first. Removing the helper does not delete cloud data.', '请先断开全部连接。卸载客户端不会删除云端数据。')}</p>
-<p>{remove}</p><p>{t('To remove the addon, delete ForeverLink from the game’s Interface → AddOns folder.', '如需移除插件，请删除游戏目录下 Interface → AddOns 中的 ForeverLink 文件夹。')}</p></details>"""
+<p>{remove}</p>{by_hand}</details>"""
     privacy = t('Connected AI apps can read your synced data. ForeverLink can’t control your character. The list of installed addons stays on this computer.',
                 '已连接的 AI 应用可以读取同步的数据。ForeverLink 无法操作角色。已安装的插件列表仅保存在这台电脑上。')
     help_rows = []
@@ -1270,6 +1315,7 @@ dialog form{margin:18px 6px 8px}
 .selection{color:var(--soft)}
 #expired+script{display:none}
 main:not(#home){padding:2rem}
+.over{min-height:100vh;display:grid;place-content:center}.over .f{width:min(30rem,90vw);min-height:170px;display:grid;place-content:center;justify-items:center;padding:26px}.over .plate{margin:0}.over p{margin:0;font-size:1.25rem;text-align:center}
 @media(min-width:821px) and (max-width:1080px){
  .roster{width:27%;left:1.7%}.roster button{gap:10px}.roster small{font-size:.82rem}
  .pc{width:130px;margin:-55px -65px}.pc i{top:42px;width:60px;height:60px;margin:-30px}
