@@ -115,7 +115,7 @@ def windows_task(args, log, user=None, *, install=False, elevated=False):
     task = ET.Element('Task', {'version': '1.2', 'xmlns': 'http://schemas.microsoft.com/windows/2004/02/mit/task'})
     info = ET.SubElement(task, 'RegistrationInfo')
     ET.SubElement(info, 'Author').text = 'ForeverLink'
-    ET.SubElement(info, 'Description').text = 'ForeverLink syncs your WoW Forever data at sign-in. / ForeverLink 客户端在登录后同步魔兽世界：无限数据。'
+    ET.SubElement(info, 'Description').text = 'ForeverLink syncs your WoW Forever data at sign-in.'
     if elevated:
         # Otherwise only an administrator could update or remove a task that setup made as administrator.
         ET.SubElement(info, 'SecurityDescriptor').text = \
@@ -270,13 +270,18 @@ def install_systemd(file, unit, rendered, *, run=processes.run):
         restore_job(failure, restore, message)
 
 
+TASK_ENCODING = 'oem' if os.name == 'nt' else 'utf-8'
+
+
 def task_xml(raw):
     if raw.startswith((b'\xff\xfe', b'\xfe\xff')):
         xml = raw.decode('utf-16')
     elif b'\x00' in raw[:32]:
         xml = raw.decode('utf-16-le')
     else:
-        xml = raw.decode('utf-8-sig')
+        # schtasks writes to a pipe in the system's own code page, such as GBK on Chinese Windows. A folder
+        # named after the player is enough to need it. An unreadable character must not stop an update.
+        xml = raw.decode(TASK_ENCODING, errors='replace').removeprefix('\ufeff')
     # Re-encode the saved task as UTF-16 without copying a conflicting XML declaration.
     xml = xml.strip()
     if xml.startswith('<?xml'):

@@ -534,6 +534,32 @@ time.sleep(600)
         self.assertIn('.exe', response.stdout.lower())
 
 
+class TaskEncodingTest(unittest.TestCase):
+    def test_reads_a_task_in_the_code_page_of_the_system(self):
+        folder = '\u9b54\u517d'
+        task = launch_agent.windows_task(['C:/' + folder + '/ForeverLink.exe'], Path('companion.log'))
+        saved = '<?xml version="1.0" encoding="UTF-16"?>\r\n' + task
+        for encoding, raw in (('gbk', saved.encode('gbk')), ('utf-8', saved.encode('utf-8-sig')), ('oem', saved.encode('utf-16'))):
+            with self.subTest(encoding), patch.object(launch_agent, 'TASK_ENCODING', encoding):
+                self.assertEqual(launch_agent.task_xml(raw), (task, True))
+        with patch.object(launch_agent, 'TASK_ENCODING', 'utf-8'):
+            self.assertTrue(launch_agent.task_xml(saved.encode('gbk'))[1])  # Unreadable letters never stop an update.
+        self.assertTrue(ET.fromstring(launch_agent.windows_task(['x'], Path('y'))).findtext('.//{*}Description').isascii())
+
+    @unittest.skipUnless(os.name == 'nt', 'needs Windows')
+    def test_reads_back_a_real_task_with_a_letter_outside_ascii(self):
+        name, program = f'ForeverLink test {uuid.uuid4()}', 'C:\\Fixture \u00e9\\ForeverLink.exe'
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'task.xml'
+            path.write_text(launch_agent.windows_task([program], Path(tmp) / 'companion.log', processes.windows_sid()), 'utf-16')
+            launch_agent.windows_task_call(name, '/Create', '/XML', str(path), '/F')
+        try:
+            xml, _ = launch_agent.task_xml(launch_agent.windows_task_call(name, '/Query', '/XML').stdout)
+        finally:
+            launch_agent.windows_task_call(name, '/Delete', '/F')
+        self.assertEqual(ET.fromstring(xml).findtext('.//{*}Command'), program)
+
+
 class WindowsStartupTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()

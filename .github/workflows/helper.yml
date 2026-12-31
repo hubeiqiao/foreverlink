@@ -231,6 +231,10 @@ jobs:
             if ($after | Where-Object { $_ -in $before }) { throw "Setup run '$name' left a previous helper process running." }
             if ((Get-Content -Raw $config) -cne $settings) { throw "Setup run '$name' changed the settings." }
             $before = $after
+            # The next run reads back a task with a letter outside ASCII, as in a player's folder name.
+            $task = Get-ScheduledTask 'Forever MCP Companion'
+            $task.Description = "Fixture $([char]0xE9)"
+            $null = $task | Set-ScheduledTask
           }
 
           $entry = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ForeverLink'
