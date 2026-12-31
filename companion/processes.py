@@ -30,6 +30,11 @@ def run(args, **options):
     return subprocess.run(args, **hidden(options))
 
 
+def launch_window(args, **options):
+    """A player-requested native GUI must stay visible even when started from the scheduler."""
+    return subprocess.Popen(args, **options)
+
+
 def check_output(args, **options):
     return subprocess.check_output(args, **hidden(options))
 

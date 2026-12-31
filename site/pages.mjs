@@ -4,7 +4,7 @@ import {css} from './style.mjs'
 import {donate, donateBody} from './donate.mjs'
 import {player, playerScript} from './player.mjs'
 import {answerBody, answerLinks, answerPages, answerPath} from './answers.mjs'
-import {CHATGPT_LISTING, appRequirement, askBlock, auctionQuestion, block, chatgptSetup, claudeFallback, claudeSteps, connectFlow, copyValue, disclosure, guideBody, guideCopy, otherAssistants, setupScene, remoteAssistantSteps, uses, usesList, voiceSteps} from './guide.mjs'
+import {CHATGPT_LISTING, appRequirement, askBlock, auctionQuestion, block, chatgptSetup, claudeFallback, claudeSteps, connectFlow, copyValue, disclosure, guideBody, guideCopy, macCommand, otherAssistants, setupScene, remoteAssistantSteps, uses, usesList, voiceSteps} from './guide.mjs'
 
 export const SITE = 'https://wowforeverlink.com'
 export const CLOUD = 'https://mcp.wowforeverlink.com'
@@ -136,6 +136,7 @@ if (os === 'mac' && !new URLSearchParams(location.search).has('os')) document.ge
 ` + playerScript
 
 export function scriptsFor(path) {
+  if (path === '/download/mac/script' || path === '/zh/download/mac/script') return [copyScript]
   if (answerPages.some(({slug}) => path === slug || path === '/zh' + slug)) return [copyScript]
   if (path === '/' || path === '/zh') return [copyScript, platformScript]
   if (path === '/guide' || path === '/zh/guide') return [copyScript, guidePlatformScript]
@@ -168,12 +169,13 @@ const en = {
       mac: 'Get the free ForeverLink app for the Mac you play WoW Forever on and connect your character to ChatGPT or another AI app.',
     },
     why: hosting => `Addons can’t go online, so this client passes your character data to your AI. It is open source, and you can <a href="${hosting}">host it yourself</a>.`,
-    open: 'Open <strong>ForeverLinkSetup.exe</strong> from your downloads.',
+    paste: 'Open Terminal: press <strong>Command+Space</strong>, type <strong>Terminal</strong>, press <strong>Return</strong>. Paste this command and press Return.',
+    open: 'Open <strong>ForeverLinkSetup.exe</strong> from your downloads. If you already have ForeverLink, click Update.',
     smartScreen: 'If Windows shows “Windows protected your PC,” choose <strong>More info</strong> → <strong>Run anyway</strong>.',
     signing: `The Windows installer is not digitally signed, so Windows may show a warning. GitHub builds it from the public source code. <a href="${REPO}/blob/main/docs/WINDOWS.md#verify-the-download-optional">How to check your download</a>`,
     smartScreenAlt: 'Windows SmartScreen shows the More info and Run anyway controls.',
     restart: 'If WoW was open during setup, quit it completely and reopen it. Then log in to the character you want to connect and type <code>/reload</code>.',
-    next: 'Setup opens the AI choice automatically. Connect an AI within 7 days of installing.',
+    next: 'Click Open ForeverLink to choose your AI app. Connect an AI within 7 days of installing.',
     choose: 'Choose your AI', retry: 'Download didn’t start? Try again',
   },
   appNames: englishAppNames,
@@ -303,12 +305,13 @@ const zh = {
       mac: '在玩《魔兽世界：无限》的 Mac 上下载并安装免费的 ForeverLink 客户端，把你的角色连接到 ChatGPT、豆包或其他 AI 应用。',
     },
     why: hosting => `插件不能联网，要靠这个客户端把角色数据交给 AI。代码开源，也可以<a href="${hosting}">自己部署</a>。`,
-    open: '在下载文件夹中打开 <strong>ForeverLinkSetup.exe</strong>。',
+    paste: '打开「终端」：按 <strong>Command+空格</strong>，输入「终端」并回车。粘贴这行命令，再按回车。',
+    open: '在下载文件夹中打开 <strong>ForeverLinkSetup.exe</strong>。已安装过客户端的话，点击「更新」。',
     smartScreen: '如果出现蓝色的「Windows 已保护你的电脑」提示，点<strong>「更多信息」</strong> → <strong>「仍要运行」</strong>。',
     signing: `Windows 安装程序没有数字签名，所以 Windows 可能会弹出提醒。它由 GitHub 用公开的源代码自动生成。<a href="${REPO}/blob/main/docs/WINDOWS.md#verify-the-download-optional">怎么核对下载的文件</a>`,
     smartScreenAlt: 'Windows 安全提示中的「更多信息」和「仍要运行」按钮。',
     restart: '如果安装时游戏开着，请完全退出再重开。然后登录要连接的角色，输入 <code>/reload</code>。',
-    next: '安装程序会自动打开 AI 选择页面。请在安装后的 7 天内连接一个 AI 应用。',
+    next: '点击「打开 ForeverLink」选择 AI 应用。请在安装后的 7 天内连接一个 AI 应用。',
     choose: '选择你的 AI', retry: '下载没开始？点此重试',
   },
   appNames: {chatgpt: 'ChatGPT', claude: 'Claude', gemini: 'Gemini', grok: 'Grok', perplexity: 'Perplexity', lechat: 'Le Chat by Mistral', workbuddy: 'WorkBuddy', doubao: '豆包', qwen: '千问办公', kimi: 'Kimi 工作'},
@@ -604,15 +607,17 @@ function dataPage(t, zh) {
 function downloadPage(t, os, tag) {
   const lang = t.lang === 'en' ? 'en' : 'zh'
   const {download} = t
-  const route = DOWNLOAD_START[os]
+  const script = tag === 'script'
+  const route = script ? '/download/mac/script' : DOWNLOAD_START[os]
   const path = lang === 'en' ? route : '/zh' + route
   const windows = os === 'windows'
   const title = download.title[os]
   const zh = lang === 'zh', dataPath = zh ? '/zh/data' : '/data'
-  const mac = tag
+  const mac = script ? `<p>${download.paste}</p>${copyValue(lang, 'mac', macCommand, 'scroll-pre')}` : tag
     ? `<a class="btn gold mac-app" href="/download/mac/app?tag=${tag}" download>${zh ? '下载 Mac 版' : 'Download for Mac'}</a>
       <p>${zh ? '打开 ForeverLink-macos.dmg，双击 ForeverLink。已有客户端时，点击「更新」。' : 'Open ForeverLink-macos.dmg and double-click ForeverLink. If you already have it, click Update.'}</p>`
-    : `<p class="mac-unavailable">${zh ? '暂时无法下载 Mac 应用。请稍后再试，或' : 'The Mac app is currently unavailable. Try again later or '}<a href="${t.path}?source=armory#start">${zh ? '先用英雄榜' : 'start with the Armory'}</a>${zh ? '。' : '.'}</p>`
+    : `<a class="btn gold" href="${zh ? '/zh' : ''}/download/mac/script">${zh ? '用安装脚本安装或更新' : 'Install or update with the script'}</a>
+      <p class="mac-unavailable">${zh ? '暂时无法下载 Mac 应用。请稍后再试，或' : 'The Mac app is unavailable. Try again later or '}<a href="${t.path}?source=armory#start">${zh ? '先用英雄榜' : 'start with the Armory'}</a>${zh ? '。' : '.'}</p>`
   const body = `<main class="wrap download-page">
   <header>
     <h1>${title}</h1>
@@ -657,7 +662,7 @@ function dataSources({data: d}) {
 </div></section>`
 }
 
-export function home(t, source = 'addon') {
+export function home(t, source = 'addon', app = false) {
   const lang = t.lang === 'en' ? 'en' : 'zh'
   const guidePath = t.guideLink[0]
   const {voice} = t
@@ -679,7 +684,7 @@ export function home(t, source = 'addon') {
 
 <ol class="wrap journey">
   ${journey.map(({href, image, icon}, i) => `<li><a href="${href}">
-    ${image ? setupScene(image, lang, macGlyph)
+    ${image ? setupScene(image, lang, macGlyph, app)
       : `<span class="scene scene-ask"><span class="question">${auctionQuestion[lang]}</span><span class="linked">✓ ForeverLink</span></span>`}
     <span class="objective">${tile(icon)}<span>${t.journey[i]}</span></span>
   </a></li>`).join('')}
@@ -731,12 +736,12 @@ ${hosting(t, lang)}
   return page(t, body, {path: t.path, preloadImage: `/media/plugin-${lang}.webp`})
 }
 
-function guide(t, otherPath, os) {
+function guide(t, otherPath, os, app) {
   const lang = t.lang === 'en' ? 'en' : 'zh'
   const {title, description} = guideCopy[lang]
   const prefix = lang === 'en' ? '' : '/zh'
   const addon = {
-    downloads: {windows: prefix + DOWNLOAD_START.windows, mac: prefix + DOWNLOAD_START.mac},
+    app, downloads: {windows: prefix + DOWNLOAD_START.windows, mac: prefix + DOWNLOAD_START.mac},
     versions: versions(lang === 'zh'), glyphs: {windows: windowsGlyph, mac: macGlyph}, labels: t.download, releases: REPO + '/releases/latest',
     sites: addonSites.map(([id, name]) => ({id, name, href: ADDON[id]})),
   }
@@ -813,11 +818,11 @@ ${t.data.addons.map(([, name, , adds]) => `- With ${name} installed too: ${adds}
 
 ## Setup
 
-1. On the computer where you play, download and open ForeverLinkSetup.exe from ${SITE}/download/windows/start or the Mac app from ${SITE}/download/mac/start.
+1. On the computer where you play, download and open ForeverLinkSetup.exe from ${SITE}/download/windows/start or follow the Mac installation instructions at ${SITE}/download/mac/start.
 2. In ChatGPT, open ForeverLink in the plugin directory (${CHATGPT_LISTING}) and click Connect. In Claude, you can upload the plugin from ${SITE}/download/plugin. Other compatible AI apps can add the same server with OAuth.
 3. On the ForeverLink consent page, click Approve on this computer. Check your character on the local page and click Allow and connect. You return to your AI app automatically.
 
-If approval doesn’t work or your AI is on another device, open the ForeverLink Pairing desktop shortcut on the computer where you play. Get a pairing code there, then go back to the consent page and paste it. Click Continue, check your character, then click Allow read access. Type /flk guide in WoW chat to open the in-game guide.
+If approval doesn’t work or your AI is on another device, open the ForeverLink desktop shortcut (formerly ForeverLink Pairing) on the computer where you play. Get a pairing code there, then go back to the consent page and paste it. Click Continue, check your character, then click Allow read access. Type /flk guide in WoW chat to open the in-game guide.
 
 ## Connect an assistant
 
@@ -876,10 +881,12 @@ export const content = {en, zh}
 export const pages = {
   '/data': () => dataPage(en, false),
   '/zh/data': () => dataPage(zh, true),
-  '/': source => home(en, source),
-  '/zh': source => home(zh, source),
-  '/guide': os => guide(en, zh.guideLink[0], os),
-  '/zh/guide': os => guide(zh, en.guideLink[0], os),
+  '/download/mac/script': () => downloadPage(en, 'mac', 'script'),
+  '/zh/download/mac/script': () => downloadPage(zh, 'mac', 'script'),
+  '/': (source, app) => home(en, source, app),
+  '/zh': (source, app) => home(zh, source, app),
+  '/guide': (os, app) => guide(en, zh.guideLink[0], os, app),
+  '/zh/guide': (os, app) => guide(zh, en.guideLink[0], os, app),
   [DOWNLOAD_START.windows]: () => downloadPage(en, 'windows'),
   ['/zh' + DOWNLOAD_START.windows]: () => downloadPage(zh, 'windows'),
   [DOWNLOAD_START.mac]: tag => downloadPage(en, 'mac', tag),

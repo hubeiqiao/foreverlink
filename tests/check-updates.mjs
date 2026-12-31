@@ -1,0 +1,79 @@
+import assert from 'node:assert/strict'
+import {test} from 'node:test'
+import {generateKeyPairSync, createHash, verify} from 'node:crypto'
+import {handle} from '../site/router.mjs'
+import * as build from '../tools/helper-release.mjs'
+import {readFileSync} from 'node:fs'
+
+const {publicKey, privateKey} = generateKeyPairSync('ed25519')
+const secret = privateKey.export({format: 'der', type: 'pkcs8'}).toString('base64')
+const key = publicKey.export({format: 'der', type: 'spki'}).subarray(-32).toString('base64')
+const exe = 'ForeverLinkSetup.exe', dmg = 'ForeverLink-macos.dmg'
+const bytes = Object.fromEntries([exe, dmg, 'ForeverLinkSetup-macos', 'SHA256SUMS.txt', 'ForeverLink-plugin.zip', 'ForeverLink-1.4.1.zip'].map(n => [n, Buffer.from('fixture ' + n)]))
+const digest = b => createHash('sha256').update(b).digest('hex')
+const fixture = (mutate = () => {}, withMac = true) => {
+  const files = {...bytes}
+  if (!withMac) delete files[dmg]
+  const doc = build.releaseManifest('v1.4.1', '1.4.0', files, secret, key)
+  const assets = Object.entries(doc.assets).map(([name, a]) => ({name, state: 'uploaded', size: a.size, digest: 'sha256:' + a.sha256}))
+  const release = {tag_name: doc.tag, immutable: true, draft: false, prerelease: false, assets}
+  mutate(release, doc)
+  const body = JSON.stringify(doc)
+  assets.push({name: 'helper-manifest.json', size: Buffer.byteLength(body), state: 'uploaded', digest: 'sha256:' + digest(body)})
+  return async url => String(url).endsWith('helper-manifest.json') ? new Response(body) : Response.json([release])
+}
+const page = async (path, upstream) => (await handle(new Request('https://wowforeverlink.com' + path), {upstream})).text()
+const feed = (upstream, os = 'windows', current = '1.3.0') => page('/updates/' + os + '/' + current + '.xml', upstream)
+
+test('no secret produces no update metadata and a mismatched key stops signing', () => {
+  assert.equal(build.releaseManifest('v1.4.1', '1.4.0', bytes, '', '').updates, undefined)
+  assert.throws(() => build.releaseManifest('v1.4.1', '1.4.0', bytes, secret, 'other'))
+})
+test('a reused helper advertises its own version and valid Ed25519 signatures over the files and feed', async () => {
+  for (const [os, name] of [['windows', exe], ['mac', dmg]]) {
+    const xml = await feed(fixture(), os)
+    assert.ok(xml.includes('/download/v1.4.1/' + name))
+    assert.match(xml, /<description>[^<]*sync[^<]*同步[^<]*<\/description>/)
+    assert.match(xml, /<sparkle:version>1\.4\.0<\/sparkle:version>/)
+    const sig = Buffer.from(xml.match(/sparkle:edSignature="([^"]+)"/)[1], 'base64')
+    assert.ok(verify(null, bytes[name], publicKey, sig))
+    assert.ok(!verify(null, Buffer.from('changed'), publicKey, sig))
+    const [body, trailer] = xml.split('<!-- sparkle-signatures:\n')
+    assert.ok(verify(null, Buffer.from(body), publicKey, Buffer.from(trailer.match(/edSignature: (.+)/)[1], 'base64')))
+    assert.ok(trailer.includes('length: ' + Buffer.byteLength(body)))
+  }
+})
+test('reject missing, stale, downgraded, incomplete and modified releases without stale fallback', async () => {
+  for (const mutate of [r => { r.immutable = false }, r => { r.draft = true }, r => { r.prerelease = true },
+    r => r.assets.pop(), r => { r.assets[0].digest = '' }, r => { r.assets[2].state = 'new' },
+    (_, doc) => { delete doc.updates }, (_, doc) => { doc.assets[exe].edSignature = 'bad' },
+    (_, doc) => { doc.updates.helper = '9.4.0' }]) assert.doesNotMatch(await feed(fixture(mutate)), /<item>/)
+  for (const v of ['1.4.0', '1.10.0', 'invalid']) assert.doesNotMatch(await feed(fixture(), 'windows', v), /<item>/)
+  assert.doesNotMatch(await feed(fixture(undefined, false), 'mac'), /<item>/)
+  let online = true
+  const good = fixture(), upstream = url => online ? good(url) : Promise.reject(Error())
+  assert.match(await feed(upstream), /<item>/)
+  online = false
+  assert.doesNotMatch(await feed(upstream), /<item>/)
+})
+test('the script remains reachable from both languages without a disk image', async () => {
+  const upstream = async () => new Response(null, {status: 503})
+  for (const prefix of ['', '/zh']) {
+    const fallback = prefix + '/download/mac/script'
+    assert.ok((await page(prefix + '/download/mac/start', upstream)).includes('href="' + fallback + '"'))
+    assert.match(await page(fallback, upstream), /curl -fsSL https:\/\/wowforeverlink.com\/mac \| bash/)
+    for (const p of ['/', '/guide?os=mac', '/data']) {
+      const html = await page(prefix + (p === '/' && prefix ? '' : p), upstream)
+      assert.ok(html.includes(prefix + '/download/mac/start'))
+      assert.doesNotMatch(html, /Open <strong>ForeverLink-macos|打开 <strong>ForeverLink-macos/)
+    }
+    assert.match(await page(prefix + '/guide?os=mac', upstream), /<strong>ForeverLink<\/strong>.*<strong>ForeverLink Pairing<\/strong>/)
+  }
+})
+test('release inputs include the home assets and signing is scoped to releases', () => {
+  for (const name of ['site/assets/hero.jpg', 'site/assets/cinzel.woff2', 'site/public/logos/', 'public/icon.png']) assert.ok(build.INPUTS.includes(name))
+  const workflow = readFileSync('.github/workflows/helper.yml', 'utf8')
+  assert.ok(workflow.includes('test ! -e dist/ForeverLink-macos-unsigned.dmg'))
+  assert.match(workflow, /secrets.FOREVERLINK_UPDATE_PRIVATE_KEY/)
+  assert.match(workflow, /needs.build-macos.outputs.image == 'true'/)
+})

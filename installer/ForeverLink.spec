@@ -13,9 +13,22 @@ payload += [
     (str(root / 'addon' / 'ForeverLink'), 'addon/ForeverLink'),
     (str(root / 'data' / 'forever_content.json'), 'data'),
     (str(root / 'data' / 'helper-release.json'), 'data'),
-    (str(root / 'public' / 'icon.png'), 'public'),
     (str(root / 'examples' / 'forever.config.example.json'), 'examples'),
 ]
+
+for name in ('site/assets/hero.jpg', 'site/assets/cinzel.woff2', 'site/assets/Cinzel-OFL.txt', 'public/icon.png',
+             'site/public/logos/doubao.png', 'site/public/logos/kimi.png', 'site/public/logos/qwenwork.png',
+             'site/public/logos/workbuddy.svg'):
+    asset = root / name
+    if asset.is_file():
+        payload.append((str(asset), str(Path(name).parent)))
+    elif os.environ.get('FOREVERLINK_RELEASE') == '1':
+        raise SystemExit(f'A release requires {name}')
+
+if sys.platform == 'win32' and os.environ.get('FOREVERLINK_UPDATE_PUBLIC_KEY'):
+    native = Path(os.environ['RUNNER_TEMP']) / 'native-update'
+    for name in ('public.key', 'WinSparkle.dll', 'COPYING', 'COPYING.expat'):
+        payload.append((str(native / name), 'native-update'))
 
 catalog = root / 'data' / 'data-catalog.json'
 if catalog.is_file():

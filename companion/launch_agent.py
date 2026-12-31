@@ -211,7 +211,7 @@ def install_launchd(plist, rendered, domain, *, run=processes.run, sleep=time.sl
     try:
         replace_job_file(plist, rendered)
         bootstrap()
-    except (InstallError, OSError) as failure:
+    except (InstallError, OSError, KeyboardInterrupt) as failure:
         def restore():
             replace_job_file(plist, previous)
             if launchd_loaded(run, target):
@@ -411,7 +411,7 @@ def install_windows_task(task, rendered, program, *, run=processes.run):
             register(rendered)
             created = True
             call('/Run')
-        except (InstallError, OSError) as failure:
+        except (InstallError, OSError, KeyboardInterrupt) as failure:
             def restore():
                 if previous is not None:
                     register(previous)

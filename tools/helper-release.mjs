@@ -3,13 +3,14 @@
 //   node tools/helper-release.mjs plan                 writes reuse, tag and version to GITHUB_OUTPUT
 //   node tools/helper-release.mjs fetch <file> <tag>   puts the verified published file into dist/
 import {execFileSync, spawnSync} from 'node:child_process'
-import {createHash} from 'node:crypto'
-import {appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync} from 'node:fs'
+import {appcast, updateFiles, numeric, newer} from '../site/appcast.mjs'
+import {createPrivateKey, createPublicKey, sign, createHash} from 'node:crypto'
+import {appendFileSync, copyFileSync, mkdirSync, mkdtempSync, writeFileSync, readFileSync, rmSync} from 'node:fs'
 import {dirname, join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 
 // Everything that ends up in the program or builds it, except the bundled addon: setup never puts that over a newer one.
-export const INPUTS = ['companion/', 'installer/', 'data/forever_content.json', 'data/data-catalog.json', 'public/icon.png', 'tools/sign-macos.sh', 'examples/forever.config.example.json', 'public/favicon.ico']
+export const INPUTS = ['companion/', 'installer/', 'data/forever_content.json', 'data/data-catalog.json', 'public/icon.png', 'site/assets/hero.jpg', 'site/assets/cinzel.woff2', 'site/assets/Cinzel-OFL.txt', 'site/public/logos/', 'tools/sign-macos.sh', 'examples/forever.config.example.json', 'public/favicon.ico']
 const VERSION_FILE = 'data/helper-release.json'
 
 export function planHelper({cwd = process.cwd(), published, tag}) {
@@ -56,9 +57,42 @@ export function fetchHelper({file, tag, repository, out = 'dist', gh = args => e
   }
 }
 
+// Only the final release job receives the private key. Never pass it as an argument or write it out.
+function signingKey(secret, expected) {
+  const key = createPrivateKey({key: Buffer.from(secret, 'base64'), format: 'der', type: 'pkcs8'})
+  const publicKey = createPublicKey(key).export({type: 'spki', format: 'der'}).subarray(-32).toString('base64')
+  if (key.asymmetricKeyType !== 'ed25519' || publicKey !== expected) throw new Error('Update key mismatch')
+  return key
+}
+
+export function releaseManifest(tag, helper, files, secret, expected) {
+  if (!tag.startsWith('v') || !numeric.test(tag.slice(1)) || !numeric.test(helper) || newer(helper, tag.slice(1)))
+    throw new Error('Invalid release versions')
+  const assets = Object.fromEntries(Object.entries(files).map(([name, bytes]) =>
+    [name, {size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex')}]))
+  const doc = {tag, version: 1, assets}
+  if (!secret) return doc
+  const key = signingKey(secret, expected)
+  const signature = bytes => sign(null, bytes, key).toString('base64')
+  // Store the bilingual text with the release. Subsequent copy edits must not invalidate signed feeds.
+  const notes = 'See sync status and connected AI apps on your ForeverLink home page. Your connections stay linked. 在 ForeverLink 主页查看同步状态和已连接的 AI 应用。更新后保留现有连接。'
+  doc.updates = {helper, publicKey: expected, notes, feeds: {}}
+  for (const [platform, name] of Object.entries(updateFiles)) {
+    if (!files[name]) continue
+    assets[name].edSignature = signature(files[name])
+    doc.updates.feeds[platform] = signature(Buffer.from(appcast(doc, platform)))
+  }
+  return doc
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [command, file, tag] = process.argv.slice(2), {GITHUB_REPOSITORY: repository, GITHUB_OUTPUT: output, GITHUB_REF: ref = ''} = process.env
-  if (command === 'plan') {
+  if (command === 'manifest') {
+    const files = Object.fromEntries(process.argv.slice(3).map(path => [path.split('/').pop(), readFileSync(path)]))
+    const doc = releaseManifest(process.env.TAG, process.env.HELPER_TAG.slice(1), files,
+      process.env.FOREVERLINK_UPDATE_PRIVATE_KEY, process.env.FOREVERLINK_UPDATE_PUBLIC_KEY)
+    writeFileSync('helper-manifest.json', JSON.stringify(doc) + '\n')
+  } else if (command === 'plan') {
     const releases = JSON.parse(execFileSync('gh', ['release', 'list', '--repo', repository, '--limit', '200', '--json', 'tagName,isDraft,isPrerelease,isImmutable'], {encoding: 'utf8'}))
     const published = releases.filter(r => r.isImmutable && !r.isDraft && !r.isPrerelease).map(r => r.tagName)
     const plan = planHelper({published, tag: ref.startsWith('refs/tags/v') ? ref.slice('refs/tags/'.length) : undefined})

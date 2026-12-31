@@ -3,15 +3,16 @@
 // assets: {hero, font} as ArrayBuffers; worker.mjs supplies the bundled files, tests supply their own.
 import {pages, llms, llmsFull, SITE, CLOUD, ICON_CDN, REPO, DOWNLOAD_START, scriptsFor} from './pages.mjs'
 import {answerPages} from './answers.mjs'
+import {appcast, newer, numeric, signedXml, updateFiles} from './appcast.mjs'
 import {privacyZh} from './privacy-zh.mjs'
 
 const html = {...pages, '/zh/privacy': privacyZh}
 const rendered = new Map()
-const render = (path, selection) => {
-  const key = selection ? path + '?' + selection : path
+const render = (path, selection, app) => {
+  const key = (selection ? path + '?' + selection : path) + (app ? '#app' : '')
   const cached = rendered.get(key)
   if (cached) return cached
-  const body = html[path](selection)
+  const body = html[path](selection, app)
   rendered.set(key, body)
   return body
 }
@@ -38,7 +39,7 @@ async function scriptHash(script) {
 }
 
 const pageScriptHashes = new Map()
-async function pageResponse(request, path, selection) {
+async function pageResponse(request, path, selection, app) {
   const headers = {'Cache-Control': 'public, max-age=300'}
   const scripts = scriptsFor(path)
   if (scripts.length) {
@@ -48,7 +49,7 @@ async function pageResponse(request, path, selection) {
     }))
     headers['Content-Security-Policy'] = `${security['Content-Security-Policy']}; script-src ${hashes.join(' ')}`
   }
-  return respond(request, render(path, selection), 200, 'text/html; charset=utf-8', headers)
+  return respond(request, render(path, selection, app), 200, 'text/html; charset=utf-8', headers)
 }
 
 // Serves a static file with HTTP Range support. files.fetch is the Workers ASSETS binding (or a test stub).
@@ -199,6 +200,48 @@ export async function manifestsFor(upstream, known = {}) {
   return state.pending
 }
 
+// Downloads can fall back to an older verified release. An update must use the current, complete release only.
+async function updateFeed(request, upstream, platform, current) {
+  const refuse = () => unavailable(request)
+  if (!numeric.test(current)) return refuse()
+  const index = await upstreamFile(upstream, releaseIndex, 0, {Accept: 'application/vnd.github+json', 'User-Agent': 'ForeverLink'})
+  const entries = await index?.json().catch(() => null)
+  if (!Array.isArray(entries)) return refuse()
+  const release = entries.find(r => r && !r.draft && !r.prerelease)
+  const tag = release?.tag_name, assets = release?.assets
+  if (!release?.immutable || typeof tag !== 'string' || !tag.startsWith('v') || !numeric.test(tag.slice(1)) || !Array.isArray(assets)) return refuse()
+  const meta = assets.find(a => a?.name === manifestName && a.state === 'uploaded')
+  if (!meta || !Number.isSafeInteger(meta.size) || meta.size < 1 || meta.size > 4096) return refuse()
+  const file = await upstreamFile(upstream, tagAsset(tag, manifestName), 31536000)
+  const raw = await file?.arrayBuffer().catch(() => null)
+  if (raw?.byteLength !== meta.size) return refuse()
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', raw))
+  if (meta.digest !== 'sha256:' + Array.from(hash, b => b.toString(16).padStart(2, '0')).join('')) return refuse()
+  let doc
+  try { doc = JSON.parse(new TextDecoder().decode(raw)) } catch { return refuse() }
+  const version = doc?.updates?.helper
+  if (doc?.tag !== tag || doc.version !== 1 || !isRecord(doc.assets) || typeof version !== 'string' ||
+      !numeric.test(version) || !newer(version, current) || newer(version, tag.slice(1))) return refuse()
+  const required = [...Object.keys(assetTypes), 'ForeverLink-plugin.zip', updateFiles[platform]]
+  if (!required.every(name => Object.hasOwn(doc.assets, name)) ||
+      !Object.keys(doc.assets).some(name => /^ForeverLink[-_.].+\.zip$/.test(name) && name !== 'ForeverLink-plugin.zip')) return refuse()
+  for (const [name, item] of Object.entries(doc.assets)) {
+    const asset = assets.find(a => a?.name === name && a.state === 'uploaded')
+    if (!Number.isSafeInteger(item?.size) || item.size <= 0 || !/^[a-f0-9]{64}$/.test(item.sha256) ||
+        asset?.size !== item.size || asset.digest !== 'sha256:' + item.sha256) return refuse()
+  }
+  if (typeof doc.updates.notes !== 'string' || !/^[^<>&\x00-\x1f]{1,400}$/.test(doc.updates.notes)) return refuse()
+  const signature = doc.updates.feeds?.[platform]
+  if (![signature, doc.assets[updateFiles[platform]].edSignature].every(s => typeof s === 'string' && /^[\w+/]{86}==$/.test(s))) return refuse()
+  const body = appcast(doc, platform)
+  try {
+    const decode = s => Uint8Array.from(atob(s), c => c.charCodeAt(0))
+    const key = await crypto.subtle.importKey('raw', decode(doc.updates.publicKey), 'Ed25519', false, ['verify'])
+    if (!await crypto.subtle.verify('Ed25519', key, decode(signature), new TextEncoder().encode(body))) return refuse()
+  } catch { return refuse() }
+  return respond(request, signedXml(body, signature), 200, 'application/rss+xml; charset=utf-8', {'Cache-Control': 'no-store'})
+}
+
 async function download(request, upstream, path, requestedTag, known) {
   if (requestedTag !== null && !releaseTag.test(requestedTag)) {
     return respond(request, 'A valid release tag is required\n', 400, 'text/plain; charset=utf-8')
@@ -316,10 +359,16 @@ export async function handle(request, assets = {}) {
   if (assets.files && (path.startsWith('/media/') || /^\/guide\/[a-z\d-]+\.webp$/.test(path))) {
     return media(request, assets.files, path, assets)
   }
+  const update = /^\/updates\/(windows|mac)\/([0-9.]+)\.xml$/.exec(path)
+  if (update) return updateFeed(request, assets.upstream || fetch, update[1], update[2])
   if (path in html) {
+    // Keep the home page independent of GitHub latency. A cold deployment defaults to the script.
+    const guide = path === '/guide' || path === '/zh/guide'
+    const known = (isHome(path) || guide) && (manifests.get(assets.upstream || fetch)?.manifests[0] ?? (await verifiedBefore(assets))[0])
+    const app = Boolean(known?.assets?.[macApp])
     if (isHome(path)) {
       const source = url.searchParams.get('source') === 'armory' ? 'armory' : undefined
-      return pageResponse(request, path, source)
+      return pageResponse(request, path, source, app)
     }
     if (path === DOWNLOAD_START.mac || path === '/zh' + DOWNLOAD_START.mac) {
       const [latest] = await manifestsFor(assets.upstream || fetch, assets)
@@ -327,7 +376,7 @@ export async function handle(request, assets = {}) {
       return pageResponse(request, path, tag)
     }
     const macGuide = (path === '/guide' || path === '/zh/guide') && url.searchParams.get('os') === 'mac'
-    return pageResponse(request, path, macGuide ? 'mac' : undefined)
+    return pageResponse(request, path, macGuide ? 'mac' : undefined, app)
   }
   if (path === '/hero.jpg' && assets.hero) {
     return respond(request, assets.hero, 200, 'image/jpeg', {'Cache-Control': 'public, max-age=86400'})
