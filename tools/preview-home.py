@@ -86,7 +86,7 @@ class Preview(pair_page.Handler):
             return self.send(303, headers={'Location': '/'})
         if self.path == '/pair':
             return self.pair(session)
-        if self.path in ('/', '/?lang=en', '/?lang=zh', '/pair?lang=en', '/pair?lang=zh'):
+        if self.path in ('/', '/kai.ttf', '/?lang=en', '/?lang=zh', '/pair?lang=en', '/pair?lang=zh'):
             return super().do_GET()
         return self.send(404)
 
@@ -96,7 +96,7 @@ class Preview(pair_page.Handler):
         nonce = secrets.token_urlsafe(16)
         page = pair_page.render(pair_page.TEXT[session['lang']], session.get('code'), None, nonce, True, csrf=session['csrf'])
         self.send(200, page.encode(), {'Content-Type': 'text/html; charset=utf-8',
-                  'Content-Security-Policy': f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'unsafe-inline'; form-action 'self'"})
+                  'Content-Security-Policy': f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'unsafe-inline'; font-src 'self'; form-action 'self'"})
 
     def do_POST(self):
         if not self.trusted_host() or not self.same_origin(required=True) or not (session := self.session()):

@@ -231,6 +231,8 @@ legend { width: 100%; margin-bottom: 8px; font-weight: 650; }
 main a { color: #e7c27c; }
 .language a { display: inline-block; padding: 8px 12px; color: #c5b9a3; }
 """
+CHINESE_CSS = (home_page.CHINESE_FONT + f':root {{ font: 1.1rem/1.45 {home_page.CHINESE_FACE}; }}'
+               f'h1 {{ font-family: {home_page.CHINESE_FACE}; }}')
 
 CONNECT_CSS = """
 main { max-width: 31rem; text-align: left; padding: clamp(22px, 6vw, 36px); }
@@ -301,7 +303,7 @@ def render_connect(t, title, body, head=''):
 <meta name="viewport" content="width=device-width, initial-scale=1">
 {head}
 <title>{escape(title)}</title>
-<style>{CSS}{CONNECT_CSS}</style>
+<style>{CSS}{CHINESE_CSS if t['lang'] == 'zh-CN' else ''}{CONNECT_CSS}</style>
 <main>
 <h1>{escape(title)}</h1>
 {body}
@@ -695,7 +697,7 @@ document.getElementById('copy').addEventListener('click', async event => {{
 <meta name="viewport" content="width=device-width, initial-scale=1">
 {refresh}
 <title>{escape(title)}</title>
-<style>{CSS}</style>
+<style>{CSS}{CHINESE_CSS if t['lang'] == 'zh-CN' else ''}</style>
 <main>
 <h1>{escape(title)}</h1>
 {alert}
@@ -849,7 +851,7 @@ class Handler(BaseHTTPRequestHandler):
         lang = lang or language(self.headers.get('Accept-Language'))
         body = render(TEXT[lang], None, None, '', False).encode()
         return self.send(status, body, {'Content-Type': 'text/html; charset=utf-8',
-            'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"})
+            'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'"})
 
     def home(self, session):
         if self.command != 'GET':
@@ -877,7 +879,7 @@ class Handler(BaseHTTPRequestHandler):
                                 remaining, session.pop('home_error', False))
         self.send(200, page.encode(), {'Content-Type': 'text/html; charset=utf-8',
             'Content-Security-Policy': f"default-src 'none'; style-src 'nonce-{nonce}'; script-src 'nonce-{nonce}'; "
-                                       "img-src 'self' data: wow.zamimg.com; font-src data:; connect-src 'self'; "
+                                       "img-src 'self' data: wow.zamimg.com; font-src 'self' data:; connect-src 'self'; "
                                        "form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
             'Referrer-Policy': 'no-referrer', 'Cross-Origin-Resource-Policy': 'same-origin'})
 
@@ -970,6 +972,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(204, headers=headers)
         if not self.same_origin() or self.headers.get('Sec-Fetch-Site', 'none') not in ('none', 'same-origin'):
             return self.send(403)
+        if self.path == '/kai.ttf':
+            try:
+                return self.send(200, (home_page.ROOT / 'site/assets/gkai00mp.ttf').read_bytes(),
+                                 {'Content-Type': 'font/ttf', 'Cache-Control': 'private, max-age=86400'})
+            except OSError:
+                return self.send(404)
         if chosen := CONNECT_LANGUAGE.fullmatch(self.path):
             session, _ = self.review(CONNECT_REVIEW.fullmatch(chosen[1])[1])
             return self.set_language(session, chosen[2], chosen[1])
@@ -1043,7 +1051,7 @@ class Handler(BaseHTTPRequestHandler):
         page = render(t, found, message, nonce, True, pending, candidates, ticket, csrf=session['csrf'], expires=remaining,
                       approving=approving, status=status, step=step).encode()
         self.send(200, page, {'Content-Type': 'text/html; charset=utf-8',
-                              'Content-Security-Policy': f"default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-{nonce}'; "
+                              'Content-Security-Policy': f"default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; script-src 'nonce-{nonce}'; "
                                                          "form-action 'self'; frame-ancestors 'none'; base-uri 'none'"})
 
     do_HEAD = do_GET
@@ -1104,7 +1112,7 @@ class Handler(BaseHTTPRequestHandler):
         return self.send(status, render_connect(t, title, body, head).encode(), {
             'Content-Type': 'text/html; charset=utf-8',
             'Referrer-Policy': 'origin' if cloud else 'same-origin',
-            'Content-Security-Policy': f"default-src 'none'; style-src 'unsafe-inline'; script-src {script}; "
+            'Content-Security-Policy': f"default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; script-src {script}; "
                                        f"{connect_src}form-action 'self' {cloud}; frame-ancestors 'none'; base-uri 'none'",
             **({'Set-Cookie': cookie} if cookie else {}),
         })

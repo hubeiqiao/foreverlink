@@ -10,7 +10,7 @@ import {dirname, join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 
 // Everything that ends up in the program or builds it, except the bundled addon: setup never puts that over a newer one.
-export const INPUTS = ['companion/', 'installer/', 'data/forever_content.json', 'data/data-catalog.json', 'public/icon.png', 'site/assets/hero.jpg', 'site/assets/cinzel.woff2', 'site/assets/Cinzel-OFL.txt', 'site/assets/kai.woff2', 'site/assets/Kai-OFL.txt', 'site/public/logos/', 'tools/sign-macos.sh', 'examples/forever.config.example.json', 'public/favicon.ico']
+export const INPUTS = ['companion/', 'installer/', 'data/forever_content.json', 'data/data-catalog.json', 'public/icon.png', 'site/assets/hero.jpg', 'site/assets/cinzel.woff2', 'site/assets/Cinzel-OFL.txt', 'site/assets/gkai00mp.ttf', 'site/assets/ARPHICPL.TXT', 'site/public/logos/', 'tools/sign-macos.sh', 'examples/forever.config.example.json', 'public/favicon.ico']
 const VERSION_FILE = 'data/helper-release.json'
 
 export function planHelper({cwd = process.cwd(), published, tag}) {

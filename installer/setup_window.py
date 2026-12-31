@@ -69,6 +69,27 @@ def public_link(zh, page):
     return 'https://wowforeverlink.com' + ('/zh' if zh else '') + '/' + page
 
 
+def load_font(path):
+    """Make a font available to this process only. Nothing is installed on the computer."""
+    import ctypes
+    try:
+        if sys.platform == 'win32':
+            ctypes.windll.gdi32.AddFontResourceExW(str(path), 0x10, 0)  # FR_PRIVATE
+        elif sys.platform == 'darwin':
+            cf = ctypes.CDLL('/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation')
+            ct = ctypes.CDLL('/System/Library/Frameworks/CoreText.framework/CoreText')
+            cf.CFURLCreateFromFileSystemRepresentation.restype = ctypes.c_void_p
+            cf.CFURLCreateFromFileSystemRepresentation.argtypes = ctypes.c_void_p, ctypes.c_char_p, ctypes.c_long, ctypes.c_bool
+            ct.CTFontManagerRegisterFontsForURL.argtypes = ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p
+            cf.CFRelease.argtypes = ctypes.c_void_p,
+            name = str(path).encode()
+            if url := cf.CFURLCreateFromFileSystemRepresentation(None, name, len(name), False):
+                ct.CTFontManagerRegisterFontsForURL(url, 1, None)  # kCTFontManagerScopeProcess
+                cf.CFRelease(url)
+    except (AttributeError, OSError):
+        pass  # The system's own Kai face remains.
+
+
 class Window:
     def __init__(self, root, setup, t, *, remove=False):
         from tkinter import PhotoImage, ttk
@@ -88,11 +109,12 @@ class Window:
         self.root.bind('<Escape>', lambda _: self.close())
         # Use real buttons, checkboxes and focus rings, including at non-default display scales.
         from tkinter import font
-        # The Chinese game client is set in a Kai face. Windows and macOS each bring their own.
+        # The Chinese game client is set in an Arphic Kai face; its free sibling comes with the installer.
+        load_font(setup.PAYLOAD / 'site/assets/gkai00mp.ttf')
         families = set(font.families(root))
         system = font.nametofont('TkDefaultFont').actual('family')
         self.faces = {zh: next((name for name in names if name in families), system) for zh, names in (
-            (True, ('KaiTi', 'Kaiti SC', 'STKaiti', 'Songti SC')), (False, ('Palatino Linotype', 'Palatino', 'Georgia')))}
+            (True, ('AR PL KaitiM GB', '文鼎ＰＬ简中楷', 'KaiTi', 'Kaiti SC', 'STKaiti', 'Songti SC')), (False, ('Palatino Linotype', 'Palatino', 'Georgia')))}
         self.style = style = ttk.Style(root)
         if 'clam' in style.theme_names():
             style.theme_use('clam')

@@ -199,7 +199,7 @@ class PairingPageTests(Settings):
         self.assertEqual(self.call('GET', target)[0].status, 403)
         self.cookie = cookie.split(';', 1)[0]
 
-    def call(self, method, path, headers=None, host=None, body=b''):
+    def call(self, method, path, headers=None, host=None, body=b'', raw=False):
         connection = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
         self.addCleanup(connection.close)
         connection.putrequest(method, path, skip_host=True)
@@ -213,7 +213,8 @@ class PairingPageTests(Settings):
         connection.putheader('Content-Length', str(len(body)))
         connection.endheaders(body)
         response = connection.getresponse()
-        return response, response.read().decode()
+        page = response.read()
+        return response, page if raw else page.decode()
 
     def press(self, path='/code', headers=None):
         own = {'Origin': f'http://127.0.0.1:{self.port}', 'Sec-Fetch-Site': 'same-origin'}
@@ -318,6 +319,20 @@ class PairingPageTests(Settings):
                                {'name': '<Alt>', 'level': 15, 'job': 'DRUID', 'synced_at': None}],
                 'apps': [{'name': 'ChatGPT', 'connected_at': now * 1000}], 'received': {'bags': (now - 30) * 1000},
                 'linked_computers': 2, 'latest_helper': '0.0.0', 'latest_addon': '0.0.0', 'secret': TOKEN}
+
+    def test_chinese_pages_bring_the_game_style_font(self):
+        response, body = self.call('GET', '/kai.ttf', raw=True)
+        self.assertEqual((response.status, response.getheader('Content-Type')), (200, 'font/ttf'))
+        self.assertEqual(hashlib.sha256(body).hexdigest(),
+                         '61519fb9bdda4a1a3aa02a12cbb76c2ef897ce879775d7ea2265d0a65fe54d16')
+        summary = self.home_fixture()
+        for lang, used in (('zh', True), ('en', False)):
+            for path in ('/', '/pair'):
+                with patch('cloud_client.cloud_request', return_value=summary):
+                    self.call('GET', f'{path}?lang={lang}')
+                    response, page = self.call('GET', path)
+                self.assertEqual('src:url(/kai.ttf)' in page, used, (lang, path))
+                self.assertIn("font-src 'self'", response.getheader('Content-Security-Policy'))
 
     def test_portal_catalog_and_presets(self):
         import home_page

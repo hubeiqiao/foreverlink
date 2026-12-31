@@ -870,9 +870,8 @@ placeholder="{t('What went wrong, or what would you like?', '遇到了什么问�
     icon_src = asset('public/icon.png', 'image/png')
     css = CSS.replace('@HERO@', asset('site/assets/hero.jpg', 'image/jpeg')).replace('@FONT@', asset(
         'site/assets/cinzel.woff2', 'font/woff2')).replace('@ICON@', icon_src)
-    # The Chinese game client is set in a Kai face, which many computers do not have.
     if zh:
-        css = '@font-face{font-family:Kai;src:url(' + asset('site/assets/kai.woff2', 'font/woff2') + ')}' + css
+        css = CHINESE_FONT + css
     return f"""<!doctype html><html lang="{lang}"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="img-src 'self' data: https://wow.zamimg.com">
@@ -1039,6 +1038,12 @@ $('#copy').onclick = async () => {
 }
 """
 
+
+# The Chinese game client is set in an Arphic Kai face. Arphic's free Kai is the same design, drawn like the game:
+# never thickened, with a hard shadow. Latin letters and digits keep the page's own faces.
+CHINESE_FONT = ('@font-face{font-family:Kai;src:url(/kai.ttf);unicode-range:U+2010-2027,U+3000-303F,U+4E00-9FFF,U+FF00-FFEF}'
+                ':root{font-synthesis:none}')
+CHINESE_FACE = '"Palatino Linotype",Palatino,Kai,KaiTi,"Kaiti SC","Songti SC",serif'
 
 CSS = r"""
 @font-face{font-family:Cinzel;src:url(@FONT@);font-weight:400 900}
@@ -1257,7 +1262,7 @@ dialog form{margin:18px 6px 8px}
 .letter details{order:1;margin-bottom:0}
 .letter summary{color:#4a2c10}
 .letter summary:hover{color:#211103}
-:lang(en) .say h1{font-size:1.3rem}:lang(en) .sl{font-size:1rem;width:116px}
+:lang(zh) .say h1{font-weight:500}:lang(en) .say h1{font-size:1.3rem}:lang(en) .sl{font-size:1rem;width:116px}
 .letter textarea{padding:0}
 #diagnostics{font-size:.95rem}
 .letter :focus-visible{outline-color:#643d15}

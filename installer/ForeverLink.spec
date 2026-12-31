@@ -17,7 +17,7 @@ payload += [
 ]
 
 for name in ('site/assets/hero.jpg', 'site/assets/cinzel.woff2', 'site/assets/Cinzel-OFL.txt',
-             'site/assets/kai.woff2', 'site/assets/Kai-OFL.txt', 'public/icon.png',
+             'site/assets/gkai00mp.ttf', 'site/assets/ARPHICPL.TXT', 'public/icon.png',
              'site/public/logos/doubao.png', 'site/public/logos/kimi.png', 'site/public/logos/qwenwork.png',
              'site/public/logos/workbuddy.svg'):
     asset = root / name
