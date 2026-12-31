@@ -6,7 +6,8 @@ python3 -m venv "$RUNNER_TEMP/build-python"
 python="$RUNNER_TEMP/build-python/bin/python"
 "$python" -m pip install --require-hashes -r installer/requirements-build.txt
 "$python" -m PyInstaller --clean --noconfirm installer/ForeverLink.spec
-lipo dist/ForeverLinkSetup-macos -verify_arch arm64 x86_64
+# The lipo in Xcode 27 accepts one architecture per call.
+for arch in arm64 x86_64; do lipo dist/ForeverLinkSetup-macos -verify_arch "$arch"; done
 
 stage=$(mktemp -d "$RUNNER_TEMP/app.XXXXXXXX")
 app="$stage/ForeverLink.app"

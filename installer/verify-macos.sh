@@ -22,7 +22,7 @@ app="$mount/ForeverLink.app"
 [[ -d "$app" && ! -L "$app" ]]
 verify_signature "$app"
 spctl -a -t execute "$app"
-lipo "$app/Contents/MacOS/ForeverLink" -verify_arch arm64 x86_64
+for arch in arm64 x86_64; do lipo "$app/Contents/MacOS/ForeverLink" -verify_arch "$arch"; done
 plist="$app/Contents/Info.plist"
 version=$(python3 -c 'import json; print(json.load(open("data/helper-release.json"))["version"])')
 [[ $(plutil -extract CFBundleIdentifier raw "$plist") == com.wowforeverlink.ForeverLink ]]
@@ -31,7 +31,7 @@ version=$(python3 -c 'import json; print(json.load(open("data/helper-release.jso
 key=$(plutil -extract SUPublicEDKey raw "$plist" 2>/dev/null || true)
 [[ "$key" == "${FOREVERLINK_UPDATE_PUBLIC_KEY:-}" ]]
 if [[ -n "$key" ]]; then
-  lipo "$app/Contents/MacOS/ForeverLinkUpdate" -verify_arch arm64 x86_64
+  for arch in arm64 x86_64; do lipo "$app/Contents/MacOS/ForeverLinkUpdate" -verify_arch "$arch"; done
   [[ $(plutil -extract SUFeedURL raw "$plist") == "https://wowforeverlink.com/updates/mac/$version.xml" ]]
   for setting in SUEnableAutomaticChecks SUAllowsAutomaticUpdates SUSendProfileInfo SUAllowsKeyRotationBeforeExtraction; do
     [[ $(plutil -extract "$setting" raw "$plist") == false ]]
