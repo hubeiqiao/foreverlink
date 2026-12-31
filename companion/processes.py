@@ -17,6 +17,10 @@ import threading
 import time
 
 CREATE_NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0x08000000)
+if getattr(sys, 'frozen', False):
+    # Whatever this app starts can start the app again: a window, the updater, a browser. That copy must unpack its own
+    # files. Otherwise it runs from this one's temporary folder, which is deleted when this one ends.
+    os.environ['PYINSTALLER_RESET_ENVIRONMENT'] = '1'
 SID = re.compile(rb'S-1-(?:\d+-)+\d+')
 
 
@@ -28,12 +32,6 @@ def hidden(options):
 
 def run(args, **options):
     return subprocess.run(args, **hidden(options))
-
-
-def fresh_env():
-    """A copy of the app that this one starts unpacks itself. Otherwise it uses this one's temporary folder, which is
-    deleted when this one ends."""
-    return {**os.environ, 'PYINSTALLER_RESET_ENVIRONMENT': '1'}
 
 
 def launch_window(args, **options):

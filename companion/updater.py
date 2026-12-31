@@ -2,7 +2,6 @@
 import base64
 import ctypes
 import json
-import os
 from pathlib import Path
 import platform
 import plistlib
@@ -87,8 +86,7 @@ def _start_windows():
     if not handle:
         return None
     try:
-        child = processes.launch_window([sys.executable, '--check-update', name],
-                                 env={**os.environ, 'PYINSTALLER_RESET_ENVIRONMENT': '1'})
+        child = processes.launch_window([sys.executable, '--check-update', name])
         for _ in range(150):
             if kernel.WaitForSingleObject(handle, 100) == 0:
                 return child
@@ -135,7 +133,7 @@ def windows_main(event):
         try:
             if Path(path).suffix.lower() != '.exe':
                 return -1
-            processes.launch_window([path, '--update'], env={**os.environ, 'PYINSTALLER_RESET_ENVIRONMENT': '1'})
+            processes.launch_window([path, '--update'])
             return 1
         except (ValueError, OSError):
             return -1

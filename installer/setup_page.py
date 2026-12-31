@@ -19,7 +19,6 @@ import webbrowser
 
 import home_page
 import pair_page
-import processes
 from installer import setup_window
 from installer.setup_window import public_link, words
 
@@ -410,7 +409,7 @@ def app_window(url):
     if sys.platform != 'darwin' or not getattr(sys, 'frozen', False) or not binary.is_file():
         return None
     try:
-        return subprocess.Popen([str(binary), url], stdin=subprocess.DEVNULL, start_new_session=True, env=processes.fresh_env())
+        return subprocess.Popen([str(binary), url], stdin=subprocess.DEVNULL, start_new_session=True)
     except OSError:
         return None
 
