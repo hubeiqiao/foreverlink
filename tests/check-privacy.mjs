@@ -23,6 +23,7 @@ test('every play record is named on both privacy pages', () => {
 })
 test('slots, scanned gear and failed reads are named too', () => {
   for (const [english, chinese] of [[/bag or bank slot/, /背包或银行的哪一格/], [/gear listed in your own auction house scans/, /扫描拍卖行时列出的装备/],
+    [/items on your key ring/, /钥匙链里的物品/], [/how many item requests that took/, /请求了多少次物品数据/],
     [/could not be read/, /读取失败/], [/counts its own chat suggestions/, /统计它自己在聊天里的提醒/],
     [/your own boss fights/, /你自己的首领战/], [/your ordinary fights/, /以外的普通战斗/], [/each of your recipes requires/, /每个配方需要的/],
     [/whether that meter is on/, /伤害统计是否开启/], [/how far reading that gear got/, /装备读取到哪一步/],

@@ -81,6 +81,23 @@ test('gear sets name their items, empty names never pass', () => {
   assert.match(off.reason, /game/)
 })
 
+test('the equipment section names the saved gear sets and where their items are', () => {
+  const {equipment, savedGearSets, ...out} = detail('equipment')
+  assert.ok(equipment.length)
+  assert.deepEqual([savedGearSets.status, savedGearSets.as_of], ['known', iso(read)])
+  assert.deepEqual(savedGearSets.sets.map(set => [set.name, set.worn]), [['Fixture Raid', true], ['Fixture Fire', false]])
+  assert.match(savedGearSets.note, /section gearsets/)
+  assert.match(sources(out), /general\.log\/gearSets/)
+  const none = detail('equipment', live({gearSets: {usable: true, sets: []}})).savedGearSets
+  assert.deepEqual(none.sets, [])
+  assert.match(none.note, /no gear set/i)
+  // An addon that cannot read them is no proof that there are none.
+  const old = detail('equipment', live({}, {version: '0.4.60'})).savedGearSets
+  assert.deepEqual([old.status, old.sets], ['unknown', undefined])
+  assert.match(JSON.stringify(old), /0\.4\.66/)
+  assert.equal(detail('equipment', live({gearSets: {usable: false}})).savedGearSets.status, 'unavailable')
+})
+
 test('titles show the one in use and every known one', () => {
   const {titles, ...out} = detail('titles')
   assert.deepEqual([titles.status, titles.shown, titles.count, titles.known], ['known', 'the Fixture', 2, ['Corporal', 'the Fixture']])

@@ -16,6 +16,11 @@ The addon and the helper update by hand. ForeverLink Cloud updates by itself, so
 - When another addon provides prices through Auctionator’s API, ForeverLink only uses prices confirmed for the auction house you visited. Regional estimates no longer count as local quotes.
 - `/flk sync` now also sends vendor lists and bag slots again. The first login removes crafter names that addons before 0.4.80 kept in links in your local saved file. They were never uploaded.
 
+## Cloud, December 31, 2026
+
+- A question about your gear now also names the gear sets you saved in the game and says which one you wear.
+- 问装备时，AI 也会说出你在游戏里保存的套装，以及现在穿的是哪一套。
+
 ## Cloud, December 30, 2026
 
 - Larger auction batches now deduct returned units from repeat sales at each possible house and allow one missing daily low in the last 14 days.

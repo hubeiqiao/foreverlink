@@ -31,7 +31,7 @@ import {achievementDetail, isAchievementSection} from './achievements.mjs'
 import {eveningPlan} from './evening-plan.mjs'
 import {runRecap, weeklyRecap} from './recaps.mjs'
 import {growthDetail, growthPointer, isGrowthSection} from './growth.mjs'
-import {isPanelSection, panelDetail, panelSections, weaponEnchants} from './panels.mjs'
+import {isPanelSection, panelDetail, panelSections, savedGearSets, weaponEnchants} from './panels.mjs'
 import {isStatisticsSection, statisticsDetail} from './statistics.mjs'
 import {isVendorSection, vendorsDetail} from './vendors.mjs'
 import {isHistorySection, isLootSection, lootDetail, paceSummary, progressDetail} from './histories.mjs'
@@ -602,7 +602,8 @@ function queryTool(name, args, input, now, reference = null) {
       const stats = state?.stats ?? (record(saved?.data) ? {...saved.data, as_of: iso(saved.eventTime), src: 'Owner snapshot/ForeverLink/stats'} : null)
       if (stats) return {id, stats: {...stats, ...(score ? {gearScore: score} : {})}}
     }
-    if (field === 'equipment' && raw.weaponEnchants) return {id, equipment: raw.equipment, ...(score ? {gearScore: score} : {}), weaponEnchants: raw.weaponEnchants}
+    if (field === 'equipment' && raw.weaponEnchants) return {id, equipment: raw.equipment, ...(score ? {gearScore: score} : {}), weaponEnchants: raw.weaponEnchants,
+      savedGearSets: savedGearSets(liveChar)}
     if (isCollectionSection(field)) {
       const names = inventoryNames(d, cached, liveChar, db, args.lang)
       const lists = collectionLists(liveChar, field, db, args.lang, (item, seen) => names.name(item) ?? seen, args.offset)

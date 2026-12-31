@@ -61,6 +61,15 @@ function gearSets(c, nameOf) {
     ...(set.ignored?.length ? {ignoredSlots: set.ignored.map(slot => INV[slot])} : {})}))}
 }
 
+// Beside the worn gear: which sets the player saved in the game. Their items stay in the section gearsets.
+export function savedGearSets(c) {
+  const {sets, ...out} = gearSets(c, () => null)
+  if (!sets) return out
+  return {...out, sets: sets.map(({name, worn}) => ({name, worn})), note: sets.length
+    ? 'The items of each set are in character detail, section gearsets.'
+    : 'The player has saved no gear set in the game. Other gear in the bags or bank is no proof of a second set.'}
+}
+
 function titles(c) {
   const section = c?.sections?.titles
   if (!section) return missing(c, 'titles', LOGIN)
