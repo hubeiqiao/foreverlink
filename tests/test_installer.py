@@ -187,7 +187,7 @@ class InstallerTest(unittest.TestCase):
     def test_setup_names_the_privacy_policy_and_the_way_to_send_nothing(self):
         for lang, policy in (('en', 'https://mcp.wowforeverlink.com/privacy'), ('zh-CN', 'https://wowforeverlink.com/zh/privacy')):
             self.assertIn(policy, setup.TEXT[lang]['privacy'])
-            self.assertIn('--addon-only', setup.TEXT[lang]['privacy'])
+            self.assertNotIn('--addon-only', setup.TEXT[lang]['privacy'])
             self.assertRegex(setup.TEXT[lang]['privacy'], 'names and combat numbers of your group|BOSS 战也包含队友的名字')
 
     def test_frozen_mac_setup_registers_launch_agent_and_removes_its_shortcut(self):
@@ -202,7 +202,7 @@ class InstallerTest(unittest.TestCase):
         config = directory / 'forever.config.json'
         plist = self.root / 'Library/LaunchAgents' / (launch_agent.LABEL + '.plist')
         log = self.root / 'Library/Logs/forever-mcp/companion.log'
-        shortcut = self.root / 'Desktop/ForeverLink Pairing.command'
+        shortcut = self.root / 'Desktop/ForeverLink.app'
         domain = 'gui/501'
         output = StringIO()
 
@@ -230,7 +230,7 @@ class InstallerTest(unittest.TestCase):
             self.assertEqual(program.read_bytes(), downloads.read_bytes())
             if os.name != 'nt':  # Windows reports no POSIX execute bit
                 self.assertTrue(program.stat().st_mode & stat.S_IXUSR)
-            self.assertIn('--pair-page', shortcut.read_text(encoding='utf-8'))
+            self.assertIn('--pair-page', (shortcut / 'Contents/MacOS/ForeverLink').read_text(encoding='utf-8'))
             self.assertEqual(install.call_args.args[::2], (plist, domain))
             rendered = install.call_args.args[1]
             job = plistlib.loads(rendered)
@@ -530,7 +530,7 @@ class InstallerTest(unittest.TestCase):
         hint = '完全退出再重新启动' if language == 'zh-CN' else 'quit it completely and reopen it'
         self.assertEqual(hint in lines[-1], running)
         self.assertIn(t['start'], lines)
-        self.assertIn('ForeverLink Pairing', t['config'] + t['shortcut'])
+        self.assertNotIn('ForeverLink Pairing', t['config'] + t['shortcut'])
 
     def test_the_guide_opens_on_this_computer_when_the_website_cannot_be_reached(self):
         for reached, expected in ((True, 'https://wowforeverlink.com/#connect'), (False, None)):
@@ -569,20 +569,254 @@ class InstallerTest(unittest.TestCase):
         with patch.object(setup.processes, 'run', side_effect=PermissionError) as ps:
             self.assertFalse(setup.wow_running(platform='darwin', run=ps))
 
-    def test_console_waits_for_success_and_failure_only_for_interactive_windows_setup(self):
-        for status, windows, frozen, tty, dry_run in (
-            (0, True, True, True, False), (1, True, True, True, False),
-            (0, True, True, True, True), (1, True, True, False, False),
-            (1, False, True, True, False), (1, True, False, True, False),
-        ):
-            with self.subTest(status=status, windows=windows, frozen=frozen, tty=tty, dry_run=dry_run), \
-                    patch.object(setup.sys, 'platform', 'win32' if windows else 'darwin'), \
-                    patch.object(setup, 'FROZEN', frozen), \
-                    patch.object(setup.sys, 'stdin', SimpleNamespace(isatty=lambda: tty)), \
-                    patch.object(setup, 'messages', return_value=setup.TEXT['en']), \
-                    patch.object(setup, 'run_setup', return_value=status), patch('builtins.input') as prompt:
-                self.assertEqual(setup.main(['--dry-run'] if dry_run else []), status)
-                self.assertEqual(prompt.call_count, int(windows and frozen and tty and not dry_run))
+    def test_cloud_deletion_rejects_unowned_settings_before_stopping(self):
+        with patch.object(setup, 'permanent_home', return_value=self.root), \
+                patch.object(setup, 'read_owned_config', side_effect=PermissionError), \
+                patch.object(setup, 'pause_existing_companion') as pause, patch('cloud_client.manage_cloud') as manage:
+            with self.assertRaises(PermissionError):
+                setup.delete_account()
+            pause.assert_not_called()
+            manage.assert_not_called()
+
+    def test_cloud_deletion_is_an_independent_explicit_action(self):
+        with patch.object(setup, 'permanent_home', return_value=self.root), \
+                patch.object(setup, 'read_owned_config', return_value={'cloud_token': TOKEN}), \
+                patch.object(setup, 'pause_existing_companion') as pause, \
+                patch('cloud_client.manage_cloud') as manage, patch.object(setup, 'unlink_startup') as unlink:
+            setup.delete_account()
+            pause.assert_called_once()
+            manage.assert_called_once_with(self.root / setup.CONFIG, 'delete')
+            unlink.assert_not_called()
+
+    def test_setup_window_uses_the_selected_language_and_opens_only_public_links(self):
+        from installer.setup_window import public_link
+        for zh, suffix in ((False, ''), (True, '/zh')):
+            for page in ('data', 'privacy'):
+                self.assertEqual(public_link(zh, page), f'https://wowforeverlink.com{suffix}/{page}')
+
+    def test_app_reopen_failure_offers_repair_without_copying_anything(self):
+        with patch.object(setup.sys, 'platform', 'darwin'), patch.object(setup, 'FROZEN', True), \
+                patch.object(Path, 'home', return_value=self.root), \
+                patch.object(setup, 'current_app', return_value=setup.installed_app()), \
+                patch.object(setup, 'open_home', side_effect=OSError), patch.object(setup, 'messages', return_value=setup.TEXT['en']), \
+                patch.object(setup, 'run_window', return_value=0) as window:
+            self.assertEqual(setup.main([]), 0)
+            window.assert_called_once()
+            self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_configured_game_wins_over_automatic_detection(self):
+        game = self.make_game(self.root / 'Custom')
+        (self.root / setup.CONFIG).touch()
+        with patch.object(setup, 'permanent_home', return_value=self.root), \
+                patch.object(setup, 'read_owned_config', return_value={'wow_dir': str(game)}), \
+                patch.object(setup, 'discover_game', return_value=[]) as discover:
+            self.assertEqual(setup.configured_game(), game)
+            discover.assert_not_called()
+
+    def test_double_click_asks_first_and_flags_stay_silent(self):
+        with patch.object(setup, 'FROZEN', True), patch.object(setup.sys, 'platform', 'win32'), \
+                patch.object(setup, 'run_window', create=True, return_value=0) as window, \
+                patch.object(setup, 'run_setup', return_value=1) as silent, \
+                patch.object(setup, 'messages', return_value=setup.TEXT['en']):
+            self.assertEqual(setup.main([]), 0)
+            silent.assert_not_called()
+            self.assertEqual(setup.main(['--remove']), 0)
+            self.assertEqual(window.call_count, 2)
+            for flags in (['--dry-run'], ['--game', 'fixture'], ['--uninstall'], ['--addon-only'], ['--choose-account']):
+                self.assertEqual(setup.main(flags), 1)
+            self.assertEqual(window.call_count, 2)
+
+    def test_windowless_streams_are_ready_before_companion(self):
+        def background(args):
+            self.assertFalse(setup.sys.stderr.isatty())
+            setup.sys.stdout.flush()
+            return 4
+
+        with patch.object(setup.sys, 'stderr', None), patch.object(setup.sys, 'stdout', None), \
+                patch.object(setup, 'run_companion', side_effect=background):
+            self.assertEqual(setup.main(['--companion']), 4)
+            setup.sys.stderr.close()
+            setup.sys.stdout.close()
+
+    def test_consent_is_bilingual_and_separates_both_removal_choices(self):
+        from installer.setup_window import words
+        en, zh = words(False), words(True)
+        self.assertEqual(set(en), set(zh))
+        for text in (en, zh):
+            for key in ('install', 'update', 'addon_only', 'cancel', 'change', 'open', 'remove',
+                        'remove_addon', 'remove_data', 'cloud', 'privacy', 'data', 'disclosure', 'startup'):
+                self.assertTrue(text[key])
+            self.assertNotRegex(' '.join(text.values()), r'--|PowerShell|Terminal|终端|命令行')
+            self.assertIn('ChatGPT', text['disclosure'])
+        self.assertIn('登录', zh['startup'])
+        self.assertIn('客户端', zh['startup'])
+        self.assertIn('sign in', en['startup'])
+
+    def test_window_progress_waits_for_open_and_does_not_fall_back_to_another_game(self):
+        windows, exe, game = self.windows_setup()
+        progress = []
+        with patch.object(setup, 'register_uninstall') as register, redirect_stdout(StringIO()), \
+                patch.object(setup, 'pick_game', side_effect=AssertionError('unexpected prompt')):
+            self.assertEqual(setup.run_setup(str(game), False, False, setup.TEXT['en'], progress=progress.append), 0)
+            self.assertEqual(progress, list(setup.STEPS))
+            setup.open_guide.assert_not_called()
+            register.assert_called_once()
+            with self.assertRaises(setup.SetupFailure):
+                setup.run_setup(str(self.root / 'missing'), False, False, setup.TEXT['en'], progress=progress.append)
+
+    def test_shortcut_migrates_only_the_receipted_link(self):
+        import hashlib
+        desktop = self.root / 'Desktop'
+        desktop.mkdir()
+        old = desktop / 'ForeverLink Pairing.lnk'
+        old.write_bytes(b'legacy')
+        receipt = self.root / 'pair-shortcut.sha256'
+        receipt.write_text(hashlib.sha256(old.read_bytes()).hexdigest())
+        config = self.root / 'fixture-settings'
+        with patch.object(setup.pair_page, 'windows_shortcut', side_effect=lambda path, args: path.write_bytes(b'new')), \
+                patch.object(setup.pair_page, 'desktop_folder', return_value=desktop):
+            new = setup.pair_page.create_shortcut(config, 'win32', desktop)
+            self.assertEqual(new.name, 'ForeverLink.lnk')
+            self.assertFalse(old.exists())
+            old.write_bytes(b'unrelated')
+            new.write_bytes(b'custom')
+            self.assertIsNone(setup.pair_page.create_shortcut(config, 'win32', desktop))
+            setup.pair_page.remove_shortcut(config, 'win32')
+            self.assertEqual(old.read_bytes(), b'unrelated')
+            self.assertEqual(new.read_bytes(), b'custom')
+
+    def test_registration_belongs_to_current_user_and_never_runs_setup_on_remove(self):
+        registry = unittest.mock.MagicMock()
+        with patch.dict(setup.sys.modules, winreg=registry), patch.object(processes, 'windows_utility', system_utility):
+            setup.register_uninstall(self.root)
+        self.assertEqual(registry.CreateKey.call_args.args[0], registry.HKEY_CURRENT_USER)
+        self.assertTrue(registry.CreateKey.call_args.args[1].endswith(r'Uninstall\ForeverLink'))
+        values = {arg.args[1]: arg.args[-1] for arg in registry.SetValueEx.call_args_list}
+        self.assertEqual(values['Publisher'], 'ForeverLink')
+        self.assertEqual(values['DisplayName'], 'ForeverLink')
+        self.assertIn('ForeverLink-remove.js', values['UninstallString'])
+        self.assertIn('--remove', (self.root / 'ForeverLink-remove.js').read_text())
+
+    def test_remove_only_owned_files_and_never_game_saves(self):
+        windows, exe, game = self.windows_setup()
+        home = exe.parent
+        self.make_addon(game / 'Interface/AddOns/ForeverLink', '1.0', 'fixture')
+        other = game / 'Interface/AddOns/Other'
+        other.mkdir()
+        save = game / 'WTF/Account/Fixture/SavedVariables/ForeverLink.lua'
+        save.parent.mkdir(parents=True)
+        save.touch()
+        (home / 'pair-launch.key').touch()
+        (home / 'unrelated').touch()
+        (home / 'ForeverLink-start.js').touch()
+        windows.add_helper(exe)
+        setup.remove_install(game, remove_addon=False, remove_data=False)
+        self.assertTrue((home / 'pair-launch.key').is_file())
+        self.assertFalse((home / 'ForeverLink-start.js').exists())
+        self.assertTrue((game / 'Interface/AddOns/ForeverLink').exists())
+        self.assertIsNone(windows.task)
+        setup.remove_install(game, remove_addon=True, remove_data=True)
+        self.assertTrue((home / 'unrelated').is_file())
+        self.assertFalse((home / 'pair-launch.key').exists())
+        self.assertFalse((game / 'Interface/AddOns/ForeverLink').exists())
+        self.assertTrue(save.is_file())
+        self.assertTrue(other.is_dir())
+
+    @unittest.skipIf(os.name == 'nt', 'POSIX links')
+    def test_removal_rejects_redirected_addon_and_data(self):
+        windows, exe, game = self.windows_setup()
+        outside = self.root / 'Other'
+        self.make_addon(outside, '1.0', 'fixture')
+        for target in (game / 'Interface/AddOns/ForeverLink', exe.parent / '.forever-state'):
+            target.symlink_to(outside, target_is_directory=True)
+            with self.assertRaises(PermissionError):
+                setup.remove_install(game, remove_addon=True, remove_data=True)
+            self.assertTrue((outside / 'ForeverLink.lua').is_file())
+            target.unlink()
+
+    @unittest.skipIf(os.name == 'nt', 'Mac app bundle')
+    def test_app_install_update_rollback_shortcut_and_reopen(self):
+        app = self.root / 'Volume/ForeverLink.app'
+        binary = app / 'Contents/MacOS/ForeverLink'
+        binary.parent.mkdir(parents=True)
+        binary.write_bytes(b'first')
+        (app / 'Contents/Info.plist').write_bytes(plistlib.dumps({'CFBundleIdentifier': launch_agent.APP_ID}))
+        (self.root / 'Desktop').mkdir()
+        with patch.object(setup.sys, 'platform', 'darwin'), patch.object(setup, 'FROZEN', True), \
+                patch.object(Path, 'home', return_value=self.root), patch.object(setup.sys, 'executable', str(binary)), \
+                patch.object(setup, 'messages', return_value=setup.TEXT['en']), \
+                patch.object(setup, 'run_window', return_value=0) as window:
+            with setup.ExitStack() as cleanup, setup.ExitStack() as recovery:
+                installed = setup.install_app(app, recovery, cleanup)
+                recovery.pop_all()
+            target = self.root / 'Applications/ForeverLink.app'
+            self.assertEqual(installed, target)
+            link = setup.pair_page.create_shortcut(self.root / 'settings', 'darwin', executable=installed)
+            self.assertEqual(link.resolve(), target)
+            binary.write_bytes(b'update')
+            with setup.ExitStack() as cleanup, setup.ExitStack() as recovery:
+                setup.install_app(app, recovery, cleanup)
+                self.assertEqual((target / 'Contents/MacOS/ForeverLink').read_bytes(), b'update')
+            self.assertEqual((target / 'Contents/MacOS/ForeverLink').read_bytes(), b'first')
+            with patch.object(setup.sys, 'executable', str(target / 'Contents/MacOS/ForeverLink')), \
+                    patch.object(setup.pair_page, 'open_page', return_value=0) as page:
+                self.assertEqual(setup.main([]), 0)
+                page.assert_called_once()
+                window.assert_not_called()
+            setup.pair_page.remove_shortcut(self.root / 'settings', 'darwin')
+            self.assertFalse(link.is_symlink())
+        job = plistlib.loads(launch_agent.launchd_plist([str(binary), '--companion'], self.root / 'log'))
+        self.assertIn(launch_agent.APP_ID, job['AssociatedBundleIdentifiers'])
+
+    @unittest.skipIf(os.name == 'nt', 'Mac app bundle')
+    def test_app_migrates_source_shortcut_and_runs_signed_program_inside_bundle(self):
+        game = self.make_game(self.root / 'Custom')
+        bundle = self.root / 'Volume/ForeverLink.app'
+        binary = bundle / 'Contents/MacOS/ForeverLink'
+        binary.parent.mkdir(parents=True)
+        binary.write_bytes(b'fixture')
+        (bundle / 'Contents/Info.plist').write_bytes(plistlib.dumps({'CFBundleIdentifier': launch_agent.APP_ID}))
+        desktop = self.root / 'Desktop'
+        desktop.mkdir()
+        source_config = self.root / 'source/settings'
+        source_config.parent.mkdir()
+        import hashlib
+        old = desktop / 'ForeverLink Pairing.command'
+        old.write_bytes(b'legacy fixture shortcut')
+        source_config.with_name('pair-shortcut.sha256').write_text(hashlib.sha256(old.read_bytes()).hexdigest())
+        home = self.root / 'Library/Application Support/ForeverLink'
+        home.mkdir(parents=True)
+        previous = home / 'ForeverLink'
+        previous.write_bytes(b'old standalone program')
+        with patch.object(setup.sys, 'platform', 'darwin'), patch.object(setup, 'FROZEN', True), \
+                patch.object(Path, 'home', return_value=self.root), patch.object(setup.sys, 'executable', str(binary)), \
+                patch.object(setup.sys, 'frozen', True, create=True), patch.object(setup, 'wow_running', return_value=False), \
+                patch.object(setup, 'previous_job_config', return_value=source_config), \
+                patch.object(launch_agent, 'install_launchd') as start, patch.object(launch_agent, 'remove_launchd'), \
+                patch.object(setup, 'open_guide', side_effect=AssertionError('must wait for Open')), redirect_stdout(StringIO()):
+            self.assertEqual(setup.run_setup(str(game), False, False, setup.TEXT['en'], progress=lambda _: None), 0)
+            job = plistlib.loads(start.call_args.args[1])
+            target = setup.installed_app() / 'Contents/MacOS/ForeverLink'
+            self.assertEqual(job['ProgramArguments'][0], str(target))
+            self.assertFalse(previous.exists())
+            self.assertFalse(old.exists())
+            self.assertTrue((desktop / 'ForeverLink.app').is_symlink())
+            self.assertTrue(target.is_file())
+            setup.remove_install(game, remove_addon=False, remove_data=False)
+            self.assertFalse(setup.installed_app().exists())
+            self.assertTrue((home / setup.CONFIG).exists())
+            self.assertTrue((game / 'Interface/AddOns/ForeverLink').is_dir())
+
+    def test_catalog_is_copied_when_available(self):
+        payload = self.root / 'payload'
+        for rel in (setup.EXAMPLE, 'data/forever_content.json', 'data/helper-release.json', 'data/data-catalog.json'):
+            (payload / rel).parent.mkdir(parents=True, exist_ok=True)
+            (payload / rel).write_text('{}')
+        dest = self.root / 'home'
+        dest.mkdir()
+        with patch.object(setup, 'PAYLOAD', payload):
+            setup.copy_payload(dest)
+        self.assertTrue((dest / 'data/data-catalog.json').exists())
 
     def test_windows_ui_language_takes_priority_over_process_locale(self):
         for lang_id, expected in ((0x0804, 'zh-CN'), (0x0404, 'zh-CN'), (0x0409, 'en')):
@@ -728,7 +962,7 @@ class InstallerTest(unittest.TestCase):
                 for word in words:
                     self.assertIn(word, errors)
                 self.assertNotIn('Error', errors)
-                self.assertEqual(errors.strip(), setup.ctypes.windll.user32.MessageBoxW.call_args.args[1])
+                setup.ctypes.windll.user32.MessageBoxW.assert_not_called()
                 self.assertEqual(windows.alive(*old), list(old))
                 self.assertEqual((exe.read_bytes(), windows.log[-1]), (b'old program', '/Run'))
                 self.doCleanups()
@@ -884,7 +1118,9 @@ class ElevatedSetupTest(unittest.TestCase):
         task = ET.fromstring(launch_agent.windows_task(args, Path('companion.log'), sid, install=True, elevated=True))
         self.assertIn(f'(A;;FA;;;{sid})', task.findtext('./{*}RegistrationInfo/{*}SecurityDescriptor'))
         plain = ET.fromstring(launch_agent.windows_task(args, Path('companion.log'), sid, install=True))
-        self.assertIsNone(plain.find('./{*}RegistrationInfo'))
+        self.assertIsNone(plain.find('./{*}RegistrationInfo/{*}SecurityDescriptor'))
+        self.assertEqual(plain.findtext('./{*}RegistrationInfo/{*}Author'), 'ForeverLink')
+        self.assertIn('ForeverLink', plain.findtext('./{*}RegistrationInfo/{*}Description'))
 
 
 if __name__ == '__main__':

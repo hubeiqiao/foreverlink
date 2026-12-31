@@ -1,5 +1,6 @@
 # -*- mode: python ; coding: utf-8 -*-
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -12,9 +13,16 @@ payload += [
     (str(root / 'addon' / 'ForeverLink'), 'addon/ForeverLink'),
     (str(root / 'data' / 'forever_content.json'), 'data'),
     (str(root / 'data' / 'helper-release.json'), 'data'),
+    (str(root / 'public' / 'icon.png'), 'public'),
     (str(root / 'examples' / 'forever.config.example.json'), 'examples'),
 ]
 
+catalog = root / 'data' / 'data-catalog.json'
+if catalog.is_file():
+    payload.append((str(catalog), 'data'))
+elif os.environ.get('FOREVERLINK_RELEASE') == '1':
+    raise SystemExit('A release requires data/data-catalog.json')
+payload.append((str(root / 'installer' / 'ForeverLink-remove.js'), 'installer'))
 windows_resources = {}
 if sys.platform == 'win32':
     from PyInstaller.utils.win32.versioninfo import (
@@ -36,7 +44,7 @@ if sys.platform == 'win32':
                 StringFileInfo([StringTable('040904B0', [
                     StringStruct('CompanyName', 'ForeverLink'),
                     StringStruct('ProductName', 'ForeverLink'),
-                    StringStruct('FileDescription', 'ForeverLink Setup and helper'),
+                    StringStruct('FileDescription', 'ForeverLink'),
                     StringStruct('FileVersion', version),
                     StringStruct('ProductVersion', version),
                     StringStruct('OriginalFilename', 'ForeverLinkSetup.exe'),
@@ -49,9 +57,9 @@ if sys.platform == 'win32':
 
 analysis = Analysis(
     [str(root / 'installer' / 'foreverlink_setup.py')],
-    pathex=[str(companion)],
+    pathex=[str(companion), str(root)],
     datas=payload,
-    excludes=['cbor2', 'tkinter'] if mac else ['cbor2'],
+    excludes=['cbor2'],
 )
 # The helper's own modules run from the readable files in payload, where their __file__ leads to the data folder.
 # PyInstaller only reads them to find what they import, so they are not packed a second time.
@@ -64,7 +72,9 @@ exe = EXE(
     [],
     name='ForeverLinkSetup-macos' if mac else 'ForeverLinkSetup',
     target_arch='universal2' if mac else None,
-    console=True,
+    console=mac,  # The legacy Mac script still needs stdio. Finder does not start a shell.
+    codesign_identity=os.environ.get('FOREVERLINK_IDENTITY') if mac else None,
+    entitlements_file=str(root / 'installer' / 'macos.entitlements') if mac and os.environ.get('FOREVERLINK_IDENTITY') else None,
     debug=False,
     upx=False,
     **windows_resources,

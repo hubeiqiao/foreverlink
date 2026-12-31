@@ -9,11 +9,13 @@ import {dirname, join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 
 // Everything that ends up in the program or builds it, except the bundled addon: setup never puts that over a newer one.
-export const INPUTS = ['companion/', 'installer/', 'data/forever_content.json', 'examples/forever.config.example.json', 'public/favicon.ico']
+export const INPUTS = ['companion/', 'installer/', 'data/forever_content.json', 'data/data-catalog.json', 'public/icon.png', 'tools/sign-macos.sh', 'examples/forever.config.example.json', 'public/favicon.ico']
 const VERSION_FILE = 'data/helper-release.json'
 
 export function planHelper({cwd = process.cwd(), published, tag}) {
   const git = (...args) => spawnSync('git', args, {cwd, encoding: 'utf8'})
+  if (tag && git('cat-file', '-e', 'HEAD:data/data-catalog.json').status !== 0)
+    throw new Error('A release requires data/data-catalog.json.')
   const show = ref => {
     const {status, stdout, stderr} = git('show', `${ref}:${VERSION_FILE}`)
     if (status) throw new Error(`Could not read ${VERSION_FILE} at ${ref}: ${stderr.trim()}`)
