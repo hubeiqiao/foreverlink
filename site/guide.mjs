@@ -1,10 +1,9 @@
 // Web setup follows the cloud consent and local helper labels.
 import {player} from './player.mjs'
-export const macCommand = 'curl -fsSL https://wowforeverlink.com/mac | bash'
 
 const copyLabels = {
-  en: {copy: 'Copy', copied: 'Copied', shortcuts: 'custom instructions', url: 'server URL', mac: 'Mac install command', deploy: 'Cloudflare deploy commands', upload: 'companion upload commands', source: 'local setup commands', stdio: 'local MCP configuration'},
-  zh: {copy: '复制', copied: '已复制', shortcuts: '自定义指令', url: '服务器地址', mac: 'Mac 安装命令', name: '连接器名称', kimi: 'Kimi 插件提示词', json: 'WorkBuddy JSON 配置', deploy: 'Cloudflare 部署命令', upload: 'ForeverLink 客户端上传命令', source: '本地安装命令', stdio: '本地 MCP 配置'},
+  en: {copy: 'Copy', copied: 'Copied', shortcuts: 'custom instructions', url: 'server URL', deploy: 'Cloudflare deploy commands', upload: 'companion upload commands', source: 'local setup commands', stdio: 'local MCP configuration'},
+  zh: {copy: '复制', copied: '已复制', shortcuts: '自定义指令', url: '服务器地址', name: '连接器名称', kimi: 'Kimi 插件提示词', json: 'WorkBuddy JSON 配置', deploy: 'Cloudflare 部署命令', upload: 'ForeverLink 客户端上传命令', source: '本地安装命令', stdio: '本地 MCP 配置'},
 }
 const escapeText = text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;')
 
@@ -392,6 +391,11 @@ const addonArt = a => `<div class="addon-art" aria-hidden="true">
 
 const arrowLink = (href, label) => `<a class="host-link" href="${href}">${label} <span aria-hidden="true">→</span></a>`
 
+export function setupScene(id, lang, macGlyph) {
+  const mac = id === 'download' ? `<span class="mac-download" aria-hidden="true"><span class="btn gold">${macGlyph}${lang === 'zh' ? '下载 Mac 版' : 'Download for Mac'}</span>ForeverLink-macos.dmg</span>` : ''
+  return `<span class="scene scene-${id}"><img src="${pictureSrc(id, lang)}" width="1024" height="512" alt="" loading="lazy">${mac}</span>`
+}
+
 export function addonFlow(lang, {home, downloads, glyphs, sites, releases, labels}) {
   const a = addonCopy[lang]
   const get = `<div class="addon-get"><a class="btn gold" href="${downloads.windows}">${glyphs.windows}<span>${labels.windows}</span></a><a class="btn ghost" href="${downloads.mac}">${glyphs.mac}<span>${labels.mac}</span></a></div>`
@@ -400,13 +404,13 @@ export function addonFlow(lang, {home, downloads, glyphs, sites, releases, label
     <ul class="addon-sites">${sites.map(({id, name, href}) => `<li><a href="${href}" rel="noopener"><img src="/guide/addon-${id}.webp" width="36" height="36" alt="" loading="lazy"><span>${name}<i aria-hidden="true"> ↗</i></span></a></li>`).join('')}</ul>
     ${disclosure(a.manual, a.manualLines(releases))}
   </div>`
-  const scene = (id, href, mac) => `<a class="addon-scene" href="${href}" tabindex="-1" aria-hidden="true"><span class="scene scene-${id}"><img src="${pictureSrc(id, lang)}"${mac ? ` data-mac="/guide/mac1-${lang}.webp"` : ''} width="1024" height="512" alt="" loading="lazy"></span></a>`
+  const scene = (id, href) => `<a class="addon-scene" href="${href}" tabindex="-1" aria-hidden="true">${setupScene(id, lang, glyphs.mac)}</a>`
   const voice = player(lang, {cls: 'addon-voice'})
   return `<section class="guide-step addon-flow" id="addon">
     <div class="addon-head"><h2>${a.title}</h2><p>${a.line}</p></div>
     ${block({title: a.get, line: a.getLine, aside: get, visual: siteCard})}
     ${block({title: a.enable, line: a.enableLine, aside: `<p class="block-note">${a.enableNote}</p>`, visual: addonArt(a)})}
-    ${block({title: a.client, line: a.clientLine, aside: arrowLink('#install', a.clientAction), visual: scene('download', '#install', true)})}
+    ${block({title: a.client, line: a.clientLine, aside: arrowLink('#install', a.clientAction), visual: scene('download', '#install')})}
     ${block({title: a.connect, line: a.connectLine, aside: arrowLink('#app-chatgpt', a.connectAction), visual: scene('chatgpt', '#app-chatgpt')})}
     ${block({title: a.voice, line: a.voiceLine, aside: arrowLink(home, a.voiceAction), visual: voice, cls: 'addon-last'})}
   </section>`
@@ -423,11 +427,10 @@ export const guideCopy = {
     os: 'Operating system',
     install: 'Install <em>ForeverLink</em>',
     why: 'Addons can’t go online, so the client passes your character data to your AI.',
-    windows: 'Open <strong>ForeverLinkSetup.exe</strong>. If SmartScreen appears, click <strong>More info</strong> → <strong>Run anyway</strong>.',
+    windows: 'Open <strong>ForeverLinkSetup.exe</strong>. The installer is unsigned. Check the filename and source under <strong>More info</strong>. Choose <strong>Run anyway</strong> only if you trust it. Stop if antivirus blocks it.',
     windowsButton: 'Download ForeverLinkSetup.exe',
     windowsArt: 'Windows SmartScreen highlights More info and Run anyway',
-    mac: 'Press <strong>⌘ Space</strong> to find Terminal. Open it, paste this command and press <strong>Return</strong>.',
-    macArt: 'Spotlight search shows how to open Terminal',
+    mac: 'Open <strong>ForeverLink-macos.dmg</strong> and double-click ForeverLink.',
     restart: 'If WoW was open during setup, quit it completely and reopen it. Then log in to the character you want to connect and type <code>/reload</code>.',
     stuck: 'Stuck?',
     trouble: ['Character missing? Log in to the character you want to connect and type <code>/reload</code>.',
@@ -444,11 +447,10 @@ export const guideCopy = {
     os: '操作系统',
     install: '安装 <em>ForeverLink 客户端</em>',
     why: '插件不能联网，要靠客户端把角色数据交给 AI。',
-    windows: '打开 <strong>ForeverLinkSetup.exe</strong>。如果弹出安全提示，点<strong>「更多信息」</strong>→<strong>「仍要运行」</strong>。',
+    windows: '打开 <strong>ForeverLinkSetup.exe</strong>。安装程序没有数字签名。如有提示，点<strong>「更多信息」</strong>核对文件名和来源。只有信任该文件时才选择<strong>「仍要运行」</strong>。如果杀毒软件拦截，请停止安装。',
     windowsButton: '下载 ForeverLinkSetup.exe',
     windowsArt: 'Windows 安全提示中的「更多信息」和「仍要运行」按钮',
-    mac: '按 <strong>⌘ 空格</strong> 搜索并打开「终端」，粘贴命令后按<strong>回车</strong>。',
-    macArt: '在 Spotlight 中搜索并打开「终端」',
+    mac: '打开 <strong>ForeverLink-macos.dmg</strong>，双击 ForeverLink。',
     restart: '如果安装时游戏开着，请完全退出再重开。然后登录要连接的角色，输入 <code>/reload</code>。',
     stuck: '卡住了？',
     trouble: ['没找到角色？登录要连接的角色，输入 <code>/reload</code>。',
@@ -468,14 +470,14 @@ export function guideBody(t, {ids, mcpUrl, appHref, logos, feedback, os = 'windo
   return `<main class="wrap guide">
   <div class="guide-intro"><h1>${g.heading}</h1>
     <nav class="guide-map">${['install', 'guide-assistant', 'guide-ask'].map((id, i) => `<a href="#${id}">${g.links[i]}</a>`).join('')}</nav>
-    <p class="quiet-links"><a href="#addon">${addonCopy[lang].link}</a><a href="${t.path}?source=armory#start">${g.armory}</a><a href="${t.path}#hosting">${g.hosting}</a></p></div>
+    <p class="quiet-links"><a href="${lang === 'en' ? '/data' : '/zh/data'}">${lang === 'en' ? 'What ForeverLink reads' : 'ForeverLink 会读取什么'}</a><a href="#addon">${addonCopy[lang].link}</a><a href="${t.path}?source=armory#start">${g.armory}</a><a href="${t.path}#hosting">${g.hosting}</a></p></div>
   <section class="guide-film" id="film">${filmBlock(lang)}</section>
   <section class="guide-step tabs" id="install" role="group" aria-label="${g.os}">
     ${['windows', 'mac'].map(id => `<input class="sr" type="radio" name="os" id="os-${id}"${id === os ? ' checked' : ''}>`).join('')}
     <div class="tablist os"><label for="os-windows">Windows</label><label for="os-mac">Mac</label></div>
     <div class="panels">
       <div class="panel p-windows">${block({tag: 'h2', title: g.install, line: `${g.why}<br>${g.windows}`, aside: `<a class="btn gold" href="/download/windows">${g.windowsButton}</a>${restart}`, visual: `<div class="smartscreen-art"><img src="/guide/install-${lang}.webp" width="1024" height="512" alt="${g.windowsArt}"></div>`})}</div>
-      <div class="panel p-mac">${block({tag: 'h2', title: g.install, line: `${g.why}<br>${g.mac}`, aside: copyValue(lang, 'mac', macCommand, 'guide-code') + restart, visual: `<div class="shot">${guideShot('mac1', lang, g.macArt)}</div>`})}</div>
+      <div class="panel p-mac">${block({tag: 'h2', title: g.install, line: `${g.why}<br>${g.mac}`, aside: `<a class="btn gold" href="${addon.downloads.mac}">${addon.labels.mac}</a>${restart}`, visual: `<a class="release-line" href="${lang === 'en' ? '/data' : '/zh/data'}#updates">${addon.versions} · ${lang === 'en' ? 'How to update' : '如何更新'} →</a>`})}</div>
     </div>
   </section>
   <section class="guide-step" id="guide-assistant">

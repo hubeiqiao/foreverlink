@@ -1,0 +1,71 @@
+import catalog from '../data/data-catalog.json' with {type: 'json'}
+import helper from '../data/helper-release.json' with {type: 'json'}
+import {latestAddon} from '../server/player-steps.mjs'
+
+export const dataTitle = ['What ForeverLink reads', 'ForeverLink 会读取什么']
+export const dataDescription = [
+  'See which WoW Forever records sync, what stays on your computer, what optional addons add and how to update or remove ForeverLink.',
+  '了解 ForeverLink 会同步哪些《魔兽世界：无限》角色数据，哪些只留在本机，其他插件能提供哪些资料，以及如何更新或卸载客户端和插件。',
+]
+
+export function versions(zh) {
+  return zh ? `最新版 · 客户端 ${helper.version} · 插件 ${latestAddon}` : `Latest · Helper ${helper.version} · Addon ${latestAddon}`
+}
+
+export function dataBody(zh) {
+  const i = zh ? 1 : 0
+  const prefix = zh ? '/zh' : ''
+  const label = a => zh && a.nameZh ? a.nameZh : a.name
+  const byId = new Map(catalog.addons.map(a => [a.id, a]))
+  const groups = catalog.groups.filter(g => g.rows[0].sent !== 'never')
+  const local = catalog.groups.filter(g => g.rows[0].sent === 'never')
+  const row = r => `<div class="record"><dt>${r.name[i]}${r.addon ? `<a href="#addon-${r.addon}">${label(byId.get(r.addon))}</a>` : ''}</dt>
+    <dd>${r.what[i]}${r.sent === 'not_in_china' ? ` <strong>${zh ? '中国大陆客户端不发送此项。' : 'Not sent by China clients.'}</strong>` : ''}
+    ${r.how ? `<p>${r.how[i]}</p>` : ''}</dd></div>`
+  const links = [['records', zh ? '同步内容' : 'Synced data'], ['addons', zh ? '支持的插件' : 'Supported addons'],
+    ['local', zh ? '仅限本机' : 'Local only'], ['updates', zh ? '更新' : 'Updates'], ['removal', zh ? '启动与卸载' : 'Startup and removal']]
+  const installer = os => `<a href="${prefix}/download/${os}/start">${os === 'mac' ? 'Mac' : 'Windows'}</a>`
+  return `<main class="wrap catalog">
+    <h1>${dataTitle[i]}</h1>
+    <p class="catalog-intro">${zh
+      ? '插件把角色记录写入游戏文件。客户端从中选出当前角色的数据，发送到 ForeverLink Cloud。ChatGPT 或你连接的其他 AI 应用只能读取它们请求的结果。'
+      : 'The addon records your character in game files. The helper sends selected records to ForeverLink Cloud. ChatGPT and other AI apps you connect receive the results they request.'}</p>
+    <nav aria-label="${zh ? '本页目录' : 'On this page'}">${links.map(([id, name]) => `<a href="#${id}">${name}</a>`).join('')}</nav>
+    <section id="records"><h2>${zh ? '数据何时同步' : 'When data syncs'}</h2>
+      <p>${zh
+        ? '游戏运行时，AI 提问会触发读取。连接中断时，客户端会定期发送变动，退出游戏时也会发送。其他插件的存档要等游戏保存后才能读取。'
+        : 'During play, a question can trigger a fresh read. If the connection drops, the helper sends changes periodically and when WoW closes. Other addons’ saved records become available after WoW saves them.'}</p>
+      <p>${zh
+        ? '通常会自动记录。需要操作的项目会列出具体做法。每项都有自己的读取时间，打开银行前看到的可能还是上次的库存。'
+        : 'Most reads are automatic. Where a visit or action is needed, it appears below the record. Each capture has its own time, so bank contents can still reflect your last visit.'}</p>
+      <div class="record-groups">${groups.map((g, n) => `<details${n === 0 ? ' open' : ''}><summary>${g.name[i]}</summary><dl>${g.rows.map(row).join('')}</dl></details>`).join('')}</div>
+    </section>
+    <section id="addons"><h2>${zh ? '其他插件能提供什么' : 'What other addons add'}</h2>
+      <p>${zh ? '这些插件都可选。游戏自带的伤害统计无需另装插件。' : 'All of these are optional. The game’s built-in damage meter needs no extra addon.'}</p>
+      <table><thead><tr><th scope="col">${zh ? '插件' : 'Addon'}</th><th scope="col">${zh ? '额外数据' : 'Extra data'}</th></tr></thead>
+        <tbody>${catalog.addons.map(a => `<tr id="addon-${a.id}"><th scope="row"><a href="${a.url}">${label(a)}</a></th><td>${a.adds[i]}</td></tr>`).join('')}</tbody></table>
+    </section>
+    <section id="local">${local.map(g => `<h2>${g.name[i]}</h2><dl>${g.rows.map(row).join('')}</dl>`).join('')}
+      <p>${zh ? '同步记录会标明提供数据的插件和保存时间。' : 'Synced records can identify the addon that supplied them and when it saved them.'}
+        <a href="${zh ? '/zh/privacy' : 'https://mcp.wowforeverlink.com/privacy'}">${zh ? '隐私政策' : 'Privacy policy'} →</a></p>
+    </section>
+    <section id="updates"><h2>${zh ? '如何更新' : 'How to update'}</h2>
+      <p class="release-line">${versions(zh)}</p>
+      <p>${zh ? '客户端和插件都不会自行更新。先完全退出游戏。' : 'Neither updates itself. Quit WoW completely before updating.'}</p>
+      <dl><div class="record"><dt>${installer('windows')}</dt><dd>${zh ? '下载并打开 ForeverLinkSetup.exe，点击「更新」。' : 'Download and open ForeverLinkSetup.exe, then click Update.'}</dd></div>
+      <div class="record"><dt>${installer('mac')}</dt><dd>${zh ? '下载并打开 ForeverLink-macos.dmg，双击 ForeverLink，点击「更新」。' : 'Download and open ForeverLink-macos.dmg, double-click ForeverLink and click Update.'}</dd></div>
+      <div class="record"><dt>${zh ? '只更新插件' : 'Addon only'}</dt><dd>CurseForge → World of Warcraft → Forever → ForeverLink → ${zh ? '更新' : 'Update'}</dd></div></dl>
+      <p>${zh ? '重新启动游戏，登录你的角色。' : 'Reopen WoW and log in to your character.'}</p>
+    </section>
+    <section id="removal"><h2>${links.at(-1)[1]}</h2>
+      <p>${zh ? '登录电脑时，Windows 的「Forever MCP Companion」计划任务或 Mac 的登录启动项会启动 ForeverLink 客户端。它在后台等待游戏记录，意外退出后会重新启动。插件只在游戏中运行。'
+        : 'At sign-in, the Forever MCP Companion task on Windows or a login agent on Mac starts the ForeverLink helper. It waits for game records in the background and can restart after it stops. The addon runs only in WoW.'}</p>
+      <p>${zh ? '要停止某个 AI 应用的访问，在该应用的连接设置中断开 ForeverLink。' : 'To end access for one AI app, disconnect ForeverLink in that app’s connection settings.'}</p>
+      <p>${zh ? '卸载不会删除云端数据。若要删除云端账号，请先在 ForeverLink 中选择删除云端账号并确认。' : 'Uninstalling leaves cloud data in place. To erase it, first choose cloud account deletion in ForeverLink and confirm.'}</p>
+      <p>${zh ? '退出游戏，打开 ForeverLink，选择「卸载」以停止客户端并移除登录启动项。要移除插件，在 CurseForge 中选中 ForeverLink 并卸载，或从游戏的 Interface → AddOns 中删除 ForeverLink 文件夹。'
+        : 'Quit WoW, open ForeverLink and choose Uninstall to stop the helper and remove sign-in startup. To remove the addon, uninstall ForeverLink in CurseForge or delete its folder under Interface → AddOns in WoW.'}</p>
+      <p>${zh ? '本机的存档、备份和已发送给 AI 的副本可能仍然保留。' : 'Local saves, backups and copies already sent to AI apps may remain.'}</p>
+      <a class="addon-link" href="mailto:support@wowforeverlink.com">${zh ? '邮件反馈' : 'Email feedback'} →</a>
+    </section>
+  </main>`
+}

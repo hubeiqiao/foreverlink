@@ -108,6 +108,53 @@ h1 { margin: 0; font: 700 clamp(2rem, 4.2vw, 3.75rem)/1.08 var(--display); lette
 .addon-link:active { scale: .96; }
 .addon-link svg { width: 18px; height: 18px; }
 
+/* Data guide and release details */
+.wrap.catalog { max-width: 59rem; padding-top: clamp(36px, 6vw, 80px); overflow-wrap: anywhere; }
+.catalog h1 { font-size: clamp(2.05rem, 5vw, 3.6rem); }
+.catalog h2 { font-size: clamp(1.65rem, 3vw, 2.25rem); }
+.catalog-intro { max-width: 46rem; font-size: 1.125rem; }
+.catalog nav { display: flex; flex-wrap: wrap; gap: 0 24px; margin-top: 18px; border-block: 1px solid var(--edge); }
+.catalog nav a, .release-line, .download-data a { display: inline-flex; align-items: center; min-height: 44px; }
+.catalog nav a { font-weight: 600; }
+.catalog section { padding-top: 42px; }
+.catalog p { color: var(--soft); margin-top: 14px; }
+.catalog .record-groups, .catalog table, .catalog section > dl { margin-top: 22px; }
+.record-groups { box-shadow: var(--lift); border: 1px solid var(--edge); border-radius: 12px; background: var(--panel); overflow: hidden; }
+.record-groups details + details { border-top: 1px solid var(--edge); }
+.record-groups summary { display: flex; align-items: center; justify-content: space-between; list-style: none; color: var(--gold-hi); padding: 16px 22px; background: var(--leather); font: 600 1.28rem/1.35 var(--display); }
+.record-groups summary::-webkit-details-marker { display: none; }
+.record-groups summary::after { content: '+'; font: 400 1.5rem/1 var(--sans); color: var(--gold); }
+.record-groups details[open] summary::after { content: '−'; }
+.record-groups summary:focus-visible { outline-offset: -4px; }
+.catalog dl, .catalog dd { margin: 0; }
+.record-groups dl { padding: 0 22px; }
+.catalog .record { display: grid; grid-template-columns: 27% 1fr; gap: 18px; padding: 16px 0; }
+.catalog .record + .record, .catalog tr { border-top: 1px solid var(--hair); }
+.catalog dt, .catalog th { font-weight: 600; }
+.catalog dt a { display: block; }
+.catalog dd, .catalog td { color: var(--soft); }
+.catalog dd strong { font-weight: 500; color: var(--ink); }
+.catalog dd p { margin: 4px 0 0; color: var(--ok); }
+.catalog table { width: 100%; border-collapse: collapse; text-align: left; }
+.catalog td, .catalog th { padding: 12px 14px 12px 0; vertical-align: top; }
+.catalog th:first-child { width: 33%; }
+.catalog thead { color: var(--mute); }
+.catalog .release-line { color: var(--gold-hi); font-weight: 600; }
+.download-instructions .release-line { font-size: 1rem; }
+.download-instructions .mac-app { justify-self: start; }
+.download-data { margin: -10px 0; }
+@media (max-width: 600px) {
+  .catalog .record { grid-template-columns: minmax(0,1fr); gap: 4px; }
+  .catalog nav { column-gap: 18px; }
+  .catalog dt a { display: inline; margin-left: 8px; }
+  .record-groups summary { padding: 14px; }
+  .record-groups dl { padding: 0 14px; }
+  .catalog table, .catalog tbody, .catalog tr, .catalog td, .catalog th:first-child { display: block; width: 100%; }
+  .catalog thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .catalog th { padding: 12px 0 2px; }
+  .catalog td { padding: 0 0 12px; }
+}
+
 /* Installer handoff pages */
 .download-page { max-width: 49rem; padding-top: clamp(40px, 6vw, 84px); }
 .download-page h1 { display: block; font-size: clamp(1.875rem, 4vw, 3rem); text-wrap: balance; }
@@ -194,10 +241,11 @@ h1 { margin: 0; font: 700 clamp(2rem, 4.2vw, 3.75rem)/1.08 var(--display); lette
 .journey a:hover { filter: brightness(1.1); }
 .scene { display: block; position: relative; overflow: hidden; border-radius: 3px; aspect-ratio: 2; background: #16120f; }
 .scene img { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); height: auto; }
-/* Keep just the download button and wordmark, or Spotlight on Mac. */
+/* Crop the Windows illustration to the button and wordmark. */
+.mac-download, .show-mac img, .guide:has(#os-mac:checked) .scene-download img { display: none; }
+.show-mac .mac-download, .guide:has(#os-mac:checked) .mac-download { display: grid; height: 100%; place-content: center; justify-items: center; gap: 12px; color: #53432d; background: var(--paper); font-weight: 500; }
 .scene-download:has(img[src*="/download-"]) { background: white; }
 .scene-download img[src*="/download-"] { width: 179%; top: 67%; clip-path: inset(15% 0 36%); }
-.scene-download img[src*="/mac1-"] { width: 154%; top: 52%; }
 .scene-chatgpt img { width: 100%; }
 .scene-ask { display: grid; align-content: center; gap: 14px; padding: 0 6%; }
 .scene-ask .question { justify-self: end; margin: 0; padding: 10px 15px; text-wrap: pretty; background: var(--paper); color: #2b1a0c; border-radius: 16px 16px 3px 16px; font-weight: 500; font-size: 1.125rem; line-height: 1.4; }

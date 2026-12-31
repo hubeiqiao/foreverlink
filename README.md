@@ -45,8 +45,8 @@ More in [real ChatGPT conversations](docs/EXAMPLES.md).
 
 ### ForeverLink Cloud setup
 
-1. Get the helper from [wowforeverlink.com](https://wowforeverlink.com). On Windows, download [ForeverLinkSetup.exe](https://wowforeverlink.com/download/windows). On Mac, open Terminal.
-2. On Windows, double-click **ForeverLinkSetup.exe**. On Mac, paste `curl -fsSL https://wowforeverlink.com/mac | bash` into Terminal and press Return. Setup installs the helper and addon, then opens the ForeverLink website so you can choose your AI.
+1. Download the ForeverLink helper for [Windows](https://wowforeverlink.com/download/windows/start) or [Mac](https://wowforeverlink.com/download/mac/start).
+2. On Windows, double-click **ForeverLinkSetup.exe**. On Mac, open **ForeverLink-macos.dmg** and double-click **ForeverLink**. Follow the prompts to install the helper and addon.
 3. If WoW was open during setup, fully quit and reopen it. Log in to the character you want to connect and type `/reload` to save it.
 4. In ChatGPT, open [ForeverLink in the plugin directory](https://chatgpt.com/plugins/plugin_asdk_app_6b19c25d84688191a7457cb7cdf257aa) and choose **Connect**. Plugin access depends on your ChatGPT plan and region. Added ForeverLink as a custom server before? It keeps working.
 
@@ -55,7 +55,7 @@ More in [real ChatGPT conversations](docs/EXAMPLES.md).
 
 If approval doesn’t work, or your AI is on another device, open **ForeverLink Pairing** from the desktop of the computer where you play. Click **Get pairing code**, copy the code, then go back to the consent page and paste it there. Click **Continue**, check your character, then click **Allow read access**.
 
-See the [web picture guide](https://wowforeverlink.com/guide), [Windows setup](docs/WINDOWS.md), [macOS setup](docs/MACOS.md), or [ChatGPT setup guide](docs/CHATGPT.md). Type `/flk guide` in WoW chat to reopen the in-game picture guide.
+See the [web picture guide](https://wowforeverlink.com/guide) or [ChatGPT setup guide](docs/CHATGPT.md). Type `/flk guide` in WoW chat to reopen the in-game picture guide.
 
 ### Other ways to try it
 
@@ -65,7 +65,7 @@ See the [web picture guide](https://wowforeverlink.com/guide), [Windows setup](d
 
 Unofficial fan project, not affiliated with Blizzard Entertainment. See [Blizzard policies](#blizzard-policies).
 
-**Can it get me banned?** The addon uses the normal addon API. The companion reads WoW logs, SavedVariables and data catalogs from installed addons, and writes the addon's `Helper.lua` marker so the addon can recognize an installed helper. It never reads memory, injects code, sends keystrokes or plays for you. You install it yourself and approve each AI you connect. On China realms it keeps your own character's data, not your group's. All the code is [public on GitHub](https://github.com/hubeiqiao/foreverlink) under the MIT license, so anyone can check what it reads and sends, and you can host it yourself. Blizzard has not approved ForeverLink and decides how its rules apply. The operator in China does penalize accounts for using some third-party apps that send game data, as ForeverLink does. More in [Blizzard policies](#blizzard-policies).
+**[What ForeverLink reads](https://wowforeverlink.com/data)** lists what syncs, what optional addons provide and what stays on your computer. Neither the helper nor the addon updates itself. [Check versions, update or uninstall](https://wowforeverlink.com/data#updates) · [Email feedback](mailto:support@wowforeverlink.com)
 
 ## What you can ask
 
@@ -312,10 +312,6 @@ World of Warcraft is a trademark of Blizzard Entertainment, Inc.
 
 Blizzard’s [End User License Agreement](https://www.blizzard.com/en-us/legal/08b946df-660a-40e4-a072-1fbde65173b1/blizzard-end-user-license-agreement) restricts unauthorized software that reads or collects platform data. Review the rules of the service you play on before using ForeverLink. Blizzard can change or remove the addon APIs this project relies on.
 
-Blizzard has not expressly approved companion apps that read game files. Its [Termination of Service Agreement](https://www.blizzard.com/en-gb/legal/b8a1574a-8137-44ad-acf0-11c92e90b26f/null) prohibits third-party software that “intercepts, "mines", or otherwise collects information from or through any Games.” We read that clause as aimed at tools that read memory or network traffic, and ForeverLink reads neither. It does not name log readers, and Blizzard decides how it applies. Use ForeverLink at your own risk. If Blizzard asks tools like this to stop, the project will comply.
-
-The operator in China published a [notice on December 23, 2026](https://ds.163.com/feed/6b2b7f2587dbcb2cef22f10a/) about accounts it suspended for running third-party apps that transmit or store data during play, and for uploading logs with other players’ data. It named no app. ForeverLink transmits game data and has no authorization from the operator. For characters in the China region it stores no other players’ combat data.
-
 ## FAQ
 
 **Doesn't ChatGPT already read my Armory?** ForeverLink reads it too: give it your character's name and surname and it pulls gear, enchants, random suffixes, talents, stats, hit from gear and professions from the official Armory. The Armory only updates after you log out and stops at what you wear. The addon adds bags, bank, quests, auction prices, currencies and live updates while you play. [Details](#without-the-addon-the-armory)
@@ -335,7 +331,7 @@ The operator in China published a [notice on December 23, 2026](https://ds.163.c
 **Can I add raid dates or a gold target?** Copy `examples/goals.example.json` to `goals.json` beside your private config and edit it locally. Add dates such as `"2027-01-10"` to `raid_dates`, or use an entry like `{"date":"2027-01-10","instance":"Barrow Deeps"}` to name the raid. Set `gold_target_copper` in copper. The next snapshot includes the supported raid dates and gold target.
 
 <details>
-<summary><b>Troubleshooting</b></summary>
+<summary><b>Developer troubleshooting</b></summary>
 
 **The companion is stuck on macOS or Linux.** Run `kill -USR1 <companion-pid>` to append Python stacks for all threads to `companion-stacks.log` beside `companion.log`.
 

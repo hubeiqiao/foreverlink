@@ -45,8 +45,8 @@ https://github.com/user-attachments/assets/9fe9014c-0eaf-4876-add5-532d7f06450b
 
 ### ForeverLink Cloud 设置
 
-1. 到 [wowforeverlink.com/zh](https://wowforeverlink.com/zh) 下载ForeverLink 客户端。Windows 下载 [ForeverLinkSetup.exe](https://wowforeverlink.com/download/windows)。Mac 打开「终端」。
-2. Windows 双击安装程序。Mac 粘贴 `curl -fsSL https://wowforeverlink.com/mac | bash` 并按回车。安装程序会装好 ForeverLink 客户端和插件，并打开 ForeverLink 网站，让你选择 AI。
+1. 下载适合这台电脑的 ForeverLink 客户端（[Windows](https://wowforeverlink.com/zh/download/windows/start) 或 [Mac](https://wowforeverlink.com/zh/download/mac/start)）。
+2. Windows 双击 **ForeverLinkSetup.exe**。Mac 打开 **ForeverLink-macos.dmg**，双击 **ForeverLink**。按提示安装客户端和插件。
 3. 如果安装时魔兽世界开着，请完全退出并重开。登录要连接的角色后输入 `/reload` 保存角色。
 4. 在 ChatGPT 打开 [ForeverLink 插件页](https://chatgpt.com/plugins/plugin_asdk_app_6b19c25d84688191a7457cb7cdf257aa)，点 **Connect**。ChatGPT 插件能否使用取决于你的套餐和地区。之前手动添加过 ForeverLink 的，可以继续用。
 
@@ -55,7 +55,7 @@ https://github.com/user-attachments/assets/9fe9014c-0eaf-4876-add5-532d7f06450b
 
 如果批准没成功，或 AI 在另一台设备上，请在玩魔兽的电脑上打开桌面的 **ForeverLink Pairing**，点 **获取配对码**。复制配对码，然后返回授权页粘贴，点 **继续**，核对角色后点 **允许读取**。
 
-查看[网页图文教程](https://wowforeverlink.com/zh/guide)、[Windows 设置](docs/WINDOWS.md)、[macOS 设置](docs/MACOS.md)或 [ChatGPT 设置详解](docs/CHATGPT.zh-CN.md)。在游戏聊天框输入 `/flk guide` 可以重看游戏内的图文教程。
+查看[网页图文教程](https://wowforeverlink.com/zh/guide)或 [ChatGPT 设置详解](docs/CHATGPT.zh-CN.md)。在游戏聊天框输入 `/flk guide` 可以重看游戏内的图文教程。
 
 ### 其他体验方式
 
@@ -65,7 +65,7 @@ https://github.com/user-attachments/assets/9fe9014c-0eaf-4876-add5-532d7f06450b
 
 这是非官方的玩家项目，与暴雪娱乐无关。见[暴雪政策](#暴雪政策)。
 
-**会被封号吗？** 插件只用正常的插件 API。ForeverLink 客户端读取游戏日志、SavedVariables 和已安装插件的目录数据，并写入插件的 `Helper.lua` 标记，让插件识别已安装的 ForeverLink 客户端。它从不读取内存、注入代码、发送按键，也不会替你玩。客户端由你自己安装，每个 AI 都要你批准才能连接。在国服只保留你自己角色的数据，不保留队友的。全部代码以 MIT 许可证[在 GitHub 公开](https://github.com/hubeiqiao/foreverlink)，谁都可以查看它读什么、发什么，也可以自己部署。暴雪没有批准 ForeverLink，规则怎么适用由暴雪决定。国服运营方会处罚使用某些第三方数据 App 的账号，ForeverLink 也会发送游戏数据。详见[暴雪政策](#暴雪政策)。
+**[ForeverLink 会读取什么](https://wowforeverlink.com/zh/data)** 列出各项同步内容、其他插件能提供的资料和只留在本机的数据。客户端和插件都不会自行更新。[查看最新版本、更新和卸载方法](https://wowforeverlink.com/zh/data#updates) · [邮件反馈](mailto:support@wowforeverlink.com)
 
 ## 可以问什么
 
@@ -326,10 +326,6 @@ ForeverLink 读的是你自己电脑上的游戏数据，国服和美服、欧�
 
 暴雪的[最终用户许可协议](https://www.blizzard.com/en-us/legal/08b946df-660a-40e4-a072-1fbde65173b1/blizzard-end-user-license-agreement)限制读取或收集平台数据的未授权软件。使用 ForeverLink 前，请先了解你所玩服务的规则。暴雪可能修改或移除本项目依赖的插件 API。
 
-暴雪没有明确批准读取游戏文件的ForeverLink 客户端。它的[服务终止协议](https://www.blizzard.com/en-gb/legal/b8a1574a-8137-44ad-acf0-11c92e90b26f/null)禁止“拦截、‘挖掘’或以其他方式从游戏中或通过游戏收集信息”的第三方软件。我们的理解是，这一条针对的是读取内存或网络流量的工具，ForeverLink 两样都不读。它没有点名日志读取工具，具体如何适用由暴雪决定。使用 ForeverLink 的风险由你自己承担。如果暴雪要求这类工具停止，本项目会照办。
-
-国服运营方在 [2026 年 12 月 23 日的公告](https://ds.163.com/feed/6b2b7f2587dbcb2cef22f10a/)中说明，有账号因游戏时运行第三方传输、储存数据的 App，或上传含其他玩家数据的日志而被封停。公告没有点名任何 App。ForeverLink 会传输游戏数据，没有获得运营方授权。对国服角色，它不保存其他玩家的战斗数据。
-
 ## 常见问题
 
 **ChatGPT 不是已经能看英雄榜了吗？** ForeverLink 也能读：告诉它角色的名字和姓氏，它会从官方英雄榜拿到装备、附魔、随机词缀、天赋、属性、装备命中和专业。英雄榜要下线后才更新，也只到身上穿的为止。插件再补上背包、银行、任务、拍卖价格、代币和游戏中的实时更新。[详情](#没装插件也能用英雄榜)
@@ -349,7 +345,7 @@ ForeverLink 读的是你自己电脑上的游戏数据，国服和美服、欧�
 **能加上开团日期或金币目标吗？** 把 `examples/goals.example.json` 复制成私有配置旁边的 `goals.json`，在本地编辑。在 `raid_dates` 里添加 `"2027-01-10"` 这样的日期，或者用 `{"date":"2027-01-10","instance":"Barrow Deeps"}` 这样的条目指明团本。`gold_target_copper` 以铜币为单位。下一次快照会带上你的目标和任何备注。
 
 <details>
-<summary><b>故障排查</b></summary>
+<summary><b>开发者故障排查</b></summary>
 
 **ForeverLink 客户端在 macOS 或 Linux 上卡住了。** 运行 `kill -USR1 <companion-pid>`，所有线程的 Python 调用栈会追加到 `companion.log` 旁边的 `companion-stacks.log`。
 

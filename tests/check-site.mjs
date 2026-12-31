@@ -17,7 +17,7 @@ import {tools} from '../server/tool-query.mjs'
 
 const hero = await readFile(new URL('../site/assets/hero.jpg', import.meta.url))
 const font = await readFile(new URL('../site/assets/cinzel.woff2', import.meta.url))
-const get = (path, init = {}, host = 'wowforeverlink.com') => handle(new Request(`https://${host}${path}`, init), {hero, font})
+const get = (path, init = {}, host = 'wowforeverlink.com') => handle(new Request(`https://${host}${path}`, init), {hero, font, upstream: async () => new Response(null, {status: 503})})
 const executableScripts = html => [...html.matchAll(/<script\b(?! type="application\/ld\+json")([^>]*)>([\s\S]*?)<\/script>/g)]
   .map(([, attributes, script]) => [attributes, script])
 const windowsStart = '/download/windows/start'
@@ -34,7 +34,7 @@ const page = async path => {
   const scriptDirectives = csp.split('; ').filter(directive => directive.startsWith('script-src '))
   const scripts = executableScripts(html)
   const pathname = new URL(path, 'https://wowforeverlink.com').pathname.replace(/\/$/, '') || '/'
-  if (['/zh/privacy', windowsStart, '/zh' + windowsStart].includes(pathname)) {
+  if (['/zh/privacy', '/data', '/zh/data', macStart, '/zh' + macStart, windowsStart, '/zh' + windowsStart].includes(pathname)) {
     assert.deepEqual(scripts, [], path)
     assert.deepEqual(scriptDirectives, [], path)
   } else {
@@ -58,6 +58,29 @@ const downloadWinEn = await page(windowsStart)
 const downloadWinZh = await page('/zh' + windowsStart)
 const downloadMacEn = await page(macStart)
 const downloadMacZh = await page('/zh' + macStart)
+const dataEn = await page('/data'), dataZh = await page('/zh/data')
+const catalog = JSON.parse(readFileSync(new URL('../data/data-catalog.json', import.meta.url)))
+const versions = [JSON.parse(readFileSync(new URL('../data/helper-release.json', import.meta.url))).version,
+  readFileSync(new URL('../addon/ForeverLink/ForeverLink.toc', import.meta.url), 'utf8').match(/^## Version: (\S+)/m)[1]]
+for (const [i, path, home, guide, mac, win, html] of [[0, '/data', en, guideEn, downloadMacEn, downloadWinEn, dataEn],
+  [1, '/zh/data', zh, guideZh, downloadMacZh, downloadWinZh, dataZh]]) {
+  assert.ok(html.includes(i ? 'ForeverLink 会读取什么' : 'What ForeverLink reads'))
+  for (const group of catalog.groups) for (const row of group.rows) {
+    for (const label of [group.name[i], row.name[i], row.what[i], row.how?.[i]].filter(Boolean)) assert.ok(html.includes(label), label)
+  }
+  for (const addon of catalog.addons) assert.ok(html.includes(addon.url) && html.includes(addon.adds[i]), addon.id)
+  for (const doc of [home, guide, mac, win, html]) {
+    assert.ok(doc.split('<footer>')[1].includes('href="' + path + '"'))
+    assert.doesNotMatch(doc, /Terminal|终端|curl -|npm ci|git clone|mac1-|banned|封号/)
+  }
+  for (const doc of [guide, mac, win]) assert.ok(doc.split('<footer>')[0].includes('href="' + path + '"'))
+  for (const doc of [html, mac, win]) for (const version of versions) assert.ok(doc.includes(version))
+  assert.ok(html.includes('mailto:support@wowforeverlink.com'))
+  assert.match(html, i ? /登录.*启动/ : /sign-in/)
+  assert.match(html, i ? /卸载/ : /[Rr]emov/)
+  assert.match(mac, i ? /暂时无法/ : /unavailable/)
+  assert.ok(!mac.includes('href="/download/mac/app'))
+}
 const oldFlow = /Approve and link this browser|Confirm link|AI in a different web browser\? Copy link|批准并关联此浏览器|确认关联|AI 在另一个浏览器的网页里？复制链接/i
 for (const html of [en, zh, guideEn, guideZh]) {
   assert.doesNotMatch(html, oldFlow)
@@ -177,12 +200,12 @@ const sharedScripts = executableScripts(en)
 assert.ok(sharedScripts[0][1].includes('navigator.clipboard.writeText'))
 assert.ok(sharedScripts[0][1].includes("document.execCommand('copy')"))
 assert.deepEqual(executableScripts(zh), sharedScripts)
-for (const html of [downloadMacEn, downloadMacZh]) assert.deepEqual(executableScripts(html), sharedScripts.slice(0, 1))
+for (const html of [downloadMacEn, downloadMacZh]) assert.deepEqual(executableScripts(html), [])
 assert.deepEqual(executableScripts(guideEn), executableScripts(guideZh))
 assert.ok(executableScripts(guideEn)[1][1].includes("getElementById('os-mac').checked = true"))
 for (const [prefix, lang, win, mac, copy] of [
-  ['', 'en', downloadWinEn, downloadMacEn, ['Download didn’t start? Try again', 'More info', 'Run anyway', 'Return']],
-  ['/zh', 'zh', downloadWinZh, downloadMacZh, ['下载没开始？点此重试', '更多信息', '仍要运行', '回车']],
+  ['', 'en', downloadWinEn, downloadMacEn, ['Download didn’t start? Try again', 'More info', 'Run anyway', 'unavailable']],
+  ['/zh', 'zh', downloadWinZh, downloadMacZh, ['下载没开始？点此重试', '更多信息', '仍要运行', '暂时无法']],
 ]) {
   assert.ok(win.includes('<meta http-equiv="refresh" content="1; url=/download/windows">'), lang)
   assert.ok(win.includes(`class="download-retry" href="/download/windows" download>${copy[0]}</a>`), lang)
@@ -191,7 +214,7 @@ for (const [prefix, lang, win, mac, copy] of [
   assert.doesNotMatch(mac, /http-equiv="refresh"/, lang)
   assert.ok(mac.includes(copy[3]), lang)
   for (const html of [win, mac]) {
-    assert.ok(html.includes(`class="btn gold choose-ai" href="${prefix || '/'}#connect"`), lang)
+    if (html === win) assert.ok(html.includes(`class="btn gold choose-ai" href="${prefix || '/'}#connect"`), lang)
     assert.match(html, /<h1>[^<]*ForeverLink[^<]*<\/h1>/)
   }
 }
@@ -243,6 +266,7 @@ for (const [home, guidePath, count, headings] of [
     [guidePath + '#install', '#connect', guidePath + '#guide-ask'])
   assert.equal((journey.match(/<img src="\/guide\/[^"]+"[^>]+loading="lazy"/g) ?? []).length, 2)
   assert.doesNotMatch(journey, /\/guide\/ask-/)
+  assert.match(journey, /class="mac-download".*ForeverLink-macos\.dmg/)
   assert.ok(journey.includes(`<span class="question">${sample}</span>`))
   assert.ok(journey.includes('<span class="linked">✓ ForeverLink</span>'))
   assert.doesNotMatch(hero + journey, /\bMCP\b|OAuth|demo-panel|class="chat |<small>/i)
@@ -264,20 +288,18 @@ for (const [home, guidePath, count, headings] of [
   assert.ok(home.includes(count), count)
   const macGuide = await page(guidePath + '?os=mac#install')
   assert.match(macGuide, /id="install"/)
+  assert.match(macGuide.split('id="addon"')[1], /class="mac-download".*ForeverLink-macos\.dmg/)
   assert.match(macGuide, /id="os-mac" checked>/)
-  assert.match(macGuide, /curl -fsSL https:\/\/wowforeverlink\.com\/mac \| bash/)
-}
-const feedback = {
-  en: 'Questions or bugs? Open an issue on <a href="https://github.com/hubeiqiao/foreverlink/issues">GitHub</a> or message <a href="https://x.com/hubeiqiao">@hubeiqiao on X</a>.',
-  zh: '有问题欢迎反馈：在 <a href="https://github.com/hubeiqiao/foreverlink/issues">GitHub</a> 提 issue，或在 <a href="https://x.com/hubeiqiao">X 上找 @hubeiqiao</a>。',
+  assert.ok(macGuide.includes(`href="${prefix}${macStart}"`))
 }
 for (const [lang, home, guide] of [['en', en, guideEn], ['zh', zh, guideZh]]) {
   const faq = home.split('<section id="faq">')[1].split('</section>')[0]
   // Existing manual connections: nothing to do, and switching connects the listing before deleting the old one.
   assert.match(faq, lang === 'en' ? /It keeps working\..*connect there first.*Then delete the old one/ : /可以继续用。.*先在插件页连接.*再删掉旧的/)
-  assert.ok(faq.trimEnd().endsWith(`<p class="note">${feedback[lang]}</p>\n</div>`), lang)
+  const email = 'href="mailto:support@wowforeverlink.com"'
+  assert.ok(faq.includes(email), lang)
   const lastStep = guide.split('<section class="guide-step" id="guide-trouble">').at(-1)
-  assert.ok(lastStep.includes(`<p class="note">${feedback[lang]}</p>\n  </section>\n</main>`), lang)
+  assert.ok(lastStep.includes(email), lang)
 }
 
 for (const {lang, home, guide, homePath, armory, features, restart} of [
@@ -328,20 +350,15 @@ for (const {lang, home, guide, homePath, armory, features, restart} of [
   }
   assert.ok(ask.indexOf('class="uses"') < ask.indexOf('id="shortcuts"'), lang)
   assert.ok(connect.includes('href="#uses"') && !connect.includes('class="uses"'), 'the list appears once on the home page')
-  for (const pic of ['install', 'mac1']) {
+  assert.ok(guide.split('class="panel p-mac"')[1].includes(restart))
+  for (const pic of ['install']) {
     const illustration = guide.match(new RegExp(`<img src="/guide/${pic}-${lang}\\.webp(?:\\?v=\\d+)?"[^>]*>`))[0]
     const copy = guide.split(illustration)[0].split('<div class="block-text">').at(-1)
     assert.ok(copy.includes(`<p class="block-note">${restart}</p>`), pic)
   }
 }
 
-const mac = 'curl -fsSL https://wowforeverlink.com/mac | bash'
 const config = `{"mcpServers": {"foreverlink": {"type": "http", "url": "${MCP_URL}"}}}`
-const sourceCommands = 'git clone https://github.com/hubeiqiao/foreverlink.git && cd foreverlink\nnpm ci'
-const hostingSnippets = [
-  ['deploy', `${sourceCommands}\nnpm run deploy -- --self-host`],
-  ['source', sourceCommands],
-]
 for (const [lang, home, guide, anchors] of [
   ['en', en, guideEn, ['#self-hosted-cloudflare-setup', '#local-client-setup']],
   ['zh', zh, guideZh, ['#自托管-cloudflare-设置', '#本地客户端设置']],
@@ -350,9 +367,7 @@ for (const [lang, home, guide, anchors] of [
   assert.equal((hosting.match(/<article class="card host-option">/g) ?? []).length, 2, lang)
   for (const anchor of anchors) assert.ok(hosting.includes(`href="${anchor}`) || hosting.includes(`${anchor}"`), anchor)
   assert.ok(guide.includes(`href="${lang === 'en' ? '/' : '/zh'}#hosting"`), lang)
-  for (const [kind, value] of hostingSnippets) {
-    assert.ok(hosting.includes(`copy-${kind}"><pre tabindex="0">${value.replaceAll('&', '&amp;')}</pre>`), kind)
-  }
+  assert.doesNotMatch(hosting, /<pre|copy-button/)
 }
 // Gemini, Grok, Perplexity and Le Chat. ChatGPT connects from its plugin directory, with no URL to paste.
 const remoteUrls = Array(4).fill(['url', MCP_URL])
@@ -380,12 +395,10 @@ const zhSetupCopies = [['url', MCP_URL], ['name', 'ForeverLink'], ['url', MCP_UR
 const useCopies = lang => uses[lang].map(([, , question]) => ['use', question])
 const prompt = `把远程 MCP 服务器 ${MCP_URL} 做成个人插件。id 用 foreverlink，显示名称用 ForeverLink。服务器使用标准 MCP OAuth 登录，不要设置 token 或 header。验证通过后，把它注册到我的个人插件市场。`
 for (const [path, html, lang, expected] of [
-  ['/', en, 'en', [...useCopies('en'), ...remoteUrls, ...hostingSnippets]],
-  ['/zh', zh, 'zh', [...useCopies('zh'), ...zhSetupCopies, ...hostingSnippets]],
-  ['/guide', guideEn, 'en', [['mac', mac], ...remoteUrls, ...useCopies('en'), ['shortcuts', shortcutPrompts.en]]],
-  ['/zh/guide', guideZh, 'zh', [['mac', mac], ...zhSetupCopies, ...useCopies('zh'), ['shortcuts', shortcutPrompts.zh]]],
-  [macStart, downloadMacEn, 'en', [['mac', mac]]],
-  ['/zh' + macStart, downloadMacZh, 'zh', [['mac', mac]]],
+  ['/', en, 'en', [...useCopies('en'), ...remoteUrls, ]],
+  ['/zh', zh, 'zh', [...useCopies('zh'), ...zhSetupCopies, ]],
+  ['/guide', guideEn, 'en', [...remoteUrls, ...useCopies('en'), ['shortcuts', shortcutPrompts.en]]],
+  ['/zh/guide', guideZh, 'zh', [...zhSetupCopies, ...useCopies('zh'), ['shortcuts', shortcutPrompts.zh]]],
 ]) {
   const controls = [...html.matchAll(/class="copy-value copy-(\w+)[^"]*"><(code|pre|p)\b[^>]*>([^<]+)<\/\2><button type="button" class="copy-button" aria-label="([^"]+)" data-copied="([^"]+)" hidden><span aria-live="polite">([^<]+)<\/span><\/button>/g)]
   assert.deepEqual(controls.map(([, kind, , value]) => [kind, value.replaceAll('&amp;', '&')]), expected.map(([kind, value]) => [kind, value ?? prompt]), path)
@@ -427,7 +440,7 @@ async function checkSetupInChrome() {
       await page.route('**/*', async route => {
         const url = new URL(route.request().url())
         if (url.origin !== origin) return route.abort()
-        if (/^\/guide\/(download|mac1|chatgpt)-(en|zh)\.webp$/.test(url.pathname)) {
+        if (/^\/guide\/(download|chatgpt)-(en|zh)\.webp$/.test(url.pathname)) {
           return route.fulfill({contentType: 'image/webp', body: await readFile(new URL('../site/public' + url.pathname, import.meta.url))})
         }
         if (/^\/media\/(hero-voice|plugin)-(en|zh)\.(mp4|webp)$/.test(url.pathname)) {
@@ -455,10 +468,11 @@ async function checkSetupInChrome() {
     })
     for (const [path, selected, copied] of [['/guide', 'Selected', 'Copied'], ['/zh/guide', '已选中', '已复制']]) {
       await denied.goto(origin + path + '?os=mac')
-      const button = denied.locator('.p-mac .copy-button')
+      await denied.locator('label[for="app-gemini"]').click()
+      const button = denied.locator('.p-gemini .url .copy-button')
       await button.focus()
       await denied.keyboard.press('Enter')
-      assert.equal(await denied.evaluate(() => window.getSelection().toString()), mac, path)
+      assert.equal(await denied.evaluate(() => window.getSelection().toString()), MCP_URL, path)
       assert.equal(await button.innerText(), selected)
       assert.equal(await button.evaluate(el => document.activeElement === el), true)
       await denied.evaluate(() => { document.execCommand = command => command === 'copy' })
@@ -483,6 +497,15 @@ async function checkSetupInChrome() {
         assert.equal(links.length, 3)
         for (const link of links) assert.ok(link.fits && link.height >= 44, path + ' ' + width + ' ' + link.name)
         if (width >= 375) assert.equal(new Set(links.map(link => link.top)).size, 1, 'retain the wider grid')
+      }
+    }
+    for (const path of ['/data', '/zh/data']) {
+      await directories.goto(origin + path)
+      await directories.locator('.record-groups details').evaluateAll(groups => groups.forEach(group => group.open = true))
+      for (const width of [320, 375, 1440]) {
+        await directories.setViewportSize({width, height: 760})
+        assert.equal(await directories.locator('#addons tbody tr').count(), catalog.addons.length)
+        assert.ok(await directories.evaluate(() => document.documentElement.scrollWidth === innerWidth), path + width)
       }
     }
     await directories.context().close()
@@ -565,13 +588,13 @@ async function checkSetupInChrome() {
           assert.equal(await clip.locator('button:visible, [role="slider"]:visible').count(), 0, path)
         }
         if (width === 375) {
-          // Scale the drawn setup labels (26 px for download/Terminal and 46 px for Connect on a 1024 px picture) with the crop.
-          const labels = await homepage.locator('.journey .scene img').evaluateAll(images => Promise.all(images.map(async (img, i) => {
+          // Scale the drawn setup labels (26 px for download and 46 px for Connect on a 1024 px picture) with the crop.
+          const labels = await homepage.locator('.journey .scene img:visible').evaluateAll(images => Promise.all(images.map(async img => {
             img.loading = 'eager'
             await img.decode()
-            return (i === 0 ? 26 : 46) * img.getBoundingClientRect().width / 1024
+            return (img.closest('.scene-download') ? 26 : 46) * img.getBoundingClientRect().width / 1024
           })))
-          assert.ok(labels.length === 2 && labels.every(size => size >= 12), 'Setup labels at phone width')
+          assert.ok(labels.length === (os === 'mac' ? 1 : 2) && labels.every(size => size >= 12), 'Setup labels at phone width')
           const [scene, listing] = await Promise.all([homepage.locator('.scene-chatgpt').boundingBox(), homepage.locator('.scene-chatgpt img').boundingBox()])
           assert.ok(listing.x >= scene.x - 1 && listing.x + listing.width <= scene.x + scene.width + 1, 'The ChatGPT picture is not cropped')
           const wide = await homepage.locator('.block-title').evaluateAll(titles => titles.filter(title => title.scrollWidth > title.closest('.block, section').clientWidth).map(title => title.textContent))
@@ -579,8 +602,10 @@ async function checkSetupInChrome() {
           const pill = await homepage.locator('.top nav a.pill').evaluate(link => [link.offsetHeight, parseFloat(getComputedStyle(link, '::before').height)])
           assert.deepEqual(pill, [44, 34], 'Connect keeps its tap height behind a shorter button')
         }
+        assert.equal(await homepage.locator('.mac-download').isVisible(), os === 'mac')
+        assert.equal(await homepage.locator('.scene-download img').isVisible(), os !== 'mac')
         assert.equal(await homepage.locator('.scene-download img').getAttribute('src'),
-          pictureSrc(os === 'mac' ? 'mac1' : 'download', path === '/' ? 'en' : 'zh'), path)
+          pictureSrc('download', path === '/' ? 'en' : 'zh'), path)
         assert.ok(await homepage.evaluate(() => document.documentElement.scrollWidth === innerWidth), path)
         if (width === 375) {
           assert.ok(await homepage.locator('.top .nav-guide').isVisible(), path)
@@ -601,20 +626,12 @@ async function checkSetupInChrome() {
           await cta.click()
           assert.equal(homepage.url(), origin + prefix + macStart)
           const next = homepage.locator('.download-page')
-          const command = next.locator('pre')
-          assert.ok(await command.isVisible(), path)
-          assert.equal(await command.textContent(), mac, path)
-          assert.ok(await command.evaluate(el => {
-            const style = getComputedStyle(el)
-            el.scrollLeft = el.scrollWidth
-            return style.whiteSpace === 'pre' && style.overflowX === 'auto' &&
-              (el.scrollWidth === el.clientWidth || el.scrollLeft > 0)
-          }), path)
-          await next.locator('.copy-button').click()
-          assert.equal(await homepage.evaluate(() => window.copied), mac, path)
-          assert.equal(await next.locator('.choose-ai').getAttribute('href'), `${path}#connect`, path)
+          assert.ok(await next.locator('.mac-unavailable').isVisible(), path)
+          assert.equal(await next.locator('pre').count(), 0)
           await homepage.goto(origin + guidePath)
           assert.ok(await homepage.locator('#os-mac').isChecked(), path)
+          assert.ok(await homepage.locator('#addon .mac-download').isVisible(), path)
+          assert.equal(await homepage.locator('#addon .scene-download img').isVisible(), false, path)
         } else {
           await cta.click()
           assert.equal(homepage.url(), origin + guidePath)
@@ -627,7 +644,7 @@ async function checkSetupInChrome() {
             assert.equal(homepage.url(), origin + prefix + windowsStart)
             assert.ok(await homepage.locator('.download-retry').isVisible(), path)
             await homepage.goto(origin + prefix + macStart)
-            assert.equal(await homepage.locator('.download-page pre').textContent(), mac, path)
+            assert.ok(await homepage.locator('.download-page .mac-unavailable').isVisible(), path)
           }
         }
       }
@@ -908,26 +925,7 @@ async function checkSetupInChrome() {
             cards.map(card => card.getBoundingClientRect().top))
           assert.equal(tops.length, 2)
           assert.equal(tops[0] === tops[1], viewportWidth === 1440, path)
-          for (const [kind, expected] of hostingSnippets) {
-            const block = rendered.locator(`#hosting .copy-${kind}`)
-            const pre = block.locator('pre')
-            assert.ok(await pre.evaluate(element => {
-              const style = getComputedStyle(element)
-              const overflows = element.scrollWidth > element.clientWidth
-              element.scrollLeft = element.scrollWidth
-              return style.whiteSpace === 'pre' && style.overflowX === 'auto' && (!overflows || element.scrollLeft > 0)
-            }), `${path} ${viewportWidth} ${kind}`)
-            const copy = block.locator('button')
-            assert.ok(await copy.isVisible(), kind)
-            assert.ok((await copy.boundingBox()).height >= hit, kind)
-            assert.ok(await copy.evaluate(button => {
-              const codeBox = button.previousElementSibling.getBoundingClientRect()
-              const buttonBox = button.getBoundingClientRect()
-              return buttonBox.top >= codeBox.bottom - 0.5 && Math.abs(buttonBox.right - codeBox.right) <= 0.5
-            }), `${path} ${viewportWidth} ${kind}`)
-            await copy.click()
-            assert.equal(await rendered.evaluate(() => window.copyValue), expected, kind)
-          }
+          assert.equal(await rendered.locator('#hosting .host-link:visible').count(), 2)
         }
         for (const [id, name, url, menus] of remoteApps) {
           await rendered.locator(`label[for="app-${id}"]`).click()
@@ -998,7 +996,7 @@ for (const {html, lang, tag, home, path, other, apps, headings, disclaimer} of p
   assert.ok(homeHtml.includes(`<a class="nav-guide" href="${path}"`), 'home desktop nav links to the picture guide')
   const images = html.match(/<img src="\/guide\/[^>]*>/g) ?? []
   // The addon flow reuses the client download and ChatGPT pictures, plus one logo per addon site.
-  const imageIds = ['install', 'mac1', ...apps, 'consent', 'download', 'chatgpt']
+  const imageIds = ['install', ...apps, 'consent', 'download', 'chatgpt']
   const addonLogos = ['curseforge', 'wago', 'wowinterface']
   assert.equal(images.length, imageIds.length + addonLogos.length, path)
   for (const id of addonLogos) {
@@ -1021,7 +1019,7 @@ for (const {html, lang, tag, home, path, other, apps, headings, disclaimer} of p
   assert.doesNotMatch(html, /class="guide-(?:heading|row|art)"/, path)
   assert.doesNotMatch(html, /src="\/guide\/(?:approve|trouble|qwen)-/, path)
   assert.ok(html.includes(`<code tabindex="0">${MCP_URL}</code>`), 'selectable MCP URL')
-  assert.ok(html.includes('curl -fsSL https://wowforeverlink.com/mac | bash'), 'Mac command')
+  assert.ok(html.includes('ForeverLink-macos.dmg'), 'Mac app')
   assert.ok(html.includes('href="/download/windows"'), 'Windows download')
   assert.ok(html.includes('<a href="/download/plugin">'), 'AI plugin download')
   assert.match(html, /<details class="more-line"><summary>(?:Stuck\?|卡住了？)<\/summary>/, path)
@@ -1195,8 +1193,8 @@ assert.doesNotMatch(llmsBody, oldFlow)
 assert.ok(llmsBody.includes('Windows details (https://github.com/hubeiqiao/foreverlink/blob/main/docs/WINDOWS.md)'))
 assert.doesNotMatch(llmsBody, mainlandApps)
 assert.doesNotMatch(llmsBody, /ForeverLinkCopy|foreverlinkCopy|Copied/)
-assert.ok(llmsBody.includes('Questions or bugs? Open an issue on GitHub (https://github.com/hubeiqiao/foreverlink/issues) or message @hubeiqiao on X (https://x.com/hubeiqiao).'))
-assert.ok(llmsBody.includes('有问题欢迎反馈：在 GitHub (https://github.com/hubeiqiao/foreverlink/issues) 提 issue，或在 X 上找 @hubeiqiao (https://x.com/hubeiqiao)。'))
+assert.ok(llmsBody.includes('Email feedback (mailto:support@wowforeverlink.com)'))
+assert.ok(llmsBody.includes('发邮件反馈 (mailto:support@wowforeverlink.com)'))
 const sitemap = await (await get('/sitemap.xml')).text()
 assert.match(sitemap, /hreflang="zh-CN" href="https:\/\/wowforeverlink\.com\/zh"/)
 assert.match(sitemap, /<loc>https:\/\/wowforeverlink\.com\/zh\/privacy<\/loc>/)
@@ -1304,7 +1302,7 @@ assert.equal((await handle(new Request('https://wowforeverlink.com/fonts/cinzel-
 // Immutable helper selection ignores releases that are incomplete, mutable or disagree with the manifest.
 {
   const proxy = (path, upstream, init) => handle(new Request(`https://wowforeverlink.com/download/${path}`, init), {upstream})
-  const names = {'ForeverLinkSetup.exe': 'MZ', 'ForeverLinkSetup-macos': 'Mach-O', 'SHA256SUMS.txt': 'checksum', 'ForeverLink-plugin.zip': 'PK'}
+  const names = {'ForeverLink-macos.dmg': 'DMG', 'ForeverLinkSetup.exe': 'MZ', 'ForeverLinkSetup-macos': 'Mach-O', 'SHA256SUMS.txt': 'checksum', 'ForeverLink-plugin.zip': 'PK'}
   const manifest = {version: 1, tag: 'v1.2.3', assets: Object.fromEntries(Object.entries(names)
     .map(([name, body]) => [name, {size: body.length, sha256: 'a'.repeat(64)}]))}
   const good = {tag_name: manifest.tag, immutable: true, assets: [
@@ -1335,6 +1333,36 @@ assert.equal((await handle(new Request('https://wowforeverlink.com/fonts/cinzel-
   const windows = await proxy('windows', upstream)
   assert.equal(windows.headers.get('X-ForeverLink-Release'), 'v1.2.3')
   assert.equal(await windows.text(), 'MZ')
+  const dmg = await proxy('mac/app?tag=v1.2.3', upstream)
+  assert.equal(await dmg.text(), 'DMG')
+  assert.match(dmg.headers.get('Content-Disposition'), /ForeverLink-macos.dmg/)
+  for (const prefix of ['', '/zh']) {
+    const html = await (await withReleaseCache(prefix + macStart)).text()
+    assert.ok(html.includes('href="/download/mac/app?tag=v1.2.3"') && html.includes('ForeverLink-macos.dmg'))
+    assert.ok(html.includes(prefix ? '更新' : 'Update'))
+  }
+  const legacy = async (url, options) => {
+    if (url.endsWith('helper-manifest.json')) {
+      const old = structuredClone(manifest)
+      delete old.assets['ForeverLink-macos.dmg']
+      return Response.json(old)
+    }
+    return upstream(url, options)
+  }
+  assert.equal((await proxy('mac/app', legacy)).status, 503)
+  assert.match(await (await proxy('mac/start', legacy)).text(), /unavailable/)
+  assert.equal(await (await proxy('mac', legacy)).text(), 'Mach-O')
+  const mismatched = async (url, options) => {
+    if (new URL(url).hostname !== 'api.github.com') return upstream(url, options)
+    const release = structuredClone(good)
+    release.assets.find(a => a.name === 'ForeverLink-macos.dmg').digest = 'sha256:' + 'b'.repeat(64)
+    return Response.json([release])
+  }
+  assert.equal((await proxy('mac/app', mismatched)).status, 503)
+  assert.match(await (await proxy('mac/start', mismatched)).text(), /unavailable/)
+  assert.equal(await (await proxy('windows', mismatched)).text(), 'MZ')
+  assert.equal(calls.filter(url => url.endsWith('ForeverLink-macos.dmg')).length, 1)
+  const beforeOtherAssets = calls.length
   const mac = await proxy('mac?tag=v1.2.3', upstream)
   assert.match(mac.headers.get('Cache-Control'), /immutable/)
   assert.equal(mac.headers.get('X-ForeverLink-SHA256'), 'a'.repeat(64))
@@ -1345,7 +1373,7 @@ assert.equal((await handle(new Request('https://wowforeverlink.com/fonts/cinzel-
   assert.equal(plugin.headers.get('Content-Type'), 'application/zip')
   assert.equal(plugin.headers.get('Content-Disposition'), 'attachment; filename="ForeverLink-plugin.zip"')
   assert.equal(await plugin.text(), 'PK')
-  assert.equal(calls.length, 7)
+  assert.equal(calls.length - beforeOtherAssets, 4)
   assert.equal(await verifySiteDownloads(upstream), 'v1.2.3')
   assert.equal((await proxy('mac?tag=v1%2F..', upstream)).status, 400)
   binaryFailure = true
@@ -1510,7 +1538,7 @@ eval "$(cat)"
 
 // Search and answer engines: canonical, hreflang, unique titles, sitemap, llms files, JSON-LD.
 {
-  const indexable = {'/': en, '/zh': zh, '/guide': guideEn, '/zh/guide': guideZh, [macStart]: downloadMacEn, ['/zh' + macStart]: downloadMacZh, '/zh/privacy': privacy}
+  const indexable = {'/data': dataEn, '/zh/data': dataZh, '/': en, '/zh': zh, '/guide': guideEn, '/zh/guide': guideZh, [macStart]: downloadMacEn, ['/zh' + macStart]: downloadMacZh, '/zh/privacy': privacy}
   const answers = {}
   for (const {slug} of answerPages) for (const path of [slug, '/zh' + slug]) {
     const response = await get(path)
@@ -1598,7 +1626,7 @@ eval "$(cat)"
     assert.equal(app.operatingSystem, 'Windows, macOS')
     assert.equal(app.isAccessibleForFree, true)
     assert.equal(app.offers.price, '0')
-    assert.deepEqual(app.downloadUrl, ['https://wowforeverlink.com/download/windows', 'https://wowforeverlink.com/download/mac'])
+    assert.deepEqual(app.downloadUrl, ['https://wowforeverlink.com/download/windows', 'https://wowforeverlink.com/download/mac/start'])
     assert.equal(node('WebSite').publisher['@id'], org['@id'])
     const visible = [...html.split('<section id="faq">')[1].matchAll(/<details><summary>(.*?)<\/summary><p>(.*?)<\/p><\/details>/gs)]
     const faq = node('FAQPage').mainEntity
@@ -1609,8 +1637,8 @@ eval "$(cat)"
     })
     assert.doesNotMatch(blocks[0][1], /joespeaking|private server|私服/i)
   }
-  for (const [html, questions] of [[en, ['Why do I need the ForeverLink client?', 'Is it safe? Does it read game memory?', 'Can it get my account banned?', 'Does it work with Claude?', 'Is ForeverLink free?']],
-    [zh, ['为什么要装 ForeverLink 客户端？', '安全吗？会读取游戏内存吗？', '会不会被封号？', '能用 Claude 吗？', 'ForeverLink 免费吗？']]]) {
+  for (const [html, questions] of [[en, ['Why do I need the ForeverLink client?', 'Does it read game memory?', 'How do I update ForeverLink?', 'Does it work with Claude?', 'Is ForeverLink free?']],
+    [zh, ['为什么要装 ForeverLink 客户端？', '会读取游戏内存吗？', '怎么更新 ForeverLink？', '能用 Claude 吗？', 'ForeverLink 免费吗？']]]) {
     for (const question of questions) assert.ok(html.includes(`<summary>${question}</summary>`), question)
   }
   assert.doesNotMatch(en.replace(/<head>[\s\S]*?<\/head>/, ''), mainlandApps)

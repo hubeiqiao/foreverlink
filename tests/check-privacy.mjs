@@ -40,3 +40,12 @@ test('both pages cover the same addon versions and carry the same date', () => {
   const at = new Date(`${month} ${day}, ${year} UTC`)
   assert.ok(zh.includes(`生效日期：${year} 年 ${at.getUTCMonth() + 1} 月 ${day} 日`))
 })
+test('both policies explain optional sources, sync diagnostics and the local filters', () => {
+  for (const [english, chinese] of [[/hashed character ID/, /哈希角色标识/], [/helper version/, /客户端版本/], [/installed addon list/, /已安装插件列表/],
+    [/account-wide.*posting/i, /账号范围.*上架/], [/raw SavedVariables/, /原始 SavedVariables/],
+    [/trade partner names/, /交易对象的名字/], [/macro text/, /宏文字/], [/player GUIDs/, /玩家 GUID/],
+    [/mail sender names/, /邮件发件人名字/], [/unrelated character captures/, /无关角色的数据/]]) {
+    assert.ok(english.test(en), String(english))
+    assert.ok(chinese.test(zh), String(chinese))
+  }
+})

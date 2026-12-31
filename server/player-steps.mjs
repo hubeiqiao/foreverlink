@@ -2,6 +2,9 @@
 // The code that knows why something is missing adds steps('id') to its reason. That mark is invisible: the response
 // boundary (withPlayerSteps) takes it out again and adds each marked procedure once, near the top of the answer.
 // Labels: the game's own GlobalStrings for Forever (enUS, zhCN) and Auctionator's locale files.
+// Workers have no filesystem access to the game TOC. check-data-catalog checks this mirror against it.
+export const latestAddon = '0.4.83'
+
 const OPEN = '\uE000', CLOSE = '\uE001', MARK = /\uE000([^\uE000\uE001]*)\uE001/g, REST = /\uE000[^\uE001]*$|[\uE000\uE001]/g
 
 // 'recipes:Alchemy' passes a name to the procedure. The same procedure marked for several names is given once.
@@ -100,12 +103,10 @@ const PROCEDURES = {
   wait: ['3 minutes', '3 分钟'], worked: ['Ask “Is ForeverLink connected?” It worked if the answer gives a time from the last few minutes.', '问「ForeverLink 连上了吗？」。答案里的数据时间是最近几分钟，就说明好了。']}),
   helper_update: () => ({goal: ['Update the ForeverLink helper', '更新 ForeverLink 客户端'], steps: [
     ['Finish what you are doing, then close the game.', '先把游戏里手头的事做完，然后关掉游戏。'],
-    ['On a Mac, sign out and sign in again, then go to the last step. The next three steps are for Windows.', '如果是 Mac，注销后重新登录，然后直接看最后一步。下面三步是给 Windows 的。'],
-    ['Open https://wowforeverlink.com/download/windows in your browser. It downloads ForeverLinkSetup.exe.', '用浏览器打开 https://wowforeverlink.com/download/windows ，会下载 ForeverLinkSetup.exe。'],
-    ['Open that file. If Windows shows “Windows protected your PC”, check that the file is ForeverLinkSetup.exe, click More info, then Run anyway.', '打开这个文件。如果弹出「Windows 已保护你的电脑」，先确认文件名是 ForeverLinkSetup.exe，再点击「更多信息」→「仍要运行」。'],
-    ['Wait until setup says it is complete. It updates the helper and the addon and starts the helper. Your AI stays connected.', '等到提示安装完成。它会更新客户端和插件，并启动客户端。你的 AI 不用重新连接。'],
-    ['Did setup stop with an error, or is the ForeverLink Pairing icon on the desktop blank? Right-click the file you just downloaded, choose Run as administrator, then click Yes. That repairs an older install and is needed only once.', '如果安装报错，或者桌面上的 ForeverLink Pairing 图标是空白的：右键点刚下载的这个文件，选「以管理员身份运行」，再点「是」。这样能修好以前的安装，只需要做一次。'],
-    ['If Windows asks for a password instead, do not continue: your Windows account is not an administrator. Write to support@wowforeverlink.com.', '如果 Windows 要求输入密码，不要继续：你的 Windows 账号不是管理员。请写邮件到 support@wowforeverlink.com。'],
+    ['Mac only — Open https://wowforeverlink.com/download/mac/start, download the app, open ForeverLink-macos.dmg, double-click ForeverLink and click Update.', '仅限 Mac — 打开 https://wowforeverlink.com/download/mac/start 下载应用，打开 ForeverLink-macos.dmg，双击 ForeverLink，点击「更新」。'],
+    ['Windows only — Open https://wowforeverlink.com/download/windows/start and double-click ForeverLinkSetup.exe in Downloads. Click Update.', '仅限 Windows — 打开 https://wowforeverlink.com/download/windows/start ，在「下载」中双击 ForeverLinkSetup.exe，点击「更新」。'],
+    ['Windows only — If setup reports a file access error on an older install, right-click ForeverLinkSetup.exe and choose Run as administrator. If Windows asks for a password instead, do not continue. Contact support@wowforeverlink.com.', '仅限 Windows — 如果旧版安装时提示文件访问错误，右键点击 ForeverLinkSetup.exe，选择「以管理员身份运行」。如果 Windows 要求输入密码，不要继续，请联系 support@wowforeverlink.com。'],
+    ['Wait for the update to finish. Your AI connections stay in place.', '等待更新完成。原有的 AI 连接会保留。'],
     ['Start the game and log in to your character.', '启动游戏，登录你的角色。']],
   wait: minute, worked: ['Ask again. It worked if the answer gives a time from the last few minutes.', '再问一次。答案里的数据时间是最近几分钟，就说明好了。']}),
   login: () => ({goal: ['Let ForeverLink read your character', '让 ForeverLink 读取你的角色'], steps: [

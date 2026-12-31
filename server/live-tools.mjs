@@ -38,7 +38,8 @@ import {spellEstimates} from './spell-damage.mjs'
 import {pricedStation, requiredNames, stationNote, stationOf, stationShare, stationTotal} from './stations.mjs'
 import {reputationVendors} from './reputation-vendors.mjs'
 import fishingItems from '../data/fishing-items.json' with {type: 'json'}
-import {newerAddon, readAgain, steps} from './player-steps.mjs'
+import helperRelease from '../data/helper-release.json' with {type: 'json'}
+import {latestAddon, newerAddon, readAgain, steps} from './player-steps.mjs'
 import {noProfessions, questNames} from './causes.mjs'
 import {SCAN_DAYS, scanPoints} from './scan-history.mjs'
 
@@ -283,6 +284,16 @@ export function recentGameClose(live, now) {
   return hb?.gameRunning === false && seconds !== null && seconds <= HEARTBEAT_OK
 }
 
+// Unknown versions say nothing about whether an update is needed. Offer one action at a time.
+export function updateNotice(helper, addon, zh = false) {
+  if (helper && versionOrder(helper, helperRelease.version) < 0) return zh
+    ? `ForeverLink 客户端 ${helperRelease.version} 已发布。退出游戏。Windows 在 https://wowforeverlink.com/download/windows/start 下载并打开 ForeverLinkSetup.exe，点击「更新」。Mac 在 https://wowforeverlink.com/download/mac/start 下载并打开应用，点击「更新」。`
+    : `ForeverLink helper ${helperRelease.version} is available. Quit WoW. Windows — https://wowforeverlink.com/download/windows/start → ForeverLinkSetup.exe → Update. Mac — https://wowforeverlink.com/download/mac/start → download and double-click the app → Update.`
+  if (addon && versionOrder(addon, latestAddon) < 0) return zh
+    ? `ForeverLink 插件 ${latestAddon} 已发布。退出游戏，打开 CurseForge → World of Warcraft → Forever → ForeverLink → 更新，再启动游戏。`
+    : `ForeverLink addon ${latestAddon} is available. Quit WoW, choose CurseForge → World of Warcraft → Forever → ForeverLink → Update, then start WoW again.`
+}
+
 export function feedStatus(live, c, now) {
   if (live?.archived) return {status: 'capture_stale', uploadedAt: iso(live.updatedAt),
     explain: 'Last recorded data for this character. It is not confirmed by the active session.'}
@@ -334,14 +345,17 @@ export function feedStatus(live, c, now) {
       if (section.explain) explain += ` ${kind}: ${section.explain}.`
     }
   }
-  if (status !== 'reconnecting' && addonVersion && companionVersion && versionOrder(addonVersion, companionVersion) < 0) {
+  if (status !== 'reconnecting' && addonVersion && companionVersion && versionOrder(addonVersion, latestAddon) < 0 &&
+      versionOrder(addonVersion, companionVersion) < 0) {
     const features = addonUpdates.filter(([version]) => versionOrder(addonVersion, version) < 0 &&
       versionOrder(version, companionVersion) <= 0).map(([, list]) => list)
-    explain += ` The game has not loaded the new addon. It last reported ${addonVersion}; the helper is ${companionVersion}. ` +
-      'Fully quit World of Warcraft and restart it. A /reload is not enough when addon files were added.' +
-      (features.length ? ` This is needed for ${features.join('; ')}.` + steps('restart_game') : '')
+    if (features.length) explain += ` The game reported addon ${addonVersion} and helper ${companionVersion}. ` +
+      `Fully quit World of Warcraft and restart it after updating for ${features.at(-1)}. A /reload is not enough when addon files were added.` + steps('restart_game')
   }
-  return {status, explain, companionVersion, companionHeartbeatAgeSeconds: hbAge, addonLastRecordAgeSeconds: addonAge,
+  // An urgent recovery already gives its own procedure, including the pre-0.4.72 fix.
+  const update = live.helperGone && hb?.gameRunning !== false && companionVersion && versionOrder(companionVersion, '0.4.72') < 0
+    ? undefined : updateNotice(companionVersion, addonVersion)
+  return {status, explain, ...(update ? {say: update} : {}), companionVersion, companionHeartbeatAgeSeconds: hbAge, addonLastRecordAgeSeconds: addonAge,
     uploadedAt: iso(live.updatedAt), ...(confirmedAt ? {confirmedAt} : {})}
 }
 

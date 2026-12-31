@@ -1,5 +1,5 @@
 import {completedQuests, journalNeeds} from './journals.mjs'
-import {fullScan, loadedAddonVersion, summaryScan, vendorFacts} from './live-tools.mjs'
+import {fullScan, loadedAddonVersion, summaryScan, updateNotice, vendorFacts} from './live-tools.mjs'
 import {readAgain, sameSteps, steps} from './player-steps.mjs'
 import {firstData, scanState} from './causes.mjs'
 
@@ -7,7 +7,7 @@ import {firstData, scanState} from './causes.mjs'
 const project = slug => 'https://www.curseforge.com/wow/addons/' + slug
 const suite = unlocks => ({unlocks, package: 'DungeonsForever', nameZh: '无限副本手册', url: project('dungeonsforever')})
 const atlas = unlocks => ({unlocks, package: 'AtlasLootClassic Continued', url: project('atlasloot-continued')})
-const addons = {
+export const addons = {
   Auctionator: {unlocks: 'AH prices, history and posts', url: project('auctionator')},
   BagBrother: {unlocks: 'Saved alt bags, bank and gear', package: 'Bagnon', url: project('bagnon')},
   Questie: {unlocks: 'Completed quest history', url: project('questie')},
@@ -135,7 +135,7 @@ const ledgerSteps = new Set(['not_installed', 'not_saved', 'nothing_recorded', '
 
 // Name the missing source in the result's main reason, then decorate it before MCP pagination.
 // Never attach one hint per item.
-export function addAddonHints(out, name, args, {snapshot, live, db, gear, armoryOnly}, id, now = Date.now() / 1000) {
+export function addAddonHints(out, name, args, {snapshot, live, db, gear, armoryOnly, demo, syncPaused}, id, now = Date.now() / 1000) {
   const char = snapshot?.characters?.find(row => row.id === id)
   const current = live?.characters?.[id]
   const sections = current?.sections
@@ -143,6 +143,12 @@ export function addAddonHints(out, name, args, {snapshot, live, db, gear, armory
   // Most successful reads need no addon checks, especially compact single-fact queries.
   let seen
   const detected = key => (seen ??= detectedAddons(snapshot, char, current, db)).has(key)
+  // The same feed also accompanies ordinary gameplay answers. Keep release guidance on connection views.
+  const feed = out.feed ?? out.live?.feed
+  if (feed?.say) {
+    if (name !== 'whoami' && name !== 'live_status' || demo || syncPaused) delete feed.say
+    else if (args.lang === 'zh') feed.say = updateNotice(feed.companionVersion, loadedAddonVersion(current), true)
+  }
   const hints = []
   if (name === 'whoami' || name === 'live_status') {
     const target = name === 'whoami' ? out.sources : out

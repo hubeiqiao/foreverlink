@@ -126,8 +126,9 @@ const assetTypes = {
   'SHA256SUMS.txt': 'text/plain; charset=utf-8',
 }
 // Releases before the AI plugin lack it; a release stays eligible for the helpers and serves the plugin only when its entry checks out.
-const optionalAssets = {'ForeverLink-plugin.zip': 'application/zip'}
-const assetRoutes = {'/download/windows': 'ForeverLinkSetup.exe', '/download/mac': 'ForeverLinkSetup-macos',
+const macApp = 'ForeverLink-macos.dmg'
+const optionalAssets = {[macApp]: 'application/x-apple-diskimage', 'ForeverLink-plugin.zip': 'application/zip'}
+const assetRoutes = {'/download/mac/app': macApp, '/download/windows': 'ForeverLinkSetup.exe', '/download/mac': 'ForeverLinkSetup-macos',
   '/download/sha256sums': 'SHA256SUMS.txt', '/download/plugin': 'ForeverLink-plugin.zip'}
 const cacheSuccess = seconds => ({cacheEverything: true, cacheTtlByStatus: {'200': seconds, '201-599': -1}})
 
@@ -301,7 +302,7 @@ export function siteError(request) {
   return respond(request, 'Service unavailable\n', 503, 'text/plain; charset=utf-8', {'Cache-Control': 'no-store'})
 }
 
-export function handle(request, assets = {}) {
+export async function handle(request, assets = {}) {
   const url = new URL(request.url)
   if (url.hostname.startsWith('www.') || (url.protocol === 'http:' && url.origin === SITE.replace('https', 'http'))) {
     return redirect(SITE + url.pathname + url.search, 301)
@@ -319,6 +320,11 @@ export function handle(request, assets = {}) {
     if (isHome(path)) {
       const source = url.searchParams.get('source') === 'armory' ? 'armory' : undefined
       return pageResponse(request, path, source)
+    }
+    if (path === DOWNLOAD_START.mac || path === '/zh' + DOWNLOAD_START.mac) {
+      const [latest] = await manifestsFor(assets.upstream || fetch, assets)
+      const tag = latest?.assets?.[macApp] && releaseTag.test(latest.tag) ? latest.tag : undefined
+      return pageResponse(request, path, tag)
     }
     const macGuide = (path === '/guide' || path === '/zh/guide') && url.searchParams.get('os') === 'mac'
     return pageResponse(request, path, macGuide ? 'mac' : undefined)
@@ -352,7 +358,7 @@ export function handle(request, assets = {}) {
   }
   if (path === '/sitemap.xml') {
     // The Windows start pages refresh into the installer download and are noindex, so they stay out.
-    const pairs = [['/', '/zh'], ['/guide', '/zh/guide'], [DOWNLOAD_START.mac, '/zh' + DOWNLOAD_START.mac],
+    const pairs = [['/', '/zh'], ['/guide', '/zh/guide'], ['/data', '/zh/data'], [DOWNLOAD_START.mac, '/zh' + DOWNLOAD_START.mac],
       ...answerPages.map(({slug}) => [slug, '/zh' + slug]), ['/donate', '/zh/donate']]
     const urls = [...pairs.flatMap(([en, zh]) => {
       const alternates = sitemapAlternates(en, zh)

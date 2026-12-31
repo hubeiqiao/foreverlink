@@ -1,0 +1,498 @@
+{
+  "groups": [
+    {
+      "id": "character",
+      "name": ["Your character", "你的角色"],
+      "rows": [
+        {
+          "id": "identity", "name": ["Character", "角色信息"],
+          "what": ["Name, hashed character ID, random addon code, region, class, race, faction, level, XP, rested XP and gold.", "名字、哈希角色标识、插件分配的随机代码、地区、职业、种族、阵营、等级、经验、休息奖励和金币。"],
+          "sections": ["player", "characters"], "sent": "always", "how": null, "addon": null
+        },
+        {
+          "id": "position", "name": ["Location", "位置"],
+          "what": ["Zone, subzone, map coordinates, instance and difficulty.", "地区、子区域、地图坐标、副本和难度。"],
+          "sections": ["pos", "player"], "sent": "always", "how": null, "addon": null
+        },
+        {
+          "id": "party", "name": ["Party or raid", "小队或团队"],
+          "what": ["Group type and size, your role and whether you lead the group.", "队伍类型、人数、你的职责和你是否担任队长。"],
+          "sections": ["player"], "sent": "always", "how": null, "addon": null
+        },
+        {
+          "id": "group", "name": ["Group composition", "队伍构成"],
+          "what": ["Other members’ classes and levels without names.", "其他成员的职业和等级，不含名字。"],
+          "sections": ["player"], "sent": "not_in_china", "how": null, "addon": null
+        },
+        {
+          "id": "stats", "name": ["Character sheet", "角色属性"],
+          "what": ["Attributes, item level, health, mana, armor, resistances, attack, damage, speed, spell power, healing and combat ratings.", "基础属性、装等、生命、法力、护甲、抗性、攻击强度、伤害、攻速、法强、治疗和战斗等级。"],
+          "sections": ["stats", "readiness"], "sent": "always", "how": null, "addon": null
+        },
+        {
+          "id": "buffs", "name": ["Active buffs", "增益效果"],
+          "what": ["Readable buff names, spell IDs and time remaining.", "可读取的增益名称、法术编号和剩余时间。"],
+          "sections": ["auras"], "sent": "always", "how": null, "addon": null
+        },
+        {
+          "id": "talents", "name": ["Talents", "天赋"],
+          "what": ["Both specializations, active group, talent trees, ranks and unspent points.", "两套专精、当前专精、天赋树、各级天赋和剩余点数。"],
+          "sections": ["talents"], "sent": "always", "how": null, "addon": null
+        },
+        {
+          "id": "spells", "name": ["Spellbook", "法术书"],
+          "what": ["Spell tabs, learned ranks, passives and future spells with level requirements.", "法术页、已学等级、被动技能和未学法术的等级要求。"],
+          "sections": ["spellbook"], "sent": "always", "how": null, "addon": null
+        },
+        {
+          "id": "actions", "name": ["Action bars", "动作条"],
+          "what": ["Button positions, action types and IDs, spell and item names, stances and key bindings.", "按键位置、动作类型和编号、法术和物品名称、姿态及快捷键。"],
+          "sections": ["actionbars"], "sent": "always", "how": null, "addon": null
+        },
+        {
+          "id": "macros", "name": ["Macro details", "宏信息"],
+          "what": ["Macro ID, icon, account or character scope, recognized spell IDs and ranks, and unresolved count.", "宏编号、图标、账号或角色范围、识别出的法术编号与等级，以及未识别的数量。"],
+          "sections": ["macros"], "sent": "always", "how": null, "addon": null
+        },
+        {
+          "id": "currency", "name": ["Currencies", "货币"],
+          "what": ["Balances, weekly gains, limits, account scope and collapsed categories.", "余额、每周获得量、上限、账号共享状态和折叠的分类。"],
+          "sections": ["meta"], "sent": "always", "how": null, "addon": null
+        },
+        {
+          "id": "travel", "name": ["Travel", "出行"],
+          "what": ["Riding skill, home location, hearthstone, travel spells and items, destinations, reagents and cooldowns.", "骑术、炉石绑定点、炉石、传送法术和物品、目的地、材料和冷却时间。"],
+          "sections": ["meta", "travel"], "sent": "always", "how": null, "addon": null
+        },
+        {
+          "id": "flights", "name": ["Flight paths", "飞行路线"],
+          "what": ["Flight points shown on the map and which ones you know.", "地图上的飞行点和解锁情况。"],
+          "sections": ["travel", "flightMap"], "sent": "always", "how": ["Talk to a flight master.", "与飞行管理员交谈。"], "addon": null
+        },
+        {
+          "id": "exploration", "name": ["Exploration", "地图探索"],
+          "what": ["Zone maps and the areas revealed on them.", "区域地图和已探索的地块。"],
+          "sections": ["exploration"], "sent": "always", "how": null, "addon": null
+        }
+      ]
+    },
+    {
+      "id": "inventory",
+      "name": ["Gear and storage", "装备与物品"],
+      "rows": [
+        {
+          "id": "equipment", "name": ["Worn gear", "穿戴装备"],
+          "what": ["Slots, items, quality, levels, stats, effects, sets, suffixes, durability, enchants and temporary weapon effects with charges and expiry.", "栏位、物品、品质、装等、属性、效果、套装、后缀、耐久、附魔以及临时武器效果的次数和到期时间。"],
+          "sections": ["equip", "weaponEnchants", "readiness"], "sent": "always", "how": null, "addon": null
+        },
+        {
+          "id": "sets", "name": ["Saved outfits", "配装方案"],
+          "what": ["Your set names, items by slot, missing pieces, ignored slots and equipped status.", "你给方案起的名字、各栏装备、缺失物品、忽略的栏位和穿戴情况。"],
+          "sections": ["gearSets"], "sent": "always", "how": null, "addon": null
+        },
+        {
+          "id": "bags", "name": ["Bags and key ring", "背包与钥匙链"],
+          "what": ["Items, stacks, slots, bag types and space, ammo, gold and detailed gear stats and effects.", "物品、堆叠数量、格子、包的种类与容量、弹药、金币及装备属性和效果。"],
+          "sections": ["bags", "bagLayout"], "sent": "always", "how": null, "addon": null
+        },
+        {
+          "id": "bank", "name": ["Personal bank", "个人银行"],
+          "what": ["Items, quantities, slot locations, bag types, free space and detailed gear stats and effects.", "物品、数量、格子位置、包的种类、空格数及装备属性和效果。"],
+          "sections": ["bank", "bankLayout"], "sent": "always", "how": ["Open your bank.", "打开个人银行。"], "addon": null
+        },
+        {
+          "id": "guildbank", "name": ["Guild bank", "公会银行"],
+          "what": ["Guild name, accessible tab count and the names, contents, slots and read times of tabs you open.", "公会名、可查看的标签页数量，以及打开过的标签页名称、物品、格子和读取时间。"],
+          "sections": ["guildbank"], "sent": "always", "how": ["Open a guild bank tab.", "打开公会银行的一个标签页。"], "addon": null
+        },
+        {
+          "id": "mail", "name": ["Inbox", "邮箱"],
+          "what": ["Letter counts, type, items, money, cash on delivery, returns, expiry and sender only for your own characters.", "邮件数量、类型、附件、金币、付款取件金额、退信和到期时间，只有自己角色寄来的邮件才保留发件人名。"],
+          "sections": ["mail"], "sent": "always", "how": ["Open your mailbox.", "打开邮箱。"], "addon": null
+        },
+        {
+          "id": "repair", "name": ["Repairs", "修理"],
+          "what": ["Repair cost and missing durability.", "修理费用与损失的耐久度。"],
+          "sections": ["repair"], "sent": "always", "how": ["Visit a repair vendor.", "与修理商人交谈。"], "addon": null
+        },
+        {
+          "id": "vendors", "name": ["Shops", "商人"],
+          "what": ["Vendor ID, name, location, visit time, items, stock, prices, other costs and whether you can use them.", "商人编号、名字、地点、访问时间、物品、库存、价格、其他花费及你能否使用。"],
+          "sections": ["vendors"], "sent": "always", "how": ["Open a vendor’s shop.", "打开商店窗口。"], "addon": null
+        }
+      ]
+    },
+    {
+      "id": "progress",
+      "name": ["Quests and progress", "任务与进度"],
+      "rows": [
+        {
+          "id": "quests", "name": ["Quest log", "任务日志"],
+          "what": ["Quest names, IDs, levels, zones, objectives, progress, status, frequency, group size, tracking, sharing and rewards.", "任务名称、编号、等级、地区、目标、进度、状态、频率、建议人数、追踪、共享及奖励。"],
+          "sections": ["quests", "questDetail"], "sent": "always", "how": null, "addon": null
+        },
+        {
+          "id": "offers", "name": ["Available quests", "可接任务"],
+          "what": ["Quest giver IDs, offered quest IDs, visit times, level and next weekly reset.", "任务发布者和任务编号、访问时间、等级及下次每周重置时间。"],
+          "sections": ["offers"], "sent": "always", "how": ["Talk to a quest giver.", "与任务发布者交谈。"], "addon": null
+        },
+        {
+          "id": "completed", "name": ["Completed quests", "已完成任务"],
+          "what": ["The game’s list of completed quest IDs and new completions.", "游戏记录的已完成任务编号和新增完成记录。"],
+          "sections": ["completedQuests", "completedQuestsNew"], "sent": "always", "how": null, "addon": null
+        },
+        {
+          "id": "skills", "name": ["Skills", "技能"],
+          "what": ["Profession, weapon and defense ranks, bonuses, caps, collapsed categories and skill increases.", "专业、武器和防御技能的等级、加成、上限、折叠分类和提升记录。"],
+          "sections": ["skills", "events"], "sent": "always", "how": null, "addon": null
+        },
+        {
+          "id": "recipes", "name": ["Learned recipes", "已学配方"],
+          "what": ["Profession ID, rank and cap, recipe count, names, IDs, difficulty, output ranges, materials, tools, stations and cooldowns.", "专业编号、等级与上限、配方数量、名称、编号、难度、产量范围、材料、工具、制作地点和冷却时间。"],
+          "sections": ["recipes:*", "craftCooldowns"], "sent": "always", "how": ["Open the profession’s recipe tab.", "打开该专业的配方页。"], "addon": null
+        },
+        {
+          "id": "reputation", "name": ["Reputation", "声望"],
+          "what": ["Faction groups, standings, points, thresholds, tracking, war, inactive and account-wide flags.", "阵营分类、声望等级、点数、门槛、追踪、交战、停用及账号共享标记。"],
+          "sections": ["rep"], "sent": "always", "how": null, "addon": null
+        },
+        {
+          "id": "legacy", "name": ["Legacy", "传承"],
+          "what": ["Trees, node descriptions and ranks, point totals, challenge criteria, completion dates, levels and rewards collected.", "天赋树、节点说明与等级、点数、挑战条件、完成日期、等级及已领取的奖励。"],
+          "sections": ["legacy", "legacyChallenges", "legacyTrack"], "sent": "always", "how": null, "addon": null
+        },
+        {
+          "id": "achievements", "name": ["Achievements", "成就"],
+          "what": ["When available, points, completed and total counts, unfinished achievements, categories and individual criteria progress.", "游戏提供时，记录点数、完成数、总数、未完成的成就、分类及各项条件进度。"],
+          "sections": ["achievements"], "sent": "always", "how": null, "addon": null
+        },
+        {
+          "id": "collections", "name": ["Collections", "收藏"],
+          "what": ["Mounts, companion and battle pets, toys, titles, current title and appearance counts by category.", "坐骑、小宠物、战斗宠物、玩具、头衔、当前头衔和各类外观的数量。"],
+          "sections": ["collections", "mountList", "petList", "toyList", "appearances", "titles"], "sent": "always", "how": null, "addon": null
+        },
+        {
+          "id": "statistics", "name": ["Statistics", "统计数据"],
+          "what": ["All counts in the game’s Statistics tab, including kills, deaths, quests, travel and gold.", "游戏统计页的全部计数，包括击杀、死亡、任务、旅行和金币。"],
+          "sections": ["statistics"], "sent": "always", "how": null, "addon": null
+        },
+        {
+          "id": "time", "name": ["Play history", "游玩记录"],
+          "what": ["Total and current-level play time, hourly play and away time by place, XP, level changes, quest hand-ins and daily gold by source.", "总游戏时间、本级用时、各地每小时在线和离开时间、经验、升级、交任务及按来源统计的每日金币。"],
+          "sections": ["played", "timeLedger"], "sent": "always", "how": null, "addon": null
+        },
+        {
+          "id": "pvp", "name": ["PvP", "玩家对战"],
+          "what": ["Rank, points, honor, kills, season limits, next rewards and battleground maps, queues, times, results, deaths, marks and reputation.", "军衔、点数、荣誉、击杀、赛季上限、下阶段奖励及战场地图、排队、用时、结果、死亡、徽章和声望。"],
+          "sections": ["pvp"], "sent": "always", "how": null, "addon": null
+        }
+      ]
+    },
+    {
+      "id": "pets",
+      "name": ["Pets and demons", "宠物与恶魔"],
+      "rows": [
+        {
+          "id": "pet", "name": ["Current and last pet", "当前和上次召唤的宠物"],
+          "what": ["Names, families, levels, health, damage bonus, XP, diet, happiness, loyalty, training points, talents, abilities, action bar and known demons.", "名字、种类、等级、生命、伤害加成、经验、食物、快乐度、忠诚度、训练点数、天赋、技能、动作条和已召唤过的恶魔。"],
+          "sections": ["pet", "petCare", "readiness"], "sent": "always", "how": ["Summon your pet.", "召唤宠物。"], "addon": null
+        },
+        {
+          "id": "stable", "name": ["Stable", "兽栏"],
+          "what": ["Slots and next price, pet names, families, levels, loyalty, happiness, XP, diet and abilities.", "栏位、扩充价格、宠物名字、种类、等级、忠诚度、快乐度、经验、食物和技能。"],
+          "sections": ["stable"], "sent": "always", "how": ["Open the stable.", "打开兽栏。"], "addon": null
+        },
+        {
+          "id": "training", "name": ["Beast Training", "训练野兽"],
+          "what": ["Pet name, family and level, abilities, ranks, costs, required levels and learned status.", "宠物名字、种类、等级、技能、级别、花费、所需等级和学习状态。"],
+          "sections": ["beastTraining"], "sent": "always", "how": ["Open Beast Training.", "打开「训练野兽」。"], "addon": null
+        }
+      ]
+    },
+    {
+      "id": "market",
+      "name": ["Auctions and gold", "拍卖行与金币"],
+      "rows": [
+        {
+          "id": "money", "name": ["Gold", "金币"],
+          "what": ["Your balance and when it changed.", "金币余额和变动时间。"],
+          "sections": ["money", "bags"], "sent": "always", "how": null, "addon": null
+        },
+        {
+          "id": "houses", "name": ["Auction house visits", "拍卖行访问"],
+          "what": ["Faction or neutral house, auctioneer ID, location and opening and closing times.", "阵营或中立拍卖行、拍卖师编号、地点及打开和关闭时间。"],
+          "sections": ["ah"], "sent": "always", "how": ["Talk to an auctioneer.", "与拍卖师交谈。"], "addon": null
+        },
+        {
+          "id": "listings", "name": ["Listings and bids", "拍卖与竞标"],
+          "what": ["Your listings, quantities, buyouts, time left, sale notices, pending lots, your bids, bids on your items and incomplete lists.", "你的拍卖品、数量、一口价、剩余时间、售出通知、待结算拍卖、你的出价、物品收到的出价及列表是否完整。"],
+          "sections": ["auctions", "auctionPending", "auctionBids"], "sent": "always", "how": ["Open your auctions.", "查看自己的拍卖。"], "addon": null
+        },
+        {
+          "id": "results", "name": ["Auction results", "拍卖结果"],
+          "what": ["Items bought, sold, cancelled or expired, quantities, times, market, prices, fees, deposits and net proceeds.", "买入、卖出、取消或过期的物品、数量、时间、市场、价格、手续费、押金和净收入。"],
+          "sections": ["auctionResults"], "sent": "always", "how": ["Open your mailbox.", "打开邮箱。"], "addon": null
+        },
+        {
+          "id": "prices", "name": ["Price quotes", "价格记录"],
+          "what": ["Price source, market, item names and IDs, lowest quotes, age, vendor values and binding rules.", "来源、市场、物品名称和编号、最低报价、价格记录时间、商店价格与绑定规则。"],
+          "sections": ["prices", "pricesSaved", "pricesNeutral"], "sent": "always", "how": ["Check prices at the auction house.", "在拍卖行查询价格。"], "addon": "Auctionator"
+        },
+        {
+          "id": "scans", "name": ["Full scans", "完整扫描"],
+          "what": ["Scan time, market, prices and quantities by price level, reference prices, history coverage and seven days of full-scan lows and quantities.", "扫描时间、市场、各档价格与数量、参考价、历史覆盖范围及七天内每次完整扫描的最低价和件数。"],
+          "sections": ["ahScan", "ahScanNeutral", "priceHistory", "historyCoverage"], "sent": "always", "how": ["Run a full scan at the auction house.", "在拍卖行进行完整扫描。"], "addon": "Auctionator"
+        },
+        {
+          "id": "gearMarket", "name": ["Auction gear", "拍卖行装备"],
+          "what": ["Item names, prices, units, levels, stats, suffixes, effects, read progress, requests, duration and stop reason.", "装备名称、价格、数量、装等、属性、后缀、效果、读取进度、请求次数、用时和停止原因。"],
+          "sections": ["gearListings", "gearReading"], "sent": "always", "how": ["Scan the auction house.", "扫描拍卖行。"], "addon": "Auctionator"
+        }
+      ]
+    },
+    {
+      "id": "combat",
+      "name": ["Dungeons, loot and combat", "副本、拾取与战斗"],
+      "rows": [
+        {
+          "id": "lockouts", "name": ["Lockouts", "副本进度"],
+          "what": ["Dungeon, raid and world boss names, difficulty, reset times and bosses defeated.", "地下城、团队副本和世界首领名称、难度、重置时间及已击败的首领。"],
+          "sections": ["lockouts", "lockoutDetail"], "sent": "always", "how": null, "addon": null
+        },
+        {
+          "id": "loot", "name": ["Loot", "拾取"],
+          "what": ["Item IDs, names, amounts, time, source, vendor value, binding, coins and drops by creature, including group counts.", "物品编号、名称、数量、时间、来源、卖店价、绑定状态、金币及按怪物统计的掉落和组队拾取次数。"],
+          "sections": ["events", "lootLedger"], "sent": "always", "how": null, "addon": null
+        },
+        {
+          "id": "farm", "name": ["Farming sessions", "刷取记录"],
+          "what": ["A timeline of locations, gear and durability, loot, coins, encounters, repairs and deaths.", "地点、装备及耐久、拾取、金币、首领战、修理和死亡的时间记录。"],
+          "sections": ["farm"], "sent": "always", "how": null, "addon": null
+        },
+        {
+          "id": "encounters", "name": ["Boss attempts", "首领挑战"],
+          "what": ["Boss and instance, start and end times, difficulty, group size, outcome, kills and remaining health on a wipe.", "首领、副本、开始和结束时间、难度、人数、结果、击杀和失败时的剩余血量。"],
+          "sections": ["events", "bossHealth"], "sent": "always", "how": null, "addon": null
+        },
+        {
+          "id": "meter", "name": ["In-game damage meter", "游戏自带伤害统计"],
+          "what": ["Meter availability and reason, your boss damage, healing, incoming damage and sources, casts, interrupts, dispels and deaths.", "统计功能状态及原因、你在首领战中的伤害、治疗、承伤及来源、施法、打断、驱散和死亡。"],
+          "sections": ["ownfights"], "sent": "always", "how": null, "addon": null
+        },
+        {
+          "id": "ordinary", "name": ["Ordinary fights", "普通战斗"],
+          "what": ["Outside battlegrounds and arenas, start time, duration, level, target creature and level, damage, healing, damage taken, casts, mana and group status.", "战场和竞技场外的开始时间、时长、等级、目标怪物及等级、伤害、治疗、承伤、施法、法力和组队状态。"],
+          "sections": ["mobfights"], "sent": "always", "how": null, "addon": null
+        },
+        {
+          "id": "recent", "name": ["Recent hits", "近期承伤"],
+          "what": ["NPC and spell names, hit counts, damage totals and last hit times.", "怪物和法术名称、命中次数、伤害总量及最后命中时间。"],
+          "sections": ["recentDamageTaken"], "sent": "always", "how": null, "addon": null
+        },
+        {
+          "id": "deaths", "name": ["Deaths", "死亡记录"],
+          "what": ["Time, place, boss status, health and final hits with source type, spell, damage and overkill.", "时间、地点、是否在首领战中、生命值及最后几次命中的来源类型、法术、伤害和过量伤害。"],
+          "sections": ["events", "deaths"], "sent": "always", "how": null, "addon": null
+        },
+        {
+          "id": "boss", "name": ["Your boss combat log", "个人首领战记录"],
+          "what": ["Fight ID, boss, instance, difficulty, timing, outcome, event count, deaths and your and your pet’s damage by ability and target type.", "战斗编号、首领、副本、难度、时间、结果、事件数、死亡及你和宠物按技能、目标类型统计的伤害。"],
+          "sections": ["combat"], "sent": "always", "how": null, "addon": null
+        },
+        {
+          "id": "casting", "name": ["Casting and mana", "施法与法力"],
+          "what": ["Cast totals, first uses, cast rate, pet casts, activity, idle gaps, mana samples, lows, gains and missing sample reasons.", "施法次数、首次使用时间、施法频率、宠物施法、活跃度、空闲间隔、法力采样、最低值、回复量及缺失原因。"],
+          "sections": ["combat"], "sent": "always", "how": null, "addon": null
+        },
+        {
+          "id": "incoming", "name": ["Damage and threat", "承伤与仇恨"],
+          "what": ["Hits and damage taken by ability, killing blows, peak threat, aggro changes and sample count.", "各技能命中次数与承伤、致命一击、最高仇恨比例、获得仇恨次数及采样数。"],
+          "sections": ["combat"], "sent": "always", "how": null, "addon": null
+        },
+        {
+          "id": "ranking", "name": ["Damage rank", "伤害排名"],
+          "what": ["Your rank, number of players and share of group damage for that fight.", "该场战斗的个人排名、玩家人数及伤害占比。"],
+          "sections": ["combat"], "sent": "not_in_china", "how": null, "addon": null
+        },
+        {
+          "id": "raid", "name": ["Group boss fights", "队伍首领战"],
+          "what": ["Group members’ names, damage, pet damage, healing, overhealing, absorbs, deaths, damage taken, avoidable hits, interrupts, dispels, spells, casts, activity, group totals and damage over time for 14 days.", "队友名字、伤害、宠物伤害、治疗、过量治疗、吸收、死亡、承伤、可避免的伤害、打断、驱散、法术、施法、活跃度、团队合计和伤害曲线，保存 14 天。"],
+          "sections": ["combat"], "sent": "not_in_china", "how": null, "addon": null
+        }
+      ]
+    },
+    {
+      "id": "extra",
+      "name": ["Extra records from addons", "其他插件提供的记录"],
+      "rows": [
+        {
+          "id": "savedPrices", "name": ["Saved market history", "历史行情"],
+          "what": ["Market identifier, item prices and scan dates, up to 60 days of daily prices and quantities and 30 days of account-wide posting times, prices and quantities.", "市场标识、物品价格和扫描日期、最多 60 天的每日价格与数量，以及账号范围内 30 天的上架时间、价格和数量。"],
+          "sections": ["markets", "auctionHistory", "auctionPostings"], "sent": "always", "how": null, "addon": "Auctionator"
+        },
+        {
+          "id": "ledger", "name": ["Gold ledger", "金币账本"],
+          "what": ["Up to 30 days of current and archived entries for this character with time, type, amount, item, quantity, quest, daily totals by type, coverage start, unreadable archive and excluded entry counts.", "该角色最近 30 天内的当前和归档账目，包括时间、类型、金额、物品、数量、任务、每日分类汇总、记录起始时间、无法读取的归档数和排除的账目数。"],
+          "sections": ["ledger", "ledgerDays"], "sent": "always", "how": null, "addon": "Journalator"
+        },
+        {
+          "id": "savedStock", "name": ["Saved inventory", "已保存的物品"],
+          "what": ["Selected character’s level, class, race, faction, gold, bag, bank and equipment slots, stacks, enchants, suffixes and save times.", "所选角色的等级、职业、种族、阵营、金币、背包格子、银行格子、装备栏位、物品数量、附魔、后缀和保存时间。"],
+          "sections": ["characters"], "sent": "always", "how": null, "addon": "Bagnon"
+        },
+        {
+          "id": "bindings", "name": ["Bound items", "物品绑定"],
+          "what": ["Gold and item counts by binding status in bags, bank, unexpired mail and equipment.", "金币及背包、银行、未过期邮件和装备栏中各绑定状态的物品数量。"],
+          "sections": ["bindings"], "sent": "always", "how": null, "addon": "Syndicator"
+        },
+        {
+          "id": "questie", "name": ["Quest history and maps", "任务历史和地图"],
+          "what": ["Completed IDs, quest chains, requirements, objectives, rewards, items, NPCs, objects, coordinates, maps, zones and faction labels.", "已完成任务编号、任务链、条件、目标、奖励、物品、人物、物件、坐标、地图、区域及阵营名称。"],
+          "sections": ["questieCompleted", "quests", "npcs", "objects", "items", "zonesZh", "names"], "sent": "always", "how": null, "addon": "Questie"
+        },
+        {
+          "id": "guide", "name": ["Guide progress", "指南进度"],
+          "what": ["Guide and group name, step number and total, visible steps, instructions and checked objectives.", "指南和分组名称、步骤序号和总数、屏幕上的步骤、说明及已勾选目标。"],
+          "sections": ["guideStep"], "sent": "always", "how": ["Select a guide.", "选择一份指南。"], "addon": "RestedXP"
+        },
+        {
+          "id": "attunement", "name": ["Attunements", "副本门任务"],
+          "what": ["Chain progress, keys, next steps, locations, requirements and saved faction standings and points.", "任务链进度、钥匙、下一步、地点、要求及保存的声望等级和点数。"],
+          "sections": ["attune", "reputation"], "sent": "always", "how": null, "addon": "Attune"
+        },
+        {
+          "id": "runs", "name": ["Instance visits", "副本出入记录"],
+          "what": ["Instance names, entry and exit times for up to 30 days, excluding PvP, and which visits count toward the hourly limit.", "最多 30 天的非 PvP 副本名称、进出时间及是否计入每小时次数限制。"],
+          "sections": ["runs"], "sent": "always", "how": ["Finish a dungeon run.", "完成一次副本。"], "addon": "NovaInstanceTracker"
+        },
+        {
+          "id": "dungeons", "name": ["Dungeon history", "地下城历史"],
+          "what": ["Up to 30 days of run names, times, matching loot or boss timestamps, hourly entry counts, gaps and time until another entry.", "最多 30 天的副本名称、进出时间、匹配的拾取或首领战时间、每小时进入次数、记录缺口及下次可进入时间。"],
+          "sections": ["runs"], "sent": "always", "how": ["Finish a dungeon run.", "完成一次副本。"], "addon": "DungeonsForever"
+        },
+        {
+          "id": "savedRecipes", "name": ["Saved crafting and scans", "已保存的制造与扫描记录"],
+          "what": ["Learned recipes, list completeness, yields, reagents, vendor buy and sell prices, binding rules and saved faction and neutral scans.", "已学配方、列表完整性、产量、材料、商店买卖价、绑定规则和保存的阵营及中立拍卖行扫描结果。"],
+          "sections": ["savedRecipes", "auctionItems", "auctionScans"], "sent": "always", "how": null, "addon": "DungeonsForever"
+        },
+        {
+          "id": "gear", "name": ["Gear references", "装备资料"],
+          "what": ["Item levels, sets and bonuses, acquisition sources, rankings and slot recommendations by class and specialization.", "装等、套装及效果、获取来源、排名及分职业和专精的栏位建议。"],
+          "sections": ["gear", "gearAdvice", "itemSets"], "sent": "always", "how": null, "addon": "DungeonsForever"
+        },
+        {
+          "id": "class", "name": ["Class references", "职业资料"],
+          "what": ["Talent positions and ranks, Legacy labels, Hunter spells and rotations, and PvP rank thresholds.", "天赋位置与等级、传承名称、猎人法术和输出循环及 PvP 军衔门槛。"],
+          "sections": ["talentTrees", "knowledge", "names"], "sent": "always", "how": null, "addon": "DungeonsForever"
+        },
+        {
+          "id": "factions", "name": ["Quest references", "任务资料"],
+          "what": ["Faction names, NPCs, locations, reputation quests and requirements, item choices and reputation rewards.", "阵营名称、人物、地点、声望任务与条件、物品选项和声望奖励。"],
+          "sections": ["factions", "factions_en", "rep_npcs", "rep_quests", "quest_rewards"], "sent": "always", "how": null, "addon": "DungeonsForever"
+        },
+        {
+          "id": "labels", "name": ["Game terms", "游戏术语"],
+          "what": ["Item, recipe, profession, enchant, slot, dungeon, boss and gear source names in English and Chinese.", "物品、配方、专业、附魔、栏位、副本、首领和装备来源的中英文名称。"],
+          "sections": ["names"], "sent": "always", "how": null, "addon": "DungeonsForever"
+        },
+        {
+          "id": "lootTables", "name": ["Raid references", "团本资料"],
+          "what": ["Raid loot tables, boss translations and faction names.", "团本掉落表、首领译名和阵营名称。"],
+          "sections": ["knowledge", "names"], "sent": "always", "how": null, "addon": "AtlasLootClassic"
+        },
+        {
+          "id": "abilities", "name": ["Pet references", "宠物资料"],
+          "what": ["Pet families and the abilities and ranks they can learn.", "宠物种类、可学技能及等级。"],
+          "sections": ["knowledge"], "sent": "always", "how": null, "addon": "Tamed"
+        },
+        {
+          "id": "english", "name": ["English names", "英文名称"],
+          "what": ["English names for items, quests, spells and professions by ID.", "按编号对应的物品、任务、法术和专业英文名。"],
+          "sections": ["names"], "sent": "always", "how": null, "addon": "EnglishLinks"
+        },
+        {
+          "id": "maps", "name": ["Map labels", "地图名称"],
+          "what": ["English translations of Chinese place names.", "中文地名对应的英文译名。"],
+          "sections": ["names"], "sent": "always", "how": null, "addon": "Leatrix_Maps"
+        }
+      ]
+    },
+    {
+      "id": "sync",
+      "name": ["Sync and settings", "同步与设置"],
+      "rows": [
+        {
+          "id": "connection", "name": ["Connection", "连接状态"],
+          "what": ["Helper and addon versions, game build and running state, heartbeat times, log activity and gaps, logging settings and available game functions.", "客户端和插件版本、游戏版本与运行状态、心跳时间、日志活动和中断、日志设置及可用的游戏功能。"],
+          "sections": ["heartbeat", "beat", "client", "sources"], "sent": "always", "how": null, "addon": null
+        },
+        {
+          "id": "saves", "name": ["Save times", "保存时间"],
+          "what": ["Source addon and data file labels, save and observation times, history file codes and start dates, and which character and market a record belongs to.", "来源插件和数据文件标识、保存与读取时间、历史文件代码和起始日期，以及记录所属的角色和市场。"],
+          "sections": ["savedUTC", "staticSources"], "sent": "always", "how": null, "addon": null
+        },
+        {
+          "id": "errors", "name": ["Missing data", "缺失数据"],
+          "what": ["Hidden or unavailable fields, read error codes, partial results, counts, times and affected professions or auction houses.", "隐藏或不可用的字段、读取错误代码、不完整结果、数量、时间及相关专业或拍卖行。"],
+          "sections": ["errors", "hiddenNow", "readFailures"], "sent": "always", "how": null, "addon": null
+        },
+        {
+          "id": "goals", "name": ["Optional goals", "自选目标"],
+          "what": ["Configured gold target, hours per day, deadline, priorities, raid dates and instances.", "设置的金币目标、每日时长、截止日期、优先事项、团本日期和副本名称。"],
+          "sections": ["goals"], "sent": "always", "how": null, "addon": null
+        },
+        {
+          "id": "suggestions", "name": ["Chat suggestions", "聊天提醒"],
+          "what": ["Daily counts of suggestions shown and opened by type and whether you switched them off, for the service only.", "按类型统计每日提醒显示和打开次数以及是否关闭提醒，仅供服务使用。"],
+          "sections": ["hintUse"], "sent": "always", "how": null, "addon": null
+        }
+      ]
+    },
+    {
+      "id": "local",
+      "name": ["What stays on this computer", "只留在这台电脑上的数据"],
+      "rows": [
+        {
+          "id": "files", "name": ["Original files", "原始文件"],
+          "what": ["Raw game and combat logs, complete addon save files and unrelated character captures.", "原始游戏和战斗日志、完整的插件存档和无关角色的数据。"],
+          "sections": [], "sent": "never", "how": null, "addon": null
+        },
+        {
+          "id": "ids", "name": ["Player identifiers", "玩家标识"],
+          "what": ["Player GUIDs used to match records locally.", "用于在本机匹配记录的玩家 GUID。"],
+          "sections": [], "sent": "never", "how": null, "addon": null
+        },
+        {
+          "id": "text", "name": ["Private text", "私人文字"],
+          "what": ["Macro text, chat conversations, mail subjects and letter text.", "宏文字、聊天内容、邮件主题和正文。"],
+          "sections": [], "sent": "never", "how": null, "addon": null
+        },
+        {
+          "id": "people", "name": ["Other people", "其他玩家"],
+          "what": ["Trade partner names, other players’ mail sender names and auction seller and bidder names.", "交易对象的名字、其他玩家的邮件发件人名字及拍卖行卖家和竞标者名字。"],
+          "sections": [], "sent": "never", "how": null, "addon": null
+        },
+        {
+          "id": "installed", "name": ["Installed addon list", "已安装插件列表"],
+          "what": ["The full folder list used to check which optional addons are installed.", "用于检查装了哪些可选插件的完整文件夹列表。"],
+          "sections": [], "sent": "never", "how": null, "addon": null
+        }
+      ]
+    }
+  ],
+  "addons": [
+    {"id": "Auctionator", "name": "Auctionator", "nameZh": null, "folders": ["Auctionator"], "url": "https://www.curseforge.com/wow/addons/auctionator", "adds": ["Price scans, daily history and your postings.", "扫描价格、每日行情和你的上架记录。"]},
+    {"id": "Journalator", "name": "Journalator", "nameZh": null, "folders": ["Journalator"], "url": "https://www.curseforge.com/wow/addons/journalator", "adds": ["Income, expenses and auction invoices.", "收入、支出和拍卖行账单。"]},
+    {"id": "Questie", "name": "Questie", "nameZh": null, "folders": ["Questie", "QuestieDB"], "url": "https://www.curseforge.com/wow/addons/questie", "adds": ["Completed quests, chains, locations and quest givers.", "已完成任务、任务链、地点和任务发布者。"]},
+    {"id": "Bagnon", "name": "Bagnon", "nameZh": null, "folders": ["Bagnon", "BagBrother"], "url": "https://www.curseforge.com/wow/addons/bagnon", "adds": ["Saved bags, bank, equipment and gold from BagBrother.", "BagBrother 保存的背包、银行、装备和金币。"]},
+    {"id": "Syndicator", "name": "Syndicator", "nameZh": null, "folders": ["Syndicator"], "url": "https://www.curseforge.com/wow/addons/syndicator", "adds": ["Item counts by binding status and storage location.", "按绑定状态和存放位置统计的物品数量。"]},
+    {"id": "DungeonsForever", "name": "DungeonsForever", "nameZh": "无限副本手册", "folders": ["DungeonsForever", "DungeonsForeverClass", "DungeonsForeverSpell", "DungeonsForeverProf", "DungeonsForeverFaction", "DungeonsForeverQuest", "DungeonsForeverPvP", "DungeonsForeverGear"], "url": "https://www.curseforge.com/wow/addons/dungeonsforever", "adds": ["Dungeon visits, gear, crafting, quests, class and PvP references.", "副本记录以及装备、制造、任务、职业和 PvP 资料。"]},
+    {"id": "Attune", "name": "Attune", "nameZh": null, "folders": ["Attune"], "url": "https://www.curseforge.com/wow/addons/attune", "adds": ["Attunement steps, key items and saved reputation.", "副本门任务进度、钥匙和已保存的声望。"]},
+    {"id": "NovaInstanceTracker", "name": "Nova Instance Tracker", "nameZh": null, "folders": ["NovaInstanceTracker"], "url": "https://www.curseforge.com/wow/addons/nova-instance-tracker", "adds": ["Dungeon entry and exit times.", "进出副本的时间。"]},
+    {"id": "AtlasLootClassic", "name": "AtlasLootClassic Continued", "nameZh": null, "folders": ["AtlasLootClassic", "AtlasLootClassic_Factions", "AtlasLootClassic_DungeonsAndRaids"], "url": "https://www.curseforge.com/wow/addons/atlasloot-continued", "adds": ["Raid drops, boss and faction names.", "团本掉落、首领和阵营名称。"]},
+    {"id": "RestedXP", "name": "RestedXP Guides", "nameZh": null, "folders": ["RXPGuides"], "url": "https://www.curseforge.com/wow/addons/restedxp-guide", "adds": ["The guide steps on your screen.", "屏幕上当前显示的指南步骤。"]},
+    {"id": "Tamed", "name": "Tamed", "nameZh": null, "folders": ["Tamed"], "url": "https://www.curseforge.com/wow/addons/tamed", "adds": ["Abilities and ranks available to each pet family.", "各类宠物能学的技能及等级。"]},
+    {"id": "EnglishLinks", "name": "English Links", "nameZh": null, "folders": ["EnglishLinks"], "url": "https://www.curseforge.com/wow/addons/english-links", "adds": ["English item, quest, spell and profession names.", "物品、任务、法术和专业的英文名。"]},
+    {"id": "Leatrix_Maps", "name": "Leatrix Maps", "nameZh": null, "folders": ["Leatrix_Maps"], "url": "https://www.curseforge.com/wow/addons/leatrix-maps", "adds": ["English place names for Chinese maps.", "中文地图上的地点所对应的英文名。"]}
+  ]
+}
