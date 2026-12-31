@@ -10,7 +10,7 @@ $python = Join-Path $venv 'Scripts\python.exe'
 $log = Join-Path $env:RUNNER_TEMP 'foreverlink-bootloader-build.log'
 & $python -m pip install --require-hashes -r installer/requirements-build.txt `
   --no-build-isolation --no-cache-dir --no-binary=pyinstaller --verbose 2>&1 | Tee-Object -FilePath $log
-if (!(Select-String -Path $log -Pattern 'Linking .*\brelease[\\/]runw\.exe\b' -Quiet)) {
+if (!(Select-String -Path $log -Pattern 'Linking .*\breleasew[\\/]runw\.exe\b' -Quiet)) {
   throw 'The PyInstaller build did not link the Windows release windowed bootloader.'
 }
 & $python installer/update_dependencies.py
