@@ -1,4 +1,4 @@
-"""ForeverLink Pairing: a page on this computer that shows a Cloud pairing code with one click, no terminal needed.
+"""ForeverLink home and pairing on this computer.
 
 The companion serves it on 127.0.0.1 while it runs. The page only answers requests addressed to its own host, and
 only accepts button presses from itself, so other websites cannot read codes or mint new ones.
@@ -32,6 +32,7 @@ import webbrowser
 from urllib.parse import parse_qs
 
 import cloud_route
+import home_page
 import processes
 from wow_paths import UnsafeLink
 from cloud_client import (
@@ -39,12 +40,12 @@ from cloud_client import (
     valid_renewed_token, write_private_bytes, write_private_config,
 )
 from forever_config import (
-    GameNotFound, NoCharacterSave, account_scope, approval_candidates, client_is_chinese,
+    GameNotFound, NoCharacterSave, account_scope, approval_candidates, client_is_chinese, client_region,
     cloud_interval, cloud_origin, load_config, save_account_settings,
 )
 from setup_step import STEPS, missing_step
 from state_files import NoRedirect, file_lock, read_json
-from sync import UPLOAD_ERRORS, refresh, upload_status
+from sync import UPLOAD_ERRORS, cloud_target, refresh
 
 HOST = '127.0.0.1'
 PORT = 47615
@@ -91,7 +92,7 @@ def proof(secret, purpose, instance, challenge):
 TEXT = {
     'en': {
         'lang': 'en', 'title': 'ForeverLink Pairing',
-        'connect_intro': 'Now add ForeverLink in your AI app and click Connect. On the consent page, choose Approve on this computer.',
+        'connect_intro': 'Add ForeverLink in ChatGPT or another AI app and click Connect. On the consent page, choose Approve on this computer.',
         'code_intro': 'If approval didn’t work or your AI is on another device, get a pairing code below.',
         'approving': 'Approving…',
         'character': '{name} · Level {level} · {job}',
@@ -99,27 +100,23 @@ TEXT = {
         'saved_waiting': 'Waiting for a save',
         'approved': 'WoW account approved',
         'cloud_linked': 'ForeverLink Cloud connected',
-        'copy_hint': 'Open this link in that browser.',
-        'copy_next': 'For a new connection, add ForeverLink in your AI app and click Connect.',
-        'link_label': 'One-time link',
         'choose_failed': 'Could not approve this account. Review your selection and try again.',
-        'public': 'To get a pairing code, open the ForeverLink Pairing desktop shortcut. Then paste the code into the ForeverLink page in your AI app.',
+        'public': 'Open ForeverLink from your desktop again.',
         'get': 'Get pairing code', 'copy': 'Copy', 'copied': 'Copied', 'new': 'New code',
         'paste': 'Paste it on the ForeverLink page your AI app opened.',
         'left': lambda uses, until: f'Connects {uses} more app{"s" if uses != 1 else ""} until {until}.',
-        'connected': lambda count: f'Connected apps: {count}',
         'busy': lambda minutes: f'Too many new codes this hour. Try again in {minutes} minute{"s" if minutes != 1 else ""}.',
         'offline': 'ForeverLink Cloud can’t be reached. Check your internet connection and try again.',
         'setup': 'Your ForeverLink setup expired or isn’t finished. Run ForeverLink Setup again from wowforeverlink.com.',
         'failed': 'Something went wrong. Try again in a minute.',
         'choose_account': 'Choose your WoW account folder',
         'choose_hint': 'Only the selected account’s data will be uploaded.',
-        'restart_wow': 'If WoW was open during setup, quit it completely and reopen it (/reload isn’t enough the first time).',
+        'restart_wow': 'If WoW was open during setup, quit it completely and reopen it.',
         'port_busy': 'Another ForeverLink or program is using pairing port {port}. Quit it or restart your Mac, then double-click ForeverLink Pairing on your desktop.',
     },
     'zh': {
         'lang': 'zh-CN', 'title': 'ForeverLink 配对页',
-        'connect_intro': '现在请在 AI 应用里添加 ForeverLink，并点击「连接」。在授权页点「在这台电脑上批准」。',
+        'connect_intro': '在 ChatGPT 或其他 AI 应用里添加 ForeverLink，并点击「连接」。在授权页点「在这台电脑上批准」。',
         'code_intro': '如果批准没成功，或 AI 在另一台设备上，请在下方获取配对码。',
         'approving': '正在批准…',
         'character': '{name} · {level} 级 · {job}',
@@ -127,15 +124,11 @@ TEXT = {
         'saved_waiting': '等待角色存档',
         'approved': '魔兽账号已批准',
         'cloud_linked': 'ForeverLink Cloud 已连接',
-        'copy_hint': '在要关联的浏览器中打开这个旧版链接。',
-        'copy_next': '要发起新连接，请在 AI 应用中添加 ForeverLink 并点击「连接」。',
-        'link_label': '一次性链接',
         'choose_failed': '无法批准此账号。请核对所选账号后重试。',
-        'public': '请打开桌面快捷方式 ForeverLink Pairing 获取配对码，再将配对码粘贴到 AI 应用打开的 ForeverLink 授权页面。',
+        'public': '请从桌面重新打开 ForeverLink。',
         'get': '获取配对码', 'copy': '复制', 'copied': '已复制', 'new': '换一个配对码',
         'paste': '粘贴到 AI 应用打开的 ForeverLink 授权页面。',
         'left': lambda uses, until: f'{until} 前还可以连接 {uses} 个应用。',
-        'connected': lambda count: f'已连接的应用：{count}',
         'busy': lambda minutes: f'这一小时内获取的配对码太多了，请 {minutes} 分钟后再试。',
         'unsafe_link': '无法安全使用 {section} 链接（{reason}）。请改用有写入权限的本地文件夹，避开系统和其他用户的目录。请勿链接单个文件。修复后重新运行安装程序。',
         'offline': '无法连接 ForeverLink Cloud。请检查网络后再试。',
@@ -143,7 +136,7 @@ TEXT = {
         'failed': '出了点问题，请一分钟后再试。',
         'choose_account': '选择你的魔兽账号文件夹',
         'choose_hint': '仅上传所选账号的数据。',
-        'restart_wow': '如果安装时魔兽世界开着，请完全退出再重新启动（首次仅输入 /reload 不够）。',
+        'restart_wow': '如果安装时魔兽世界开着，请完全退出再重新启动。',
         'port_busy': '另一个 ForeverLink 实例或程序正在使用配对端口 {port}。请退出该程序或重启 Mac，再双击桌面上的 ForeverLink Pairing。',
     },
 }
@@ -155,7 +148,8 @@ CONNECT_TEXT = {
         'desktop_app': 'a desktop app',
         'desktop_app_title': 'A desktop app wants to connect',
         'scope': 'Read-only access. You can disconnect at any time.',
-        'sync': 'ForeverLink Cloud will sync gear, bags, quests, professions, auctions and game activity for this WoW account. Boss fights also include your group’s names and combat numbers, except in China.',
+        'sync': 'ForeverLink Cloud will sync gear, bags, quests, professions, auctions and game activity for this WoW account. Boss fights also include your group’s names and combat numbers.',
+        'no_group': 'ForeverLink Cloud will sync gear, bags, quests, professions, auctions and game activity for this WoW account. Group names are not sent with boss fights.',
         'allow': 'Allow and connect',
         'cancel': 'Cancel',
         'opening': 'Opening the connection request…',
@@ -167,7 +161,7 @@ CONNECT_TEXT = {
         'unavailable': 'This approval page couldn’t open the connection request.',
         'restart': 'Go back to your AI app and click Connect again.',
         'claimed': 'Start a new connection in your AI app.',
-        'waiting': 'Log in to your character and type /reload to save it.',
+        'waiting': 'Log in and click “Client installed: save character” in the ForeverLink guide.',
         'changed': 'The WoW account or character changed. Review your selection and try again.',
         'completed': 'This request has already been approved.',
     },
@@ -177,7 +171,8 @@ CONNECT_TEXT = {
         'desktop_app': '桌面应用',
         'desktop_app_title': '桌面应用想连接',
         'scope': '仅限读取，可以随时断开连接。',
-        'sync': 'ForeverLink Cloud 会同步此魔兽账号的装备、背包、任务、专业、拍卖和游戏动态。BOSS 战也包含队友的名字和战斗数据（国服除外）。',
+        'sync': 'ForeverLink Cloud 会同步此魔兽账号的装备、背包、任务、专业、拍卖和游戏动态。首领战斗也包含队友的名字和战斗数据。',
+        'no_group': 'ForeverLink Cloud 会同步此魔兽账号的装备、背包、任务、专业、拍卖和游戏动态。首领战斗不会发送队友的名字。',
         'allow': '允许并连接',
         'cancel': '取消',
         'opening': '正在打开连接请求…',
@@ -189,7 +184,7 @@ CONNECT_TEXT = {
         'unavailable': '此授权页面无法打开连接请求。',
         'restart': '回到 AI 应用重新点连接。',
         'claimed': '请在 AI 应用中重新发起连接。',
-        'waiting': '请登录角色，输入 /reload 保存角色信息。',
+        'waiting': '请登录角色，在 ForeverLink 教程中点「客户端已装好，保存角色」。',
         'changed': '魔兽账号或角色已更改。请核对选择后重试。',
         'completed': '此请求已经批准。',
     },
@@ -231,11 +226,9 @@ form { margin: 0; }
 .account-details { display: block; overflow-wrap: anywhere; color: #c5b9a3; font-size: .91rem; }
 fieldset { padding: 0; margin: 0; border: 0; min-width: 0; }
 legend { width: 100%; margin-bottom: 8px; font-weight: 650; }
-.link-value { display: block; width: 100%; padding: 8px; border: 1px solid rgba(231,194,124,.3);
-  border-radius: 8px; font: inherit; margin: 6px 0 14px; background: #100e0b; color: #f3ecdf; }
 .approved { font-weight: 650; color: #f3ecdf; }
-.copy-next { margin-top: 14px; }
 .language { margin: 22px 0 0; font-size: .91rem; text-align: center; }
+main a { color: #e7c27c; }
 .language a { display: inline-block; padding: 8px 12px; color: #c5b9a3; }
 """
 
@@ -271,20 +264,13 @@ def mac_language(fallback):
     return fallback
 
 
-CLASS_ZH = dict(WARRIOR='战士', PALADIN='圣骑士', HUNTER='猎人', ROGUE='潜行者', PRIEST='牧师',
-                SHAMAN='萨满祭司', MAGE='法师', WARLOCK='术士', DRUID='德鲁伊', DEATHKNIGHT='死亡骑士',
-                MONK='武僧', DEMONHUNTER='恶魔猎手', EVOKER='唤魔师')
-CLASS_EN = {'DEATHKNIGHT': 'Death Knight', 'DEMONHUNTER': 'Demon Hunter'}
-
-
 def character_summary(t, player):
     if player is None:
         return escape(t['saved_waiting'])
     job = player.info.get('class') or player.info.get('classFile')
     if isinstance(job, str):
         canonical = job.upper().replace(' ', '')
-        if canonical in CLASS_ZH:
-            job = CLASS_ZH[canonical] if t['lang'] == 'zh-CN' else CLASS_EN.get(canonical, canonical.title())
+        job = home_page.class_name(canonical, t['lang'] == 'zh-CN') or job
     return escape(t['character'].format(name=player.name, level=player.info.get('level') or t['unknown'],
                                         job=job or t['unknown']))
 
@@ -493,26 +479,6 @@ updateButtons();
 </script>"""
 
 
-def render_copy_link(t, nonce, link):
-    return f"""<p class="approved">{escape(t['approved'])}</p>
-<p>{escape(t['copy_hint'])}</p>
-<label for="approval-link">{escape(t['link_label'])}</label>
-<input class="link-value" id="approval-link" value="{escape(link)}" readonly>
-<button class="primary" type="button" id="copy-link" data-done="{escape(t['copied'])}">{escape(t['copy'])}</button>
-<p class="copy-next">{escape(t['copy_next'])}</p>
-<script nonce="{nonce}">
-document.getElementById('copy-link').addEventListener('click', async event => {{
-  const button = event.currentTarget;
-  const input = document.getElementById('approval-link');
-  try {{ await navigator.clipboard.writeText(input.value) }} catch {{
-    input.select();
-    if (!document.execCommand('copy')) return;
-  }}
-  button.textContent = button.dataset.done;
-}})
-</script>"""
-
-
 def needs_approval(data):
     return data.get('account_pending') or (data.get('mode') == 'cloud' and data.get('account') and
                                            not data.get('cloud_token'))
@@ -677,13 +643,11 @@ def complete_approval(path, data, account, expected, *, browser_link):
     return link
 
 
-def render(t, found, message, nonce, authorized, pending=False, candidates=(), ticket=None, link=None, *,
-           approving=False, status=None, step=None):
-    title = t['title']
+def render(t, found, message, nonce, authorized, pending=False, candidates=(), ticket=None, *, csrf='',
+           approving=False, status=None, step=None, expires=SESSION_TTL):
+    title = t['title'] if authorized else 'ForeverLink'
     if not authorized:
         body = f'<p>{escape(t["public"])}</p>'
-    elif link:
-        body = render_copy_link(t, nonce, link)
     elif approving:
         body = f'<p role="status">{escape(t["approving"])}</p>'
     elif step:
@@ -695,12 +659,10 @@ def render(t, found, message, nonce, authorized, pending=False, candidates=(), t
                 + render_account(t, candidates, ticket, nonce))
     elif found:
         until = time.strftime('%H:%M', time.localtime(time.time() + found['expires_in']))
-        count = found.get('active_connections')
         body = f"""<div class="code" id="code">{escape(found['code'])}</div>
 <button class="primary" type="button" id="copy" data-done="{escape(t['copied'])}">{escape(t['copy'])}</button>
 <p style="margin-top:16px">{escape(t['paste'])} {escape(t['left'](found['uses_left'], until))}</p>
-{f"<p>{escape(t['connected'](count))}</p>" if type(count) is int and count >= 0 else ''}
-<form method="post" action="/new"><button class="quiet" type="submit">{escape(t['new'])}</button></form>
+<form method="post" action="/new"><input type="hidden" name="csrf" value="{csrf}"><button class="quiet" type="submit">{escape(t['new'])}</button></form>
 <script nonce="{nonce}">
 document.getElementById('copy').addEventListener('click', async event => {{
   const code = document.getElementById('code').textContent
@@ -713,7 +675,7 @@ document.getElementById('copy').addEventListener('click', async event => {{
 </script>"""
     else:
         body = f"""<p>{escape(t['connect_intro'])}</p><p>{escape(t['code_intro'])}</p>
-<form method="post" action="/code"><button class="primary" type="submit">{escape(t['get'])}</button></form>"""
+<form method="post" action="/code"><input type="hidden" name="csrf" value="{csrf}"><button class="primary" type="submit">{escape(t['get'])}</button></form>"""
     if status:
         body = f'<p class="approved" role="status">{escape(t[status])}</p>' + body
     alert = f'<p class="alert" role="alert">{escape(message)}</p>' if message else ''
@@ -721,11 +683,12 @@ document.getElementById('copy').addEventListener('click', async event => {{
     if approving:
         refresh = '<meta http-equiv="refresh" content="2">'
     elif authorized and pending and not ticket:
-        refresh = step_refresh('/')
-    elif found and not pending and not link:
+        refresh = step_refresh('/pair')
+    elif found and not pending:
         refresh = '<meta http-equiv="refresh" content="60">'
     else:
         refresh = ''
+    expiry = home_page.expiry_notice(t['public'], nonce, expires) if authorized else ''
     return f"""<!doctype html>
 <html lang="{t['lang']}">
 <meta charset="utf-8">
@@ -737,8 +700,10 @@ document.getElementById('copy').addEventListener('click', async event => {{
 <h1>{escape(title)}</h1>
 {alert}
 {body}
-{'' if link or approving else language_link(t, '/?')}
+{'' if approving else language_link(t, '/pair?' if authorized else '/?')}
+{'<p><a href="/">ForeverLink</a></p>' if authorized else ''}
 </main>
+{expiry}
 </html>"""
 
 
@@ -776,7 +741,6 @@ class PairingServer(ThreadingHTTPServer):
         super().__init__((HOST, port), Handler)
         self.port = self.server_address[1]
         self.hosts = {f'{HOST}:{self.port}', f'localhost:{self.port}'}
-        self.origins = {'http://' + host for host in self.hosts}
 
     def challenge(self, challenge):
         with self.private_lock:
@@ -799,7 +763,7 @@ class PairingServer(ThreadingHTTPServer):
                 return None
             self.sessions = {k: v for k, v in self.sessions.items() if v['until'] > now}
             session = secrets.token_urlsafe(32)
-            self.sessions[session] = {'until': now + SESSION_TTL, 'flash': None}
+            self.sessions[session] = {'until': now + SESSION_TTL, 'flash': None, 'csrf': secrets.token_urlsafe(24)}
             return session
 
     def begin_connect(self):
@@ -843,7 +807,11 @@ class Handler(BaseHTTPRequestHandler):
 
     # A page reached under another host name (DNS rebinding) is refused, so no other site can read it.
     def trusted_host(self):
-        return self.headers.get('Host') in self.server.hosts
+        return len(self.headers.get_all('Host', [])) == 1 and self.headers['Host'] in self.server.hosts
+
+    def same_origin(self, *, required=False):
+        origins = self.headers.get_all('Origin', [])
+        return (not required and not origins) or origins == ['http://' + self.headers['Host']]
 
     def live_sessions(self, names, sessions):
         try:
@@ -877,6 +845,72 @@ class Handler(BaseHTTPRequestHandler):
             session['lang'] = lang
         return self.send(303, headers={'Location': path})
 
+    def expired(self, status=403, lang=None):
+        lang = lang or language(self.headers.get('Accept-Language'))
+        body = render(TEXT[lang], None, None, '', False).encode()
+        return self.send(status, body, {'Content-Type': 'text/html; charset=utf-8',
+            'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"})
+
+    def home(self, session):
+        if self.command != 'GET':
+            return self.send(204)
+        if self.path == '/?refresh':
+            session.pop('home', None)
+            return self.send(303, headers={'Location': '/'})
+        if session.get('home', {}).get('target'):
+            try:
+                current = load_config(self.server.config)
+                if (not current.cloud or not current.write_token or
+                        cloud_target(current.origin, current.write_token) != session['home']['target']):
+                    return self.expired()
+            except (OSError, ValueError, AttributeError, TypeError):
+                return self.expired()
+        if 'home' not in session:
+            session['home'] = home_page.collect(self.server.config)
+        facts = session['home']
+        remaining = session['until'] - time.monotonic()
+        if remaining <= 0:
+            return self.expired()
+        nonce = secrets.token_urlsafe(16)
+        page = home_page.render(facts, self.choose_language(session) == 'zh', nonce, session['csrf'],
+                                remaining, session.pop('revoke_error', False))
+        self.send(200, page.encode(), {'Content-Type': 'text/html; charset=utf-8',
+            'Content-Security-Policy': f"default-src 'none'; style-src 'nonce-{nonce}'; script-src 'nonce-{nonce}'; "
+                                       "form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+            'Cross-Origin-Resource-Policy': 'same-origin'})
+
+    def disconnect(self, session, fields):
+        facts = session.get('home', {})
+        if fields.get('confirm') != ['yes'] or not facts.get('target'):
+            return self.send(403)
+        with self.server.private_lock:
+            if fields.get('csrf') != [session['csrf']]:
+                return self.send(403)
+            session['csrf'] = secrets.token_urlsafe(24)
+        try:
+            with file_lock(self.server.settings_lock, wait=False) as acquired:
+                if not acquired:
+                    raise ValueError()
+                config = load_config(self.server.config)
+                if (not config.cloud or not config.write_token or
+                        cloud_target(config.origin, config.write_token) != facts['target']):
+                    return self.send(403)
+                revoke_cloud_connections(config.origin, config.write_token)
+            # Do not fetch again after a POST. Reflect the confirmed result, including in other open sessions.
+            with self.server.private_lock:
+                for active in self.server.sessions.values():
+                    cached = active.get('home', {})
+                    if cached.get('target') == facts['target']:
+                        if cached.get('summary'):
+                            cached['summary'].update(apps=[], linked_computers=0)
+                        else:
+                            cached['disconnected'] = True
+        except (*UPLOAD_ERRORS, OSError, ValueError, TypeError) as error:
+            if isinstance(error, urllib.error.HTTPError):
+                error.close()
+            session['revoke_error'] = True
+        return self.send(303, headers={'Location': '/'})
+
     def do_GET(self):
         if not self.trusted_host():
             return self.send(403)
@@ -886,11 +920,6 @@ class Handler(BaseHTTPRequestHandler):
             return self.connect_landing()
         if connect_route == '/connect':
             return self.send(400)
-        if chosen := CONNECT_LANGUAGE.fullmatch(self.path):
-            session, _ = self.review(CONNECT_REVIEW.fullmatch(chosen[1])[1])
-            return self.set_language(session, chosen[2], chosen[1])
-        if connect_route == '/connect/review':
-            return self.connect_get() if CONNECT_REVIEW.fullmatch(self.path) else self.send(400)
         if self.path == '/ping':
             challenge = self.headers.get('X-ForeverLink-Challenge', '')
             request_proof = self.headers.get('X-ForeverLink-Client', '')
@@ -900,6 +929,13 @@ class Handler(BaseHTTPRequestHandler):
             if authorized and (answer := self.server.challenge(challenge)):
                 headers = {'X-ForeverLink-Instance': self.server.instance, 'X-ForeverLink-Proof': answer}
             return self.send(204, headers=headers)
+        if not self.same_origin() or self.headers.get('Sec-Fetch-Site', 'none') not in ('none', 'same-origin'):
+            return self.send(403)
+        if chosen := CONNECT_LANGUAGE.fullmatch(self.path):
+            session, _ = self.review(CONNECT_REVIEW.fullmatch(chosen[1])[1])
+            return self.set_language(session, chosen[2], chosen[1])
+        if connect_route == '/connect/review':
+            return self.connect_get() if CONNECT_REVIEW.fullmatch(self.path) else self.send(400)
         if self.path.startswith('/?ticket=') and self.command == 'GET':
             session = self.server.redeem(self.path.removeprefix('/?ticket='))
             if not session:
@@ -908,24 +944,27 @@ class Handler(BaseHTTPRequestHandler):
                 'Location': '/', 'Referrer-Policy': 'no-referrer',
                 'Set-Cookie': f'{COOKIE}={session}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_TTL}',
             })
-        if self.path.split('?', 1)[0] != '/':
+        pair_lang = re.fullmatch(r'/pair\?lang=(en|zh)', self.path)
+        chosen = pair_lang or PAGE_LANGUAGE.fullmatch(self.path)
+        if not chosen and self.path not in ('/', '/?refresh', '/pair', APPROVAL_STATUS) and not re.fullmatch(r'/\?m=[\w-]{12}', self.path):
             return self.send(404)
         session = self.session()
-        chosen = PAGE_LANGUAGE.fullmatch(self.path)
-        if chosen and session:
-            return self.set_language(session, chosen[1], '/')
-        t = TEXT[chosen[1] if chosen else self.choose_language(session)]
-        flash = session.get('flash') if session else None
-        message, found, link = None, None, None
+        if not session:
+            return self.expired(200, chosen[1] if chosen else None)
+        if chosen:
+            return self.set_language(session, chosen[1], '/pair' if pair_lang else '/')
+        if self.path in ('/', '/?refresh'):
+            return self.home(session)
+        t = TEXT[self.choose_language(session)]
+        flash = session.get('flash')
+        message, found = None, None
         if flash and flash[0] == self.path.partition('?m=')[2]:
             session['flash'] = None
-            message, found, *copied = flash[1]
-            link = copied[0] if copied else None
+            message, found = flash[1]
         nonce = secrets.token_urlsafe(16)
         pending, candidates, ticket = False, [], None
-        recovering = session and self.path == APPROVAL_STATUS
+        recovering = self.path == APPROVAL_STATUS
         approving, status, step = False, None, None
-        cloud = ''
         try:
             if recovering:
                 with file_lock(self.server.settings_lock, wait=False) as acquired:
@@ -933,8 +972,7 @@ class Handler(BaseHTTPRequestHandler):
                     settings = (read_json(self.server.config) or {}) if acquired else {}
             else:
                 settings = read_json(self.server.config) or {}
-            cloud = ' '.join(cloud_route.hosts(cloud_origin(settings)))  # The link button leads to the one that answers.
-            if session and self.command == 'GET':
+            if self.command == 'GET':
                 session.pop('preview', None)
                 pending = bool(needs_approval(settings))
                 if not pending and has_linked_account(settings, self.server.config):
@@ -951,31 +989,32 @@ class Handler(BaseHTTPRequestHandler):
         except GameNotFound:
             step = 'game'
         except (OSError, ValueError):
-            if session and pending:
+            if pending:
                 message = t['choose_failed']
-        if session and not recovering and not pending and not link and found is None and message is None:
+        if not recovering and not pending and found is None and message is None:
             try:
                 found = pairing(self.server.config, mint=False)
             except (*UPLOAD_ERRORS, OSError, ValueError, TypeError) as error:
                 message = failure_message(t, error)
                 if isinstance(error, urllib.error.HTTPError):
                     error.close()
-        page = render(t, found, message, nonce, bool(session), pending, candidates, ticket, link,
+        remaining = session['until'] - time.monotonic()
+        if remaining <= 0:
+            return self.expired()
+        page = render(t, found, message, nonce, True, pending, candidates, ticket, csrf=session['csrf'], expires=remaining,
                       approving=approving, status=status, step=step).encode()
         self.send(200, page, {'Content-Type': 'text/html; charset=utf-8',
                               'Content-Security-Policy': f"default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-{nonce}'; "
-                                                         f"form-action 'self' {cloud}; frame-ancestors 'none'; base-uri 'none'"})
+                                                         "form-action 'self'; frame-ancestors 'none'; base-uri 'none'"})
 
     do_HEAD = do_GET
 
     def do_POST(self):
         # Only this page's own buttons may ask for a code: same host, same origin and, where sent, same site.
-        if not self.trusted_host() or self.headers.get('Origin') not in self.server.origins or \
+        if not self.trusted_host() or not self.same_origin(required=True) or \
                 self.headers.get('Sec-Fetch-Site', 'same-origin') != 'same-origin':
             return self.send(403)
         if self.path.split('?', 1)[0] in ('/connect/start', '/connect/review'):
-            if self.headers['Origin'] != 'http://' + self.headers['Host']:
-                return self.send(403)
             if self.path == '/connect/start':
                 return self.connect_start()
             if not CONNECT_REVIEW.fullmatch(self.path):
@@ -983,12 +1022,20 @@ class Handler(BaseHTTPRequestHandler):
             return self.connect_post()
         session = self.session()
         if not session:
-            return self.send(403)
-        if self.path not in ('/code', '/new', '/link', '/approve'):
+            return self.expired()
+        if self.path not in ('/code', '/new', '/link', '/approve', '/disconnect'):
             return self.send(404)
         t = TEXT[self.choose_language(session)]
         if self.path == '/approve':
             return self.approve(session, t)
+        try:
+            fields = self.approval_form()
+        except (ValueError, UnicodeError):
+            return self.send(403)
+        if fields.get('csrf') != [session['csrf']]:
+            return self.send(403)
+        if self.path == '/disconnect':
+            return self.disconnect(session, fields)
         if self.path == '/link':
             try:
                 return self.send(303, headers={'Location': link_browser(self.server.config)})
@@ -1006,7 +1053,7 @@ class Handler(BaseHTTPRequestHandler):
             result = (failure_message(t, error), None)
             if isinstance(error, urllib.error.HTTPError):
                 error.close()
-            print(f'Pairing code request failed ({upload_status(error) if not isinstance(error, ValueError) else error})',
+            print(f'Pairing code request failed ({type(error).__name__})',
                   file=sys.stderr)
         return self.flash(session, result)
 
@@ -1128,6 +1175,8 @@ class Handler(BaseHTTPRequestHandler):
                 config = load_config(self.server.config)
                 token = connect_preview_token(self.server.config, data, config, candidates)
                 provider, expires = connect_summary(config, token, request)
+                if (config.region or client_region(config.game)) == 'CN':
+                    copy = {**copy, 'sync': copy['no_group']}
                 request.expires = min(request.expires, expires)
                 tickets = {account: secrets.token_urlsafe(24) for account, player in candidates if player}
                 request.preview = (len(candidates), {
@@ -1222,11 +1271,10 @@ action="{escape(finish)}/connect/finish">
             return self.flash(session, (message, None))
         if action is None:
             return self.send(303, headers={'Location': APPROVAL_STATUS})
+        session.pop('home', None)
         if action == ['code']:
             return self.show_pairing_code(session, t)
-        if action == ['open']:
-            return self.send(303, headers={'Location': link})
-        return self.flash(session, (None, None, link))
+        return self.send(303, headers={'Location': link, 'Referrer-Policy': 'no-referrer'})
 
     def flash(self, session, result):
         key = secrets.token_urlsafe(9)
@@ -1316,7 +1364,7 @@ def open_page(config, port=PORT, *, linger=1800, wait=0, serve=True, report_erro
         url = launch_url(config, server.port)
         if not url or not webbrowser.open(destination or url):
             return 1
-        print('ForeverLink Pairing is open. Leave this window open while pairing.')
+        print('ForeverLink is open. Leave this window open while using the page.')
         worker.join(linger)
     finally:
         server.shutdown()

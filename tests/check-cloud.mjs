@@ -23,7 +23,7 @@ import {checkFormReturn, continuation} from './oauth-redirect.mjs'
 import {checkIconRoutes, checkServerIcons} from './check-icons.mjs'
 import {expandResult} from './provenance.mjs'
 import {pythonWithInput} from './python-input.mjs'
-import {byteLimit, credential, mac, openComputer, redirectProvider, sealComputer} from '../cloud/protocol.mjs'
+import {byteLimit, credential, mac, openComputer, redirectProvider, sealComputer, signInNeeded} from '../cloud/protocol.mjs'
 
 const run = promisify(execFile)
 const project = fileURLToPath(new URL('..', import.meta.url))
@@ -207,6 +207,17 @@ const options = {
         },
       }
       export class CloudAccount extends Account {
+        summaryStorage() {
+          const {kv, sql} = this.ctx.storage
+          return JSON.stringify([[...kv.list()], sql.exec('SELECT name FROM sqlite_schema ORDER BY name').toArray(), sql.exec('SELECT total_changes() AS changes').one()])
+        }
+        summaryLinks() {
+          const {kv} = this.ctx.storage
+          kv.put('computer:fixture-one', {createdAt: Date.now()})
+          kv.put('computer:fixture-two', {createdAt: Date.now()})
+          kv.put('grant:expired', {refreshUntil: Date.now() - 1})
+          kv.put('grant:pending', {codeUntil: Date.now() + 60000})
+        }
         async fixtureUpload({at, path, body, checkpoint, final}) {
           const now = Date.now
           try {
@@ -642,6 +653,65 @@ async function runtime(run, vars = {}, extra = {}) {
 }
 
 if (!process.argv.includes('--review-only')) {
+await test('owner home summary is bounded, read-only and separate from app access', () => runtime(async f => {
+  const path = '/v1/accounts/me/summary'
+  const owner = await f.signUp(), other = await f.signUp()
+  const read = token => f.request(path, {headers: token ? auth(token) : {}})
+  const summary = async () => {
+    const response = await read(owner.upload_token)
+    assert.equal(response.status, 200)
+    assert.match(response.headers.get('cache-control'), /no-store/)
+    assert.equal(response.headers.get('access-control-allow-origin'), null)
+    const body = await response.text()
+    assert.ok(Buffer.byteLength(body) <= 65536)
+    for (const value of [owner.upload_token, owner.account_id, 'fixture-private', 'https:', '127.0.0.1', 'OtherFixture'])
+      assert.ok(!body.includes(value))
+    return JSON.parse(body)
+  }
+  const client = await (await f.register(callbacks[0])).json()
+  for (const [language, action] of [['en', 'Connect another AI'], ['zh', '连接其他 AI']]) {
+    const consent = await f.request(f.flow(client), {headers: {'Accept-Language': language}})
+    assert.ok((await consent.text()).includes(action), 'the cloud explains where pairing moved')
+  }
+  assert.equal((await read()).status, 401)
+  assert.equal((await read('wrong')).status, 401)
+  const stub = await f.account(owner.account_id)
+  const before = await stub.summaryStorage()
+  const empty = await summary()
+  assert.deepEqual(await stub.summaryStorage(), before)
+  assert.deepEqual(empty.characters, [])
+  assert.deepEqual(empty.apps, [])
+  assert.equal(empty.linked_computers, 0)
+  assert.equal(empty.latest_helper, helperRelease.version)
+  assert.equal(empty.latest_addon, (await readFile(join(project, 'addon/ForeverLink/ForeverLink.toc'), 'utf8')).match(/^## Version: (\S+)/m)[1])
+  const link = async callback => f.link(owner, await (await f.register(callback)).json())
+  const tokens = await link(callbacks[0])
+  assert.equal((await read(tokens.access_token)).status, 401)
+  assert.equal((await read(tokens.refresh_token)).status, 401)
+  await link('http://127.0.0.1:46102/fixture-private')
+  const save = async (account, id, name, generation) => assert.equal((await f.put('/snapshot', account.upload_token,
+    {generation, markets: {}, characters: [{id, name, level: 40, job: 'MAGE'}]})).status, 204)
+  await save(other, 'other', 'OtherFixture', 1)
+  await save(owner, 'first', 'FixtureAlt', 1)
+  await save(owner, 'fixture-private', 'FixtureMage', 2)
+  const at = Math.floor(Date.now() / 1000) - 3600
+  assert.equal((await f.put('/live', owner.upload_token, {version: 1, currentCharacter: 'fixture-private', updatedAt: at,
+    characters: {'fixture-private': {sections: {bags: {data: {items: [[123, 5]]}, eventTime: at, source: 'general.log'}}}}})).status, 204)
+  await stub.summaryLinks()
+  await f.reconfigure({FIXTURE_RESTART: 'summary'})
+  const cold = await f.account(owner.account_id)
+  const stored = await cold.summaryStorage()
+  const result = await summary()
+  assert.deepEqual(await cold.summaryStorage(), stored)
+  assert.deepEqual(result.characters.map(c => [c.name, c.level, c.job]), [['FixtureMage', 40, 'MAGE'], ['FixtureAlt', 40, 'MAGE']])
+  assert.ok(result.received.bags > at * 1000)
+  assert.deepEqual(result.apps.map(app => app.name).sort(), ['ChatGPT', 'Other AI app'])
+  assert.ok(result.apps.every(app => app.connected_at > at * 1000 && app.connected_at <= Date.now()))
+  assert.equal(result.linked_computers, 2)
+  assert.equal((await f.post('/v1/accounts/me/revoke-connections', undefined, auth(owner.upload_token))).status, 204)
+  assert.deepEqual((await summary()).apps, [])
+}))
+
 await test('an archived namesake makes only the ambiguous aliases fail, even after restart', () => runtime(async f => {
   const acc = await f.signUp()
   const token = (await f.link(acc, await (await f.register(callbacks[0])).json())).access_token

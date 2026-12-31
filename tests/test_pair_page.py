@@ -217,7 +217,8 @@ class PairingPageTests(Settings):
 
     def press(self, path='/code', headers=None):
         own = {'Origin': f'http://127.0.0.1:{self.port}', 'Sec-Fetch-Site': 'same-origin'}
-        return self.call('POST', path, {**own, **(headers or {})})
+        session = self.server.sessions.get(getattr(self, 'cookie', '').partition('=')[2], {})
+        return self.call('POST', path, {**own, **(headers or {})}, body=urlencode({'csrf': session.get('csrf', '')}).encode())
 
     def prepare_approval(self, *, shortcut=True):
         game = self.root / '_forever_'
@@ -279,6 +280,235 @@ class PairingPageTests(Settings):
     def connect_post(self, body, *, path=None, headers=None, host=None):
         own = {'Origin': f'http://127.0.0.1:{self.port}', 'Content-Type': 'application/x-www-form-urlencoded'}
         return self.call('POST', path or self.connect_path, {**own, **(headers or {})}, host=host, body=body)
+
+    def home_fixture(self):
+        game = self.prepare_approval()
+        self.install_addon(game)
+        (game / 'Interface/AddOns/FixtureBag').mkdir()
+        self.save_player(game, 'FixtureA', 'FixtureMage', 40, 'MAGE')
+        data = json.loads(self.settings.read_text())
+        data.pop('account_pending')
+        data.update(account='FixtureA', cloud_token=TOKEN, state_dir='synthetic-state')
+        self.settings.write_text(json.dumps(data))
+        config = load_config(self.settings)
+        from sync import cloud_target
+        target = cloud_target(config.origin, TOKEN)
+        player = first_player(config)[1]
+        now = int(time.time())
+        config.state_dir.mkdir()
+        (config.state_dir / 'live-state.json').write_text(json.dumps({
+            'cloudTarget': target, 'currentCharacter': player.id, 'heartbeat': {'at': now, 'gameRunning': True},
+            'characters': {player.id: {'sections': {'bags': {'observedAt': now - 65}},
+                                       'recipes': {'Fixture': {'observedAt': now - 80}}},
+                           'someone-else': {'sections': {'bank': {'observedAt': now}}}}}))
+        catalog = {'groups': [{'id': 'gear', 'name': ['Equipment', '装备'], 'rows': [
+            {'id': key, 'name': [key, key], 'what': ['Fixture <note>', '测试说明'], 'sections': [key],
+             'sent': sent, 'how': how, 'addon': None} for key, sent, how in [
+                ('bags', 'always', None), ('recipes:*', 'always', None), ('bank', 'always', ['Visit a bank.', '打开银行。']),
+                ('folders', 'never', None), ('raid', 'not_in_china', None)]]}],
+            'addons': [{'id': key, 'name': label, 'nameZh': None, 'folders': [key], 'adds': ['More <items>', '更多物品'],
+                        'url': url} for key, label, url in [('FixtureBag', 'Bag <tag>', 'https://fixture.invalid/bag'),
+                                                          ('FixtureBank', 'Bank', 'javascript:alert(1)')]]}
+        src = self.root / 'synthetic-catalog.json'
+        src.write_text(json.dumps(catalog))
+        catalog_path = patch('home_page.CATALOG', src)
+        catalog_path.start()
+        self.addCleanup(catalog_path.stop)
+        return {'characters': [{'name': 'FixtureMage', 'level': 40, 'job': 'MAGE', 'synced_at': now * 1000},
+                               {'name': '<Alt>', 'level': 15, 'job': 'DRUID', 'synced_at': None}],
+                'apps': [{'name': 'ChatGPT', 'connected_at': now * 1000}], 'received': {'bags': (now - 30) * 1000},
+                'linked_computers': 2, 'latest_helper': '0.0.0', 'latest_addon': '0.0.0', 'secret': TOKEN}
+
+    def test_home_missing_catalog_and_snapshot_evidence(self):
+        import home_page
+        summary = self.home_fixture()
+        settings = load_config(self.settings)
+        from sync import cloud_target
+        target = cloud_target(settings.origin, TOKEN)
+        receipt = settings.state_dir / ('last-upload.' + target)
+        receipt.write_text('synthetic')
+        with patch('home_page.CATALOG', self.root / 'missing'), patch('cloud_client.cloud_request', return_value=summary):
+            self.assertIn('data list is unavailable', self.call('GET', '/')[1])
+            facts = home_page.collect(self.settings)
+            self.assertTrue(facts['snapshot_ack'] > 0)
+            self.assertNotIn('bank', facts['reads'])
+            self.assertIn('recipes:*', facts['reads'])
+            self.assertTrue(facts['reads']['bags'] > 0)
+        with patch('cloud_client.cloud_request', return_value=summary):
+            self.authorize()
+            page = self.call('GET', '/')[1]
+            self.assertIn('Data and sync · FixtureMage', page)
+            self.assertNotIn('Last synced 2 minutes ago.', page)
+
+    def test_home_unconfirmed_dates_and_revoke_after_account_switch(self):
+        summary = self.home_fixture()
+        summary['characters'][0]['synced_at'] = None
+        summary['observed'] = {'bank': int(time.time() * 1000) - 50000}
+        with patch('cloud_client.cloud_request', return_value=summary) as remote:
+            page = self.call('GET', '/')[1]
+            self.assertIn('data-status="unknown"', page)
+            self.assertNotIn('Visit a bank.', page)
+            self.assertIn('Time unknown', page)
+            csrf = re.search(r'name="csrf" value="([\w-]+)"', page)[1]
+            data = json.loads(self.settings.read_text())
+            self.settings.write_text(json.dumps({**data, 'cloud_token': 'synthetic-changed'.ljust(64, 'x')}))
+            result, _ = self.call('POST', '/disconnect', {'Origin': f'http://127.0.0.1:{self.port}'},
+                                  body=urlencode({'csrf': csrf, 'confirm': 'yes'}).encode())
+            self.assertEqual(result.status, 403)
+            self.assertNotIn('FixtureMage', self.call('GET', '/')[1])
+            self.assertEqual(remote.call_count, 1)
+
+    def test_home_unknown_game_and_setup_copy(self):
+        game = self.prepare_approval()
+        self.install_addon(game)
+        for lang in ('en', 'zh'):
+            _, page = self.call('GET', '/pair', {'Accept-Language': lang})
+            self.assertIn('/reload', page)
+            self.assertIn('data-status="no_character"', self.call('GET', '/')[1])
+
+    def test_home_bilingual_version_paths_and_no_hidden_credentials(self):
+        summary = self.home_fixture()
+        summary.update(latest_helper='9.1.0', latest_addon='8.0.0')
+        with patch('cloud_client.cloud_request', return_value=summary):
+            for lang in ('en', 'zh'):
+                self.authorize()
+                _, page = self.call('GET', '/', {'Accept-Language': lang})
+                for text in ('9.1.0', '8.0.0', 'mailto:support@wowforeverlink.com'):
+                    self.assertIn(text, page)
+                self.assertNotIn(TOKEN, page)
+                self.assertNotIn('one-time', page)
+        self.authorize()
+        with patch('cloud_client.cloud_request', return_value={**summary, 'apps': []}):
+            page = self.call('GET', '/')[1]
+            self.assertRegex(page, r'href="https://wowforeverlink.com/[^"]*#connect"')
+            self.assertIn('href="/pair"', page)
+
+    def test_home_session_bound_and_no_automatic_requests(self):
+        self.authorize()
+        with patch('cloud_client.cloud_request', side_effect=AssertionError('no request')):
+            for headers in ({'Origin': 'null'}, {'Origin': f'http://localhost:{self.port}'},
+                            {'Origin': 'https://fixture.invalid'}, {'Sec-Fetch-Site': 'cross-site'}):
+                self.assertEqual(self.call('GET', '/', headers)[0].status, 403)
+            self.assertEqual(self.call('GET', '/', host='localhost:1')[0].status, 403)
+            for path in ('/disconnect', '/code', '/new', '/link'):
+                self.assertEqual(self.call('POST', path, {'Origin': f'http://127.0.0.1:{self.port}'})[0].status, 403)
+            for path in ('/', '/pair', '/?refresh'):
+                _, page = self.call('GET', path, {'Cookie': ''})
+                self.assertIn('Open ForeverLink from your desktop again', page)
+                self.assertNotIn('Email feedback', page)
+            self.server.sessions[self.cookie.split('=', 1)[1]]['until'] = 0
+            self.assertIn('请从桌面重新打开 ForeverLink', self.call('GET', '/', {'Accept-Language': 'zh'})[1])
+            self.assertIn('Open ForeverLink from your desktop again', self.press('/new')[1])
+
+    def test_home_summary_catalog_and_private_feedback(self):
+        summary = self.home_fixture()
+        with patch('cloud_client.cloud_request', return_value=summary) as remote:
+            response, page = self.call('GET', '/')
+            self.assertEqual(response.status, 200)
+            self.assertNotIn('https:', response.getheader('Content-Security-Policy'))
+            self.assertIsNone(response.getheader('Access-Control-Allow-Origin'))
+            for label in ('Connect another AI', 'href="/pair"', 'FixtureMage', '&lt;Alt&gt;', 'Equipment',
+                          'Bag &lt;tag&gt;', 'More &lt;items&gt;', 'Not installed', 'Installed', 'Visit a bank.',
+                          'Stays on this computer', 'ChatGPT', 'Email feedback', 'Open my email app', 'support@wowforeverlink.com'):
+                self.assertIn(label, page)
+            for secret in (TOKEN, 'javascript:', '<Alt>', '<tag>', 'Get pairing code', 'setInterval', 'http-equiv="refresh"'):
+                self.assertNotIn(secret, page)
+            feedback = re.search(r'<textarea[^>]*>(.*?)</textarea>', page, re.S)[1]
+            for text in ('Helper', 'Addon', 'healthy', 'Bank', 'OS', 'sync'):
+                self.assertIn(text, feedback)
+            for secret in ('FixtureA', 'FixtureMage', 'Alt', 'FixtureGroup', str(self.root), TOKEN):
+                self.assertNotIn(secret, feedback)
+            self.call('GET', '/?lang=zh')
+            chinese = self.call('GET', '/')[1]
+            for text in ('发邮件反馈', '打开银行。', '连接其他 AI', '客户端', '插件', '法师'):
+                self.assertIn(text, chinese)
+            remote.assert_called_once_with('https://cloud.fixture.example', '/v1/accounts/me/summary', 'GET', TOKEN)
+            self.call('GET', '/?refresh')
+            self.call('GET', '/')
+            self.assertEqual(remote.call_count, 2)
+
+    def test_home_offline_keeps_only_approved_character_saves(self):
+        self.home_fixture()
+        game = load_config(self.settings).game
+        for folder, name in [('FixtureA', 'FixtureAlt'), ('FixtureB', 'Unlinked')]:
+            saved = game / 'WTF/Account' / folder / 'FixtureGroup' / name / 'SavedVariables'
+            saved.mkdir(parents=True)
+            (saved / 'ForeverLink.lua').write_text('ForeverLinkCharDB = {}')
+        with patch('cloud_client.cloud_request', side_effect=TimeoutError()):
+            page = self.call('GET', '/')[1]
+            self.assertIn('FixtureMage', page)
+            self.assertIn('FixtureAlt', page)
+            self.assertNotIn('Unlinked', page)
+            self.assertIn('Last sync · Unknown', page)
+
+    def test_pair_private_page_expires_even_without_navigation(self):
+        self.home_fixture()
+        with patch('pair_page.pairing', return_value=None):
+            _, page = self.call('GET', '/pair')
+            self.assertIn('setTimeout', page)
+            self.assertIn('Open ForeverLink from your desktop again.', page)
+
+    def test_connect_review_group_data_matches_this_client(self):
+        game = self.prepare_approval(shortcut=False)
+        self.save_player(game, 'FixtureA', 'FixtureMage', 40, 'MAGE')
+        self.connect_fixture()
+        settings = json.loads(self.settings.read_text())
+        self.settings.write_text(json.dumps({**settings, 'region': 'CN'}))
+        path = self.start_connect()
+        for language, text in [('en', 'Group names are not sent'), ('zh', '不会发送队友的名字')]:
+            _, page = self.call('GET', path, {'Accept-Language': language})
+            self.assertIn(text, page)
+            self.assertNotIn('国服', page)
+            self.assertNotIn('China', page)
+
+    def test_confirmed_revoke_updates_the_old_cloud_view_without_refetching(self):
+        self.home_fixture()
+        missing = HTTPError('https://fixture.invalid', 404, '', {}, None)
+        with patch('cloud_client.cloud_request', side_effect=[missing, None]) as remote:
+            page = self.call('GET', '/')[1]
+            csrf = re.search(r'name="csrf" value="([\w-]+)"', page)[1]
+            origin = {'Origin': f'http://127.0.0.1:{self.port}'}
+            body = urlencode({'csrf': csrf, 'confirm': 'yes'}).encode()
+            self.assertEqual(self.call('POST', '/disconnect', origin, body=body)[0].status, 303)
+            page = self.call('GET', '/')[1]
+            self.assertIn('None connected', page)
+            self.assertNotIn('action="/disconnect"', page)
+            self.assertEqual(remote.call_count, 2)
+
+    def test_home_old_cloud_and_disconnect_confirmation(self):
+        summary = self.home_fixture()
+        with patch('cloud_client.cloud_request', side_effect=HTTPError('https://fixture.invalid', 404, '', {}, None)):
+            _, page = self.call('GET', '/')
+            self.assertIn('FixtureMage', page)
+            self.assertIn('Unknown', page)
+            self.assertNotIn('No AI app is connected', page)
+            self.assertIn('action="/disconnect"', page)
+        self.authorize()
+        origin = {'Origin': f'http://127.0.0.1:{self.port}'}
+        with patch('cloud_client.cloud_request', return_value=summary) as remote:
+            _, page = self.call('GET', '/')
+            csrf = re.search(r'name="csrf" value="([\w-]+)"', page)[1]
+            body = urlencode({'csrf': csrf}).encode()
+            self.assertEqual(self.call('POST', '/disconnect', origin, body=body)[0].status, 403)
+            confirmed = body + b'&confirm=yes'
+            self.assertEqual(self.call('POST', '/disconnect', origin, body=confirmed)[0].status, 303)
+            self.assertEqual(self.call('POST', '/disconnect', origin, body=confirmed)[0].status, 403)
+            self.assertEqual([c.args[1:3] for c in remote.call_args_list],
+                             [('/v1/accounts/me/summary', 'GET'), ('/v1/accounts/me/revoke-connections', 'POST')])
+
+    def test_home_status_versions_and_region(self):
+        summary = self.home_fixture()
+        for changes, expected in [({'latest_helper': '9.0.0'}, 'helper_update'), ({'latest_addon': '0.0.1'}, 'addon_update'),
+                                  ({'apps': []}, 'no_ai'), ({'sync_stopped': True}, 'stopped'), ({}, 'healthy')]:
+            self.authorize()
+            with patch('cloud_client.cloud_request', return_value={**summary, **changes}):
+                self.assertIn(f'data-status="{expected}"', self.call('GET', '/')[1])
+        self.authorize()
+        self.settings.write_text(json.dumps({**json.loads(self.settings.read_text()), 'region': 'CN'}))
+        with patch('cloud_client.cloud_request', side_effect=TimeoutError()):
+            page = self.call('GET', '/')[1]
+            self.assertIn('data-status="offline"', page)
+            self.assertIn('Not sent', page)
 
     def test_connect_enrolls_then_uploads_before_approving_once(self):
         game = self.prepare_approval(shortcut=False)
@@ -389,6 +619,13 @@ class PairingPageTests(Settings):
         self.assertEqual(repeat.getheader('Location'), first.getheader('Location'))
         self.assertEqual(self.connect_post(self.start_body(request='T' * 22), path=CONNECT_START)[0].status, 403)
 
+    def test_private_review_rejects_foreign_origins_before_loading(self):
+        cloud = self.connect_fixture()
+        path = self.start_connect()
+        for headers in ({'Origin': 'https://fixture.invalid'}, {'Sec-Fetch-Site': 'cross-site'}):
+            self.assertEqual(self.call('GET', path, headers)[0].status, 403)
+        self.assertEqual(cloud.calls, [])
+
     def test_connect_checks_origin_host_and_request_shape(self):
         cloud = self.connect_fixture()
         response, _ = self.call('GET', '/?connect', host='other.example')
@@ -484,7 +721,7 @@ class PairingPageTests(Settings):
         self.connect_path = self.start_connect()
 
         def titles(expected):
-            for path in ('/', self.connect_path):
+            for path in ('/pair', self.connect_path):
                 _, page = self.call('GET', path)
                 self.assertIn(f'<h1>{expected}</h1>', page, path)
                 self.assertEqual(page.count('http-equiv="refresh"'), 1, path)
@@ -720,7 +957,7 @@ class PairingPageTests(Settings):
         with patch('cloud_client.cloud_request', return_value={'link_url': link}) as remote, \
                 redirect_stdout(io.StringIO()) as output, redirect_stderr(io.StringIO()) as errors:
             for locale, status in (('en', 'ForeverLink Cloud connected'), ('zh', 'ForeverLink Cloud 已连接')):
-                _, page = self.call('GET', '/', {'Accept-Language': locale})
+                _, page = self.call('GET', '/pair', {'Accept-Language': locale})
                 self.assertIn(f'role="status">{status}', page)
                 self.assertIn('action="/code"', page)
                 self.assertNotIn('action="/approve"', page)
@@ -774,17 +1011,17 @@ class PairingPageTests(Settings):
             calls.append(('upload', player.name))
 
         with patch('cloud_client.cloud_request', side_effect=remote), patch('pair_page.refresh', create=True, side_effect=upload):
-            _, page = self.call('GET', '/')
+            _, page = self.call('GET', '/pair')
             self.assertIn('<h1>Log in and save your character</h1>', page)
             self.assertIn('quit it completely and reopen it first', page)
             self.assertNotIn('Get pairing code', page)
-            _, chinese = self.call('GET', '/', {'Accept-Language': 'zh'})
+            _, chinese = self.call('GET', '/pair', {'Accept-Language': 'zh'})
             self.assertIn('<h1>登录游戏，保存角色</h1>', chinese)
-            self.assertIn('http-equiv="refresh" content="5;url=/"', page)
+            self.assertIn('http-equiv="refresh" content="5;url=/pair"', page)
             self.save_player(game, 'FixtureA', 'Demohunter', 42, 'HUNTER')
             (game / 'WTF/Account/SavedVariables').mkdir()
-            _, page = self.call('GET', '/')
-            self.assertIn('Now add ForeverLink in your AI app and click Connect.', page)
+            _, page = self.call('GET', '/pair')
+            self.assertIn('Add ForeverLink in ChatGPT or another AI app and click Connect.', page)
             self.assertIn('Get pairing code', page)
             self.assertRegex(page, r'<button class="primary"[^>]*value="code">')
             self.assertNotIn('Waiting for a save', page)
@@ -808,7 +1045,7 @@ class PairingPageTests(Settings):
             duplicate, _ = self.call('POST', '/approve', {'Origin': origin}, body=body)
             self.assertEqual(duplicate.getheader('Location'), pair_page.APPROVAL_STATUS)
 
-    def test_two_accounts_choose_and_copy_without_visiting_cloud(self):
+    def test_two_accounts_choose_and_redirect_without_displaying_a_link(self):
         game = self.prepare_approval()
         self.save_player(game, 'Fixture & A', 'Fixture Hunter', 42, 'HUNTER')
         self.save_player(game, 'FixtureB', 'Fixture Mage', 26, 'MAGE', at=200)
@@ -817,11 +1054,11 @@ class PairingPageTests(Settings):
         url = 'https://cloud.fixture.example/link?t=fixture-one-time'
         with patch('cloud_client.cloud_request', side_effect=[{'upload_token': TOKEN}, {'link_url': url}]) as remote, \
                 patch('pair_page.refresh', create=True) as upload:
-            _, page = self.call('GET', '/', {'Accept-Language': 'zh'})
+            _, page = self.call('GET', '/pair', {'Accept-Language': 'zh'})
             for text in ('Fixture &amp; A', 'FixtureB', 'Fixture Hunter', 'Fixture Mage', '获取配对码'):
                 self.assertIn(text, page)
             self.assertIn('等待角色存档', page)
-            self.assertIn('完全退出再重新启动（首次仅输入 /reload 不够）', page)
+            self.assertIn('完全退出再重新启动', page)
             self.assertEqual(re.findall(r'type="radio" name="account" value="([^"]+)" required>', page),
                              ['FixtureB', 'Fixture &amp; A'])
             self.assertIn('<span class="account-name">Fixture Mage · 26 级 · 法师</span>', page)
@@ -830,13 +1067,8 @@ class PairingPageTests(Settings):
             response, _ = self.call('POST', '/approve', {'Origin': origin},
                                     body=self.approval_body(page, 'FixtureB', 'copy'))
             self.assertEqual(response.status, 303)
-            location = response.getheader('Location')
-            self.assertTrue(location.startswith('/?m='))
-            self.assertNotIn(url, location)
-            _, approved = self.call('GET', location, {'Accept-Language': 'zh'})
-            self.assertIn(url, approved)
-            self.assertIn('在要关联的浏览器中打开这个旧版链接。', approved)
-            self.assertIn('要发起新连接，请在 AI 应用中添加 ForeverLink 并点击「连接」。', approved)
+            self.assertEqual(response.getheader('Location'), url)
+            self.assertNotIn(url, self.call('GET', '/pair')[1])
             self.assertEqual(upload.call_args.args[1].name, 'Fixture Mage')
             self.assertEqual(remote.call_count, 2)
 
@@ -853,7 +1085,7 @@ class PairingPageTests(Settings):
         new_token = 'new-fixture-scope-'.ljust(64, 'y')
         url = 'https://cloud.fixture.example/link?t=fixture-new-scope'
         origin = f'http://127.0.0.1:{self.port}'
-        _, page = self.call('GET', '/')
+        _, page = self.call('GET', '/pair')
         with patch('cloud_client.cloud_request', side_effect=[
             None, {'upload_token': new_token}, {'link_url': url},
         ]) as remote, patch('pair_page.refresh') as upload:
@@ -876,7 +1108,7 @@ class PairingPageTests(Settings):
         with patch('cloud_client.cloud_request', side_effect=[
             {'upload_token': TOKEN}, {}, {'link_url': url},
         ]) as remote, patch('pair_page.refresh', side_effect=[TimeoutError(), None]):
-            _, page = self.call('GET', '/')
+            _, page = self.call('GET', '/pair')
             failed, _ = self.call('POST', '/approve', {'Origin': origin}, body=self.approval_body(page, 'FixtureA'))
             self.assertTrue(failed.getheader('Location').startswith('/?m='))
             still_pending = json.loads(self.settings.read_text(encoding='utf-8'))
@@ -913,7 +1145,7 @@ class PairingPageTests(Settings):
             {'upload_token': TOKEN}, {'link_url': url}, {'link_url': retry_url},
         ]) as remote, patch('pair_page.refresh', side_effect=upload) as refresh, \
                 patch.object(pair_page.Handler, 'end_headers', disconnect), ThreadPoolExecutor(1) as worker:
-            _, page = self.call('GET', '/')
+            _, page = self.call('GET', '/pair')
             self.assertIn('data-approving="Approving…"', page)
             body = self.approval_body(page, 'FixtureA')
             first = worker.submit(self.call, 'POST', '/approve', {'Origin': origin}, body=body)
@@ -950,11 +1182,12 @@ class PairingPageTests(Settings):
     def test_button_mints_a_code_and_the_page_shows_it_with_copy(self):
         self.authorize()
         with patch('cloud_client.cloud_request', return_value=MINTED):
-            empty, page = self.call('GET', '/')
+            empty, page = self.call('GET', '/pair')
             self.assertEqual(empty.status, 200)
             self.assertIn('Get pairing code', page)
             self.assertIn('Approve on this computer', page)
-            self.assertIn("form-action 'self' https://mcp.wowforeverlink.com https://foreverlink-cloud.hubeiqiao.workers.dev;", empty.getheader('Content-Security-Policy'))
+            self.assertIn("form-action 'self';", empty.getheader('Content-Security-Policy'))
+            self.assertNotIn('https:', empty.getheader('Content-Security-Policy'))
             self.assertIn("frame-ancestors 'none'", empty.getheader('Content-Security-Policy'))
             self.assertEqual(empty.getheader('X-Frame-Options'), 'DENY')
             moved, _ = self.press()
@@ -966,10 +1199,10 @@ class PairingPageTests(Settings):
         self.assertIn(f'<script nonce="{nonce}">', page)
         self.assertNotIn(TOKEN, page)
         with patch('cloud_client.cloud_request', return_value=status()):
-            _, again = self.call('GET', '/', {'Accept-Language': 'zh-CN,zh;q=0.9'})
+            _, again = self.call('GET', '/pair', {'Accept-Language': 'zh-CN,zh;q=0.9'})
         self.assertIn('ABCD2345', again)
         self.assertIn('还可以连接 4 个应用', again)
-        self.assertIn('已连接的应用：2', again)
+        self.assertNotIn('已连接的应用：2', again)
 
     def test_public_page_and_ping_need_no_ticket_but_pairing_needs_a_session(self):
         with patch('pair_page.pairing') as pairing, patch('pair_page.link_browser') as link:
@@ -1017,7 +1250,7 @@ class PairingPageTests(Settings):
         _, page = self.call('GET', moved.getheader('Location'), {'Accept-Language': 'zh'})
         self.assertIn('无法连接 ForeverLink Cloud', page)
         self.settings.write_text(json.dumps({'mode': 'local'}))
-        _, page = self.call('GET', '/')
+        _, page = self.call('GET', '/pair')
         self.assertIn('Run ForeverLink Setup again from wowforeverlink.com', page)
 
     def test_link_button_sends_the_browser_to_a_one_time_cloud_link(self):

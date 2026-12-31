@@ -115,6 +115,14 @@ export function redirectProvider(value) {
   return undefined
 }
 
+// Callback names come from the exact registration allowlist. Never echo a client-supplied label.
+const familyNames = new Map(Object.entries({chatgpt: 'ChatGPT', claude: 'Claude', cursor: 'Cursor', gemini: 'Gemini',
+  mistral: 'Le Chat', copilot: 'Copilot', windsurf: 'Windsurf', perplexity: 'Perplexity'}))
+export function appName(grant) {
+  const provider = redirectProvider(grant.redirect)
+  return provider && provider !== desktopProvider ? provider : familyNames.get(grant.clientFamily) ?? 'Other AI app'
+}
+
 export function validateRegistrationRedirects(uris) {
   if (!Array.isArray(uris) || uris.length === 0) return {reason: 'invalid_redirect_uris'}
   // Above six, accept only distinct entries from Perplexity's published list. No loopbacks or other providers.
