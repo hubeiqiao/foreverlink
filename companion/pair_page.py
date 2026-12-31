@@ -980,7 +980,9 @@ class Handler(BaseHTTPRequestHandler):
             if authorized and (answer := self.server.challenge(challenge)):
                 headers = {'X-ForeverLink-Instance': self.server.instance, 'X-ForeverLink-Proof': answer}
             return self.send(204, headers=headers)
-        if not self.same_origin() or self.headers.get('Sec-Fetch-Site', 'none') not in ('none', 'same-origin'):
+        site, ticketed = self.headers.get('Sec-Fetch-Site', 'none'), self.path.startswith('/?ticket=') and self.command == 'GET'
+        # The setup window comes from another port, which is same-site. It holds a ticket that works once.
+        if not self.same_origin() or site not in ('none', 'same-origin') and not (ticketed and site == 'same-site'):
             return self.send(403)
         if self.path == '/kai.ttf':
             try:
@@ -993,14 +995,16 @@ class Handler(BaseHTTPRequestHandler):
             return self.set_language(session, chosen[2], chosen[1])
         if connect_route == '/connect/review':
             return self.connect_get() if CONNECT_REVIEW.fullmatch(self.path) else self.send(400)
-        if self.path.startswith('/?ticket=') and self.command == 'GET':
+        if ticketed:
             session = self.server.redeem(self.path.removeprefix('/?ticket='))
             if not session:
                 return self.send(403)
-            return self.send(303, headers={
-                'Location': '/', 'Referrer-Policy': 'no-referrer',
-                'Set-Cookie': f'{COOKIE}={session}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_TTL}',
-            })
+            headers = {'Referrer-Policy': 'no-referrer',
+                       'Set-Cookie': f'{COOKIE}={session}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_TTL}'}
+            if site == 'same-site':  # A redirect would stay same-site and be refused, so the page moves on by itself.
+                return self.send(200, b'<!doctype html><meta http-equiv="refresh" content="0;url=/">',
+                                 {**headers, 'Content-Type': 'text/html; charset=utf-8'})
+            return self.send(303, headers={'Location': '/', **headers})
         pair_lang = re.fullmatch(r'/pair\?lang=(en|zh)', self.path)
         chosen = pair_lang or PAGE_LANGUAGE.fullmatch(self.path)
         if not chosen and self.path not in ('/', '/?refresh', '/pair', APPROVAL_STATUS) and not re.fullmatch(r'/\?m=[\w-]{12}', self.path):

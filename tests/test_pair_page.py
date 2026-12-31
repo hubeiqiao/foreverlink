@@ -196,6 +196,20 @@ class PairingPageTests(Settings):
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
 
+    def test_setup_window_can_hand_over_to_the_home_page(self):
+        """Setup is served from another port, so the browser marks its link same-site. Only the ticket may arrive that way."""
+        same_site = {'Sec-Fetch-Site': 'same-site', 'Sec-Fetch-Dest': 'document'}
+        ticket = '/?' + urlsplit(pair_page.launch_url(self.settings, self.port)).query
+        self.assertEqual(self.call('GET', ticket, {'Sec-Fetch-Site': 'cross-site'})[0].status, 403)
+        response, page = self.call('GET', ticket, same_site)
+        # A redirect would keep the mark of the first link. The page itself moves on, which counts as its own link.
+        self.assertEqual(response.status, 200)
+        self.assertIn('<meta http-equiv="refresh" content="0;url=/">', page)
+        self.assertEqual(self.call('GET', ticket, same_site)[0].status, 403)
+        self.cookie = response.getheader('Set-Cookie').split(';', 1)[0]
+        self.assertEqual(self.call('GET', '/', same_site)[0].status, 403)
+        self.assertEqual(self.call('GET', '/', {'Sec-Fetch-Site': 'same-origin'})[0].status, 200)
+
     def authorize(self):
         url = urlsplit(pair_page.launch_url(self.settings, self.port))
         target = '/?' + url.query
