@@ -148,7 +148,7 @@ def news_loop(state_dir, region, node):
                           check=True, timeout=150, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except (OSError, subprocess.SubprocessError) as error:
             print(f'Official news refresh failed ({type(error).__name__})', file=sys.stderr)
-        time.sleep(1800)
+        threading.Event().wait(1800)  # Not time.sleep, which tests replace for every thread at once.
 
 
 def register_stack_dump(stack):
