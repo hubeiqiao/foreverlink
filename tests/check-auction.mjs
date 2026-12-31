@@ -194,7 +194,9 @@ const checks = {
     const both = structuredClone(tlive)
     both.characters['fixture-owner'].sections.ahScanNeutral = {data: {at: now - 5, market: 'neutral', items: [[21, 100, 50, 50, 100, [[100, 50]]], [23, 20000, 5, 5, 20000, [[20000, 5]]]], ref: []}}
     const {crossHouse: resale, rejected} = liveQuery(tsnap, both, 'vendor_flips', {}, now)
-    assert.deepEqual(resale.map(r => [r.item, r.sell.house, r.salesBasis, r.profitPerDayCopper]), [[21, 'faction', 'own_sales', 2460]])
+    // 50 units take 1.83 days at 27.33 a day. The 23 left at the first expiry lose 1 copper each: (50 * 90 - 23) / 1.83.
+    assert.deepEqual(resale.map(r => [r.item, r.sell.house, r.lostDeposits, r.daysToSell]), [[21, 'faction', 23, 1.83]])
+    assert.deepEqual(resale.map(r => [r.item, r.sell.house, r.salesBasis, r.profitPerDayCopper]), [[21, 'faction', 'own_sales', 2446]])
     // A five times wider price at the other house is a disagreement, not a margin.
     assert.deepEqual(rejected.map(r => [r.item, r.code, r.gapCopper]), [[23, 'source_disagreement', 75000]])
   },
