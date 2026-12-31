@@ -233,13 +233,20 @@ class CaptureTest(Fixture):
 class RestartTest(Fixture):
     def run_companion(self, outcomes):
         config = Config(self.root, self.root, cloud=False)
-        sleeps = []
+        sleeps, own = [], threading.get_ident()
+
+        def sleep(seconds):
+            if threading.get_ident() == own:
+                sleeps.append(seconds)
+            else:  # A news thread that another test started may wake up here. Its wait is not ours.
+                threading.Event().wait(.05)
+
         with patch.object(companion, 'load_config', return_value=config), \
                 patch.object(companion, 'first_player', return_value=(config, SimpleNamespace(id='fixture', region='US'))), \
                 patch.object(companion, 'register_stack_dump'), patch.object(companion, 'pull_feedback'), \
                 patch.object(companion.shutil, 'which', return_value=None), \
                 patch.object(companion, 'refresh_snapshot', return_value=True), \
-                patch.object(companion.time, 'sleep', side_effect=sleeps.append), \
+                patch.object(companion.time, 'sleep', side_effect=sleep), \
                 patch.object(companion.live, 'run', side_effect=outcomes) as capture:
             result = companion.run(SimpleNamespace(config=self.root / 'forever.config.json', local=True, once=False, autostart_log=None))
         return result, sleeps, capture.call_count, self.errors.getvalue().splitlines()
