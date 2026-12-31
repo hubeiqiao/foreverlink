@@ -287,8 +287,8 @@ export function recentGameClose(live, now) {
 // Unknown versions say nothing about whether an update is needed. Offer one action at a time.
 export function updateNotice(helper, addon, zh = false) {
   if (helper && versionOrder(helper, helperRelease.version) < 0) return zh
-    ? `ForeverLink 客户端 ${helperRelease.version} 已发布。退出游戏。Windows 在 https://wowforeverlink.com/download/windows/start 下载并打开 ForeverLinkSetup.exe，点击「更新」。Mac 在 https://wowforeverlink.com/download/mac/start 下载并打开应用，点击「更新」。`
-    : `ForeverLink helper ${helperRelease.version} is available. Quit WoW. Windows — https://wowforeverlink.com/download/windows/start → ForeverLinkSetup.exe → Update. Mac — https://wowforeverlink.com/download/mac/start → download and double-click the app → Update.`
+    ? `ForeverLink 客户端 ${helperRelease.version} 已发布。退出游戏。Windows 在 https://wowforeverlink.com/download/windows/start 下载并打开 ForeverLinkSetup.exe，点击「更新」。Mac 打开 https://wowforeverlink.com/download/mac/start ，按页面提示操作。`
+    : `ForeverLink helper ${helperRelease.version} is available. Quit WoW. Windows — https://wowforeverlink.com/download/windows/start → ForeverLinkSetup.exe → Update. Mac — https://wowforeverlink.com/download/mac/start → follow the page.`
   if (addon && versionOrder(addon, latestAddon) < 0) return zh
     ? `ForeverLink 插件 ${latestAddon} 已发布。退出游戏，打开 CurseForge → World of Warcraft → Forever → ForeverLink → 更新，再启动游戏。`
     : `ForeverLink addon ${latestAddon} is available. Quit WoW, choose CurseForge → World of Warcraft → Forever → ForeverLink → Update, then start WoW again.`

@@ -97,10 +97,17 @@ for (const button of document.querySelectorAll('.copy-button')) {
 `
 
 const setupScript = `
-// Following the voice setup link must also select ChatGPT in the assistant picker.
-const chatgpt = document.getElementById('app-chatgpt')
-if (location.hash === '#app-chatgpt') chatgpt.checked = true
-for (const link of document.querySelectorAll('a[href="#app-chatgpt"]')) link.addEventListener('click', () => { chatgpt.checked = true })
+// A link to one AI app, such as the client's home page has, must also select it in the assistant picker.
+function selectApp() {
+  const app = /^#app-[a-z]+$/.test(location.hash) && document.getElementById(location.hash.slice(1))
+  if (app) app.checked = true
+}
+selectApp()
+window.addEventListener('hashchange', selectApp)
+for (const link of document.querySelectorAll('a[href^="#app-"]')) link.addEventListener('click', () => {
+  const app = document.getElementById(link.hash.slice(1))
+  if (app) app.checked = true
+})
 
 const platform = navigator.userAgentData?.platform || navigator.platform
 const mobile = navigator.userAgentData?.mobile || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)

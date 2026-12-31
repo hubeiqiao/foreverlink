@@ -71,7 +71,7 @@ test('the script remains reachable from both languages without a disk image', as
   }
 })
 test('release inputs include the home assets and signing is scoped to releases', () => {
-  for (const name of ['site/assets/hero.jpg', 'site/assets/cinzel.woff2', 'site/public/logos/', 'public/icon.png']) assert.ok(build.INPUTS.includes(name))
+  for (const name of ['site/assets/hero.jpg', 'site/assets/cinzel.woff2', 'site/assets/kai.woff2', 'site/public/logos/', 'public/icon.png']) assert.ok(build.INPUTS.includes(name))
   const workflow = readFileSync('.github/workflows/helper.yml', 'utf8')
   assert.ok(workflow.includes('test ! -e dist/ForeverLink-macos-unsigned.dmg'))
   assert.match(workflow, /secrets.FOREVERLINK_UPDATE_PRIVATE_KEY/)

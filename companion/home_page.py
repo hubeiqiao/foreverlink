@@ -330,6 +330,7 @@ PRESETS = {
     'gemini': ('Gemini', 'Gemini'), 'grok': ('Grok', 'Grok'), 'perplexity': ('Perplexity', 'Perplexity'),
     'lechat': ('Le Chat', 'Le Chat'),
 }
+# The website explains these four apps on its Chinese guide only.
 LOGO_FILES = {'doubao': 'doubao.png', 'kimi': 'kimi.png', 'qwen': 'qwenwork.png', 'workbuddy': 'workbuddy.svg'}
 # Inline marks from site/pages.mjs LOGOS. File-backed marks use the site's local assets.
 INLINE = {'chatgpt': '<svg viewBox="0 0 24 24" aria-hidden="true"><path '
@@ -654,7 +655,7 @@ def ai_panel(facts, zh, csrf, site):
                  + action_form('disconnect', csrf, t('Yes, disconnect all', '确认全部断开')) + '</details>')
     access = body
     body = links
-    choices = [external(site + '/guide#app-' + key, logo(key) + '<b>' + names[zh] + '</b>', 'row')
+    choices = [external(('https://wowforeverlink.com/zh' if key in LOGO_FILES else site) + '/guide#app-' + key, logo(key) + '<b>' + names[zh] + '</b>', 'row')
                for key, names in PRESETS.items() if key not in presets]
     if choices and (apps or readers):
         body += f'<h3 class="sub">{t("Connect another", "再连接一个")}</h3>'

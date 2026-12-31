@@ -904,6 +904,11 @@ async function checkSetupInChrome() {
             check()
           }))
         } else {
+          // The client's home page links to each app. The link must open that app's own steps.
+          for (const app of await rendered.locator('input[id^="app-"]').evaluateAll(nodes => nodes.map(node => node.id))) {
+            await rendered.evaluate(id => { location.hash = id }, app)
+            await rendered.waitForFunction(id => document.getElementById(id).checked, app)
+          }
           await rendered.locator('label[for="app-chatgpt"]').click()
           await rendered.locator('.p-chatgpt summary').click()
           assert.ok(await rendered.locator('.p-chatgpt .voice-steps').isVisible(), path)
