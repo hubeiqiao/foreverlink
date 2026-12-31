@@ -384,7 +384,8 @@ function ui.window(name, width, height, title, compact)
   if not f then
     f = CreateFrame("Frame", name, UIParent)
     solid(f, 0.13, 0.1, 0.07)
-    local close = ui.action(f, BUTTON, "X", function() f:Hide() end)
+    local close = ui.action(f, BUTTON, "X")
+    close:SetScript("OnClick", function() f:Hide() end) -- closing must also work in combat
     close:SetPoint("TOPRIGHT")
   end
   f:SetSize(width, height)

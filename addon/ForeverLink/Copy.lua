@@ -623,7 +623,8 @@ local function newWindow(name, width, height, title)
     f.hint:SetPoint("BOTTOMLEFT", 22, 18)
   else
     f.hint:SetPoint("TOPLEFT", 68, -35)
-    local close = ui.action(f, 120, CLOSE or "Close", function() f:Hide() end)
+    local close = ui.action(f, 120, CLOSE or "Close")
+    close:SetScript("OnClick", function() f:Hide() end) -- closing must also work in combat
     close:SetPoint("BOTTOMRIGHT", -ui.edge, ui.base)
   end
   return f

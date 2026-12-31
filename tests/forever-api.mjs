@@ -126,6 +126,7 @@ export default {
   'C_TaxiMap.GetAllTaxiNodes': 'taxiNodes',
   'C_TaxiMap.GetTaxiNodesForMap': 'mapTaxiNodes',
   'C_TaxiMap.ShouldMapShowTaxiNodes': 'shouldShowNodes',
+  'C_Texture.GetAtlasInfo': 'info',
   'C_Timer.After': '',
   'C_Timer.NewTicker': 'cbObject',
   'C_TooltipInfo.GetHyperlink': 'data',
