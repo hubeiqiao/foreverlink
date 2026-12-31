@@ -46,7 +46,10 @@ test('both languages keep the actual low below p25, funded lots and totals even 
       assert.ok(body.resale.rows.every(r => r.length === body.resale.columns.length))
       assert.match(body.followUp.how, /goldPerDay.total/)
       assert.ok(Buffer.byteLength(body.followUp.how) < 500)
-      assert.match(body.goldPerDay.say, lang === 'zh' ? /上限/ : /upper/i)
+      // The batches are sized with caution, so their sum bounds neither the market nor the player.
+      assert.match(body.goldPerDay.say, lang === 'zh' ? /不是市场上限/ : /not the most/)
+      assert.doesNotMatch(body.goldPerDay.say, lang === 'zh' ? /没有数据支持/ : /upper|no support/i)
+      assert.match(body.followUp.how, lang === 'zh' ? /不是最多能赚/ : /never the most/)
       assert.equal(body.goldPerDay.tiedUpCopper, 2500000 - body.remainingCopper)
       console.log(lang, 'offset', offset, 'answer bytes', size(result), 'goldPerDay bytes', size(body.goldPerDay))
       return body
@@ -266,7 +269,7 @@ const slowRead = (input, lang = 'en') => {
   return {body, lots}
 }
 
-test('slow lots fund both directions and both real books once, with daily relisting costs and an honest goal', () => {
+test('slow lots fund both directions and both real books once, with daily relisting costs without projecting a goal date', () => {
   for (const lang of ['en', 'zh']) {
     const input = slowBook()
     const {body, lots} = slowRead(input, lang)
@@ -293,13 +296,14 @@ test('slow lots fund both directions and both real books once, with daily relist
     assert.equal(g.slowLotsTiedUpCopper, spent)
     assert.equal(body.remainingCopper, 3000000 - spent)
     assert.equal(g.daysToGoal, undefined)
-    assert.match(body.followUp.how, lang === 'en' ? /goal - cash/ : /目标.*现金/)
+    assert.doesNotMatch(body.followUp.how, /goal - cash|目标 - 现金/)
     assert.ok(Buffer.byteLength(body.followUp.how) < 500)
     assert.match(body.slowLots.rules, lang === 'en' ? /cancellations/ : /撤单/)
     input.snapshot.goals = {gold_target_copper: 4000000}
     const goal = slowRead(input, lang).body.goldPerDay
-    assert.equal(goal.daysToGoal, Number((1000000 / g.total).toFixed(2)))
-    console.log(lang, 'synthetic slow lot', lots[0], 'daily', g.slowLots, 'spent', spent, 'goal days', goal.daysToGoal)
+    assert.equal(goal.daysToGoal, null)
+    assert.match(goal.say, lang === 'en' ? /Never work out the days/ : /不能用来推算/)
+    console.log(lang, 'synthetic slow lot', lots[0], 'daily', g.slowLots, 'spent', spent)
   }
 })
 
@@ -430,7 +434,7 @@ test('missing inputs have reasons and steps, and zero profit does not invent a g
   const {goldPerDay: g} = slowRead(f).body
   assert.equal(g.total, 0)
   assert.equal(g.daysToGoal, null)
-  assert.match(g.why, /positive daily profit/)
+  assert.doesNotMatch(g.why ?? '', /positive daily profit/)
   f.news.marketUnavailable = true
   assert.equal(slowRead(f).body.goldPerDay.slowLots, null)
 })

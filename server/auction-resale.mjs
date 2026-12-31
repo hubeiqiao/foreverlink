@@ -202,16 +202,14 @@ export function goldPerDay({budget, crossHouse, resale, slowLots, vendor, remain
     budget.totalCashCopper + budget.depositCopper + budget.remainingCopper - budget.trialReserveCopper - remainingCopper
   const total = known.length ? sum(known) : null
   const target = Number.isSafeInteger(goal) && goal > 0
-  const daysToGoal = !target || budget.onHandCopper == null ? null : budget.onHandCopper >= goal ? 0 :
-    total > 0 ? round2((goal - budget.onHandCopper) / total) : null
   return {...parts, vendorOneOff, total, tiedUpCopper, slowLotsTiedUpCopper: slowLots?.tiedUpCopper ?? null,
-    ...(target ? {goalCopper: goal, cashCopper: budget.onHandCopper ?? null, daysToGoal} : {}),
+    ...(target ? {goalCopper: goal, cashCopper: budget.onHandCopper ?? null, daysToGoal: null} : {}),
     screened: resale.screened, withWeek: resale.withWeek, withSales: resale.withSales,
-    ...(missing.length || (target && daysToGoal == null) ? {why: [
+    ...(missing.length || target ? {why: [
       missing.length && (zh ? `未核算 ${missing.join(', ')}，合计不含这些项目。` : `Not checked: ${missing.join(', ')}. The total leaves them out.`),
       slowLots?.why,
-      target && daysToGoal == null && (zh ? '现金或每日正收益不足以估算天数。' : 'A cash balance and positive daily profit are required to estimate days.')
+      target && (zh ? '这些批次不一定每天都有，无法推算达标时间。' : 'These batches may not recur, so there is no goal date.')
     ].filter(Boolean).join(' ')} : {}),
-    say: zh ? '这是当前筛过的市场能支持的每日净利上限（铜），前提是全部按所示价格卖出。天数假设每天都有同样机会。切勿把目标拆成虚构的分类收入。' :
-      'Upper estimate in net copper/day if everything sells at the prices shown. Goal days assume the same opportunities recur. Never split a goal into invented category amounts.'}
+    say: zh ? '这只是所列批次按所示价格全部卖出时的每日净利（铜）。批量取得保守，所以不是市场上限，也不能用来推算多久达标。切勿把目标拆成虚构的分类收入。' :
+      'Net copper/day of the listed batches if all sell at the prices shown. The batches are small by design, so this is not the most the market allows. Never work out the days to a goal from it. Never split a goal into invented category amounts.'}
 }
