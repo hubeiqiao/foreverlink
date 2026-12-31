@@ -10,6 +10,8 @@ You update the addon and the helper yourself. From helper 0.4.84, click **Update
 - 有新版时主页会提醒。点「更新」再按提示操作就行，不点就不会更新。
 - Setup is now a window that says what it installs and what it sends. You can also remove ForeverLink there and choose whether to keep your settings.
 - 安装改成了窗口，会写清楚装什么、发送什么。也可以在这里卸载，并选择是否保留设置。
+- ForeverLink follows your game and system language. To change it, click the globe once; every window remembers it.
+- 默认跟随游戏和系统语言。想换就点一次地球图标，所有窗口都会记住。
 - In the game, the guide and settings now look like the game's own windows. `/flk` shows your addon and helper versions.
 - 游戏里的教程和设置换成了魔兽自己的窗口样式。输入 `/flk` 可以看到插件和客户端的版本。
 - Coming from an older helper: download the installer once and click Update. Your account, AI connections, settings and history stay. If the update fails, the old helper starts again.

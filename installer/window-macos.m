@@ -8,7 +8,18 @@
 @property(strong) NSURL *start;
 @end
 
+static NSString *const Opened = @"local.foreverlink.home-opened";
+
 @implementation Window
+- (BOOL)home { return [self.start.query hasPrefix:@"ticket="]; }
+// Only one home page stays open: the newest. A window that is installing or removing is never closed.
+- (void)announce {
+    [NSDistributedNotificationCenter.defaultCenter postNotificationName:Opened
+        object:@(getpid()).stringValue userInfo:nil deliverImmediately:YES];
+}
+- (void)otherOpened:(NSNotification *)note {
+    if ([self home] && ![note.object isEqual:@(getpid()).stringValue]) [NSApp terminate:nil];
+}
 - (BOOL)local:(NSURL *)url {
     return [url.scheme isEqualToString:@"http"] && [url.host isEqualToString:@"127.0.0.1"];
 }
@@ -28,7 +39,7 @@
     settings.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
     [settings.userContentController addScriptMessageHandler:self name:@"foreverlink"];
     NSRect screen = NSScreen.mainScreen.visibleFrame;
-    NSSize size = [self.start.query hasPrefix:@"ticket="] ? NSMakeSize(1160, 800) : NSMakeSize(780, 780);
+    NSSize size = [self home] ? NSMakeSize(1160, 740) : NSMakeSize(780, 780);
     size = NSMakeSize(MIN(size.width, screen.size.width - 40), MIN(size.height, screen.size.height - 20));
     self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, size.width, size.height)
         styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable |
@@ -52,6 +63,9 @@
     [self.window center];
     [self.window makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
+    [NSDistributedNotificationCenter.defaultCenter addObserver:self selector:@selector(otherOpened:) name:Opened
+        object:nil suspensionBehavior:NSNotificationSuspensionBehaviorDeliverImmediately];
+    if ([self home]) [self announce];
 }
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)app { return YES; }
 - (void)webView:(WKWebView *)web decidePolicyForNavigationAction:(WKNavigationAction *)action
@@ -61,7 +75,8 @@
         // A window opened for setup grows when it moves on to the home page.
         if (action.targetFrame.isMainFrame && ![url.port isEqual:self.start.port]) {
             self.start = url;
-            [self fit:NSMakeSize(1160, 800)];
+            [self fit:NSMakeSize(1160, 740)];
+            [self announce];
         }
         decide(WKNavigationActionPolicyAllow);
         return;
@@ -79,6 +94,11 @@
 - (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message {
     if (![self local:message.frameInfo.request.URL] || ![message.body isKindOfClass:NSDictionary.class]) return;
     if (message.body[@"close"]) { [NSApp terminate:nil]; return; }
+    if (message.body[@"ended"]) {
+        if (![NSFileManager.defaultManager fileExistsAtPath:[NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"Contents/Info.plist"]])
+            [NSApp terminate:nil];
+        return;
+    }
     if (message.body[@"reopen"]) {
         NSWorkspaceOpenConfiguration *again = [NSWorkspaceOpenConfiguration configuration];
         again.createsNewApplicationInstance = YES;

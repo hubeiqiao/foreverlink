@@ -42,7 +42,7 @@ from cloud_client import (
 )
 from forever_config import (
     GameNotFound, NoCharacterSave, account_scope, approval_candidates, client_is_chinese, client_region,
-    cloud_interval, cloud_origin, load_config, save_account_settings,
+    cloud_interval, cloud_origin, load_config, save_account_settings, save_language, saved_language,
 )
 from setup_step import STEPS, missing_step
 from state_files import NoRedirect, file_lock, read_json
@@ -65,7 +65,6 @@ APPROVAL_STATUS = '/?approval=1'
 CONNECT_REQUEST = re.compile(r'[A-Za-z0-9_-]{22}')
 CONNECT_SECRET = re.compile(r'[A-Za-z0-9_-]{43}')
 CONNECT_REVIEW = re.compile(r'/connect/review\?view=([A-Za-z0-9_-]{32})')
-CONNECT_LANGUAGE = re.compile(r'(/connect/review\?view=[A-Za-z0-9_-]{32})&lang=(en|zh)')
 PAGE_LANGUAGE = re.compile(r'/\?lang=(en|zh)')
 DESKTOP_PROVIDER = 'a desktop app'
 CONNECT_FINISH_SCRIPT = "document.getElementById('connect-finish').requestSubmit();"
@@ -192,64 +191,33 @@ CONNECT_TEXT = {
     },
 }
 
-CSS = """
-:root { color-scheme: dark; font: 1rem/1.6 system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
-* { box-sizing: border-box; }
-body { margin: 0; min-height: 100vh; display: flex; justify-content: center; align-items: flex-start;
-  padding: clamp(24px, 10vh, 96px) 16px; color: #f3ecdf;
-  background: radial-gradient(60rem 32rem at 50% -8rem, rgba(231,194,124,.10), transparent 70%), #100e0b; }
-main { width: 100%; max-width: 26rem; padding: 32px; border-radius: 22px; text-align: center;
-  background: linear-gradient(180deg, #201c16, #1b1813);
-  box-shadow: 0 0 0 1px rgba(232,204,150,.10), 0 12px 32px rgba(0,0,0,.35); }
-:is(h1, h2, h3, h4, h5, h6, legend) { text-wrap: balance; word-break: keep-all; overflow-wrap: anywhere; }
-h1 { margin: 0 0 12px; font: 600 1.5rem/1.2 Georgia, "Times New Roman", serif; color: #e7c27c; }
-p { margin: 0 0 14px; color: #b5aa96; text-wrap: pretty; }
-p:last-child { margin-bottom: 0; }
-.code { margin: 8px 0 16px; padding: 14px 8px; border-radius: 12px; background: #0d0b08;
-  box-shadow: 0 0 0 1px rgba(231,194,124,.28); font: 600 2.25rem/1 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  letter-spacing: .18em; color: #f3ecdf; user-select: all; }
-button { font: inherit; font-weight: 600; border: 0; border-radius: 999px; cursor: pointer; }
-.primary { width: 100%; padding: 14px 20px; font-size: 1.0625rem; color: #1b1408;
-  background: linear-gradient(180deg, #f0cf8f, #c99a4a); }
-.primary:hover { filter: brightness(1.06); }
-.quiet { margin-top: 18px; padding: 8px 16px; color: #e7c27c; background: rgba(231,194,124,.13); }
-button:disabled { opacity: .48; cursor: not-allowed; filter: none; }
-.alert { color: #ef8f7a; }
-:focus-visible { outline: 2px solid #e7c27c; outline-offset: 2px; }
-form { margin: 0; }
-.account-summary, .account-option { display: block; text-align: left; padding: 12px 14px; border-radius: 12px;
-  border: 1px solid rgba(231,194,124,.23); background: rgba(0,0,0,.16); }
-.account-summary, .account-option:last-child { margin-bottom: 18px; }
-.account-option { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; cursor: pointer; }
-.account-option input { accent-color: #e7c27c; }
-.account-option:has(:checked) { border-color: #e7c27c; }
-.account-option:has(:disabled) { cursor: default; }
-.account-name { display: block; overflow-wrap: anywhere; font-weight: 650; }
-.account-details { display: block; overflow-wrap: anywhere; color: #c5b9a3; font-size: .91rem; }
-fieldset { padding: 0; margin: 0; border: 0; min-width: 0; }
-legend { width: 100%; margin-bottom: 8px; font-weight: 650; }
-.approved { font-weight: 650; color: #f3ecdf; }
-.language { margin: 22px 0 0; font-size: .91rem; text-align: center; }
-main a { color: #e7c27c; }
-.language a { display: inline-block; padding: 8px 12px; color: #c5b9a3; }
+CSS = home_page.THEME.replace('@FONT@', '/cinzel.woff2') + """
+body{display:grid;justify-items:center;align-content:start;padding:clamp(44px,12vh,120px) 12px 24px;font-size:1.08rem;line-height:1.4}
+main{position:relative;width:min(34rem,100%);padding:30px 24px 22px;text-align:center;border:18px solid transparent;border-image:var(--frame) 36/27px;background:var(--stone) padding-box,linear-gradient(#33261a,#1a120b) padding-box;filter:drop-shadow(0 22px 40px #000)}
+main::before,h1.plate{content:"ForeverLink";position:absolute;left:50%;top:-38px;transform:translateX(-50%);min-width:210px;height:46px;margin:0;padding:0 40px;display:grid;place-items:center;font:700 1.2rem/1 var(--h);color:var(--gold);text-shadow:0 2px 2px #000;white-space:nowrap;background:linear-gradient(#6d4c22,#352210 55%,#4b3216);clip-path:polygon(22px 0,calc(100% - 22px) 0,100% 50%,calc(100% - 22px) 100%,22px 100%,0 50%)}
+h1{margin:0 0 16px;font:800 1.5rem/1.25 var(--h);color:var(--gold);text-shadow:0 2px 2px #000;text-wrap:balance;overflow-wrap:anywhere}
+p{margin:0 0 13px;color:var(--ink);text-shadow:0 1px 2px #000;text-wrap:pretty}p:last-child{margin-bottom:0}
+main a{color:var(--gold);text-underline-offset:4px;text-decoration:underline}
+form{margin:0}form+form,.quiet{margin-top:14px}
+.primary,.quiet{display:inline-grid;place-items:center;text-align:center;min-height:46px;padding:8px 26px;border:0;border-radius:5px;cursor:pointer;font:700 1.08rem/1.2 var(--h);color:var(--gold);text-shadow:0 1px 2px #000;text-decoration:none}
+.primary{min-width:min(250px,100%);margin:5px;background:linear-gradient(#c22a14,#8a1408 48%,#5e0b04 52%,#8d1a0c);box-shadow:inset 0 1px 0 #f5835f,inset 0 0 0 1px #3a0702,0 0 0 2px #1a0d05,0 0 0 4px #b98a45,0 0 0 5px #160c04,0 6px 14px #000}
+main .quiet{color:#ecd9ae;background:linear-gradient(#5b4c37,#33291c 50%,#241c12 52%,#3c3020);box-shadow:inset 0 1px 0 #92805f,0 0 0 1px #1a0d05,0 0 0 2px #8a6c3d;text-decoration:none}
+:is(.primary,.quiet):hover{filter:brightness(1.2)}button:disabled{filter:grayscale(.8) brightness(.7);cursor:not-allowed}
+.code{margin:4px 0 18px;padding:18px 8px;border-radius:5px;background:#0b0704;box-shadow:inset 0 0 0 1px #5e431f;font:700 2.3rem/1 Consolas,Menlo,monospace;letter-spacing:.16em;color:#fff;user-select:all}
+.over .plate{display:none}.over button{margin:auto}.alert{color:#ff8a66}.approved{color:#8ff07a}
+fieldset{padding:0;margin:0;border:0;min-width:0}legend{width:100%;margin-bottom:10px;color:var(--gold)}
+.account-summary,.account-option{display:block;text-align:left;padding:13px 16px;margin-bottom:16px;border-radius:5px;background:linear-gradient(rgba(0,0,0,.52),rgba(0,0,0,.34));box-shadow:inset 0 0 0 1px rgba(210,165,90,.4)}
+.account-option{display:flex;align-items:center;gap:13px;margin-bottom:9px;cursor:pointer}.account-option:last-child{margin-bottom:18px}
+.account-option input{flex:none;width:18px;height:18px;margin:0;accent-color:#ffd24a}
+.account-option:has(:checked){background:linear-gradient(90deg,rgba(120,95,25,.75),rgba(60,45,15,.5));box-shadow:inset 0 0 0 1px #d9ae57}.account-option:has(:disabled){cursor:default}
+.account-name{display:block;overflow-wrap:anywhere;color:#fff}.account-details{display:block;overflow-wrap:anywhere;color:var(--soft);font-size:.95rem}
 """
-CHINESE_CSS = (home_page.CHINESE_FONT + f':root {{ font: 1.1rem/1.45 {home_page.CHINESE_FACE}; }}'
-               f'h1 {{ font-family: {home_page.CHINESE_FACE}; }}')
+CHINESE_CSS = home_page.CHINESE_FONT + ('body{font-size:1.18rem;line-height:1.42}h1{font-weight:500;font-size:1.65rem}'
+                                        'button,.quiet{font-weight:500}')
 
 CONNECT_CSS = """
-main { max-width: 31rem; text-align: left; padding: clamp(22px, 6vw, 36px); }
-h1 { font-size: clamp(1.55rem, 5vw, 2rem); margin-bottom: 22px; }
-.account-summary, .account-option { padding: 13px 15px; }
-.account-option input { margin: 0 2px 0 0; width: 16px; height: 16px; flex: 0 0 auto; }
-.account-option:has(:checked) { background: rgba(231,194,124,.1); }
-legend { font-size: .94rem; }
-.scope { color: #f3ecdf; font-weight: 600; margin-bottom: 5px; }
-.sync { margin-bottom: 22px; }
-.connect-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; }
-.connect-actions .primary { width: auto; flex: 1 1 12rem; }
-.connect-actions .quiet { margin-top: 0; }
-.connect-actions a { text-align: center; text-decoration: none; border-radius: 999px; }
-.connect-actions a:hover { text-decoration: underline; }
+.sync{margin-bottom:18px;color:var(--soft)}
+.connect-actions{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:14px 22px}.connect-actions .quiet{margin-top:0}
 """
 
 
@@ -277,11 +245,6 @@ def character_summary(t, player):
         job = home_page.class_name(canonical, t['lang'] == 'zh-CN') or job
     return escape(t['character'].format(name=player.name, level=player.info.get('level') or t['unknown'],
                                         job=job or t['unknown']))
-
-
-def language_link(t, href):
-    lang, label = ('en', 'English') if t['lang'] == 'zh-CN' else ('zh', '中文')
-    return f'<p class="language"><a href="{href}lang={lang}" lang="{lang}">{label}</a></p>'
 
 
 def render_step(t, step):
@@ -383,7 +346,6 @@ def render_connect_form(t, copy, candidates, tickets, path, nonce):
 <p class="sync">{escape(copy['sync'])}</p>
 <div class="connect-actions">{primary}<a class="quiet" href="/">{escape(copy['cancel'])}</a></div>
 </form>
-{language_link(t, path + '&amp;')}
 <script nonce="{nonce}">
 const form = document.querySelector('form');
 const allow = form.querySelector('button');
@@ -701,11 +663,10 @@ document.getElementById('copy').addEventListener('click', async event => {{
 <title>{escape(title)}</title>
 <style>{CSS}{CHINESE_CSS if t['lang'] == 'zh-CN' else ''}</style>
 <main>
-<h1>{escape(title)}</h1>
+<h1{'' if authorized else ' class="plate"'}>{escape(title)}</h1>
 {alert}
 {body}
-{'' if approving else language_link(t, '/pair?' if authorized else '/?')}
-{'<p><a href="/">ForeverLink</a></p>' if authorized else ''}
+{f'<p style="margin-top:18px"><a href="/">{"返回主页" if t["lang"] == "zh-CN" else "Back to home"}</a></p>' if authorized else ''}
 </main>
 {expiry}
 </html>"""
@@ -848,21 +809,16 @@ class Handler(BaseHTTPRequestHandler):
         return None, None
 
     def choose_language(self, session=None):
-        """The player's choice, then Chinese if the game or the browser uses it."""
-        self.lang = (session or {}).get('lang') or (
+        """The player's saved choice, then Chinese if the game or the computer uses it."""
+        self.lang = saved_language(self.server.config) or (session or {}).get('lang') or (
             'zh' if client_is_chinese(self.server.config) else language(self.headers.get('Accept-Language')))
         return self.lang
-
-    def set_language(self, session, lang, path):
-        if session:
-            session['lang'] = lang
-        return self.send(303, headers={'Location': path})
 
     def expired(self, status=403, lang=None):
         lang = lang or language(self.headers.get('Accept-Language'))
         body = render(TEXT[lang], None, None, '', False).encode()
         return self.send(status, body, {'Content-Type': 'text/html; charset=utf-8',
-            'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'"})
+            'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src 'self'; frame-ancestors 'none'; base-uri 'none'"})
 
     def home(self, session):
         if self.command != 'GET':
@@ -985,15 +941,12 @@ class Handler(BaseHTTPRequestHandler):
         # The setup window comes from another port, which is same-site. It holds a ticket that works once.
         if not self.same_origin() or site not in ('none', 'same-origin') and not (ticketed and site == 'same-site'):
             return self.send(403)
-        if self.path == '/kai.ttf':
+        if font := {'/kai.ttf': ('gkai00mp.ttf', 'font/ttf'), '/cinzel.woff2': ('cinzel.woff2', 'font/woff2')}.get(self.path):
             try:
-                return self.send(200, (home_page.ROOT / 'site/assets/gkai00mp.ttf').read_bytes(),
-                                 {'Content-Type': 'font/ttf', 'Cache-Control': 'private, max-age=86400'})
+                return self.send(200, (home_page.ROOT / 'site/assets' / font[0]).read_bytes(),
+                                 {'Content-Type': font[1], 'Cache-Control': 'private, max-age=86400'})
             except OSError:
                 return self.send(404)
-        if chosen := CONNECT_LANGUAGE.fullmatch(self.path):
-            session, _ = self.review(CONNECT_REVIEW.fullmatch(chosen[1])[1])
-            return self.set_language(session, chosen[2], chosen[1])
         if connect_route == '/connect/review':
             return self.connect_get() if CONNECT_REVIEW.fullmatch(self.path) else self.send(400)
         if ticketed:
@@ -1006,15 +959,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, b'<!doctype html><meta http-equiv="refresh" content="0;url=/">',
                                  {**headers, 'Content-Type': 'text/html; charset=utf-8'})
             return self.send(303, headers={'Location': '/', **headers})
-        pair_lang = re.fullmatch(r'/pair\?lang=(en|zh)', self.path)
-        chosen = pair_lang or PAGE_LANGUAGE.fullmatch(self.path)
+        chosen = PAGE_LANGUAGE.fullmatch(self.path)
         if not chosen and self.path not in ('/', '/?refresh', '/pair', APPROVAL_STATUS) and not re.fullmatch(r'/\?m=[\w-]{12}', self.path):
             return self.send(404)
         session = self.session()
         if not session or (session.get('home', {}).get('deleted') and self.path != '/'):
             return self.expired(200, chosen[1] if chosen else None)
         if chosen:
-            return self.set_language(session, chosen[1], '/pair' if pair_lang else '/')
+            session['lang'] = chosen[1]
+            save_language(self.server.config, chosen[1])
+            return self.send(303, headers={'Location': '/'})
         if self.path in ('/', '/?refresh'):
             return self.home(session)
         t = TEXT[self.choose_language(session)]
@@ -1066,7 +1020,7 @@ class Handler(BaseHTTPRequestHandler):
         page = render(t, found, message, nonce, True, pending, candidates, ticket, csrf=session['csrf'], expires=remaining,
                       approving=approving, status=status, step=step).encode()
         self.send(200, page, {'Content-Type': 'text/html; charset=utf-8',
-                              'Content-Security-Policy': f"default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; script-src 'nonce-{nonce}'; "
+                              'Content-Security-Policy': f"default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src 'self'; script-src 'nonce-{nonce}'; "
                                                          "form-action 'self'; frame-ancestors 'none'; base-uri 'none'"})
 
     do_HEAD = do_GET
@@ -1144,7 +1098,7 @@ class Handler(BaseHTTPRequestHandler):
         return self.send(status, render_connect(t, title, body, head).encode(), {
             'Content-Type': 'text/html; charset=utf-8',
             'Referrer-Policy': 'origin' if cloud else 'same-origin',
-            'Content-Security-Policy': f"default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; script-src {script}; "
+            'Content-Security-Policy': f"default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src 'self'; script-src {script}; "
                                        f"{connect_src}form-action 'self' {cloud}; frame-ancestors 'none'; base-uri 'none'",
             **({'Set-Cookie': cookie} if cookie else {}),
         })
@@ -1160,8 +1114,7 @@ class Handler(BaseHTTPRequestHandler):
         return self.connect_page(status, t, copy['title'], body, head=head)
 
     def connect_step(self, status, t, copy, step, path):
-        body = (render_step(t, step) + f'<div class="connect-actions"><a class="quiet" href="/">{escape(copy["cancel"])}</a></div>'
-                + language_link(t, path + '&amp;'))
+        body = (render_step(t, step) + f'<div class="connect-actions"><a class="quiet" href="/">{escape(copy["cancel"])}</a></div>')
         return self.connect_page(status, t, step_title(t, step), body, head=step_refresh(path))
 
     def connect_error(self, error, t, copy):

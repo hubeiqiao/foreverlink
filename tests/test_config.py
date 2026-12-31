@@ -447,6 +447,27 @@ class AutostartInstallTests(unittest.TestCase):
             ['launchctl', 'print', job], ['launchctl', 'bootstrap', 'gui/501', str(self.path)],
         ])
 
+    def test_opening_starts_a_stopped_helper_but_never_a_removed_one(self):
+        import launch_agent
+        import subprocess
+        plist = Path(self.tmp.name) / 'helper.plist'
+        calls = []
+
+        def run(args, **_):
+            calls.append(args[1])
+            stopped = args[1] == 'print'
+            return subprocess.CompletedProcess(args, 113 if stopped else 0, b'', b'')
+        with patch.object(launch_agent, 'launchd_location', return_value=(plist, 'gui/1')):
+            self.assertFalse(launch_agent.start_helper(platform='darwin', run=run))
+            self.assertEqual(calls, ['print'])
+            plist.write_bytes(b'')
+            self.assertTrue(launch_agent.start_helper(platform='darwin', run=run))
+            self.assertEqual(calls, ['print', 'print', 'bootstrap'])
+        for status, started in ((0, True), (1, False)):
+            answer = subprocess.CompletedProcess([], status, b'', b'')
+            with patch.object(launch_agent.processes, 'windows_utility', return_value='schtasks'):
+                self.assertEqual(launch_agent.start_helper(platform='win32', run=lambda *_, **__: answer), started)
+
     def test_launchd_does_not_install_over_a_job_that_wont_unload(self):
         from launch_agent import InstallError, install_launchd
 

@@ -32,6 +32,9 @@ COPY = {
     'task': ('Setting up sign-in startup…', '正在设置登录时自动启动…'),
     'start': ('Starting ForeverLink…', '正在启动 ForeverLink…'),
     'opening': ('Opening ForeverLink…', '正在打开 ForeverLink…'),
+    'update_title': ('Update ForeverLink', '更新 ForeverLink'),
+    'update_what': ('This updates the addon and the helper. Your account, AI connections, settings and history stay.',
+                    '将更新游戏插件和桌面客户端。账号、AI 连接、设置和历史都会保留。'),
     'done': ('ForeverLink is ready', '装好了'), 'addon_done': ('Addon ready', '插件已就绪'),
     'restart': ('Quit WoW completely and reopen it to load the addon.', '请完全退出游戏后重新打开，以加载插件。'),
     'shortcut_error': ('To add the missing desktop shortcut, run setup again.', '请重新打开安装程序来补上桌面快捷方式。'),
@@ -178,7 +181,6 @@ class Window:
     def brand(self):
         top = self.row()
         self.ttk.Label(top, image=self.icon).pack(side='left')
-        self.ttk.Button(top, text='English' if self.zh else '简体中文', command=self.toggle).pack(side='right')
         self.ttk.Label(top, text='ForeverLink', style='Brand.TLabel').pack(expand=True)
         if self.banner and not self.remove:
             self.ttk.Label(self.body, image=self.banner).pack(pady=(0, 10))
@@ -254,10 +256,6 @@ class Window:
         primary.bind('<Return>', lambda _: self.install(False))
         self.button(actions, 'addon_only', lambda: self.install(True), 'right')
         self.button(actions, 'cancel', self.close, 'right')
-
-    def toggle(self):
-        self.zh = not self.zh
-        self.render()
 
     def confirm_removal(self):
         self.remove = True

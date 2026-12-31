@@ -19,6 +19,7 @@ import webbrowser
 
 import home_page
 import pair_page
+from forever_config import save_language, saved_language
 from installer import setup_window
 from installer.setup_window import public_link, words
 
@@ -44,6 +45,7 @@ class Page:
 
     def __init__(self, setup, t, *, remove=False):
         self.api, self.remove = setup, remove
+        self.config = setup.permanent_home() / setup.CONFIG
         self.zh = t['title'] == setup.TEXT['zh-CN']['title']
         self.status = 2 if remove else 0  # The Windows removal launcher deletes the executable only on success.
         self.installed = setup.installed_program().exists()
@@ -55,6 +57,9 @@ class Page:
         self.addon = self.data = self.deleted = self.closed = False
         self.screen, self.busy, self.error, self.go = 'remove' if remove else 'main', None, None, None
         self.notes, self.addon_only = [], False
+        self.chosen = saved_language(self.config)
+        if self.chosen:
+            self.zh = self.chosen == 'zh'
         self.version, self.changed, self.jobs = 0, threading.Condition(), queue.Queue()
 
     def update(self, **values):
@@ -78,8 +83,10 @@ class Page:
                              'delete': 'deleting', 'open': 'opening'}[name]
                 self.error = None
                 self.jobs.put((name, value))
-        if name == 'language':
-            self.update(zh=not self.zh)
+        if name == 'language' and value in ('en', 'zh'):
+            self.chosen = value
+            self.keep_language()
+            self.update(zh=value == 'zh')
         elif name in ('addon', 'data') and self.screen == 'remove':
             self.update(**{name: value is True})
         elif name == 'ask_remove' and self.screen == 'main' and self.installed:
@@ -92,6 +99,11 @@ class Page:
             self.update(closed=True)
         elif self.busy:
             self.update()
+
+    def keep_language(self):
+        """The home page opens in the language picked here. Before an install there is no folder to keep it in."""
+        if self.chosen and self.config.parent.is_dir():
+            save_language(self.config, self.chosen)
 
     def run(self, name, value):
         fallback = {'delete': 'delete_error', 'remove': 'remove_error', 'open': 'open_error'}.get(name, 'retry')
@@ -131,6 +143,7 @@ class Page:
         self.notes = []
         self.api.run_setup(str(self.game), False, False, self.api.TEXT['zh-CN' if self.zh else 'en'],
                            addon_only=addon_only, progress=self.progress)
+        self.keep_language()
         self.status, self.addon_only, self.screen = 0, addon_only, 'done'
 
     def do_addon_only(self, value):
@@ -174,8 +187,9 @@ class Page:
             title = self.busy
             body = '<div class="cast" role="progressbar"><i></i></div>'
         elif self.screen == 'main':
+            title = 'update_title' if self.installed else title
             game = escape(str(self.game)) if self.game else escape(t['choose'])
-            body = (paper(line('startup'), line('disclosure'), line('keep' if self.installed else 'offline'),
+            body = (paper(line('update_what' if self.installed else 'startup'), line('disclosure'), line('keep' if self.installed else 'offline'),
                           '<p class="lks">', link('data', 'data'), link('privacy', 'privacy'), '</p>')
                     + f'<div class="dir"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M3 8h10l3 4h13v15H3z"/></svg>'
                       f'<span><b>{escape(t["game_folder"])}</b><bdi>{game}</bdi></span>{button("change", cls="red s grey")}</div>'
@@ -206,8 +220,7 @@ class Page:
         gpt = home_page.INLINE['chatgpt']
         return (f'<div class="top"><div class="ends"><span class="port">{HELM}</span><i class="chain"></i><span class="port ai">{gpt}</span></div>'
                 f'<h1 role="status">{escape(t[title].rstrip("…") if title == "delete" else t[title])}</h1></div><div class="in {self.screen}">{body}</div>'
-                f'<nav>{foot}<button type="button" class="ln" data-act="language" lang="{"en" if zh else "zh-CN"}">'
-                f'{"English" if zh else "简体中文"}</button></nav>')
+                f'<nav>{foot}{home_page.language_menu(zh)}</nav>')
 
     def state(self):
         return {'n': self.version, 'html': self.html(), 'zh': self.zh, 'busy': bool(self.busy), 'closed': self.closed,
@@ -249,7 +262,7 @@ main#setup{max-width:47rem;min-height:100%;margin:auto;padding:40px 16px 22px;di
 bdi{display:block;overflow-wrap:anywhere;font-size:1rem}.dir .red{flex:none;color:var(--gold)}
 .big{min-width:290px;min-height:54px;font-size:1.3rem;margin:6px}
 .two{display:flex;gap:24px;justify-content:center;margin:8px 0}.two .red{min-width:170px}
-nav{display:flex;flex-wrap:wrap;justify-content:center;gap:4px 34px;padding:6px 20px 12px}
+nav{position:relative;display:flex;flex-wrap:wrap;justify-content:center;gap:4px 34px;min-height:48px;padding:6px 74px 10px}nav .lang{position:absolute;right:14px;bottom:4px}
 .in:has(.err){gap:10px}.err{margin:0;color:#ff8a66;font-size:1.12rem;text-align:center;text-shadow:0 1px 2px #000}
 .letter label{display:flex;gap:11px;margin-top:9px;cursor:pointer}.letter label span{flex:1}
 .letter input{appearance:none;flex:none;width:24px;height:24px;margin:0;border-radius:4px;cursor:pointer;background:#2a1a0b;box-shadow:0 0 0 2px #8a6230,0 0 0 3px #1a0d05,inset 0 2px 5px #000}
@@ -303,7 +316,7 @@ view.addEventListener('click', event => {
   if (target.dataset.act === 'change' && native) native.postMessage({ folder: view.dataset.ask })
   else act(target.dataset.act)
 })
-view.addEventListener('change', event => act(event.target.dataset.act, event.target.checked))
+view.addEventListener('change', event => act(event.target.dataset.act, event.target.type === 'checkbox' ? event.target.checked : event.target.value))
 addEventListener('pagehide', () => over || navigator.sendBeacon('left'))
 ;(async () => {
   for (let missed = 0; !over;) {

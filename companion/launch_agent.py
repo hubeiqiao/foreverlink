@@ -285,6 +285,25 @@ def windows_task_call(task, action, *args, allowed=(0,), run=processes.run):
     return scheduler(run, processes.windows_utility('schtasks'), action, '/TN', task, *args, allowed=allowed)
 
 
+def start_helper(*, platform=sys.platform, run=processes.run):
+    """Start the registered helper after something ended it. A job that the player removed or disabled stays off.
+    False when there is nothing to wait for."""
+    try:
+        if platform == 'win32':
+            windows_task_call(WINDOWS_TASK, '/Run', run=run)
+            return True
+        if platform == 'darwin':
+            plist, domain = launchd_location()
+            if not launchd_loaded(run, f'{domain}/{LABEL}'):
+                if not plist.is_file():
+                    return False
+                scheduler(run, 'launchctl', 'bootstrap', domain, str(plist))
+            return True
+    except (InstallError, OSError, subprocess.SubprocessError):
+        pass
+    return False
+
+
 def repair_windows_task(executable, config, log):
     """Update only our old direct Exec action. Never stop, start or recreate a missing task."""
     try:

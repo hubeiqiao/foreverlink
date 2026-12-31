@@ -384,7 +384,7 @@ class PairingPageTests(Settings):
         for lang, used in (('zh', True), ('en', False)):
             for path in ('/', '/pair'):
                 with patch('cloud_client.cloud_request', return_value=summary):
-                    self.call('GET', f'{path}?lang={lang}')
+                    self.call('GET', f'/?lang={lang}')
                     response, page = self.call('GET', path)
                 self.assertEqual('src:url(/kai.ttf)' in page, used, (lang, path))
                 self.assertIn("font-src 'self'", response.getheader('Content-Security-Policy'))
@@ -995,16 +995,18 @@ class PairingPageTests(Settings):
             self.assertIn('lang="zh-CN"', self.call('GET', page_path, {'Accept-Language': 'zh-CN'})[1])
             self.assertIn('<html lang="en">', self.call('GET', page_path, {'Accept-Language': 'en'})[1])
         (game / 'WTF/Config.wtf').write_text('SET textLocale "zhCN"\n')
-        for page_path, switch in (('/', '/?lang='), (path, path + '&lang=')):
+        pages = ('/', '/pair', path)
+        for page_path in pages:
             _, page = self.call('GET', page_path, {'Accept-Language': 'en'})
             self.assertIn('<html lang="zh-CN">', page)
-            self.assertIn(f'href="{switch.replace("&", "&amp;")}en"', page)
-            response, _ = self.call('GET', switch + 'en')
-            self.assertEqual((response.status, response.getheader('Location')), (303, page_path))
-            self.assertIn('<html lang="en">', self.call('GET', page_path)[1])
-        # A second page keeps its own choice, and nothing else is accepted as a language or an address.
-        self.assertIn('<html lang="zh-CN">', self.call('GET', self.start_connect('T' * 22))[1])
-        for bad in ('&lang=fr', '&lang=en&next=//other.example', '&lang=en%0d%0aX: y'.replace(' ', '%20')):
+            self.assertEqual(page.count('<select data-act="language"'), page_path == '/')  # One place to change it.
+        response, _ = self.call('GET', '/?lang=en')
+        self.assertEqual((response.status, response.getheader('Location')), (303, '/'))
+        self.server.sessions[self.cookie.split('=', 1)[1]].pop('lang')
+        for page_path in (*pages, self.start_connect('T' * 22)):  # Kept for every page and every later window.
+            self.assertIn('<html lang="en">', self.call('GET', page_path, {'Accept-Language': 'zh-CN'})[1])
+        self.settings.with_name('language').unlink()
+        for bad in ('&lang=en', '&lang=fr', '&lang=en&next=//other.example', '&lang=en%0d%0aX: y'.replace(' ', '%20')):
             self.assertEqual(self.call('GET', path + bad)[0].status, 400, bad)
         # Without a session the public page only changes its own text.
         response, page = self.call('GET', '/?lang=zh', {'Cookie': ''})

@@ -897,7 +897,7 @@ def remove_install(game, *, remove_addon, remove_data):
         if remove_data:
             with suppress(FileNotFoundError):
                 remove_tree(root, '.forever-state')
-            for name in (CONFIG, CONFIG + '.lock', 'pair-launch.key', 'pair-launch.lock', 'cloud-route.json'):
+            for name in (CONFIG, CONFIG + '.lock', 'pair-launch.key', 'pair-launch.lock', 'cloud-route.json', 'language'):
                 (home / name).unlink(missing_ok=True)
             log = launch_agent.log_file(sys.platform, Path.home())
             with suppress(FileNotFoundError):
@@ -953,8 +953,12 @@ def home_url(wait=20):
 
 def open_home():
     from installer.setup_page import app_window
-    if current_app() and (url := home_url()) and app_window(url):
-        return 0
+    if current_app():
+        url = home_url(0) or launch_agent.start_helper() and home_url()
+        if not url:
+            return 1  # The setup window repairs the helper. More waiting would show the player nothing.
+        if app_window(url):
+            return 0
     return pair_page.open_page(permanent_home() / CONFIG, wait=20, serve=False, report_errors=False)
 
 

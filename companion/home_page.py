@@ -38,32 +38,68 @@ def class_name(key, zh):
     return JOBS[key] if zh else {'DEATHKNIGHT': 'Death Knight', 'DEMONHUNTER': 'Demon Hunter'}.get(key, key.title())
 
 
-def expiry_notice(message, nonce, expires, reopen='', keep=False):
-    """The page ends with its session. An open home page keeps its session, and looks again when the player returns to it."""
+def language_menu(zh):
+    """The one place to change language. It names each language in that language, as players expect."""
+    options = ''.join(f'<option value="{value}" lang="{tag}"{" selected" if chosen else ""}>{name}</option>'
+                      for value, tag, name, chosen in (('en', 'en', 'English', not zh), ('zh', 'zh-CN', '简体中文', zh)))
+    return ('<label class="lang" title="Language / 语言"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/>'
+            '<path d="M3 12h18M12 3c3 3 4 6 4 9s-1 6-4 9c-3-3-4-6-4-9s1-6 4-9z"/></svg>'
+            f'<select data-act="language" aria-label="Language / 语言">{options}</select></label>')
+
+
+def expiry_notice(message, nonce, expires, reopen=('', ''), keep=False):
+    """The page ends with its session. An open home page keeps its session, notices when the helper is gone, and looks
+    again when the player returns to it."""
     alive = """
-const opened = Date.now()
-setInterval(async () => {
+let failed = 0
+async function answers() {
   try {
-    const answer = await fetch('/alive', { method: 'POST' })
-    if (answer.ok) end = Date.now() + (await answer.json()).left * 1000
+    const answer = await fetch('/alive', { method: 'POST', signal: AbortSignal.timeout(5000) })
+    const left = answer.ok ? (await answer.json()).left : 0
+    if (left > 0) { failed = 0; end = Date.now() + left * 1000; return true }
   } catch {}
-}, 120000)
+  return false
+}
+// In the app's own window, a page that cannot load would show nothing at all.
+async function go(url) { if (await answers()) location.assign(url); else expire() }
+document.addEventListener('click', event => {
+  const link = event.target.closest('a[href^="/"]')
+  if (link && !link.target) { event.preventDefault(); go(link.getAttribute('href')) }
+})
+document.querySelector('.lang select').addEventListener('change', event => go('/?lang=' + event.target.value))
+async function alive() {
+  if (await answers()) return
+  // An update restarts the helper, so one missed answer proves nothing.
+  if (++failed > 1) expire()
+  else setTimeout(alive, 2000)
+}
+setInterval(alive, 10000)
+const opened = Date.now()
 addEventListener('focus', () => {
   const typing = [...document.querySelectorAll('textarea')].some(field => field.value !== field.defaultValue)
   if (Date.now() - opened > 300000 && Date.now() < end && !document.querySelector('dialog[open]') && !typing) location.replace('/?refresh')
 })""" if keep else ''
     return f"""<template id="expired"><main class="over"><div class="f"><h1 class="plate">ForeverLink</h1><p role="alert">{escape(message)}</p>
-<button type="button" class="red" id="reopen" hidden>{escape(reopen)}</button></div></main></template>
+<button type="button" class="red" id="reopen" data-busy="{escape(reopen[1])}" hidden>{escape(reopen[0])}</button></div></main></template>
 <script nonce="{nonce}">
 let end = Date.now() + {max(0, int(expires * 1000))}
 function expire() {{
-  const message = document.getElementById('expired')
-  if (!message) return
-  document.body.replaceChildren(message.content.cloneNode(true))
-  // The Mac app's own window can open the app again by itself.
-  const app = window.webkit?.messageHandlers?.foreverlink, button = document.getElementById('reopen')
-  if (app && button) {{ button.hidden = false; button.previousElementSibling.hidden = true; button.onclick = () => app.postMessage({{ reopen: true }}) }}
+  if (end === Infinity) return
   end = Infinity
+  document.body.replaceChildren(document.getElementById('expired').content.cloneNode(true))
+  // The Mac app's own window can open the app again by itself. It closes when the app has been removed.
+  const app = window.webkit?.messageHandlers?.foreverlink, button = document.getElementById('reopen')
+  if (!app || !button.textContent) return
+  app.postMessage({{ ended: true }})
+  button.hidden = false
+  button.previousElementSibling.hidden = true
+  button.onclick = () => {{
+    const label = button.textContent
+    button.disabled = true
+    button.textContent = button.dataset.busy
+    app.postMessage({{ reopen: true }})
+    setTimeout(() => {{ button.disabled = false; button.textContent = label }}, 30000)
+  }}
 }}
 const check = () => {{ if (Date.now() >= end) expire() }}
 setTimeout(function wait() {{ check(); if (end !== Infinity) setTimeout(wait, Math.min(30000, Math.max(0, end - Date.now()))) }},
@@ -710,7 +746,7 @@ def render(facts, zh, nonce, csrf, expires, error=False):
         return cn if zh else en
     lang = t('en', 'zh-CN')
     expired = t('Open ForeverLink from your desktop again.', '请从桌面重新打开 ForeverLink。')
-    end = expiry_notice(expired, nonce, expires, t('Open ForeverLink', '打开 ForeverLink'), keep=not facts.get('deleted'))
+    end = expiry_notice(expired, nonce, expires, (t('Open ForeverLink', '打开 ForeverLink'), t('Opening…', '正在打开…')), keep=not facts.get('deleted'))
     if facts.get('deleted'):
         return (f'<!doctype html><html lang="{lang}"><meta charset="utf-8"><title>ForeverLink</title>'
                 f'<main role="status">{t("Cloud account deleted.", "已删除云端账号。")}</main>{end}</html>')
@@ -826,14 +862,13 @@ def render(facts, zh, nonce, csrf, expires, error=False):
                    for n, d in enumerate(('M0 82C45 112 95 112 140 84', 'M296 72C360 34 435 40 500 84'), 1)
                    for k in ('g', 'k', 'r'))
     chain = '<i class="ha"></i><i class="hb"></i>' if 'cut' in stage else '<i class="full"></i>'
-    language = '<a class="lang" href="/?lang=en" lang="en">English</a>' if zh else '<a class="lang" href="/?lang=zh" lang="zh-CN">中文</a>'
     refresh = t('Refresh', '刷新')
     draft = escape(feedback(facts, zh, code, synced))
     startup = {
         'Windows': t('Windows starts ForeverLink.exe at sign-in with the “Forever MCP Companion” task.',
                      '登录 Windows 时，「Forever MCP Companion」任务会启动 ForeverLink.exe。'),
-        'macOS': t('At sign-in, macOS starts ForeverLink through local.forever-mcp.companion.',
-                   '登录 Mac 时，系统通过 local.forever-mcp.companion 启动 ForeverLink。'),
+        'macOS': t('At sign-in, macOS starts ForeverLink in the background.',
+                   '登录 Mac 时，系统会在后台启动 ForeverLink。'),
     }.get(os, t('With startup enabled, the helper starts at sign-in.', '启用自动启动后，客户端会在登录时启动。'))
     remove = {
         'Windows': t('Quit WoW. In Task Scheduler Library, end and delete “Forever MCP Companion”. Restart Windows, then remove the ForeverLink folder in Local AppData and the desktop shortcut.',
@@ -856,7 +891,7 @@ def render(facts, zh, nonce, csrf, expires, error=False):
     removal = f"""<details open><summary>{t('What starts at sign-in', '登录时会启动什么')}</summary>
 <p>{startup} {t('The helper stays open to sync game files and serve this page on this computer.', '客户端在后台运行，同步游戏文件，并在这台电脑上提供此页面。')}</p></details>
 <details><summary>{t('How to remove ForeverLink', '如何卸载 ForeverLink')}</summary>
-<p>{t('Disconnect all first. Removing the helper does not delete cloud data.', '请先断开全部连接。卸载客户端不会删除云端数据。')}</p>
+<p>{t('Removing ForeverLink keeps your cloud data and AI connections. To end them too, click the AI logo on the home page and choose Disconnect all first.', '卸载后，云端数据和 AI 连接仍会保留。想一起断开，请先在主页点 AI 图标，选择「断开全部连接」。')}</p>
 <p>{remove}</p>{by_hand}</details>"""
     privacy = t('Connected AI apps can read your synced data. ForeverLink can’t control your character. The list of installed addons stays on this computer.',
                 '已连接的 AI 应用可以读取同步的数据。ForeverLink 无法操作角色。已安装的插件列表仅保存在这台电脑上。')
@@ -928,7 +963,7 @@ placeholder="{t('What went wrong, or what would you like?', '遇到了什么问�
 <div class="say"><span class="from">{t('This computer', '这台电脑')}</span><h1 role="status">{title}</h1>{action}</div>
 {roster}</div><div class="barx{'' if characters else ' off'}">{bar}</div></div>
 <nav class="tabs"><a class="on" href="/?refresh" aria-current="page" title="{refresh}">{t('Home', '主页')}</a>
-{opener('addons', t('Addons', '插件'), 'tab')}{opener('help', t('Help', '帮助'), 'tab')}{language}</nav>
+{opener('addons', t('Addons', '插件'), 'tab')}{opener('help', t('Help', '帮助'), 'tab')}{'' if facts.get('deleted') else language_menu(zh)}</nav>
 <p id="failure" role="alert" hidden>{message}</p></main>{ai}{sheets}{end}
 <script nonce="{nonce}">{SCRIPT}</script></body></html>"""
 
@@ -1088,9 +1123,9 @@ $('#copy').onclick = async () => {
 # never thickened, with a hard shadow. Latin letters and digits keep the page's own faces.
 CHINESE_FONT = ('@font-face{font-family:Kai;src:url(/kai.ttf);unicode-range:U+2010-2027,U+3000-303F,U+4E00-9FFF,U+FF00-FFEF}'
                 ':root{font-synthesis:none}')
-CHINESE_FACE = '"Palatino Linotype",Palatino,Kai,KaiTi,"Kaiti SC","Songti SC",serif'
 
-CSS = r"""
+# Shared by every ForeverLink window and page.
+THEME = r"""
 @font-face{font-family:Cinzel;src:url(@FONT@);font-weight:400 900}
 :root{color-scheme:dark;--gold:#ffd24a;--ink:#f7ead0;--soft:#cdb98f;--teal:#5fe6d8;--kai:Kai,"Kaiti SC",STKaiti,KaiTi,"KaiTi_GB2312","Songti SC",SimSun;--h:Cinzel,var(--kai),serif;font:1.06rem/1.25 "Palatino Linotype",Palatino,"Book Antiqua",var(--kai),Georgia,serif;
 --stone:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='300'%3E%3Cfilter id='n' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.12 .16' numOctaves='4' seed='8' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .55 0 0 0 0 .45 0 0 0 0 .33 .3 .16 0 0 -.12'/%3E%3C/filter%3E%3Crect width='300' height='300' filter='url(%23n)'/%3E%3C/svg%3E");
@@ -1098,9 +1133,10 @@ CSS = r"""
 *{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;min-height:100vh;color:var(--ink);background:radial-gradient(ellipse at 50% 30%,rgba(10,30,36,.3),#040303 78%),var(--stone),#120d08}
 button,textarea,select{font:inherit;color:inherit}button{cursor:pointer;border:0;background:none;padding:0}a{color:inherit;text-decoration:none}
 :focus-visible{outline:2px solid #fff3c4;outline-offset:3px}
-/* bronze window */
+"""
+CSS = THEME + r"""/* bronze window */
 .f{position:relative;border:18px solid transparent;border-image:var(--frame) 36/27px;background:var(--stone) padding-box,linear-gradient(#33261a,#1a120b) padding-box;filter:drop-shadow(0 22px 40px #000)}
-#home{max-width:69rem;margin:0 auto;padding:34px 16px 24px}
+#home{max-width:69rem;min-height:100vh;margin:0 auto;padding:34px 16px 24px;display:flex;flex-direction:column;justify-content:center}
 .plate{position:absolute;z-index:3;left:50%;top:-38px;transform:translateX(-50%);min-width:300px;height:46px;padding:0 44px;display:grid;place-items:center;font:700 1.3rem/1 var(--h);color:var(--gold);text-shadow:0 2px 2px #000;white-space:nowrap;background:linear-gradient(#6d4c22,#352210 55%,#4b3216);clip-path:polygon(22px 0,calc(100% - 22px) 0,100% 50%,calc(100% - 22px) 100%,22px 100%,0 50%)}
 .plate:before{content:"";position:absolute;inset:3px;z-index:-1;background:linear-gradient(#2c1d0f,#120b06);clip-path:inherit}
 /* portal stage */
@@ -1171,6 +1207,11 @@ button,textarea,select{font:inherit;color:inherit}button{cursor:pointer;border:0
 .tabs{position:relative;z-index:1;display:flex;gap:6px;padding:0 34px;margin-top:-3px}
 .tabs :is(button,a){min-width:112px;height:42px;padding:0 20px;font:700 1rem/1 var(--h);color:var(--gold);text-shadow:0 1px 2px #000;background:linear-gradient(#1d140b,#3b2913);border-radius:0 0 12px 12px;box-shadow:inset 0 0 0 2px #8a6230,inset 0 0 0 3px #0a0603,0 5px 10px #000}
 .tabs :is(button,a):hover{filter:brightness(1.35)}
+.lang{position:relative;display:grid;place-items:center;width:52px;height:42px;color:var(--gold);cursor:pointer}
+.lang svg{width:24px;fill:none;stroke:currentColor;stroke-width:1.7;filter:drop-shadow(0 1px 1px #000)}
+.lang select{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;font-size:1rem}.lang option{color:#f3e3c0;background:#1d140b}
+.lang:hover{color:#fff}.lang:focus-within{outline:2px solid #fff3c4;outline-offset:3px}
+.tabs .lang{background:linear-gradient(#1d140b,#3b2913);border-radius:0 0 12px 12px;box-shadow:inset 0 0 0 2px #8a6230,inset 0 0 0 3px #0a0603,0 5px 10px #000}
 .tabs .on{color:#fff;background:linear-gradient(#33230f,#6b4a20);height:47px}
 .tabs .lang{margin-left:auto}
 /* sheets */

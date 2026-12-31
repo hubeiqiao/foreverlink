@@ -1,5 +1,5 @@
 """Read private settings and discover a single player from local game saves."""
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 from dataclasses import dataclass, field, replace
 import json
 import os
@@ -16,6 +16,7 @@ from character_context import character_id, number, realm_key, split_character_k
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CONFIG = REPO_ROOT / 'forever.config.json'
+LANGUAGE = 'language'  # Beside the settings. Holds en or zh once the player picks one.
 # New registrations use the custom domain. Saved configs keep their cloud_origin; the original
 # https://foreverlink-cloud.hubeiqiao.workers.dev host keeps serving them.
 DEFAULT_CLOUD_ORIGIN = 'https://mcp.wowforeverlink.com'
@@ -218,6 +219,20 @@ def client_setting(game, name):
 def client_region(game):
     region = (client_setting(game, 'portal') or '').upper()
     return region if region in REGIONS.values() else None
+
+
+def saved_language(config):
+    """The language the player picked in any ForeverLink window, or None to follow the game and the computer."""
+    try:
+        choice = Path(config).with_name(LANGUAGE).read_text('ascii').strip()
+        return choice if choice in ('en', 'zh') else None
+    except (OSError, ValueError):
+        return None
+
+
+def save_language(config, lang):
+    with suppress(OSError):  # The page still switches when the choice cannot be kept.
+        Path(config).with_name(LANGUAGE).write_text(lang, 'ascii')
 
 
 def client_is_chinese(path):

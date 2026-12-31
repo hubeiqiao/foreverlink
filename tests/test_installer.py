@@ -625,8 +625,10 @@ class InstallerTest(unittest.TestCase):
         """The installer page and its server, with every installer step replaced."""
         from installer import setup_page
         game = self.make_game(self.root / 'Page')
+        home = self.root / 'settings'
         calls = SimpleNamespace(
             TEXT=setup.TEXT, PAYLOAD=setup.PAYLOAD, SetupFailure=setup.SetupFailure, game_folder=setup.game_folder,
+            permanent_home=lambda: home, CONFIG=setup.CONFIG,
             configured_game=lambda: game, discover_game=lambda: [], installed_program=lambda: self.root / ('.' if installed else 'none'),
             installed_app=lambda: self.root / 'none', launch_agent=SimpleNamespace(launchd_location=lambda: (self.root / 'none', '')),
             run_setup=Mock(return_value=0), remove_install=Mock(), delete_account=Mock(), home_url=Mock(return_value='http://127.0.0.1:1/?ticket=x'))
@@ -685,6 +687,21 @@ class InstallerTest(unittest.TestCase):
         page.act('open', None)
         page.run(*page.jobs.get_nowait())
         self.assertEqual(json.loads(self.request_page(server, 'state?n=0')[1])['go'], 'http://127.0.0.1:1/?ticket=x')
+
+    def test_installer_page_keeps_one_language_choice(self):
+        page, _, calls = self.setup_page()
+        self.assertEqual((page.zh, page.html().count('<select')), (True, 1))
+        page.act('language', 'fr')
+        self.assertTrue(page.zh)
+        page.act('language', 'en')
+        self.assertFalse(page.zh)
+        home = self.root / 'settings'
+        self.assertFalse(home.exists())  # Nothing is written before the player installs.
+        home.mkdir()
+        page.act('install', None)
+        page.run(*page.jobs.get_nowait())
+        self.assertEqual((home / 'language').read_text(), 'en')
+        self.assertFalse(type(page)(calls, setup.TEXT['zh-CN'], remove=True).zh)  # Removal or an update later opens in the same language.
 
     def test_installer_page_explains_a_failure_and_lets_the_player_retry(self):
         page, _, _ = self.setup_page(run_setup=Mock(side_effect=setup.SetupFailure('repair')))
@@ -922,10 +939,16 @@ class InstallerTest(unittest.TestCase):
                 self.assertEqual((target / 'Contents/MacOS/ForeverLink').read_bytes(), b'update')
             self.assertEqual((target / 'Contents/MacOS/ForeverLink').read_bytes(), b'first')
             with patch.object(setup.sys, 'executable', str(target / 'Contents/MacOS/ForeverLink')), \
+                    patch.object(setup.pair_page, 'launch_url', side_effect=[None, 'http://127.0.0.1:1/', None]), \
+                    patch.object(launch_agent, 'start_helper', side_effect=[True, False]) as start, \
+                    patch.object(setup.time, 'sleep') as sleep, \
                     patch.object(setup.pair_page, 'open_page', return_value=0) as page:
-                self.assertEqual(setup.main([]), 0)
+                self.assertEqual(setup.main([]), 0)  # A stopped helper is started first.
                 page.assert_called_once()
                 window.assert_not_called()
+                self.assertEqual(setup.main([]), 0)  # With nothing to start, the setup window shows at once.
+                window.assert_called_once()
+                self.assertEqual((start.call_count, page.call_count, sleep.call_count), (2, 1, 0))
             setup.pair_page.remove_shortcut(self.root / 'settings', 'darwin')
             self.assertFalse(link.is_symlink())
         job = plistlib.loads(launch_agent.launchd_plist([str(binary), '--companion'], self.root / 'log'))
