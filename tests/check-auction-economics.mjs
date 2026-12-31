@@ -124,12 +124,12 @@ test('the week shows gaps, a median from at least three days and measured volati
 // A flip that passes every check: buy at 100, sell at 200 where ~50 units a day sell and 60 are listed.
 const flat = (price, units = 60) => Array.from({length: 7}, (_, i) => [dayOf(now) - 7 + i, price, units])
 const quote = (house, copper, extra = {}) => ({house, copper, low: copper, totalUnits: 60, accessible: 15, stale: false, source: 'x', seen: new Date(now * 1000).toISOString(), ageSeconds: 0, ...extra})
-const flipsFor = ({buy = {}, sell = {}, days = flat(200), liquidity = {}, cash = 1e6, loss = 0, changed = null, region = null, consumable = () => false, items = [1], disagreement = false, facts = {1: {sell: 10}, 2: {sell: 10}}} = {}) =>
+const flipsFor = ({buy = {}, sell = {}, days = flat(200), liquidity = {}, cash = 1e6, deposit = 1, changed = null, region = null, consumable = () => false, items = [1], disagreement = false, facts = {1: {sell: 10}, 2: {sell: 10}}} = {}) =>
   crossHouseFlips({items, now, facts, cash, changedOn: () => changed, consumable, name: item => 'Item ' + item, regionPerDay: () => region,
     quotes: (item, house) => house === 'neutral'
       ? {quote: buy && quote('neutral', 100, buy), older: quote('neutral', 100), days: []}
       : {quote: sell && quote('faction', 200, sell), older: quote('faction', 200), days, day: dayOf(now), disagreement},
-    assess: (item, q) => ({quote: {expectedDepositLossCopper: loss, depositCopper: 1},
+    assess: (item, q) => ({quote: {expectedDepositLossCopper: 0, depositCopper: deposit},
       liquidity: q.house === 'neutral' ? {salesPerDay: null, salesBasis: 'none'} : {salesPerDay: 10, salesBasis: 'public_removals', marketSalesPerDay: 50, sharePercent: 20, ...liquidity}})})
 
 test('a flip passes only with supply, demand, a safe exit and a bounded size', () => {
@@ -152,7 +152,7 @@ test('each failed check rejects the gap with its own code', () => {
     ['region_rate_only', {liquidity: none, region: 40}], ['no_sales_evidence', {liquidity: none}],
     ['slow_market', {liquidity: {marketSalesPerDay: 4}}], ['oversupplied', {sell: {totalUnits: 151}}],
     ['falling_price_rising_supply', {days: flat(260, 40)}], ['watch_falling_price', {days: flat(260, 90)}],
-    ['thin_margin', {days: flat(118)}], ['no_safety_margin', {days: flat(122)}], ['thin_margin', {loss: 80}],
+    ['thin_margin', {days: flat(118)}], ['no_safety_margin', {days: flat(122)}], ['thin_margin', {deposit: 80, liquidity: {salesPerDay: 0.5}}],
     ['official_change', {changed: '2026-12-13'}], ['thin_buy_depth', {buy: {accessible: 2}}], ['over_budget', {cash: 1999}],
   ]) {
     const result = flipsFor(options)

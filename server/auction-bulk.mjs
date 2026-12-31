@@ -1,21 +1,16 @@
 // A regional rate is only a ceiling. The selling house must have measured
 // removals, including at least half a day before extrapolating recent flow.
-import {normalFlow} from './auction-batch.mjs'
+import {HOUSE_SHARE, houseSales, lotTiming, normalFlow} from './auction-batch.mjs'
 import {afterCut} from './auction-deposits.mjs'
-import {dayOf, removalSales, round2} from './auction-economics.mjs'
-import {EXIT_DROP, GOLD_SHARE, SIZE_OF_SALES} from './auction-flips.mjs'
+import {dayOf, round2} from './auction-economics.mjs'
+import {EXIT_DROP, GOLD_SHARE} from './auction-flips.mjs'
 import {AUCTION_DAY, AUCTION_HOUR, AUCTION_STALE} from './public-auctions.mjs'
-
-const HOUSE_SHARE = Math.min(SIZE_OF_SALES, 0.2)
 
 export function houseDemand(view, liquidity, open = 0) {
   const {history, marketAge} = view
   if (!history || !(marketAge >= 0 && marketAge < AUCTION_STALE)) return
   const {usualLeftPerDay} = normalFlow(history)
-  if (!(usualLeftPerDay > 0 && liquidity.marketSalesPerDay > 0)) return
-  const [units, elapsed, scans] = history.left ?? []
-  const recent = elapsed >= AUCTION_DAY / 2 && scans >= 4 ? removalSales(units * AUCTION_DAY / elapsed, scans) : Infinity
-  const dailySales = Math.min(removalSales(usualLeftPerDay), recent, liquidity.marketSalesPerDay)
+  const dailySales = houseSales(usualLeftPerDay, history.left, liquidity.marketSalesPerDay)
   if (!(dailySales > 0)) return
   const basis = liquidity.marketSalesCap && dailySales === liquidity.marketSalesPerDay ? 'region_cap' : 'house_removals'
   return {dailySales, basis, cap: Math.max(0, Math.floor(dailySales * HOUSE_SHARE) - open)}
@@ -48,7 +43,7 @@ export function sliding(hourly = []) {
 
 // Only quote against a visible next level. A partial purchase leaves every
 // cheaper unit ahead of us. Both the queue and our units must fit the allowance.
-export function sizeBulk({house, levels, normal, loss, deposit, demand, lowWeek, itemBudget, vendorBuy}, cash) {
+export function sizeBulk({house, levels, normal, deposit, demand, lowWeek, itemBudget, vendorBuy, salesPerDay, window}, cash) {
   const {cap, dailySales} = demand
   const funds = Math.min(cash, itemBudget)
   let best, buyUpTo, units = 0, spend = 0, prefix = 0
@@ -65,15 +60,15 @@ export function sizeBulk({house, levels, normal, loss, deposit, demand, lowWeek,
     const sellAt = Math.min(normal, Math.floor(levels[i + 1][0]) - 1)
     if (vendorBuy > 0 && vendorBuy < sellAt) continue
     const net = afterCut(sellAt, house)
-    if (!units || net - loss <= price) continue
-    const lostDeposits = Math.ceil(loss * units)
+    if (!units || net <= price) continue
+    const cheaperAhead = prefix - units
+    const {daysToSell, lostDeposits} = lotTiming(units, salesPerDay, deposit, cheaperAhead)
     const profit = p => Math.floor(afterCut(p, house) * units - spend - lostDeposits)
     const profitTotal = profit(sellAt)
-    if (profitTotal <= (best?.profitTotal ?? 0)) continue
-    const cheaperAhead = prefix - units
+    if (profitTotal <= (best?.profitTotal ?? 0) || window && profit(window.low) < 0) continue
     best = {units, cash: spend + units * deposit, buyUpTo,
       sellAt, stopAt: Math.floor(sellAt * (1 - EXIT_DROP)), netEach: round2(profitTotal / units), profitTotal,
-      daysToSell: Math.max(0.01, round2(prefix / (dailySales * HOUSE_SHARE))), kind: 'bulk',
+      daysToSell, lostDeposits, kind: 'bulk',
       limit: cheaperAhead ? 'budget' : 'bulk',
       detail: {dailySales, basis: demand.basis, cheaperAhead, spendCopper: spend, lostDeposits, weekLow: lowWeek, profitAtWeekLow: profit(lowWeek)}}
   }

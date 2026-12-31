@@ -126,7 +126,7 @@ test('cash and deposits reconcile, including the cost of a proven batch from sto
   assert.equal(row.crafts, 1, 'two units at risk would consume most of the remaining purse')
   assert.equal(row.fromStock[0].quantity, row.crafts)
   assert.equal(row.cashNeededCopper, 0)
-  assert.equal(row.expectedProfitCopper, row.quantity * 19000 - row.costCopper)
+  assert.equal(row.expectedProfitCopper, row.quantity * 19000 - row.costCopper - row.depositCopper * (Math.ceil(row.daysToSell) - 1))
   assert.equal(plan.onHandCopper, plan.totalCashCopper + plan.depositCopper + plan.remainingCopper)
   assert.ok(plan.remainingCopper >= 0 && plan.depositCopper > 0)
 })
@@ -430,7 +430,7 @@ test('thin supply uses a real sale ceiling, explains the risk and prices the who
   const r = await report({goods: [good(id, 10000, 30000, 1)], results})
   const [order] = r.capitalPlan.rows
   assert.equal(order.priceCopper, 18000)
-  assert.equal(order.expectedProfitCopper, order.quantity * 7100)
+  assert.equal(order.expectedProfitCopper, order.quantity * 7100 - order.depositCopper * (Math.ceil(order.daysToSell) - 1))
   assert.ok(order.warnings.includes('thin_market'))
   assert.match(r.capitalPlan.reason, /thin/i)
   assert.doesNotMatch(r.capitalPlan.reason, /check the lowest price/i)

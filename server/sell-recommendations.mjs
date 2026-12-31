@@ -1,6 +1,6 @@
 import guidance from '../data/auction-guidance.json' with {type: 'json'}
 // Read-only estimates. Preserve the source books for shopping and exact lookups.
-import {batchDemand, normalFlow, outcomes, priceWindow} from './auction-batch.mjs'
+import {batchDemand, HOUSE_SHARE, houseSales, lotTiming, normalFlow, outcomes, priceWindow, repeatDemand, stockLimit} from './auction-batch.mjs'
 import {capitalPlan, listingDeposit, demand, effectGroups, effectSource} from './auction-capital.mjs'
 import {stationShare, stationTotal} from './stations.mjs'
 import {auctionDeposit, saleCutPercent} from './auction-deposits.mjs'
@@ -141,8 +141,26 @@ export function market(item, p, own, vendorSell, inbox, regionCap = null, vendor
   const copper = thin ? Math.min(p.listCopper, outcomes?.lastSaleCopper ?? Infinity, usual ?? trend.medianCopper ?? Infinity) : p.listCopper
   const {sold = 0, expired = 0, cancelled = 0, unassignedFailures = 0} = outcomes ?? {}
   const resolved = sold + expired + cancelled + unassignedFailures
-  const {salesPerDay, salesBasis, ...estimate} = expectedSales({own: outcomes, dropsPerDay, scans, units: totalUnits,
+  const {salesPerDay: prior, salesBasis: basis, ...estimate} = expectedSales({own: outcomes, dropsPerDay, scans, units: totalUnits,
     dropsBasis: removals ? 'public_removals' : 'market_drops', listings: p.listings ?? null, priceLevels: p.levels, regionCap})
+  const age = p.removals ? own.now * 1000 - Date.parse(p.removals.as_of) : (p.ageSeconds ?? 0) * 1000
+  const usualLeft = p.usualLeftPerDay ?? (!p.stockDrop && p.left ? normalFlow(p).usualLeftPerDay : undefined)
+  const measured = !p.assumed && !p.stale && age >= 0 && age < AUCTION_STALE && usualLeft != null
+  const houseRate = measured ? houseSales(usualLeft, p.left, estimate.marketSalesPerDay) : 0
+  const personal = outcomes ? repeatDemand(outcomes) : 0
+  const active = measured && (!resolved || (houseRate > 0 || personal > 0) &&
+    sold > expired + cancelled + (outcomes.unassignedUnits ?? 0))
+  const salesPerDay = active ? Math.max(personal, houseRate * HOUSE_SHARE) : prior
+  const salesBasis = active && salesPerDay > personal ? 'public_removals' : basis
+  if (active) {
+    if (houseRate < estimate.marketSalesPerDay) delete estimate.marketSalesCap
+    estimate.marketSalesPerDay = houseRate
+    if (salesBasis === 'public_removals') {
+      estimate.shareBasis = 'active_seller'
+      estimate.sharePercent = HOUSE_SHARE * 100
+    }
+    if (estimate.dailyRange) estimate.dailyRange = [Math.min(estimate.dailyRange[0], salesPerDay), Math.max(estimate.dailyRange[1], salesPerDay)]
+  }
   const warnings = [...p.warnings]
   if (unassignedFailures) warnings.push('return_house_unknown')
   // Replenishment can hide movement between scans, so retain measured personal turnover.
@@ -152,18 +170,20 @@ export function market(item, p, own, vendorSell, inbox, regionCap = null, vendor
   const liquidity = {salesBasis, salesPerDay, ...salesPace({salesBasis, salesPerDay, ...estimate, sold}, totalUnits), ...estimate, scans, sold, expired, cancelled,
     ...(unassignedFailures ? {unassignedFailures, unassignedUnits: outcomes.unassignedUnits} : {}),
     ...(dropsPerDay != null ? {dropsPerDay: round(dropsPerDay)} : {}),
-    src: resolved ? 'ForeverLink/auctionResults' : removals ? p.removals?.src ?? p.source : dropsPerDay == null ? p.source : 'Saved daily units',
-    as_of: resolved ? iso(inbox?.eventTime) : removals ? p.removals?.as_of ?? p.seen : daily.as_of}
+    src: salesBasis === 'own_sales' ? 'ForeverLink/auctionResults' : removals ? p.removals?.src ?? p.source : dropsPerDay == null ? p.source : 'Saved daily units',
+    as_of: salesBasis === 'own_sales' ? iso(inbox?.eventTime) : removals ? p.removals?.as_of ?? p.seen : daily.as_of}
 
-  // Estimate lost deposits from returns per sale, then market turnover, then a single relist scenario.
+  // Preserve the conservative comparison quote when only receipts or scan
+  // changes are available. Actual orders always price their own expiries.
   const cutPercent = saleCutPercent[house]
   const deposit = auctionDeposit(vendorSell, house)
   const depositCopper = deposit.estimatedCopper?.[deposit.hours.indexOf(24)] ?? null
-  const sellThrough = resolved ? sold / resolved : dropsPerDay == null ? null : Math.min(1, removalSales(dropsPerDay, scans) / totalUnits)
-  const losses = sellThrough > 0 ? (1 - sellThrough) / sellThrough : sellThrough === null ? 1 : null
-  const expectedDepositLossCopper = depositCopper == null || losses == null ? null : round(depositCopper * losses)
+  const fallback = resolved ? (resolved - sold) / sold :
+    dropsPerDay == null ? 1 : Math.max(0, totalUnits / removalSales(dropsPerDay, scans) - 1)
+  const expectedDepositLossCopper = depositCopper == null || salesPerDay === 0 ? null :
+    active ? lotTiming(1, salesPerDay, depositCopper).lostDeposits : round(depositCopper * fallback)
   if (depositCopper === null) warnings.push('unknown_deposit')
-  if (sellThrough === 0) warnings.push('no_turnover')
+  if (salesPerDay === 0) warnings.push('no_turnover')
   const netPerUnitCopper = expectedDepositLossCopper == null ? null :
     round(copper - Math.floor(copper * cutPercent / 100) - expectedDepositLossCopper)
   if (netPerUnitCopper != null && vendorSell > netPerUnitCopper) warnings.push(vendorObserved ? 'vendor_pays_more' : 'vendor_price_unconfirmed')
@@ -1124,7 +1144,8 @@ function makeRow(ctx, option, options, plan) {
   const {window} = judged
   const q = row.houses[row.bestHouse]
   const base = row.unitCostCopper - (row.stationPerUnitCopper ?? 0)
-  const trial = window && q.expectedDepositLossCopper != null && outcomes(window, row.bestHouse, 1, base, Math.ceil(q.expectedDepositLossCopper))
+  const trial = window && q.expectedDepositLossCopper != null && outcomes(window, row.bestHouse, 1, base,
+    q.salesPerDay > 0 ? lotTiming(1, q.salesPerDay, q.depositCopper).lostDeposits : Math.ceil(q.expectedDepositLossCopper))
   if (trial?.profitLow < 0) {
     if (!judged.changed && !ctx.outdated.has(row.item) && !row.warnings.some(w => unsafe.includes(w)) &&
         !row.sellInstead && row.expectedYield === 1 && row.liquidity.salesPerDay > 0) {
@@ -1149,7 +1170,9 @@ function makeRow(ctx, option, options, plan) {
   const target = !judged.waits && !test && !unproven && !row.cooldown && !q.stale &&
     !row.warnings.some(w => unsafe.includes(w)) ? batchDemand(window, liquidity, q.warnings) : 0
   const gapWatch = window?.gap && !target
-  const make = judged.waits || unproven || gapWatch ? 0 : needs.make
+  const cap = liquidity.shareBasis === 'active_seller' || (repeatDemand(liquidity) && liquidity.marketSalesPerDay > 0)
+    ? Math.max(0, Math.max(1, stockLimit(liquidity)) - needs.stock) : Infinity
+  const make = judged.waits || unproven || gapWatch ? 0 : Math.min(needs.make, cap)
   return {row, window, target, ...needs, make, test, unproven, order: orderOf(option), unit: row.profitPerUnitCopper, profit: unproven || test ? 0 : weighted(option), cells: [item, row.name ? [...row.name].slice(0, 40).join('') : null, plan?.profession ?? null, house,
     moneyText(row.houses[house].unitPriceCopper), moneyText(row.unitCostCopper), moneyText(row.profitPerUnitCopper), other ? moneyText(other.row.profitPerUnitCopper) : null,
     test ? null : round(daily), moneyText(unproven ? null : money.profitPerDayCopper), other?.money?.profitPerDayCopper != null ? moneyText(other.money.profitPerDayCopper) : null,
@@ -1360,7 +1383,7 @@ function report(ctx, current, graph, region, listingTrends, inspectCandidate, so
     itemNames: {...ctx.eventNames, ...ctx.recipeNames}, cache: graph.cache, region, now: ctx.now, days: 30, limit: 5})
   // Put a batch that can pay for the shared station at the low first.
   const floorGain = m => m.target ? (m.window.low * (1 - saleCutPercent[m.row.bestHouse] / 100) -
-    m.row.unitCostCopper - m.row.houses[m.row.bestHouse].expectedDepositLossCopper) * m.target : 0
+    m.row.unitCostCopper) * m.target - lotTiming(m.target, m.row.houses[m.row.bestHouse].salesPerDay, m.row.houses[m.row.bestHouse].depositCopper).lostDeposits : 0
   makes.sort((a, b) => floorGain(b) - floorGain(a) || steadier(a, b) || a.cells[0] - b.cells[0])
   const plan = capitalPlan(ctx, current, makes, (recipe, mats, crafts, stock, row) =>
     replacement(recipe, row.stations?.length ? ctx : {...ctx, makers: current.boughtMakers}, inputs, mats, crafts, stock))

@@ -85,17 +85,17 @@ const screen = ({depth = [[600, 3], [920, 37]], totalUnits = depth.reduce((a, [,
   return {...result, row: rows.length ? Object.fromEntries(columns.map((k, i) => [k, rows[0][i]])) : null}
 }
 
-test('a real dip clears the cheap level below normal, including each house cut and deposit loss', () => {
+test('a real dip clears the cheap level below normal, including each house cut with no expiry on the first day', () => {
   for (const house of houses) {
     const {row} = screen({house})
     assert.deepEqual([row.kind, row.sellAt, row.normal, row.cash, row.units, row.stopAt], ['instant', 919, 1000, 1815, 3, 781])
-    assert.equal(row.netEach, house === 'faction' ? 272 : 180)
+    assert.equal(row.netEach, house === 'faction' ? 274 : 182)
     assert.equal(row.profitTotal, row.units * row.netEach)
     assert.equal(screen({house, totalUnits: 60}).row.sellAt, 919, 'only the last limit needs the unsaved next price')
   }
   const {row} = screen({depth: [[600, 3], [700, 3], [980, 20], [1100, 14]], rates: {salesPerDay: 20},
     days: week([1200, 1200, 1200, 1200, 980, 1000, 990])})
-  assert.deepEqual([row.buyUpTo, row.units, row.sellAt, row.normal, row.profitTotal], [700, 6, 979, 990, 1674])
+  assert.deepEqual([row.buyUpTo, row.units, row.sellAt, row.normal, row.profitTotal], [700, 6, 979, 990, 1686])
 })
 
 test('filters reject risky or unpriced lots before sizing', () => {
@@ -141,7 +141,7 @@ test('funded lots contribute once at their own pace, one-off vendor sales stay s
   const summary = goldPerDay({budget, crossHouse, resale: screen().resale,
     vendor: [{recommendBuy: true, unitsToBuy: 1, profitEach: 120}], remainingCopper: 6000})
   assert.deepEqual([summary.crafts, summary.crossHouse, summary.resale, summary.vendorOneOff, summary.total, summary.tiedUpCopper],
-    [800, 200, 816, 120, 1816, 4020])
+    [800, 200, 822, 120, 1822, 4020])
   // Nothing worth doing is 0. Not checked is null and says why.
   const none = goldPerDay({budget: {...budget, rows: []}, crossHouse: [], resale: screen({depth: [[1000, 40]]}).resale, vendor: [], remainingCopper: 6000})
   assert.deepEqual([none.crafts, none.crossHouse, none.resale, none.total], [0, 0, 0, 0])
@@ -282,7 +282,7 @@ test('slow lots fund both directions and both real books once, with daily relist
       assert.equal(r.units, 1)
       assert.equal(r.salesBasis, 'public_removals')
       assert.equal(r.priceDays, 5)
-      assert.equal(r.daysToSell, 4.35)
+      assert.equal(r.daysToSell, 5)
       const deposit = r.sellHouse === 'neutral' ? 300 : 60
       assert.equal(r.lostDeposits, deposit * 4)
       assert.equal(r.cash, r.buyUpTo + deposit * 5)
@@ -383,8 +383,11 @@ test('only repeat personal sale days support two units and a slow lot never exce
   const {liquidity} = market(700001, {house: 'faction', listCopper: 100000, totalUnits: 6, listings: 5,
     hourly: [], left: [4, day * 1000, 25], warnings: [], seen: new Date(now * 1000).toISOString()},
     {all: {results: [slowSale]}, now}, 100)
-  assert.ok(liquidity.salesPerDay > 0 && 1 / liquidity.salesPerDay > 14)
-  assert.equal(read([slowSale]).length, 0)
+  assert.equal(liquidity.salesPerDay, 0.2)
+  assert.equal(read([slowSale])[0].daysToSell, 5)
+  const quiet = slowBook({count: 1})
+  quiet.auctionMarkets[0].history[700001].left[0] = 1
+  assert.equal(slowRead(quiet).lots.length, 0)
 })
 
 test('slow lots only restock the units left after possible returns', () => {
@@ -545,7 +548,7 @@ test('a crowded dish sizes from repeat sales after returns and needs a shared ov
     const h = quote(item, 'faction', 1017, 696, 900, 60, 3176)
     markets[0].current[item][4] = 38
     h.lows.length = days
-    if (shared) quote(250071, 'neutral', 4001, 2000, 2400, 60)
+    if (shared) quote(250071, 'neutral', 4001, 2000, 2400, 200)
     return readBatch(input)
   }
   for (const days of [14, 13]) {
@@ -556,10 +559,10 @@ test('a crowded dish sizes from repeat sales after returns and needs a shared ov
     assert.deepEqual([row.priceDays, row.low, row.current, row.spendCopper], [days, 696, 1017, 68 * 640])
     assert.equal(row.profitLow, 68 * (696 - 34 - 640) - row.lostDeposits)
     assert.ok(row.profitLow < 3469)
-    // At 230 copper per unit, the first search midpoint (15) misses the oven by 19 copper.
+    // Ten sales per day leave 20 and then 10 units to relist.
     assert.equal(p.rows.find(r => r.item === 250071)?.units, 30)
     assert.equal(p.rows.flatMap(r => r.materials).filter(m => m.item === 279982).length, 1)
-    assert.deepEqual([p.spendCopper, p.profitLow, p.profitUsual, p.profitCurrent], [91089, 4924, 28248, 76694])
+    assert.deepEqual([p.spendCopper, p.profitLow, p.profitUsual, p.profitCurrent], [91089, 4803, 28127, 76573])
     assert.ok(batchLimits.twoDays && !batchLimits.ownShare)
     assert.match(batchLimits.returns, /each possible house/)
     if (days === 14) console.log('Synthetic shared oven', JSON.stringify({plan: p, batchLimits}))
@@ -591,10 +594,10 @@ test('one funded batch splits dishes across houses, shares one oven and sizes a 
     const {combinedPlan: p, goldPerDay: g, remainingCopper, slowLots, crossHouse, batchLimits} = readBatch(input, lang)
     const dishes = p.rows.filter(r => r.item === 250081)
     assert.deepEqual(dishes.map(r => r.sellHouse).sort(), houses)
-    assert.equal(dishes.reduce((sum, r) => sum + r.units, 0), 100)
-    assert.equal(p.rows.find(r => r.item === 250071).units, 30)
+    assert.equal(dishes.reduce((sum, r) => sum + r.units, 0), 80)
+    assert.equal(p.rows.find(r => r.item === 250071).units, 9)
     assert.ok(p.rows.some(r => r.item === 250068))
-    assert.equal(p.rows.find(r => r.item === 21546).units, 20)
+    assert.equal(p.rows.find(r => r.item === 21546).units, 6)
     assert.equal(p.rows.find(r => r.item === 13139).units, 1)
     assert.ok(p.rows.flatMap(r => r.materials ?? []).every(m => m.house && !m.why))
     assert.equal(slowLots.rows.length, 1)
@@ -610,6 +613,9 @@ test('one funded batch splits dishes across houses, shares one oven and sizes a 
     for (const field of ['spendCopper', 'profitLow', 'profitUsual', 'profitCurrent'])
       assert.equal(p[field], p.rows.reduce((n, r) => n + r[field], 0))
     assert.ok(p.rows.every(r => r.profitLow >= 0))
+    assert.equal(p.netPerDay, Math.round(p.rows.reduce((sum, r) => sum + r.profitUsual / Math.max(1, r.daysToSell), 0)))
+    for (const r of p.rows) assert.equal(r.lostDeposits === 0, r.daysToSell <= 1 || r.depositCopper === 0)
+    assert.equal(g.crossHouse, Math.round(crossHouse[0].profitTotal / crossHouse[0].daysToSell))
     assert.equal(g.total, g.crafts + g.crossHouse + g.slowLots + (g.resale ?? 0))
     assert.equal(p.spendCopper + p.depositCopper + p.reserveCopper + remainingCopper, 3200000)
     if (lang === 'en') console.log('Synthetic combined batch', JSON.stringify(p))
@@ -635,7 +641,7 @@ test('a reset and a craft spike are one-unit bets, with the oldest daily low and
     assert.equal(dish.low, 1600)
     assert.equal(dish.usualLeftPerDay, 40)
     assert.equal(dish.stockDrop, 574)
-    assert.ok(dish.lostDeposits > 0)
+    assert.equal(dish.lostDeposits, 0)
     assert.equal(dish.profitLow, 1520 - 1780 - dish.lostDeposits)
     assert.equal(dish.profitUsual, 1900 - 1780 - dish.lostDeposits)
     assert.match(p.rules, lang === 'en' ? /cancel/i : /撤单/)
@@ -645,7 +651,7 @@ test('a reset and a craft spike are one-unit bets, with the oldest daily low and
 test('a covered gap survives a thin usual margin, but a deposit can turn it into a bet', () => {
   const {input, quote, snapshot} = batchInput()
   quote(7067, 'neutral', 18000, 17000, 18000, 40, 80)
-  quote(7067, 'faction', 28000, 19000, 20000, 40, 44)
+  quote(7067, 'faction', 28000, 19000, 20000, 16, 20)
   const read = () => readBatch(input).combinedPlan
   const [row] = read().rows
   assert.ok(row.gap && row.recheck && row.profitLow >= 0 && row.profitCurrent > row.profitUsual)
@@ -733,7 +739,7 @@ test('a station built from raw materials shares depth with the dish and lists th
   a.current[10284] = [100, 100, 100, 80, 5]
   a.current[159] = [50, 50, 50, 28, 5]
   b.current[3713] = [30, 30, 30, 24, 5]
-  f.quote(250071, 'neutral', 3000, 2700, 2800)
+  f.quote(250071, 'neutral', 3000, 2700, 2800, 80)
   const [row] = readBatch(f.input).combinedPlan.rows
   assert.equal(row.units, 10)
   assert.equal(row.materials.filter(r => r.item === 10284).reduce((n,r) => n + r.quantity, 0), 20)
@@ -772,7 +778,7 @@ test('a craft spike tolerates one missing daily low but still requires 13 comple
   const h = f.quote(250067, 'faction', 5300, 1600, 2000, 40, 56)
   h.lows.pop()
   const [row] = readBatch(f.input).combinedPlan.rows
-  assert.deepEqual([row?.priceDays, row?.low, row?.units], [13, 1600, 20])
+  assert.deepEqual([row?.priceDays, row?.low, row?.units], [13, 1600, 6])
   h.lows.pop()
   const {combinedPlan, goldPerDay} = readBatch(f.input)
   assert.equal(combinedPlan.funded, 0)
@@ -828,7 +834,7 @@ test('unknown cash flow carries ledger steps and an unknown batch has no compari
   assert.ok(body.auctionCashFlow.why)
 })
 
-test('batch limits distinguish listing share, short supply of gold and covered house demand', () => {
+test('batch limits distinguish active share, short supply of gold and covered house demand', () => {
   const run = (cash, full) => {
     const f = batchInput({cash})
     f.quote(610001, 'faction', 1000, 900, 950, 60, 640)
@@ -838,8 +844,8 @@ test('batch limits distinguish listing share, short supply of gold and covered h
   }
   const small = run(4000000, false)
   assert.ok(small.combinedPlan.funded)
-  assert.match(small.batchLimits.ownShare, /1.*listings/)
-  assert.match(small.batchLimits.twoDays, /two days/i)
+  assert.match(small.batchLimits.ownShare, /10%/)
+  assert.equal(small.combinedPlan.rows[0].daysToSell, 2)
   assert.ok(!small.batchLimits.budget)
   const covered = run(4000000, true)
   assert.ok(covered.combinedPlan.rows[0].units > small.combinedPlan.rows[0].units)
@@ -877,7 +883,7 @@ test('even an oversized plan can page every sale time without changing any scena
     assert.ok(size(result) <= 48 * 1024)
     const p = result.structuredContent.combinedPlan
     assert.equal(p.funded, 360)
-    const amounts = [p.profitLow, p.profitUsual, p.profitCurrent]
+    const amounts = [p.profitLow, p.profitUsual, p.profitCurrent, p.netPerDay]
     if (totals) assert.deepEqual(amounts, totals)
     totals = amounts
     for (const [item, , , days] of p.otherLots) {
@@ -899,4 +905,26 @@ test('a partially affordable resale names the budget only when it cuts the order
   }
   assert.deepEqual(run(1210), [2, true])
   assert.deepEqual(run(1815), [3, false])
+})
+
+test('a cross-house order shrinks to protect the low and its daily total follows the funded size', () => {
+  const run = cash => {
+    const {input, snapshot, quote} = batchInput({cash})
+    quote(610002, 'faction', 1000, 900, 950, 60, 640)
+    quote(610002, 'neutral', 2400, 1300, 2100, 80, 60)
+    snapshot.auctionItems.vendor[610002][0] = 50
+    return readBatch(input)
+  }
+  // Four per day, 105 margin at the low and 150 per expiry. Ten units
+  // lose 1200 against 1050, nine lose 900 against 945.
+  for (const [cash, units, loss] of [[4000000, 9, 900], [120000, 6, 300], [60000, 3, 0]]) {
+    const {combinedPlan: p, crossHouse: [flip], goldPerDay} = run(cash)
+    const [row] = p.rows
+    assert.deepEqual([row.units, row.lostDeposits, row.daysToSell, row.profitLow], [units, loss, units / 4, 105 * units - loss])
+    assert.equal(flip.lostDeposits, loss)
+    assert.equal(flip.profitTotal, 785 * units - loss)
+    assert.equal(flip.profitPerDayCopper, goldPerDay.crossHouse)
+    assert.equal(goldPerDay.crossHouse, Math.round(flip.profitTotal / Math.max(1, row.daysToSell)))
+    assert.equal(p.netPerDay, Math.round(row.profitUsual / Math.max(1, row.daysToSell)))
+  }
 })

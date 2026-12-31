@@ -1,9 +1,9 @@
 // All quantities are finished units except crafts and the ingredient counts. A house gets
 // its own demand and listings. Inventory, spending and ingredient depth belong to the player.
 import boosts from '../data/leveling-boosts.json' with {type: 'json'}
-import {outcomes} from './auction-batch.mjs'
+import {lotTiming, outcomes, repeatDemand} from './auction-batch.mjs'
 import {money, netSoldUnits, ownOutcomes, round2} from './auction-economics.mjs'
-import {auctionDeposit, saleCutPercent} from './auction-deposits.mjs'
+import {afterCut, auctionDeposit, saleCutPercent} from './auction-deposits.mjs'
 import {cooldownKey} from './feasibility.mjs'
 
 export const effectSource = boosts.source
@@ -117,7 +117,7 @@ export function capitalPlan(ctx, current, makes, cartFor) {
   }
   if (!makes.length && !weights.size) limits.add(say('no proven profitable demand or missing prices', '缺少有利润的需求或报价'))
   for (const m of makes) {
-    const {row, daily, trial, failures, target, window} = m
+    const {row, trial, failures, target, window} = m
     let existing = m.stock
     const weight = m.profit || 0
     const {item, bestHouse: house, expectedYield, recipe, liquidity} = row
@@ -152,6 +152,8 @@ export function capitalPlan(ctx, current, makes, cartFor) {
     const plan = ctx.recipes.get(item).find(p => p.recipeId === recipe.id)
     const mats = plan.reagents.map(r => [r.item, r.need / plan.quantity])
     const quote = row.houses[house]
+    // Ingredient availability limits the cart, not the selling pace.
+    const daily = target && !liquidity.marketSalesPerDay ? repeatDemand(liquidity) : quote.salesPerDay ?? m.daily
     const newStations = (row.stations ?? []).filter(s => s.usedUp && !placed.has(s.item))
     const fixed = newStations.reduce((sum, s) => sum + s.costCopper, 0)
     const stationShortfall = scenario => fixed > 0 && scenario?.profitLow < 0 && scenario.profitLow + fixed >= 0
@@ -162,6 +164,7 @@ export function capitalPlan(ctx, current, makes, cartFor) {
     const support = 2 * (lower + history / Math.sqrt(1 + (liquidity.cohort ?? 0)))
     const vendor = ctx.facts[item]
     const recovery = vendor?.sellObserved ? vendor.sell : null
+    const fee = units => listingDeposit(current, item, house, vendor?.sell, units, quote.depositCopper)
     const batch = crafts => {
       const cart = cartFor(plan, mats, crafts, stock, row)
       const list = cart.shoppingList
@@ -177,7 +180,7 @@ export function capitalPlan(ctx, current, makes, cartFor) {
       }
       const cashNeededCopper = list.totalCopper + stations.reduce((sum, s) => sum + s.costCopper, 0)
       const expectedUnits = round2(crafts * expectedYield)
-      const deposit = listingDeposit(current, item, house, vendor?.sell, Math.ceil(expectedUnits), quote.depositCopper)
+      const deposit = fee(Math.ceil(expectedUnits))
       if (deposit == null) return null
       if (cashNeededCopper + deposit > remaining) return 'cash'
       // Use the actual whole cart. Stock can be dearer to sell separately than to replace by crafting.
@@ -192,8 +195,11 @@ export function capitalPlan(ctx, current, makes, cartFor) {
         }, 0)
         cost = fixed + Math.max(replacement.totalCopper, list.totalCopper + owned)
       }
-      const scenario = window && outcomes(window, house, Math.floor(expectedUnits), cost,
-        Math.ceil(expectedUnits * quote.expectedDepositLossCopper))
+      const quantity = Math.floor(expectedUnits)
+      const timing = daily > 0 ? lotTiming(quantity, daily, fee) :
+        {daysToSell: null, lostDeposits: deposit}
+      const scenario = window && outcomes(window, house, quantity, cost, timing.lostDeposits)
+      const expectedProfitCopper = Math.round(expectedUnits * afterCut(quote.unitPriceCopper, house) - cost - timing.lostDeposits)
       // A covered sale reduces price risk, but the order could still go unsold.
       const unsold = Math.max(0, cost + deposit - (recovery ?? 0) * Math.floor(expectedUnits))
       const loss = target && scenario.profitLow >= 0 ? Math.min(unsold, deposit) : unsold
@@ -206,30 +212,51 @@ export function capitalPlan(ctx, current, makes, cartFor) {
       // Stress the purse against all funded goods failing together, even for independent bets.
       const cushion = (free - reserve) * free / Math.max(1, remaining + tiedUpCopper + trialLossCopper + loss)
       const fallback = row.atRecentPrice?.profitPerUnitCopper ?? row.profitPerUnitCopper
-      const gain = expectedUnits * (quote.netPerUnitCopper + Math.min(0, fallback - row.profitPerUnitCopper)) - cost
+      const gain = expectedProfitCopper + expectedUnits * Math.min(0, fallback - row.profitPerUnitCopper)
       // With no rate, stress a single sale against a week of failures on both cost and proceeds.
       if (free < trialReserveCopper) return 'cash'
       if (!repeat && unsold > safetyCeilingRemaining) return 'ceiling'
       if (reserve > free || miss * loss ** 2 > cushion * gain * (chance ?? 1 / 49) ||
           (2 * loss > remaining && repeat < expectedUnits)) return target && stationShortfall(scenario) ? 'station' : 'risk'
-      return {cart, crafts, expectedUnits, stations, purchases, cashNeededCopper, cost, deposit, loss: unsold, mean, spread, chance, reserve, scenario}
+      return {cart, crafts, expectedUnits, stations, purchases, cashNeededCopper, cost, deposit, loss: unsold, mean, spread, chance, reserve,
+        scenario, expectedProfitCopper, daysToSell: timing.daysToSell}
     }
-    let lo = 1, hi = Math.max(existing ? 0 : 1, Math.floor(m.make / expectedYield)), selected, limit = 'demand'
-    while (lo <= hi) {
-      const count = Math.floor((lo + hi) / 2), attempt = batch(count)
-      if (attempt?.cart) {
-        selected = attempt
-        lo = count + 1
-      } else if (attempt === 'station') {
-        // Covering the fixed cost can lower risk at a larger size. Search up
-        // to the demand cap, still checking the whole cart and purse each time.
-        lo = count + 1
-        if (lo > hi && !selected && limit === 'demand') limit = 'station'
-      } else {
-        limit = attempt ?? 'supply'
-        hi = count - 1
+    // A larger cart can lose more deposits, cross an ingredient price tier
+    // or cover a fixed station. Compare whole carts before reserving anything.
+    const max = Math.max(existing || target ? 0 : 1, Math.floor(m.make / expectedYield))
+    let selected, rejected, limit = 'demand'
+    const score = x => x.scenario?.profitUsual ?? x.expectedProfitCopper
+    const check = count => {
+      const attempt = batch(count)
+      if (!attempt?.cart) {
+        if (!selected || count > selected.crafts) limit = attempt ?? 'supply'
+        return attempt
+      }
+      if (attempt.scenario?.profitLow < 0) {
+        rejected = attempt
+        return stationShortfall(attempt.scenario) ? 'station' : 'loss'
+      }
+      if (!selected || score(attempt) > score(selected) ||
+          score(attempt) === score(selected) && count < selected.crafts) selected = attempt
+      return attempt
+    }
+    // Compare a full yield cycle on large books so a single fractional
+    // craft cannot reverse the search. Check every cart near the peak.
+    const step = Number.isInteger(expectedYield) ? 1 : 10
+    let lo = 1, hi = max
+    while (hi - lo > 3 * step) {
+      const mid = Math.floor((lo + hi - step) / 2), left = check(mid)
+      if (left === 'station') lo = mid + 1
+      else if (!left?.cart) hi = mid - 1
+      else {
+        const right = check(mid + step)
+        if (right?.cart && score(right) > score(left)) lo = mid + 1
+        else hi = mid + step - 1
       }
     }
+    for (let count = hi; count >= lo; count--) check(count)
+    if (selected?.crafts === max) limit = 'demand'
+    if (!selected) selected = rejected
     if (limit === 'ceiling') {
       limits.add(say('safety ceiling of half the free gold for goods sold on fewer than two days', '成交不足两天的商品合计亏损安全上限为可用金币的一半'), Infinity)
       limit = 'risk'
@@ -244,7 +271,7 @@ export function capitalPlan(ctx, current, makes, cartFor) {
     }
     const {cart, crafts, expectedUnits, stations, cashNeededCopper, cost, deposit, loss, mean, spread, chance, reserve} = selected
     const quantity = Math.floor(expectedUnits)
-    const {scenario} = selected
+    const {scenario, expectedProfitCopper, daysToSell} = selected
     if (scenario?.profitLow < 0) {
       if (stationShortfall(scenario)) ctx.batch?.limit('station')
       if (quantity === 1) ctx.batch?.bet({item, profession: plan.profession, sellHouse: house, units: quantity,
@@ -252,10 +279,8 @@ export function capitalPlan(ctx, current, makes, cartFor) {
       stop(m, 'loss_at_recent_low')
       continue
     }
-    const net = quote.netPerUnitCopper
-    const expectedProfitCopper = Math.round(expectedUnits * net - cost)
     const recent = row.atRecentPrice
-    const low = recent ? Math.round(expectedUnits * (net + recent.profitPerUnitCopper - row.profitPerUnitCopper) - cost) : expectedProfitCopper
+    const low = recent ? Math.round(expectedProfitCopper + expectedUnits * (recent.profitPerUnitCopper - row.profitPerUnitCopper)) : expectedProfitCopper
     if (Math.min(low, expectedProfitCopper) <= 0) {
       stop(m, fixed ? 'station_not_paid_back' : 'sell_materials_instead')
       limits.add(say('batch cost', '整批成本'), weight)
@@ -268,7 +293,8 @@ export function capitalPlan(ctx, current, makes, cartFor) {
     const entry = {item, recipeId: recipe.id, name: row.name, house, crafts, quantity, ...(expectedUnits !== quantity ? {expectedUnits} : {}), priceCopper: quote.unitPriceCopper,
       materialsToBuy, ...(fromStock.length ? {fromStock} : {}), cashNeededCopper, costCopper: cost, depositCopper: deposit,
       expectedProfitCopper, profitRangeCopper: [Math.min(low, Math.round(expectedProfitCopper - expectedUnits * dip)) - deposit, expectedProfitCopper], lossAtRiskCopper: loss,
-      dailyRange: liquidity.dailyRange, daysToSell: daily > 0 ? round2((expectedUnits + existing) / daily) : null,
+      dailyRange: liquidity.dailyRange, daysToSell,
+      ...(daysToSell == null && {why: say('No measured sale time for this trial.', '试售没有可估算的销量。')}),
       limit: limit !== 'demand' ? limit : clock ? 'cooldown' : trial ? 'trial' : failures ? 'returns' : 'demand',
       ...(row.stations?.length && !newStations.length ? {sharesStation: row.stations.map(s => s.name).join('+')} : {}),
       sold: liquidity.sold, failures, ...(liquidity.unassignedFailures ? {confidence: 'low'} : {}), ...(trial ? {trial: true} : {})}

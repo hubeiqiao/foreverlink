@@ -1,5 +1,6 @@
 // A scan can have more units than its saved price levels. Only the original
 // levels tell us what clearing a price costs. Craft quotes floor them at p25.
+import {bestSize, lotTiming, stockLimit} from './auction-batch.mjs'
 import {bulkMarket, houseDemand, itemLimit, sizeBulk, sliding, weekLow} from './auction-bulk.mjs'
 import {afterCut} from './auction-deposits.mjs'
 import {MIN_SALES_PER_DAY, THIN_UNITS, median, round2, weekHistory} from './auction-economics.mjs'
@@ -16,27 +17,38 @@ const MAX_NEAR = 5
 // limits after earlier purchases: a smaller purse can change which level wins.
 function sizeLot(candidate, cash) {
   if (candidate.demand) return sizeBulk(candidate, cash)
-  const {limits, house, deposit, loss, vendor, salesPerDay} = candidate
+  const {limits, house, deposit, vendor, salesPerDay, cap, window, active} = candidate
   let best = null, watchAt = 0
   for (const {price, count, priorUnits, priorCost, sellAt, instant} of limits) {
-    const proceeds = afterCut(sellAt, house) - loss
+    const proceeds = afterCut(sellAt, house)
     const stopAt = Math.floor(sellAt * (1 - EXIT_DROP))
-    const exit = Math.max(vendor, afterCut(stopAt, house) - loss)
-    const risk = cash * LOSS_SHARE - (priorCost - priorUnits * exit)
+    const exit = afterCut(stopAt, house)
     const funds = cash - priorCost - priorUnits * deposit
-    if (!priorUnits) watchAt = Math.min(Math.ceil(proceeds) - 1, Math.floor(exit + risk), funds - deposit)
-    const demand = Math.min(count, Math.floor(HOLD_DAYS * salesPerDay) - priorUnits)
-    const safe = price > exit ? Math.min(demand, Math.floor(risk / (price - exit))) : demand
-    const take = Math.min(safe, Math.floor(funds / (price + deposit)))
-    // A partial extra level leaves the same competing price as the previous
-    // limit. Buying a slice of the first level is a recovery bet only.
+    const risk = cash * LOSS_SHARE
+    if (!priorUnits) {
+      const loss = lotTiming(1, salesPerDay, deposit).lostDeposits
+      watchAt = Math.min(Math.ceil(proceeds - loss) - 1, Math.floor(Math.max(exit - loss, vendor) + risk), funds - deposit)
+    }
+    // With measured flow, a partial purchase still waits behind the
+    // cheaper remainder. Without that evidence keep the recovery screen.
+    if (active && priorUnits + count > cap) continue
+    const demand = Math.min(count, cap - priorUnits)
+    const take = Math.min(demand, Math.floor(funds / (price + deposit)))
+    // A partial extra level leaves the previous competing price intact.
     if (take < 1 || (priorUnits && take < count)) continue
-    const units = priorUnits + take, cost = priorCost + price * take
-    const profitTotal = round2(proceeds * units - cost)
-    if (profitTotal <= (best?.profitTotal ?? 0)) continue
-    best = {limit: take < safe ? 'budget' : safe < demand ? 'risk' : null,
-      buyUpTo: price, units, cash: cost + units * deposit, sellAt, netEach: round2(profitTotal / units), profitTotal,
-      daysToSell: round2(units / salesPerDay), stopAt, kind: instant && take === count ? 'instant' : 'recovery'}
+    const evaluate = units => {
+      const cost = priorCost + price * (units - priorUnits)
+      const {daysToSell, lostDeposits} = lotTiming(units, salesPerDay, deposit, active ? priorUnits + count - units : 0)
+      if (cost - Math.max(vendor * units, exit * units - lostDeposits) > risk ||
+          window && afterCut(window.low, house) * units < cost + lostDeposits) return
+      const profitTotal = round2(proceeds * units - cost - lostDeposits)
+      if (profitTotal <= 0) return
+      return {limit: units < take ? 'risk' : take < demand ? 'budget' : null,
+        buyUpTo: price, units, cash: cost + units * deposit, sellAt, netEach: round2(profitTotal / units), profitTotal,
+        daysToSell, lostDeposits, stopAt, kind: instant && units === priorUnits + count ? 'instant' : 'recovery'}
+    }
+    const sized = priorUnits ? evaluate(priorUnits + take) : bestSize(take, salesPerDay, evaluate)
+    if (sized && sized.profitTotal > (best?.profitTotal ?? 0)) best = sized
   }
   return {best, watchAt}
 }
@@ -140,23 +152,24 @@ export function sameHouseResale({items, own, reserved = new Set(), quotes, asses
       return reject('slow_market')
     }
     evidence.add(item)
-    const bulkOrder = commodity && salesBasis !== 'own_sales'
+    const bulkOrder = commodity && (salesBasis !== 'own_sales' || view.marketAge < AUCTION_STALE && marketSalesPerDay > 0)
+    const open = own?.byHouse[house]?.[item]?.open ?? 0
+    const cap = Math.max(0, Math.max(1, stockLimit(liquidity)) - open)
     if (!bulkOrder && salesPerDay * HOLD_DAYS < 1) return reject('slow_for_you')
     if (cash == null) return reject('gold_unknown')
-    const {depositCopper: deposit, expectedDepositLossCopper: loss} = quote
-    if (deposit == null || loss == null) return reject('unknown_deposit')
+    const {depositCopper: deposit} = quote
+    if (deposit == null || quote.expectedDepositLossCopper == null) return reject('unknown_deposit')
     if (bulkOrder) {
-      const demand = houseDemand(view, liquidity, own?.byHouse[house]?.[item]?.open)
+      const demand = houseDemand(view, liquidity)
       if (!demand) return reject('no_house_flow')
-      if (!demand.cap) return reject('stock_covers_demand')
+      demand.cap = cap
+      if (!cap) return reject('stock_covers_demand')
       if (medianUnits == null) return reject('unknown_supply')
       if (levels.length === 1) return reject('no_margin')
       if (demand.dailySales * 7 < q.totalUnits) return reject('heavy_supply')
       if (view.quote.low < levels[0][0]) return reject('unknown_queue')
       const supported = earlier.map(r => r[1]).sort((a, b) => b - a)[2]
-      // A regional ceiling or a quieter recent day can increase expected relists.
-      const relistLoss = deposit * Math.max(0, Math.max(q.totalUnits, q.supply ?? 0) / demand.dailySales - 1)
-      const candidate = {item, house, low, levels, demand, deposit, loss: Math.max(loss, relistLoss), itemBudget: itemLimit(cash), vendorBuy,
+      const candidate = {item, house, low, levels, demand, deposit, salesPerDay, window: view.window, itemBudget: itemLimit(cash), vendorBuy,
         normal: Math.min(normal, supported), lowWeek: weekLow(view, now),
         check: [pace === 'region_best_case' && pace, 'recheck_price'].filter(Boolean).join(', ')}
       const {best, code} = sizeBulk(candidate, cash)
@@ -169,12 +182,21 @@ export function sameHouseResale({items, own, reserved = new Set(), quotes, asses
     }
     // A lower low can itself trigger a slide or the scan's bait guard. Such a
     // price is not a useful watch point, even if the arithmetic would pass.
-    const candidate = {item, house, low, normal, limits, deposit, loss, salesPerDay, shareBasis: liquidity.shareBasis,
+    const candidate = {item, house, low, normal, limits, deposit, cap, window: view.window, salesPerDay, shareBasis: liquidity.shareBasis,
+      active: liquidity.shareBasis === 'active_seller',
       watchFloor: Math.max(dailyLows && falling ? recent[2] : 1,
         levels[0][1] <= 2 && levels.length > 1 ? Math.floor(levels[1][0] / 2) + 1 : 1),
       vendor: facts[item]?.sellObserved ? facts[item].sell : 0, check: [pace === 'region_best_case' && pace, recheck && 'recheck_price'].filter(Boolean).join(', ') || 'passes'}
     const {best, watchAt} = sizeLot(candidate, cash)
-    if (!best) return miss(candidate, watchAt, cash)
+    if (!best) {
+      const loss = lotTiming(1, salesPerDay, deposit).lostDeposits
+      if (view.window && afterCut(view.window.low, house) < low + loss) {
+        batch?.bet({...batch.trade({item, buyHouse: house, sellHouse: house, kind: 'resale', units: 1,
+          buyPrice: low, deposit, lostDeposits: loss}), sellAt: limits[0].sellAt})
+        return reject('loss_at_recent_low')
+      }
+      return miss(candidate, watchAt, cash)
+    }
     passed.push({candidate, best, score: best.profitTotal * EVIDENCE_WEIGHT[salesBasis]})
   }
   const miss = ({item, house, low, deposit, watchFloor}, watchAt, balance) => {
@@ -202,17 +224,8 @@ export function sameHouseResale({items, own, reserved = new Set(), quotes, asses
     }
     const lot = sized.best
     const scenario = batch?.trade({item, buyHouse: house, sellHouse: house, kind: 'resale', units: lot.units,
-      buyPrice: lot.buyUpTo, spendCopper: lot.cash - lot.units * candidate.deposit, deposit: candidate.deposit, loss: candidate.loss})
-    // The standard historical scenario excludes today's current quote. A bulk
-    // buyer could have to exit at this very dip, even if no earlier low did.
-    if (lot.detail && scenario && lot.detail.weekLow < scenario.low) {
-      scenario.low = lot.detail.weekLow
-      scenario.profitLow = lot.detail.profitAtWeekLow
-    }
-    if (!candidate.demand && scenario?.profitLow < 0) {
-      const first = candidate.limits[0]
-      batch.bet({...batch.trade({item, buyHouse: house, sellHouse: house, kind: 'resale', units: 1,
-        buyPrice: first.price, deposit: candidate.deposit, loss: candidate.loss}), sellAt: first.sellAt})
+      buyPrice: lot.buyUpTo, spendCopper: lot.cash - lot.units * candidate.deposit, deposit: candidate.deposit, lostDeposits: lot.lostDeposits})
+    if (scenario?.profitLow < 0) {
       reject('loss_at_recent_low')
       continue
     }
@@ -239,7 +252,7 @@ export function sameHouseResale({items, own, reserved = new Set(), quotes, asses
     screened: screened.size, withWeek: history.size, withSales: evidence.size},
     resaleRules: 'Copper. Top 10 by evidence-weighted profit. Count all funded lots once at most per day. Cash includes deposits. ' +
       'Normal is the lower 7/3-day median. Instant undercuts below normal. Recovery bets on a rebound. Skip slides, supply floods and recent changes. ' +
-      'Bulk includes cheaper units ahead in 10% of estimated daily house sales, capped by regional sales and 5% of cash per item. Check the weekly downside. Other lots use 3 days of personal sales. Recheck prices before buying.'}
+      'Allow up to 3 days at 10% of conservative house sales or 2 days of repeat net sales here. Bulk includes cheaper units ahead and caps cash per item at 5%. Weekly downside includes today’s dip. Recheck prices before buying.'}
 }
 
 // A fast sale does not prove that a second cheap lot will appear the same day.

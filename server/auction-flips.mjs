@@ -1,7 +1,7 @@
 import guidance from '../data/auction-guidance.json' with {type: 'json'}
 // Buy at one house, sell at the other. Every check below must pass. A gap that fails one is reported with its code,
 // so the assistant can say why it is bait. Fees were measured on Forever; the thresholds are starting values.
-import {batchDemand} from './auction-batch.mjs'
+import {batchDemand, bestSize, HOLD_DAYS, HOUSE_SHARE as SIZE_OF_SALES, lotTiming, repeatDemand, SIZE_DAYS, stockLimit} from './auction-batch.mjs'
 import {afterCut, auctionDeposit, saleCutPercent} from './auction-deposits.mjs'
 import {CHANGE_COOLDOWN_HOURS, MAX_SUPPLY_DAYS, MIN_SALES_PER_DAY, board, boardRow, money, round2, weekStats} from './auction-economics.mjs'
 
@@ -10,9 +10,7 @@ export const EXIT_DROP = 0.15 // the sale must survive this fall, and a real fal
 export const MIN_BUY_DEPTH = 3 // units at the buy price
 export const MAX_GAP = 3 // a price ratio between the houses above this is a disagreement, not a margin
 export const THIN_LISTINGS = 3 // fewer listings at the selling house are one or two sellers' wish, not a price
-export const HOLD_DAYS = 3
-export const SIZE_DAYS = 2
-export const SIZE_OF_SALES = 0.1 // of the selling house's daily sales
+export {HOLD_DAYS, SIZE_DAYS, SIZE_OF_SALES}
 export const GOLD_SHARE = 0.05 // per item
 export const CONSUMABLE_GOLD_SHARE = 0.2 // herbs, potions, elixirs and flasks together
 export const EVIDENCE_WEIGHT = {own_sales: 1, public_removals: 0.7, market_drops: 0.5}
@@ -47,7 +45,7 @@ export function crossHouseFlips({items, quotes, assess, facts, cash, regionPerDa
     const {quote, liquidity} = assess(item, sell)
     const sellPrice = Math.round(Math.min(sell.copper, quote.unitPriceCopper ?? Infinity, stats.medianCopper ?? Infinity, (thin ? stats.previousCopper : null) ?? Infinity))
     const {salesPerDay, salesBasis} = liquidity
-    const loss = quote.expectedDepositLossCopper ?? 0
+    const loss = salesPerDay > 0 && quote.depositCopper != null ? lotTiming(1, salesPerDay, quote.depositCopper).lostDeposits : 0
     const net = copper => afterCut(copper, sellHouse) - loss - buy.copper
     near = {buyCopper: buy.copper, sellCopper: sellPrice, netCopper: round2(net(sellPrice)), salesPerDay}
     if (!(salesPerDay > 0)) return reject(salesBasis === 'none' && regionPerDay(item) > 0 ? 'region_rate_only' : 'no_sales_evidence')
@@ -60,7 +58,7 @@ export function crossHouseFlips({items, quotes, assess, facts, cash, regionPerDa
       !buy.warnings?.includes('insufficient_depth') && !sell.warnings?.includes('insufficient_depth') &&
       quote.depositCopper != null && quote.expectedDepositLossCopper != null &&
       !(facts[item]?.buy > 0 && facts[item].buy < buy.copper)
-    const trial = batch && quote.expectedDepositLossCopper != null && batch.trade({...base, kind: 'flip', buyPrice: buy.copper, units: 1, loss, deposit: quote.depositCopper})
+    const trial = batch && quote.expectedDepositLossCopper != null && batch.trade({...base, kind: 'flip', buyPrice: buy.copper, units: 1, lostDeposits: loss, deposit: quote.depositCopper})
     const demand = trial && sound && !slow ? batchDemand(to.window, liquidity) : 0
     const gapTrade = demand > 0 && trial.gap && trial.profitLow >= 0
     const stopCopper = Math.floor(sellPrice * (1 - EXIT_DROP))
@@ -93,12 +91,26 @@ export function crossHouseFlips({items, quotes, assess, facts, cash, regionPerDa
     const existing = own?.byHouse[sellHouse]?.[item]?.open ?? 0
     const marketLimit = Math.max(1, Math.floor(marketSales * SIZE_OF_SALES * SIZE_DAYS))
     const ownLimit = Math.max(1, Math.floor(salesPerDay * SIZE_DAYS))
-    const target = demand || Math.min(marketLimit, ownLimit)
-    const unitsToBuy = Math.min(buy.accessible, affordable, target - existing)
-    if (unitsToBuy < 1) return reject('stock_covers_demand')
-    const daysToSell = round2(unitsToBuy / salesPerDay)
-    if (!demand && daysToSell > HOLD_DAYS) return reject('slow_for_you')
-    const netProfitEach = round2(net(sellPrice))
+    const target = demand || (repeatDemand(liquidity) ? Math.max(1, stockLimit(liquidity)) : Math.min(marketLimit, ownLimit))
+    const cap = Math.min(buy.accessible, affordable, target - existing)
+    if (cap < 1) return reject('stock_covers_demand')
+    if (salesPerDay * HOLD_DAYS < 1) return reject('slow_for_you')
+    const size = max => bestSize(Math.min(max, Math.floor(HOLD_DAYS * salesPerDay)), salesPerDay, units => {
+      const {daysToSell, lostDeposits} = lotTiming(units, salesPerDay, quote.depositCopper ?? 0)
+      const profit = p => (afterCut(p, sellHouse) - buy.copper) * units - lostDeposits
+      const profitTotal = profit(sellPrice)
+      if (trial && profit(trial.low) < 0) return
+      if (!gapTrade && (profitTotal < MIN_RETURN * buy.copper * units || profit(stopCopper) < 0)) return
+      const each = lostDeposits / units
+      const netProfitEach = round2(profitTotal / units)
+      return {unitsToBuy: units, profitTotal, daysToSell, lostDeposits, netProfitEach,
+        reason: `${salesBasis === 'own_sales' ? '~' : 'At most ~'}${round2(marketSales)} sales/day ${liquidity.pace === 'region_best_case' ? 'in the whole region, so fewer ' : ''}at ${sellHouse}, ${round2(daysOfSupply)} days of supply, ${Math.round(100 * netProfitEach / buy.copper)}% net after the ${cut}% cut.`,
+        expectedDepositLossCopper: quote.depositCopper == null ? null : round2(each),
+        breakEvenCopper: Math.ceil((buy.copper + each) / (1 - cut / 100)),
+        profitPerDayCopper: Math.round(profitTotal / Math.max(1, daysToSell))}
+    })
+    const order = size(cap)
+    if (!order) return reject('loss_at_recent_low')
     const {buy: vendorCopper, buyStamp} = facts[item] ?? {}, vendorCheaper = vendorCopper > 0 && vendorCopper < buy.copper
     const warnings = [quote.depositCopper == null && 'unknown_deposit', stats.medianCopper == null && 'no_week_of_prices',
       thin && stats.previousCopper == null && 'thin_selling_house', vendorCheaper && 'vendor_may_be_cheaper',
@@ -106,17 +118,15 @@ export function crossHouseFlips({items, quotes, assess, facts, cash, regionPerDa
     const saleCutCopper = Math.floor(sellPrice * cut / 100)
     const view = q => ({copper: q.copper, lowest: q.low, house: q.house, kind: 'lowest', totalUnits: q.totalUnits, source: q.source, seen: q.seen, ageSeconds: q.ageSeconds})
     passed.push({row: {...(demand ? {batchDemand: demand, ...(trial.gap && {recheck: true})} : {}), item, name: name(item), direction: buyHouse + '_to_' + sellHouse, buyHouse, sellHouse, buyPrice: buy.copper, sellPrice,
-      saleCutPercent: cut, saleCutCopper, profitEach: sellPrice - saleCutCopper - buy.copper, netProfitEach,
-      depositCopper: quote.depositCopper, deposit: auctionDeposit(facts[item]?.sell, sellHouse, 1, buy.copper), expectedDepositLossCopper: quote.expectedDepositLossCopper,
-      unitsToBuy, unitsAtBuyPrice: buy.accessible, breakEvenCopper: Math.ceil((buy.copper + loss) / (1 - cut / 100)), stopCopper, daysToSell,
-      daysOfSupply: round2(daysOfSupply), profitPerDayCopper: Math.round(netProfitEach * salesPerDay), salesPerDay, salesBasis,
+      saleCutPercent: cut, saleCutCopper, profitEach: sellPrice - saleCutCopper - buy.copper, ...order,
+      depositCopper: quote.depositCopper, deposit: auctionDeposit(facts[item]?.sell, sellHouse, 1, buy.copper),
+      unitsAtBuyPrice: buy.accessible, stopCopper, daysOfSupply: round2(daysOfSupply), salesPerDay, salesBasis,
       ...(vendorCheaper ? {vendorBuy: {copper: vendorCopper, status: buyStamp ? 'player_paid' : 'unconfirmed'}} : {}),
       ...(liquidity.marketSalesCap ? {marketSalesCap: liquidity.marketSalesCap} : {}),
       ...(liquidity.sharePercent ? {marketSalesPerDay: liquidity.marketSalesPerDay, sharePercent: liquidity.sharePercent, shareBasis: liquidity.shareBasis} : {}),
-      reason: `${salesBasis === 'own_sales' ? '~' : 'At most ~'}${round2(marketSales)} sales/day ${liquidity.pace === 'region_best_case' ? 'in the whole region, so fewer ' : ''}at ${sellHouse}, ${round2(daysOfSupply)} days of supply, ${Math.round(100 * netProfitEach / buy.copper)}% net after the ${cut}% cut.`,
       buy: view(buy), sell: view(sell), warnings, recommendBuy: warnings.every(w => w.code === 'volatile')},
     limit: affordable < Math.min(buy.accessible, target - existing) ? 'budget' : buy.accessible < target - existing ? 'supply' : null,
-    liquidity, ownLimited: ownLimit <= marketLimit, stats, marketSales, score: netProfitEach * salesPerDay * EVIDENCE_WEIGHT[salesBasis], reject})
+    liquidity, size, stats, marketSales, score: order.profitPerDayCopper * EVIDENCE_WEIGHT[salesBasis], reject})
   }
   for (const item of items) for (const [from, to] of [['neutral', 'faction'], ['faction', 'neutral']]) evaluate(item, from, to)
   passed.sort((a, b) => Number(b.row.recommendBuy) - Number(a.row.recommendBuy) || b.score - a.score || a.row.item - b.row.item)
@@ -130,19 +140,16 @@ export function crossHouseFlips({items, quotes, assess, facts, cash, regionPerDa
       const units = Math.min(row.unitsToBuy, Math.floor(remaining / each), grouped ? Math.floor(consumableGold / row.buyPrice) : Infinity)
       if (units < row.unitsToBuy || candidate.limit === 'budget') batch?.limit('budget')
       else if (candidate.limit) batch?.limit(candidate.limit)
-      else if (row.batchDemand || candidate.ownLimited) batch?.demandLimit(row.batchDemand, candidate.liquidity)
-      else batch?.limit('twoDays')
+      else batch?.demandLimit(row.batchDemand, candidate.liquidity)
       if (units < 1) {
         reject(remaining < each ? 'over_budget' : 'category_budget')
         continue
       }
-      row.unitsToBuy = units
-      row.daysToSell = round2(units / row.salesPerDay)
-      batch?.fund(batch.trade({...row, units, loss: row.expectedDepositLossCopper, deposit: row.depositCopper, kind: 'flip'}), row.daysToSell, row.shareBasis)
-      remaining -= units * each
-      if (grouped) consumableGold -= units * row.buyPrice
+      if (units < row.unitsToBuy) Object.assign(row, candidate.size(units))
+      batch?.fund(batch.trade({...row, units: row.unitsToBuy, deposit: row.depositCopper, kind: 'flip'}), row.daysToSell, row.shareBasis)
+      remaining -= row.unitsToBuy * each
+      if (grouped) consumableGold -= row.unitsToBuy * row.buyPrice
     }
-    row.profitTotal = round2(row.netProfitEach * row.unitsToBuy)
     flips.push(candidate)
     if (flips.length === 30) break
   }
@@ -179,8 +186,8 @@ export function crossHouseFlips({items, quotes, assess, facts, cash, regionPerDa
     rejectedCodes: Object.fromEntries([...new Set(shown.map(r => r.code))].map(code => [code, guidance.flips[zh ? 'zh' : 'en'][code]])),
     ...(flips.length ? {} : {crossHouseResult: zh ? '目前没有通过短期筛选的跨行交易。' : 'No short-term cross-house flip passes every check now. An empty list is a complete answer.'}),
     flipRules: `sellPrice is the lower of the current p25 and the 7-day median, and of the last earlier day when under ${THIN_LISTINGS} listings are up. ` +
-      `Market sales are half of the units that left the house, as cancelled listings leave too, and never above the region’s daily sales. region_best_case: that cap applied, so nobody knows this house’s own sales. Check first. For batchDemand use one day of estimated house sales or two days of repeat own sales, less open stock, capped by depth and cash. Stage listings and verify gaps before buying. Otherwise unitsToBuy is the smallest of ${SIZE_OF_SALES * 100}% of ${SIZE_DAYS} days of sales, ${SIZE_DAYS} days of your expected share, ` +
-      `the units at that price and ${GOLD_SHARE * 100}% of the balance after crafts and repairs (${CONSUMABLE_GOLD_SHARE * 100}% for all herbs and potions together). Stop at stopCopper (a ${EXIT_DROP * 100}% fall), after ${HOLD_DAYS} days unsold, or when an official change ` +
+      `Market sales are half of the units that left the house, as cancelled listings leave too, and never above the region’s daily sales. region_best_case: that cap applied, so nobody knows this house’s own sales. Check first. Use the higher of repeat net sales here and 10% of conservative daily house sales. Stock up to three days, two with repeat sales or shorter history. Deduct open stock and deposits on unsold units every 24 hours. Verify gaps before buying. ` +
+      `Limit purchases to available depth and ${GOLD_SHARE * 100}% of the balance after crafts and repairs (${CONSUMABLE_GOLD_SHARE * 100}% for all herbs and potions together). Stop at stopCopper (a ${EXIT_DROP * 100}% fall), after ${HOLD_DAYS} days unsold, or when an official change ` +
       `touches the item. No new buys within ${CHANGE_COOLDOWN_HOURS} hours of such a change. Ranked by net profit per day weighted by evidence.`,
     ...(flips.some(({row}) => !(facts[row.item]?.buy > 0)) ? {vendorCheck: 'Before buying, check that no vendor sells it cheaper. The catalog lists no vendor for rows without vendorBuy.'} : {}),
     board: board(rows)}

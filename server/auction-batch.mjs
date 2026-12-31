@@ -1,7 +1,7 @@
 // One view of the orders actually funded by the cash and depth ledgers.
 // All prices are copper per unit. Scenario profits cover the entire order.
 import {afterCut} from './auction-deposits.mjs'
-import {dayOf, median, netSoldUnits, round2} from './auction-economics.mjs'
+import {dayOf, median, netSoldUnits, removalSales, round2} from './auction-economics.mjs'
 import {AUCTION_DAY, AUCTION_HOUR} from './public-auctions.mjs'
 
 const WINDOW = 14
@@ -46,23 +46,91 @@ export function normalFlow(history) {
   return {...(drop > 0 ? {stockDrop: drop} : {}), ...(rate != null ? {usualLeftPerDay: round2(rate)} : {})}
 }
 
-// Two days of repeat personal sales or one day of estimated house sales.
-// The latter still discounts removals for cancellations. Never add the two.
-function repeatDemand(liquidity) {
-  return liquidity.repeatDayUnits > 0 ? netSoldUnits(liquidity) / 7 : 0
+const ACTIVE_SHARE = 0.1
+export const HOUSE_SHARE = Math.min(ACTIVE_SHARE, 0.2)
+export const HOLD_DAYS = 3
+export const SIZE_DAYS = 2
+
+// Only measured house flow can support an active share. A quiet recent
+// interval or regional ceiling can lower that estimate, never raise it.
+export function houseSales(usualLeftPerDay, left, marketSalesPerDay) {
+  if (!(usualLeftPerDay > 0 && marketSalesPerDay > 0)) return 0
+  const [units, elapsed, scans] = left ?? []
+  const recent = elapsed >= AUCTION_DAY / 2 && scans >= 4 ? removalSales(units * AUCTION_DAY / elapsed, scans) : Infinity
+  return Math.min(removalSales(usualLeftPerDay), recent, marketSalesPerDay)
+}
+
+export function repeatDemand(liquidity) {
+  return liquidity.repeatDayUnits > 0 ? Math.max(0, netSoldUnits(liquidity)) / 7 : 0
+}
+
+export function stockLimit(liquidity) {
+  const own = repeatDemand(liquidity)
+  return Math.floor(own ? SIZE_DAYS * own : HOLD_DAYS * liquidity.salesPerDay)
 }
 
 export function batchDemand(window, liquidity, warnings = []) {
   if (!(window?.priceDays >= MIN_PRICE_DAYS)) return 0
   const net = netSoldUnits(liquidity)
-  // With no personal outcomes the house estimate can still stand on its own.
   if (net < 0 || (net === 0 && liquidity.sold > 0)) return 0
   const own = repeatDemand(liquidity)
-  // Crowding can invalidate a house estimate without erasing repeat personal sales.
-  const house = !warnings.includes('flooded_market') && !(liquidity.marketSalesCap && !liquidity.sold) &&
-    liquidity.salesBasis !== 'market_drops' && window.usualLeftPerDay > 0
-    ? Math.min(liquidity.marketSalesPerDay ?? 0, window.usualLeftPerDay / 2) : 0
-  return Math.floor(Math.max(2 * own, house))
+  if (own) return Math.floor(SIZE_DAYS * own)
+  if (warnings.includes('flooded_market') || liquidity.salesBasis === 'market_drops' ||
+      !(window.usualLeftPerDay > 0 && liquidity.shareBasis === 'active_seller')) return 0
+  return stockLimit(liquidity)
+}
+
+// Only whole units clear before each expiry. For very slow singles, count
+// expiries per unit instead of walking a potentially huge number of days.
+export function lotTiming(units, pace, deposit, ahead = 0) {
+  const duration = n => Math.ceil((n + ahead) / pace * 100 - 1e-9) / 100
+  const daysToSell = Math.max(0.01, duration(units))
+  const expiries = Math.ceil(daysToSell) - 1
+  const fee = typeof deposit === 'function' ? deposit : n => n * deposit
+  let lostDeposits = 0
+  if (expiries > units) {
+    let previous = 0
+    for (let i = 1; i <= units; i++) {
+      const end = Math.ceil(duration(i)) - 1
+      lostDeposits += (end - previous) * fee(units - i + 1)
+      previous = end
+    }
+  } else {
+    for (let d = 1; d <= expiries; d++) {
+      const sold = Math.max(0, Math.floor(d * pace + 1e-9) - ahead)
+      lostDeposits += fee(units - sold)
+    }
+  }
+  return {daysToSell, lostDeposits: Math.ceil(lostDeposits)}
+}
+
+// At a fixed buy and sell price the marginal return falls at each expiry.
+// Search the last safe size and compare it with each earlier day's close.
+export function bestSize(cap, pace, evaluate) {
+  let lo = 1, hi = cap, best, bestUnits
+  const consider = units => {
+    const result = evaluate(units)
+    if (!result) return false
+    if (!best || result.profitTotal > best.profitTotal ||
+        result.profitTotal === best.profitTotal && units < bestUnits) {
+      best = result
+      bestUnits = units
+    }
+    return true
+  }
+  if (cap > 0 && !consider(cap)) {
+    hi--
+    while (lo <= hi) {
+      const mid = Math.floor((lo + hi) / 2)
+      if (consider(mid)) lo = mid + 1
+      else hi = mid - 1
+    }
+  }
+  for (let d = HOLD_DAYS - 1; d > 0; d--) {
+    const units = Math.floor(d * pace)
+    if (units > 0 && units < bestUnits) consider(units)
+  }
+  return best
 }
 
 export function outcomes(window, house, units, cost, lostDeposits) {
@@ -76,16 +144,16 @@ export function auctionBatch({quotes, zh, name, own}) {
   const sold = own?.results.filter(r => r.status === 'sold' && r.quantity > 0)
   if (sold?.length) limits.recordedSoldUnits7d = sold.reduce((n, r) => n + r.quantity, 0)
   const reasons = {
-    saleTime: zh ? '没有自售记录的订单按个人份额估算售出时间，即使按全行需求备货也可能要卖很久。' :
-      'Sale times without personal sales use your own share of demand. Even one day of house sales can take much longer to sell.',
-    ownShare: zh ? '按 1/(挂单数或价格档数+1) 估算个人份额。' : 'Estimated own share starts at 1/(1 + competing listings or price levels).',
-    twoDays: zh ? '按约两天销量备货，再扣除库存。' : 'Size for about two days of sales, less stock.',
+    saleTime: zh ? '按本行重复净销量和个人份额中较高者估算售出时间，每24小时扣除未售部分的押金。' :
+      'Use the higher of repeat net sales here and your own share of demand. Unsold units lose their deposit every 24 hours.',
+    ownShare: zh ? '有可靠下架记录时，按本行保守日销量的10%估算个人份额。' : 'With measured removals, use 10% of conservative daily house sales.',
+    twoDays: zh ? '按本行约两天的自售净销量备货，扣除库存。' : 'Size for about two days of repeat net sales here, less stock.',
     returns: zh ? '按七天成交量扣除退货。来源不明的退货在每个可能的拍卖行全额扣除。' :
       'Weekly sales are reduced by returns. Deduct unassigned returns in full at each possible house.',
-    houseDemand: zh ? '按全行约一天的预计销量备货。' : 'Size for one day of estimated house sales.',
+    houseDemand: zh ? '按本行保守日销量的10%估算，最多备三天，扣除库存。' : 'Stock up to three days at 10% of conservative daily house sales, less stock.',
     sameEffect: zh ? '没有独立需求和至少13天低价记录时，同效果只选一道菜。' : 'One dish per effect group unless separate demand and at least 13 daily lows support more.',
     station: zh ? '按近期最低价售出这一批也无法收回制作台成本。' : 'At the recent low, this batch cannot cover the station cost.',
-    bulk: zh ? '计入排在前面的低价库存，按本行估计日销量的10%备货。' : 'Bulk lots and cheaper stock ahead share 10% of estimated daily house sales.',
+    bulk: zh ? '批量倒卖计入前方低价库存，按个人销量最多备三天，重复自售按两天。' : 'Bulk includes cheaper units ahead. Allow three days at your share, or two days of repeat net sales.',
     budget: zh ? '可用金币或单品、品类预算限制了购买量。' : 'Available cash or the item or category budget limited purchases.',
     risk: zh ? '可能的滞销损失限制了购买量。' : 'Risk of unsold stock limited purchases.',
     supply: zh ? '可买的材料或商品数量有限。' : 'Available materials or listings limited purchases.',
@@ -93,30 +161,34 @@ export function auctionBatch({quotes, zh, name, own}) {
   }
   const limit = key => { limits[key] = reasons[key] }
   function demandLimit(target, liquidity) {
-    if (target && Math.floor(2 * repeatDemand(liquidity)) < target) return limit('houseDemand')
+    if (target && !repeatDemand(liquidity)) return limit('houseDemand')
     if (target && netSoldUnits(liquidity) < liquidity.sold) limit('returns')
-    limit('twoDays')
-    if (!target && liquidity.shareBasis) limit('ownShare')
+    if (repeatDemand(liquidity)) limit('twoDays')
+    else limit('ownShare')
   }
   let unchecked = 0
-  function trade({item, buyHouse, sellHouse, units, buyPrice, loss, kind, deposit = 0, spendCopper = units * buyPrice}) {
+  function trade({item, buyHouse, sellHouse, units, buyPrice, lostDeposits, kind, deposit = 0, spendCopper = units * buyPrice}) {
     const window = quotes(item, sellHouse).window
-    if (!window || !Number.isFinite(loss)) return null
-    return {item, kind, depositCopper: units * deposit, buyHouse, sellHouse, units, buyPrice, spendCopper,
-      ...outcomes(window, sellHouse, units, spendCopper, Math.ceil(units * loss))}
+    if (!window || !Number.isFinite(lostDeposits)) return null
+    // Slow lots reserve the relists up front in their cash ledger.
+    const depositCopper = units * deposit + (kind === 'slow' ? lostDeposits : 0)
+    return {item, kind, depositCopper, buyHouse, sellHouse, units, buyPrice, spendCopper,
+      ...outcomes(window, sellHouse, units, spendCopper, lostDeposits)}
   }
   function bet(row) {
     if (!row || row.profitLow >= 0 || Math.max(row.profitCurrent, row.profitUsual) <= 0 || row.units !== 1 || bets.some(b => b.item === row.item && b.sellHouse === row.sellHouse)) return
     bets.push({...row, kind: 'bet', recheck: true})
   }
   function fund(row, daysToSell, shareBasis) {
-    if (shareBasis) limit('saleTime')
+    if (shareBasis || row?.lostDeposits > 0) limit('saleTime')
     if (!row) unchecked++
     else rows.push({...row, daysToSell, ...(daysToSell == null ? {why: zh ? '没有可估算售出时间的销量。' :
       'No measured sales rate for this lot.'} : {})})
   }
   function summary(budget, remainingCopper, scan, offset = 0) {
     const sum = field => rows.reduce((n, r) => n + r[field], 0)
+    const timed = !unchecked && budget.onHandCopper != null && rows.every(r => r.daysToSell > 0)
+    const netPerDay = timed && Math.round(rows.reduce((sum, r) => sum + r.profitUsual / Math.max(1, r.daysToSell), 0))
     const spendCopper = sum('spendCopper')
     const depositCopper = sum('depositCopper')
     const reserveCopper = (budget.repairCopper ?? 0) + (budget.trialReserveCopper ?? 0)
@@ -162,7 +234,7 @@ export function auctionBatch({quotes, zh, name, own}) {
       return shown
     }
     const shown = paged ? [] : details(rows), warnings = details(bets)
-    return {rows: shown, bets: warnings, funded: rows.length, spendCopper, depositCopper, reserveCopper,
+    return {rows: shown, bets: warnings, funded: rows.length, ...(timed && {netPerDay}), spendCopper, depositCopper, reserveCopper,
       profitLow: sum('profitLow'), profitUsual: sum('profitUsual'), profitCurrent: sum('profitCurrent'),
       ...(other && {otherReservedCopper: other}), ...(unchecked && {unchecked}),
       ...(rows.length > shown.length && {ordersOmitted: rows.length - shown.length}),
@@ -172,8 +244,8 @@ export function auctionBatch({quotes, zh, name, own}) {
       ...(bets.length > warnings.length && {betsOmitted: bets.length - warnings.length}),
       ...(unchecked || cash == null ? {why: (zh ? '合计只含有历史低价的已出资订单。请核对余额，并补扫两行。' :
         'Totals cover funded orders with observed lows only. Check cash and refresh both scans.') + scan} : {}),
-      rules: zh ? '整批利润（铜），按每单预计售出天数分别列示。按过去14天有记录的每日最低价、通常价（中位数）和当前价计算，已扣手续费和预计损失的押金。priceDays 为有记录的天数。下架含撤单，短时库存骤减可能是重置价格。买前复核两行价格。赌单最多一件，不计入计划或日收益。' :
-        'Whole-lot profits in copper. Days to sell are estimates per lot. Low and usual use the minimum and median of observed daily lows over 14 days (priceDays sampled), then current, after cut and lost deposits. Removals include cancellations. A sudden drop may be a reset. Verify both prices immediately before buying. One-unit bets excluded from totals and daily profit.'}
+      rules: zh ? '整批利润（铜）。日净利按通常价和每单预计售出天数折算，每单至少算一天。按过去14天有记录的每日最低价、通常价（中位数）和当前价计算，已扣手续费和预计损失的押金。priceDays 为有记录的天数。下架含撤单，短时库存骤减可能是重置价格。买前复核两行价格。赌单最多一件，不计入计划或日收益。' :
+        'Whole-lot profits in copper. Daily net uses usual prices and estimated sale times, at least one day per lot. Low and usual use the minimum and median of observed daily lows over 14 days (priceDays sampled), then current, after cut and lost deposits. Removals include cancellations. A sudden drop may be a reset. Verify both prices immediately before buying. One-unit bets excluded from totals and daily profit.'}
   }
   return {trade, fund, bet, summary, limits, limit, demandLimit}
 }

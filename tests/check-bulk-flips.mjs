@@ -53,9 +53,7 @@ test('hourly backtest buys the isolated dip at observed prices and reports a los
   assert.equal(b.goldPerDay.resale, 8213)
   const lower = book()
   lower.auctionMarkets[0].history[cloth].lows[1][1] = 400
-  const downside = read(lower).resale.bulk[0]
-  assert.equal(downside.profitAtWeekLow, -2332)
-  console.log('Synthetic 400c weekly low', JSON.stringify(downside))
+  assert.equal(read(lower).resale.funded, 0, 'a prior low below cost rules out the order')
 })
 test('stable prices, an hourly slide and a supply flood do not fund bulk orders', () => {
   for (const [mode, code] of [['stable', 'no_margin'], ['slide', 'slide'], ['flood', 'supply_flood']]) {
@@ -75,7 +73,7 @@ test('a short book cannot invent a next price, count a region as a house or over
   assert.equal(b.bulk[0].cheaperAhead, 62)
   assert.equal(b.bulk[0].dailySales, 8000)
   assert.equal(dip({flow: 4000}).bulk[0].dailySales, 2000)
-  assert.equal(dip({open: [{item: cloth, house: 'faction', quantity: 800, buyout: 400000}]}).funded, 0)
+  assert.equal(dip({open: [{item: cloth, house: 'faction', quantity: 2400, buyout: 1200000}]}).funded, 0)
   assert.equal(dip({results: [{status: 'expired', item: cloth, house: 'faction', at: now - 60, quantity: 50}]}).funded, 0)
 })
 test('a public snapshot keeps only observed buyout levels and never uses an assumed house', async () => {
@@ -177,16 +175,16 @@ test('a fresh public book can confirm a newer quick scan but never a changed low
 
 test('the weekly low, realized deposit loss and typical removal rate are independent of the latest hour', () => {
   const f = book(), m = f.auctionMarkets[0]
-  m.history[cloth].hourly[70][1] = 400
+  m.history[cloth].hourly[70][1] = 450
   m.history[cloth].usualLeft = 8000
   m.history[cloth].left[0] = 30000
   const b = read(f)
   const [detail] = b.resale.bulk
   assert.equal(detail.dailySales, 4000)
-  assert.equal(detail.weekLow, 400)
+  assert.equal(detail.weekLow, 401)
   const loss = b.combinedPlan.rows[0].lostDeposits
-  assert.ok(loss > 0)
-  assert.equal(detail.profitAtWeekLow, 380 * 111 - 44512 - loss)
+  assert.equal(loss, 0)
+  assert.equal(detail.profitAtWeekLow, 381 * 111 - 44512 - loss)
   assert.equal(b.resale.rows[0][9], 8213 - loss)
   m.history[cloth].daily.forEach(r => {r[1] = 410})
   assert.equal(read(f).resale.funded, 0)
@@ -228,7 +226,7 @@ test('a crowded bilingual flip page retains the weekly downside, shard screen an
   }
 })
 
-test('stacked materials still qualify in the general feed while single-unit gear keeps passive sizing', () => {
+test('stacked materials qualify in the general feed while single-unit gear stays outside bulk resale', () => {
   const f = book()
   f.auctionMarkets[0].current[cloth][6] = false
   assert.equal(read(f).resale.rows[0]?.[4], 111)
@@ -260,12 +258,14 @@ test('the regional ceiling limits house demand, is credited and never becomes a 
   assert.equal(read(f).resale.funded, 0)
 })
 
-test('a dip still on the book counts in both downside figures even with only four cached hours', () => {
+test('a current dip stays in the weekly downside separately from the historical funding floor', () => {
   const f = book(), h = f.auctionMarkets[0].history[cloth]
   h.hourly = h.hourly.slice(-4)
   const b = read(f)
-  assert.equal(b.combinedPlan.rows[0].low, 401)
-  assert.equal(b.combinedPlan.profitLow, b.resale.bulk[0].profitAtWeekLow)
+  assert.equal(b.combinedPlan.rows[0].low, 500)
+  assert.ok(b.combinedPlan.profitLow > 0)
+  assert.equal(b.resale.bulk[0].weekLow, 401)
+  assert.equal(b.resale.bulk[0].profitAtWeekLow, -2221)
 })
 
 test('a shard screen without a catalog names the missing facts and never guesses from a cheap ask', () => {
@@ -275,4 +275,23 @@ test('a shard screen without a catalog names the missing facts and never guesses
   assert.equal(b.disenchant.rows.length, 0)
   assert.ok(b.disenchant.rejectedCounts.missing_gear_facts)
   assert.ok(b.disenchant.why && b.playerSteps.procedures.some(p => p.id === 'gear_library'))
+})
+
+test('cheaper units ahead delay bulk sales and charge only stock left at each expiry', () => {
+  const f = book('dip', {cash: 400000})
+  const m = f.auctionMarkets[0]
+  series(m, cloth, {stock: 1200, flow: 1000})
+  m.depth = {[cloth]: levels}
+  const b = read(f)
+  const [order] = b.combinedPlan.rows
+  const [detail] = b.resale.bulk
+  // 50 per day. At the first expiry all 49 remain behind the queue of
+  // 62. At the next, 38 have sold and the last 11 must be relisted.
+  assert.deepEqual([order.units, detail.cheaperAhead, order.daysToSell], [49, 62, 2.22])
+  assert.equal(order.lostDeposits, (49 + 11) * 6)
+  assert.equal(detail.lostDeposits, order.lostDeposits)
+  assert.equal(b.goldPerDay.resale, Math.round((49 * (475 - 401) - 360) / 2.22))
+  assert.equal(b.combinedPlan.netPerDay, Math.round(order.profitUsual / 2.22))
+  m.history[cloth].left[0] = 700
+  assert.equal(read(f).resale.funded, 0, 'the queue and purchase together exceed three days')
 })

@@ -1,6 +1,7 @@
 // Screen during the existing walks, then spend only what the faster plans leave.
+import {lotTiming} from './auction-batch.mjs'
 import {afterCut} from './auction-deposits.mjs'
-import {listingUnitPrice, netSoldUnits, round2, weekHistory} from './auction-economics.mjs'
+import {listingUnitPrice, netSoldUnits, weekHistory} from './auction-economics.mjs'
 import {CONSUMABLE_GOLD_SHARE, EVIDENCE_WEIGHT, EXIT_DROP, GOLD_SHARE, MIN_RETURN, THIN_LISTINGS} from './auction-flips.mjs'
 import {AUCTION_DAY, AUCTION_STALE} from './public-auctions.mjs'
 
@@ -36,7 +37,7 @@ export function slowLotScreen({now, own, quotes, facts, name, category, referenc
   const conflicts = []
   const considerSlow = ({item, buyHouse, sellHouse, buy, sell, view, quote, liquidity, buyPrice, sellPrice, required, recheck}) => {
     const {salesBasis, salesPerDay, sold, repeatDayUnits, marketSalesCap, scans} = liquidity
-    const personal = salesBasis === 'own_sales' && sold > 0
+    const personal = sold > 0
     const cross = buyHouse !== sellHouse
     // Daily stock changes alone cannot distinguish a single vanished stack from demand.
     // For public removals require at least half a day of measured intervals at this house.
@@ -77,31 +78,27 @@ export function slowLotScreen({now, own, quotes, facts, name, category, referenc
     let single
     for (let units = 1; units <= max; units++) {
       if (required && units !== required) continue
-      const days = units / salesPerDay
-      if (days > MAX_DAYS) continue
-      // Separate 24h listings. The last deposit is refunded on sale. Allow
-      // for the worse of observed returns and waiting until the expected day.
-      const loss = Math.ceil(Math.max(quote.expectedDepositLossCopper, (Math.ceil(days) - 1) * deposit))
-      const scenario = batch?.trade({item, buyHouse, sellHouse, units, buyPrice, loss, kind: 'slow', deposit: deposit + loss})
+      const {daysToSell, lostDeposits} = lotTiming(units, salesPerDay, deposit)
+      if (daysToSell > MAX_DAYS) continue
+      const scenario = batch?.trade({item, buyHouse, sellHouse, units, buyPrice, lostDeposits, kind: 'slow', deposit})
       if (scenario?.profitLow < 0) {
         batch.bet(scenario)
         continue
       }
-      const net = afterCut(sellAt, sellHouse) - buyPrice - loss
+      const profitTotal = units * (afterCut(sellAt, sellHouse) - buyPrice) - lostDeposits
       const exit = afterCut(stopAt, sellHouse) - buyPrice
-      if (net <= 0 || (cross && (net < buyPrice * MIN_RETURN || exit < loss))) continue
+      if (profitTotal <= 0 || (cross && (profitTotal < units * buyPrice * MIN_RETURN || units * exit < lostDeposits))) continue
       // Stress the stop after all fourteen listings expired, including the last
       // deposit. This is a loss limit, not a guarantee of a buyer at the stop.
-      const stopLoss = units * Math.max(0, Math.max(loss, MAX_DAYS * deposit) - exit)
-      const profitTotal = units * net, daysToSell = round2(days)
+      const stopLoss = units * Math.max(0, MAX_DAYS * deposit - exit)
       const daily = profitTotal / Math.max(1, daysToSell)
       // Rank the route by the larger proven order if it adds profit. Try
       // its single at that same rank if two would breach a portfolio limit.
       if (single && profitTotal <= single.profitTotal) continue
       const score = daily * EVIDENCE_WEIGHT[salesBasis]
       if (single) single.score = score
-      const offer = {scenario, item, buyHouse, sellHouse, buyPrice, units, cash: units * (buyPrice + deposit + loss),
-        sellAt, profitTotal, daysToSell, stopAt, stopLoss, lostDeposits: units * loss, salesPerDay, salesBasis, sold,
+      const offer = {scenario, item, buyHouse, sellHouse, buyPrice, units, cash: units * (buyPrice + deposit) + lostDeposits,
+        sellAt, profitTotal, daysToSell, stopAt, stopLoss, lostDeposits, salesPerDay, salesBasis, sold,
         priceDays, recheck, daily, score}
       offers.push(offer)
       if (units === 1) single = offer
