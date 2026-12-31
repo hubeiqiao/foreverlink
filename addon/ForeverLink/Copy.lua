@@ -615,32 +615,17 @@ local window
 
 -- Hints.lua shows its question in the same kind of window and box.
 local function newWindow(name, width, height, title)
-  local ok, f = pcall(CreateFrame, "Frame", name, UIParent, "BasicFrameTemplateWithInset")
-  if not ok then
-    f = CreateFrame("Frame", name, UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
-    if f.SetBackdrop then
-      f:SetBackdrop({ bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background", edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
-        tile = true, tileSize = 32, edgeSize = 32, insets = { left = 11, right = 12, top = 12, bottom = 11 } })
-    end
+  local ui = addon.questUI
+  local compact = name == "ForeverLinkQuestion"
+  local f = ui.window(name, width, height, title, compact)
+  f.hint = ui.label(f, "GameFontHighlight")
+  if compact then
+    f.hint:SetPoint("BOTTOMLEFT", 22, 18)
+  else
+    f.hint:SetPoint("TOPLEFT", 68, -35)
+    local close = ui.action(f, 120, CLOSE or "Close", function() f:Hide() end)
+    close:SetPoint("BOTTOMRIGHT", -ui.edge, ui.base)
   end
-  f:SetSize(width, height)
-  f:SetPoint("CENTER", 0, 20)
-  f:SetFrameStrata("DIALOG")
-  f:SetToplevel(true)
-  f:SetClampedToScreen(true)
-  f:SetMovable(true)
-  f:EnableMouse(true)
-  f:RegisterForDrag("LeftButton")
-  f:SetScript("OnDragStart", f.StartMoving)
-  f:SetScript("OnDragStop", f.StopMovingOrSizing)
-
-  local heading = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-  heading:SetPoint("TOP", 0, -6)
-  heading:SetText(title)
-
-  f.hint = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-  f.hint:SetPoint("BOTTOMLEFT", 20, 18)
-  table.insert(UISpecialFrames, name)
   return f
 end
 
@@ -649,7 +634,7 @@ local function newBox(parent, f, width)
   box:SetMultiLine(true)
   box:SetMaxLetters(0)
   box:SetAutoFocus(false)
-  box:SetFontObject(ChatFontNormal)
+  box:SetFontObject(f.paper and "QuestFont" or "GameFontHighlight")
   box:SetWidth(width)
   box:SetScript("OnTextChanged", function(self, typed)
     if typed and self.value and self:GetText() ~= self.value then
@@ -669,25 +654,20 @@ addon.newWindow, addon.newBox = newWindow, newBox
 
 local function build(guide, title)
   local f = newWindow("ForeverLinkCopy", W, H, title)
-  local made, scroll = pcall(CreateFrame, "ScrollFrame", "ForeverLinkCopyScroll", f, "UIPanelScrollFrameTemplate")
-  if not made then
-    scroll = CreateFrame("ScrollFrame", "ForeverLinkCopyScroll", f)
-    scroll:EnableMouseWheel(true)
-    scroll:SetScript("OnMouseWheel", function(self, delta)
-      self:SetVerticalScroll(math.max(0, math.min(self:GetVerticalScrollRange(), self:GetVerticalScroll() - delta * 40)))
-    end)
-  end
-  scroll:SetPoint("TOPLEFT", 18, -34)
-  scroll:SetPoint("BOTTOMRIGHT", -36, 42)
+  local ui = addon.questUI
+  local scroll = ui.scroll(f, "ForeverLinkCopyScroll")
+  scroll:SetPoint("TOPLEFT", ui.margin, -ui.top - ui.pad)
+  scroll:SetPoint("BOTTOMRIGHT", -ui.margin - ui.pad, ui.foot + ui.pad)
   f.scroll = scroll
 
-  scroll:SetScrollChild(newBox(scroll, f, W - 60))
+  scroll:SetScrollChild(newBox(scroll, f, W - 2 * ui.margin - ui.pad))
   f.hint:SetText(string.format((guide.lang == "zh" and ZH or EN).hint, guide.copy:match("^%S+")))
   return f
 end
 
 local opened = 0
 function ForeverLinkCopyShow()
+  if InCombatLockdown and InCombatLockdown() then return end
   -- Guide.lua decides the language and the copy key.
   local guide = ForeverLinkGuideText()
   window = window or build(guide, (guide.lang == "zh" and ZH or EN).title)
@@ -697,6 +677,11 @@ function ForeverLinkCopyShow()
       window.box.value = text
       window.box:SetText(text)
     end
+    local ui = addon.questUI
+    local screen = UIParent.GetHeight and UIParent:GetHeight()
+    local body = window.box:GetHeight()
+    local chrome = ui.top + ui.foot + 2 * ui.pad
+    window:SetHeight(math.min(H, screen and screen - 2 * ui.pad or H, body and body > 0 and body + chrome or H))
     return waiting
   end
   local waiting = fill()
@@ -711,7 +696,7 @@ function ForeverLinkCopyShow()
   if waiting and C_Timer and C_Timer.After then
     -- Reading an item's name makes the client load it. Fill those names in once.
     C_Timer.After(1, function()
-      if visit ~= opened or not window:IsShown() then return end
+      if visit ~= opened or not window:IsShown() or (InCombatLockdown and InCombatLockdown()) then return end
       fill()
       window.box:HighlightText()
     end)

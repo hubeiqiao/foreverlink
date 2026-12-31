@@ -103,7 +103,7 @@ VOICE = {
            'In ChatGPT on the web or desktop, start a chat, type @ and pick ForeverLink, then click the voice '
            'button. Back in WoW, ask “Is my talent build OK?”'),
     'zh': ('打开图文教程', '边玩边语音问 ChatGPT',
-           '在 ChatGPT 网页版或桌面版新开对话，输入 @ 选择 ForeverLink，再点语音按钮。'
+           '在 ChatGPT 网页版或桌面版新开对话，输入 @ 选 ForeverLink，再点语音按钮。'
            '回到游戏，问「我这个天赋可以的吧？」'),
 }
 
@@ -208,6 +208,14 @@ class GlyphTest(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which('luajit'), 'luajit not installed')
 class GuideTest(unittest.TestCase):
+    def test_native_frame_and_reduced_client_fallback(self):
+        for locale in ('enUS', 'zhCN'):
+            for state in ('new', 'fallback'):
+                with self.subTest(locale=locale, state=state):
+                    self.assertIn('verified', run(locale, state, 'skin'))
+        for file in (GUIDE, ADDON / 'Copy.lua', ADDON / 'Options.lua'):
+            self.assertNotRegex(file.read_text(), r':Set(?:Font|Spacing|Scale)\(')
+
     def test_new_player_starts_at_the_first_page_and_can_finish(self):
         out = run('zhCN', 'new')
         self.assertIn('shown=1 printed=0', out)
@@ -296,8 +304,11 @@ class GuideTest(unittest.TestCase):
                     layout = [tuple(map(int, line.split('\t')[1:])) for line in output.splitlines()
                               if line.startswith('layout\t')]
                     self.assertEqual(len(layout), len(pages))
-                    self.assertGreaterEqual(layout[-2][0] - layout[-1][0], LINE_HEIGHT)
-                    self.assertEqual(layout[-1][0], layout[first - 1][0])
+                    for height, content, bottom, after in layout:
+                        self.assertEqual(height, content + 90)
+                        self.assertLessEqual(after, content)
+                        self.assertGreaterEqual(after - bottom, 5)
+                    self.assertGreater(layout[first][0], layout[first - 1][0])
                     bodies = {page: body for page, _, body in pages[:first] + pages[-1:]}
                     ids = [page.rsplit('-', 1)[0] for page, _, _ in pages]
                     self.assertEqual(ids[3:3 + len(apps) + 2][-2:], ['consent', 'approve'])
@@ -348,14 +359,7 @@ class GuideTest(unittest.TestCase):
                                 self.assertIn('Paste the URL below, then Connect.', body)
                             for char in body.replace('\n', '') + copy:
                                 self.assertTrue(allowed_glyph(char), f'{page}: {char!r} (U+{ord(char):04X})')
-                            lines = body_lines(body)
-                            limit = 5 if body == voice else (3 if copy else 4)
-                            # Scenario pages, the first page (its button) and the page that explains the client grow the frame.
-                            if i in scenarios or app in {'intro', 'download', 'mac1'}:
-                                height, body_top, box_top = layout[i]
-                                limit = int((height - body_top - box_top - 8) // LINE_HEIGHT)
-                            self.assertLessEqual(lines, limit, f'{page}: {lines} lines ({lines * LINE_HEIGHT:.1f} px), '
-                                                 f'limit {limit} ({limit * LINE_HEIGHT:.1f} px)')
+                            self.assertFalse(re.search(r'(?m)^[，。、：；！？）」》]', body))
                     self.assertEqual(pages[-1][1], ISSUES)
                     self.assertIn('/flk guide', pages[-1][2])
                     self.assertEqual(pages[-1][2].splitlines()[-1], FEEDBACK[locale])
@@ -388,16 +392,19 @@ class GuideTest(unittest.TestCase):
                                 run(locale, state).splitlines() if line.startswith('tab\t'))]
                     connection, scenarios = tabs[:len(apps)], tabs[len(apps):]
                     self.assertEqual([tab[1] for tab in connection], list(apps))
-                    self.assertEqual([tab[2:] for tab in connection], [
-                        (24 + (i % 4) * 100, -64 - (i // 4) * 26, 148 if i == 5 else 96)
-                        for i in range(len(apps))
-                    ])
+                    for i, tab in enumerate(connection):
+                        self.assertEqual(tab[3], connection[0][3] - (i // 4) * 27)
+                        self.assertGreaterEqual(tab[2], 10)
+                        self.assertLessEqual(tab[2] + tab[4], 522)
+                        if i % 4:
+                            previous = connection[i - 1]
+                            self.assertEqual(tab[2] - previous[2] - previous[4], 5)
                     self.assertEqual([tab[1] for tab in scenarios], list(QUESTION_ALLOWLIST[lang]))
                     self.assertEqual({tab[0] for tab in scenarios}, {SCENARIO_HEADING[lang]})
-                    self.assertEqual({tab[3] for tab in scenarios}, {-64})
+                    self.assertEqual({tab[3] for tab in scenarios}, {connection[0][3]})
                     for left, right in zip(scenarios, scenarios[1:]):
                         self.assertLessEqual(left[2] + left[4], right[2])
-                    self.assertLessEqual(scenarios[-1][2] + scenarios[-1][4], 560 - 24)
+                    self.assertLessEqual(scenarios[-1][2] + scenarios[-1][4], 522)
 
     def test_every_example_question_is_on_the_allowlist(self):
         for locale, lang in (('enUS', 'en'), ('zhCN', 'zh'), ('zhTW', 'zh')):
@@ -447,12 +454,14 @@ class GuideTest(unittest.TestCase):
         names = {name for locale in ('enUS', 'zhCN') for state in ('new', 'mac')
                  for name, _, _ in rendered_bodies(run(locale, state))}
         for name in names:
+            if name.startswith('intro-'):
+                continue  # Live portrait, computer and portal, checked by the home suite.
             art = ADDON / 'Media' / f'{name}.tga'
             self.assertTrue(art.is_file(), art)
             header = art.read_bytes()
             width, height = int.from_bytes(header[12:14], 'little'), int.from_bytes(header[14:16], 'little')
             self.assertEqual((width, height), (1024, 512), art)
-            if name.startswith(('ask', 'intro', 'voice')):
+            if name.startswith(('ask', 'voice')):
                 self.assertEqual(header[2], 10, art)  # RLE true color
                 self.assertEqual(header[16:18], bytes((24, 0)), art)  # RGB, no alpha, bottom-left origin
 

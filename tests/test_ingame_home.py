@@ -65,7 +65,8 @@ class HomeTest(unittest.TestCase):
     @unittest.skipUnless(shutil.which('luajit'), 'luajit not installed')
     def test_status_and_reminders(self):
         for locale in ('enUS', 'zhCN'):
-            for state in ('status', 'updates', 'missing', 'disabled', 'instance', 'combat', 'equal', 'delayed'):
+            for state in ('status', 'updates', 'addononly', 'helperonly', 'missing', 'legacy',
+                          'disabled', 'instance', 'combat', 'equal', 'delayed'):
                 with self.subTest(locale=locale, state=state):
                     self.assertIn('verified', run(locale, state, 'status'))
 

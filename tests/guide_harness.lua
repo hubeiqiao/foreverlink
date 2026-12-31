@@ -3,6 +3,9 @@
 -- State: new | cn | cnhelper | seen | oldseen | mac | helper | helperdone | reload | helperreload | unsaved | unsavedhelper
 local path, locale, state = arg[1], arg[2] or "enUS", arg[3] or "new"
 local printed, shown, timers = {}, {}, {}
+local fallback = state == "fallback"
+C_Texture = { GetAtlasInfo = function(key) if not fallback then return {name = key} end end }
+function SetPortraitTexture(texture, unit) texture.unit = unit end
 local function frame(name)
   local f = { scripts = {}, events = {}, text = "", children = {} }
   setmetatable(f, { __index = function(_, k) if k:match("^[A-Z]") then return function() end end end })
@@ -10,6 +13,20 @@ local function frame(name)
   function f:UnregisterEvent(e) self.events[e] = nil end
   function f:SetScript(k, fn) self.scripts[k] = fn end
   function f:SetText(t) self.text = t end
+  function f:GetStringHeight()
+    if self.text == "" then return 0 end
+    local size = self.font == "QuestTitleFont" and 18 or (locale == "enUS" and 13 or 14)
+    local lines = 0
+    for line in (self.text .. "\n"):gmatch("(.-)\n") do
+      local pixels = 0
+      for c in line:gmatch("[^\128-\191]") do pixels = pixels + (c:byte() < 128 and size * 0.55 or size) end
+      lines = lines + math.max(1, math.ceil(pixels / (self.width or 512)))
+    end
+    return lines * size
+  end
+  function f:SetAtlas(key) assert(not fallback); self.atlas = key end
+  function f:SetColorTexture(...) self.color = {...} end
+  function f:SetFontObject(font) self.font = font end
   function f:GetFont() return "fixture", 16, "" end
   function f:SetFont(_, size) self.size = size end
   function f:GetUnboundedStringWidth() return self.text == "" and 0 or 212 end
@@ -26,8 +43,9 @@ local function frame(name)
   function f:UnlockHighlight() self.highlighted = false end
   function f:SetTexture(texture) self.texture = texture end
   function f:Show() shown[#shown + 1] = name or "?" end
-  function f:CreateFontString()
+  function f:CreateFontString(_, _, font)
     local label = frame()
+    label.font = font
     table.insert(self.children, label)
     return label
   end
@@ -35,8 +53,16 @@ local function frame(name)
   if name then _G[name] = f end
   return f
 end
-function CreateFrame(kind, name, parent)
+function CreateFrame(kind, name, parent, template)
+  if fallback and template and template ~= "BasicFrameTemplateWithInset" then error("absent template") end
   local f = frame(name)
+  f.template = template
+  if template == "ButtonFrameTemplate" then
+    f.TitleContainer = {}
+    f.PortraitContainer = {portrait = frame()}
+    function f:SetPortraitToUnit(unit) SetPortraitTexture(self.PortraitContainer.portrait, unit) end
+    function f:SetTitle(value) self.title = value end
+  end
   f.kind = kind
   if parent and parent.children then table.insert(parent.children, f) end
   return f
@@ -79,6 +105,31 @@ if state == "oldguide" or state == "oldmarker" then
   end
   return
 end
+if api == "skin" then
+  assert(not ForeverLinkGuide and not ForeverLinkHome)
+  function UIParent:GetHeight() return 384 end
+  ForeverLinkGuideShow("intro")
+  local g = ForeverLinkGuide
+  assert(g.template == (fallback and "BasicFrameTemplateWithInset" or "ButtonFrameTemplate"))
+  assert(g.head.font == "QuestTitleFont" and g.body.font == "QuestFont")
+  assert(not g.scale and g.height <= 384 and not g.scripts.OnUpdate)
+  assert(g.next.height == 22 and g.next.y == 4)
+  if fallback then
+    assert(g.paper.color and not g.paper.atlas)
+  else
+    assert(g.title and g.PortraitContainer.portrait.unit == "player" and g.paper.atlas == "QuestBG-Parchment")
+  end
+  g.body.GetUnboundedStringWidth = function() return 530 end
+  g.next.scripts.OnClick()
+  assert(g.body.width < 512 and not g.body.size, "balance the last line without resizing text")
+  assert(g.box.visible and g.box.text == "wowforeverlink.com/go")
+  assert(g.content.height > g.height - 90, "the page scrolls instead of shrinking text")
+  function UIParent:GetHeight() return 900 end
+  g:Render()
+  assert(g.height == g.content.height + 90, "the page grows with its contents")
+  io.write("verified\n")
+  return
+end
 if api == "status" then
   local zh = locale == "zhCN"
   local combat = state == "combat"
@@ -92,9 +143,13 @@ if api == "status" then
   function UnitName(unit) assert(unit == "player"); return character end
   local saved = {guideDone = true, guideClient = true, hintsOff = state == "disabled", retained = 42, nudged = true}
   ForeverLinkDB = saved
-  if state ~= "missing" then
+  if state == "legacy" then
+    ForeverLinkHelper = {installed = true}
+  elseif state ~= "missing" then
     ForeverLinkHelper = {installed = true, helper = "1.9.2"}
-    if state == "equal" then
+    if state == "addononly" then ForeverLinkHelper.latestAddon = "0.10.1"
+    elseif state == "helperonly" then ForeverLinkHelper.latestHelper = "1.10.0"
+    elseif state == "equal" then
       ForeverLinkHelper.latestHelper, ForeverLinkHelper.latestAddon = "1.9.2", "0.9.9"
     elseif state ~= "status" then
       ForeverLinkHelper.latestHelper, ForeverLinkHelper.latestAddon = "1.10.0", "0.10.0"
@@ -141,22 +196,32 @@ if api == "status" then
   end
   local home = assert(ForeverLinkHome, "completed guide should open status")
   assert(not ForeverLinkGuide and not home.scripts.OnUpdate)
-  assert(home.scale * home.height <= UIParent:GetHeight() and home.scale * home.width <= UIParent:GetWidth())
-  assert(home.character.size < 16 and 212 * home.character.size / 16 <= home.character.width)
+  assert(not home.scale and home.height <= UIParent:GetHeight() and home.width <= UIParent:GetWidth())
+  assert(not home.character.size and home.character.font == "GameFontNormalLarge")
   assert(home.character.text == character and home.addon.text:find("0.9.99", 1, true))
   assert(home.detail.text:find("ForeverLink Pairing", 1, true))
-  if state == "missing" then
+  if state == "legacy" then
+    assert(home.client.text == (zh and "客户端已安装" or "Helper installed"))
+  elseif state == "missing" then
     assert(home.client.text:find(zh and "未检测到" or "Not detected"))
   else
     assert(home.client.text:find("1.9.2", 1, true))
   end
   if state == "updates" then
+    assert(home.update.text:find(zh and "点「更新」" or "Click Update", 1, true))
+    assert(not home.update.text:find(zh and "怎么更新" or "How to update", 1, true))
     assert(home.update.visible and home.update.text:find("1.10.0", 1, true))
-    assert(home.update.text:find("0.10.1", 1, true) and home.update.text:find("CurseForge"))
+    assert(home.addonUpdate.visible and home.addonUpdate.text:find("0.10.1", 1, true) and home.addonUpdate.text:find("CurseForge"))
+    assert(-home.addonUpdate.y == -home.update.y + home.update:GetStringHeight() + 5)
+  elseif state == "addononly" or state == "helperonly" then
+    assert(home.addonUpdate.visible == (state == "addononly"))
+    assert(home.update.visible == (state == "helperonly"))
+    local notice = home.update.visible and home.update or home.addonUpdate
+    assert(notice.text:lower():find(zh and "退出游戏" or "quit wow"))
   elseif state == "equal" or state == "status" then
     assert(not home.update.visible)
   end
-  for _, key in ipairs({"character", "addon", "client", "detail", "update", "guide", "ask", "reminders", "settings"}) do
+  for _, key in ipairs({"character", "addon", "client", "detail", "update", "addonUpdate", "guide", "ask", "reminders", "settings"}) do
     io.write(key, "\t", home[key].text:gsub("\n","\\n"), "\n")
   end
   local opened
@@ -223,7 +288,7 @@ if api then
   local dir = path:match("^(.*[/])")
   SlashCmdList, time = {}, os.time
   assert(loadfile(dir .. "ForeverLink.lua"))("ForeverLink")
-  assert(loadfile(dir .. "Options.lua"))("ForeverLink")
+  assert(loadfile(dir .. "Options.lua"))("ForeverLink", addon)
   SlashCmdList.FOREVERLINK("settings")
   SlashCmdList.FOREVERLINK("options")
   assert(opens == ({ modern = 2, legacy = 4, none = 0 })[api])
@@ -237,7 +302,11 @@ if api then
   assert(printed[#printed - 2]:find("/flk guide | settings", 1, true))
   if api == "none" then return end
   assert(panel and registrations == 1)
-  if panel.scripts.OnShow then panel.scripts.OnShow(panel) end
+  assert(not panel.built and not panel.scripts.OnUpdate)
+  panel.scripts.OnShow(panel)
+  local count = #panel.children
+  panel.scripts.OnShow(panel)
+  assert(panel.built and count == #panel.children, "settings should only be built once")
   for _, child in ipairs(panel.children) do
     io.write(child.text, "\n")
     if child.kind == "Button" then
@@ -267,7 +336,15 @@ if guide then
   io.write("page=", tostring(guide.page), "\n")
   assert(type(ForeverLinkGuideShow) == "function")
   local function capture()
-    local id = assert(guide.art.texture:match("([^\\]+)$"))
+    local id
+    if guide.page == 1 then
+      assert(guide.scene.visible and guide.example.visible and not guide.art.visible)
+      assert(guide.example.text:find("@ForeverLink", 1, true))
+      id = "intro-" .. ForeverLinkGuideText().lang
+    else
+      assert(not guide.scene.visible and not guide.example.visible and guide.art.visible)
+      id = assert(guide.art.texture:match("([^\\]+)$"))
+    end
     local copy = guide.box.visible and guide.box:GetText() or ""
     assert(guide.box.visible == (rawget(guide.box, "value") ~= nil))
     assert(guide.hint.visible == guide.box.visible)
@@ -278,10 +355,22 @@ if guide then
       guide.box.scripts.OnEditFocusGained(guide.box)
       assert(selected, "focusing the copy box should select its text")
     end
-    io.write("body\t", id, "\t", copy, "\t", (guide.body.text:gsub("\n", "\\n")), "\n")
+    local paragraphs, last = {}, nil
+    for _, label in ipairs(guide.paragraphs) do
+      if label.visible then
+        if last then assert(-label.y == -last.y + last:GetStringHeight() + 10) end
+        table.insert(paragraphs, label.text)
+        last = label
+      end
+    end
+    io.write("body\t", id, "\t", copy, "\t", table.concat(paragraphs, "\\n"), "\n")
     io.write("head=", guide.head.text, "\n")
-    io.write("layout\t", guide.height, "\t", guide.art.height - guide.art.y - guide.body.y,
-      "\t", guide.box.y + guide.box.height, "\n")
+    if guide.art.visible then assert(-guide.body.y == -guide.art.y + guide.art.height + 10) end
+    local bottom = -last.y + last:GetStringHeight()
+    local after = guide.box.visible and -guide.box.y or guide.content.height
+    assert(after >= bottom + 5 and not guide.scale)
+    if guide.box.visible then assert(after + guide.box.height + 10 == guide.content.height) end
+    io.write("layout\t", guide.height, "\t", guide.content.height, "\t", bottom, "\t", after, "\n")
   end
   if guide.page == 1 then
     local combat, reloads = true, 0
@@ -318,7 +407,8 @@ if guide then
     guide.page = 1
     guide:Render()
   end
-  local first, last = guide.page, #guide.dots
+  local first, last = guide.page, 10
+  assert(guide.progress.text == first .. " / " .. last)
   local selections = {}
   for page = first, last do
     assert(guide.page == page)
