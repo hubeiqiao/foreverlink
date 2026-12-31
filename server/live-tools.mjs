@@ -2162,6 +2162,7 @@ function vendorFlips(live, snapshot, args, now, db, reference, news, context) {
     cash: flips.remainingCopper, changedOn, name: itemName, now, zh: zh(args)})
   flips.remainingCopper = remainingCopper
   for (const item of fundedItems) reserved.add(item)
+  if (resale.why) resale.why += remainingCopper == null ? readAgain(c) : scanMarks(c)
   for (const house of Object.keys(resale.unavailable)) resale.unavailable[house] += scanMarks(c, [house])
   const consumed = new Map()
   const vendor = [...buyAndVendor.items, ...buyAtNeutralAndVendor.items, ...crafts]
@@ -2186,6 +2187,7 @@ function vendorFlips(live, snapshot, args, now, db, reference, news, context) {
   // A recipe held back for a changed ingredient was checked. One without a single cost was not.
   const uncosted = plan.plans.length > 0 && plan.plans.every(p => !p.copper && !p.warnings.some(w => w.code.startsWith('recipe_')))
   const daily = goldPerDay({budget, crossHouse: flips.crossHouse, resale, vendor, remainingCopper: flips.remainingCopper, zh: zh(args)})
+  if (daily.why) daily.why += flips.remainingCopper == null ? readAgain(c) : scanMarks(c)
   return {goldPerDay: daily, resale, resaleRules, character: id, buyAndVendor, buyAtNeutralAndVendor, craftReserveCopper: budget.totalCashCopper == null ? null :
       budget.totalCashCopper + budget.depositCopper + budget.trialReserveCopper + (budget.repairCopper ?? 0),
     sellGuidance, priceSources: priceSources(markets, {...scans, scanProblem: scanProblem(c), scanSteps: scanMarks(c)}, nowMs, {requested: !!context?.auctionMarkets, late: markets.late}),
