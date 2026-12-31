@@ -604,6 +604,29 @@ class InstallerTest(unittest.TestCase):
             window.assert_called_once()
             self.assertEqual(list(self.root.iterdir()), [])
 
+    def test_a_second_copy_of_the_app_opens_the_home_page_unless_it_is_newer(self):
+        here = Path('/Applications/ForeverLink.app')
+        home, payload = self.root / 'home', self.root / 'payload'
+        cases = [('0.4.84', '0.4.84', True, True), ('0.4.90', '0.4.84', True, True), ('0.4.81', '0.4.84', True, False),
+                 ('0.4.84', '0.4.84', False, False), (None, '0.4.84', True, False)]
+        for installed, own, app, expected in cases:
+            with self.subTest(installed=installed, app=app), patch.object(setup.sys, 'platform', 'darwin'), \
+                    patch.object(setup, 'FROZEN', True), patch.object(Path, 'home', return_value=self.root), \
+                    patch.object(setup, 'PAYLOAD', payload), patch.object(setup, 'permanent_home', return_value=home), \
+                    patch.object(setup, 'current_app', return_value=here), patch.object(setup, 'finish_app_update'), \
+                    patch.object(setup, 'open_home', return_value=0) as page, \
+                    patch.object(setup, 'run_window', return_value=0) as window:
+                for folder, version in ((home, installed), (payload, own)):
+                    file = folder / 'data/helper-release.json'
+                    file.parent.mkdir(parents=True, exist_ok=True)
+                    file.write_text(json.dumps({'version': version}) if version else '{}')
+                if app:
+                    setup.installed_app().mkdir(parents=True, exist_ok=True)
+                elif setup.installed_app().is_dir():
+                    setup.installed_app().rmdir()
+                self.assertEqual(setup.main([]), 0)
+                self.assertEqual((page.called, window.called), (expected, not expected))
+
     def test_configured_game_wins_over_automatic_detection(self):
         game = self.make_game(self.root / 'Custom')
         (self.root / setup.CONFIG).touch()

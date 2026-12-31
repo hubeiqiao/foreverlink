@@ -800,6 +800,14 @@ def current_app():
     return None
 
 
+def opens_home():
+    """Any copy of the app, such as one dragged to /Applications, leads to an install that is as new as itself."""
+    app = current_app()
+    if not app or app == installed_app():
+        return bool(app)
+    return installed_app().is_dir() and (helper_version(permanent_home()) or ()) >= (helper_version(PAYLOAD) or (0,))
+
+
 def check_app(path):
     if redirected(path.lstat()) or not path.is_dir():
         raise PermissionError
@@ -1160,7 +1168,7 @@ def main(argv=None):
                 return 1
             return run_window(t)
     if FROZEN and sys.platform in ('win32', 'darwin') and (not argv or argv == ['--remove']):
-        if not argv and sys.platform == 'darwin' and current_app() == installed_app():
+        if not argv and sys.platform == 'darwin' and opens_home():
             with suppress(OSError, ValueError, subprocess.SubprocessError, launch_agent.InstallError):
                 finish_app_update()
                 if open_home() == 0:
