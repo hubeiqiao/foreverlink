@@ -51,6 +51,7 @@ export default {
   'C_GuildBank.IsGuildBankEnabled': 'enabled',
   'C_InstanceEncounter.IsEncounterInProgress': 'isInProgress',
   'C_Item.RequestLoadItemDataByID': '',
+  'C_Item.IsItemDataCachedByID': 'isCached',
   'C_Item.DoesItemExist': 'itemExists',
   'C_Item.DoesItemExistByID': 'itemExists',
   'C_Item.GetDetailedItemLevelInfo': 'actualItemLevel previewLevel sparseItemLevel',
