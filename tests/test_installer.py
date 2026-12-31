@@ -628,8 +628,10 @@ class InstallerTest(unittest.TestCase):
 
     def test_windowless_streams_are_ready_before_companion(self):
         def background(args):
-            self.assertFalse(setup.sys.stderr.isatty())
-            setup.sys.stdout.flush()
+            # Windows calls its null device a terminal, so check where the streams lead instead.
+            for stream in (setup.sys.stderr, setup.sys.stdout):
+                self.assertEqual(stream.name, os.devnull)
+                print('synthetic', file=stream, flush=True)
             return 4
 
         with patch.object(setup.sys, 'stderr', None), patch.object(setup.sys, 'stdout', None), \
