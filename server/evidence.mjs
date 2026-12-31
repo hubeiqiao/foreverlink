@@ -288,8 +288,6 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
     if (typeof v === 'number' && v === 0) return 0
     if (typeof v === 'string') return limitString(v)
     if (typeof v !== 'object') return v
-    // The resale table and daily budget cover all pages, including later vendor offsets.
-    if (v === out.goldPerDay || v === out.resale) return v
     // The BiS table and the scanned gear bound themselves. Never cut it.
     if (panels.has(v) || v === out.bis || v === out.activeSets || v === out.ownedFixes || v === out.auctionGear) return v
     if (depth > 16) { truncated = true; return null }
@@ -312,7 +310,9 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
           ...(!as_of || !name ? {why: 'Armory name or update time unavailable.'} : {})}))
       }
       // The board is a small printable table of plain values. Its lists and tuples stay whole.
-      if (v === out.board?.rows || v === out.board?.columns || Object.values(out.byDirection ?? {}).includes(v)) return v
+      // The resale tables cover the whole market, so every page and vendor offset keeps them.
+      if (v === out.resale?.nearest) return v.map(x => visit(x, inherited, Infinity, depth + 1))
+      if (v === out.board?.rows || v === out.board?.columns || v === out.resale?.rows || v === out.resale?.columns || Object.values(out.byDirection ?? {}).includes(v)) return v
       // The event selector limits these stamped rows. Preserve each link and relation together.
       if (v === out.marketEvents) return v
       // The flight list shares one source and capture time, even after a cooldown refresh.

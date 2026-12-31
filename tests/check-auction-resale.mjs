@@ -136,6 +136,12 @@ test('funded lots contribute once at their own pace, one-off vendor sales stay s
     vendor: [{recommendBuy: true, unitsToBuy: 1, profitEach: 120}], remainingCopper: 6000})
   assert.deepEqual([summary.crafts, summary.crossHouse, summary.resale, summary.vendorOneOff, summary.total, summary.tiedUpCopper],
     [800, 200, 816, 120, 1816, 4020])
+  // Nothing worth doing is 0. Not checked is null and says why.
+  const none = goldPerDay({budget: {...budget, rows: []}, crossHouse: [], resale: screen({depth: [[1000, 40]]}).resale, vendor: [], remainingCopper: 6000})
+  assert.deepEqual([none.crafts, none.crossHouse, none.resale, none.total], [0, 0, 0, 0])
+  const partly = goldPerDay({budget, crossHouse: null, resale: screen().resale, vendor: [], remainingCopper: 6000})
+  assert.equal(partly.crossHouse, null)
+  assert.match(partly.why, /crossHouse.*leaves them out/)
   assert.ok(size(summary) < 700)
 })
 
@@ -145,8 +151,9 @@ test('one oversized vendor recipe cannot evict the funded screen', () => {
   const recipe = Object.fromEntries(Array.from({length: 100}, (_, i) => ['field' + i, 'x'.repeat(500)]))
   const result = buildToolResult({goldPerDay, resale, craftAndVendor: [recipe]}, {src: 'fixture', as_of: null, observations: []})
   assert.ok(size(result) <= 48 * 1024)
-  assert.deepEqual(result.structuredContent.goldPerDay, goldPerDay)
-  assert.deepEqual(result.structuredContent.resale, resale)
+  const {why, ...daily} = result.structuredContent.goldPerDay
+  assert.deepEqual(daily, goldPerDay)
+  assert.deepEqual(result.structuredContent.resale.rows, resale.rows)
   assert.ok(result.structuredContent.page.truncated)
 })
 

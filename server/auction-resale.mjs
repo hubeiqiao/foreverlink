@@ -155,7 +155,9 @@ export function sameHouseResale({items, reserved = new Set(), quotes, assess, fa
   for (const house of houses) if (!depth.has(house)) unavailable[house] = priced.has(house)
     ? (zh ? '未知。只有汇总价，没有各档数量。' : 'Unknown. Summary prices have no real listing depth.')
     : (zh ? '未知。没有价格。' : 'Unknown. No prices.')
-  return {remainingCopper, fundedItems, resale: {columns, rows, rejectedCounts, nearest, unavailable, funded: profits.length, profitPerDay: sum(profits),
+  return {remainingCopper, fundedItems, resale: {columns, rows, rejectedCounts, nearest, unavailable, funded: profits.length,
+    ...(screened.size && cash != null ? {profitPerDay: sum(profits)}
+      : {profitPerDay: null, why: cash == null ? 'The gold on hand is unknown.' : 'No scan with listing depth.'}),
     screened: screened.size, withWeek: history.size, withSales: evidence.size},
     resaleRules: 'Copper. Top 10 by evidence-weighted profit. Count all funded lots once at most per day. Cash includes deposits. ' +
       'Normal is the lower 7/3-day median. Instant undercuts below normal. Recovery bets on a rebound. Skip slides, supply floods and recent changes. ' +
@@ -165,16 +167,22 @@ export function sameHouseResale({items, reserved = new Set(), quotes, assess, fa
 
 // A fast sale does not prove that a second cheap lot will appear the same day.
 const daily = (profit, days) => Number.isFinite(days) && days > 0 && Number.isFinite(profit) ? profit / Math.max(1, days) : null
-const sum = values => values.length && values.every(Number.isFinite) ? Math.round(values.reduce((a, b) => a + b, 0)) : null
+const sum = values => values.every(Number.isFinite) ? Math.round(values.reduce((a, b) => a + b, 0)) : null
+// Nothing passed is 0. Not checked is null, with the reason.
 export function goldPerDay({budget, crossHouse, resale, vendor, remainingCopper, zh = false}) {
-  const crafts = sum(budget.rows.map(r => daily(r.expectedProfitCopper, r.daysToSell)))
-  const cross = sum((crossHouse ?? []).filter(r => r.recommendBuy).map(r => daily(r.profitTotal, r.daysToSell)))
-  const same = resale.profitPerDay
-  const vendorOneOff = sum(vendor.filter(r => r.recommendBuy && r.unitsToBuy).map(r => (r.profitEach ?? r.profitPerCraft) * r.unitsToBuy))
-  const tiedUpCopper = remainingCopper == null ? null :
+  const cash = remainingCopper != null
+  const parts = {
+    crafts: cash && budget.totalCashCopper != null ? sum(budget.rows.map(r => daily(r.expectedProfitCopper, r.daysToSell))) : null,
+    crossHouse: cash && crossHouse ? sum(crossHouse.filter(r => r.recommendBuy).map(r => daily(r.profitTotal, r.daysToSell))) : null,
+    resale: cash && resale.screened ? resale.profitPerDay : null}
+  const vendorOneOff = cash && vendor.length ? sum(vendor.filter(r => r.recommendBuy && r.unitsToBuy).map(r => (r.profitEach ?? r.profitPerCraft) * r.unitsToBuy)) : null
+  const known = Object.values(parts).filter(Number.isFinite)
+  const missing = Object.entries({...parts, vendorOneOff}).filter(([, v]) => v === null).map(([k]) => k)
+  const tiedUpCopper = !cash ? null :
     budget.totalCashCopper + budget.depositCopper + budget.remainingCopper - budget.trialReserveCopper - remainingCopper
-  return {crafts, crossHouse: cross, resale: same, vendorOneOff, total: sum([crafts, cross, same].filter(Number.isFinite)), tiedUpCopper,
+  return {...parts, vendorOneOff, total: known.length ? sum(known) : null, tiedUpCopper,
     screened: resale.screened, withWeek: resale.withWeek, withSales: resale.withSales,
+    ...(missing.length ? {why: `Not checked: ${missing.join(', ')}. ${cash ? 'Prices, sale times or listing depth are missing' : 'The gold on hand is unknown'}${known.length ? ', so the total leaves them out' : ''}.`} : {}),
     say: zh ? '这是当前筛过的市场能支持的每日净利上限（铜），前提是全部按所示价格卖出。更高的目标没有数据支持，切勿把目标拆成虚构的分类收入。' :
       'Upper estimate in net copper/day if everything sells at the prices shown. This is what the screened market supports now. Higher targets have no support in the data. Never split a goal into invented category amounts.'}
 }
