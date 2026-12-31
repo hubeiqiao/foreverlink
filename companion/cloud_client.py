@@ -17,6 +17,7 @@ import processes
 from state_files import NoRedirect, file_lock, read_json, retry_sharing
 from sync import UPLOAD_ERRORS, http_detail, retry_after, upload_status
 
+SUMMARY = '/v1/accounts/me/summary'
 PAIR_PATTERN = re.compile(r'[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{8}')
 PAIR_ID_PATTERN = re.compile(r'[A-Za-z0-9_-]{16}')
 
@@ -33,16 +34,23 @@ def cloud_request(origin, path, method, token=None, *, idempotency_key=None, bod
         body = json.dumps(body, separators=(',', ':')).encode()
     request = urllib.request.Request(origin + path, data=body, headers=headers, method=method)
     opener = urllib.request.build_opener(NoRedirect)
-    with (opener.open(request, timeout=20) if only else cloud_route.send(opener.open, request, timeout=20)) as response:
+    timeout = 4 if path == SUMMARY else 20
+    with (opener.open(request, timeout=timeout) if only else cloud_route.send(opener.open, request, timeout=timeout)) as response:
         if response.status == 204 and (method == 'DELETE' or path == '/v1/accounts/me/revoke-connections'):
             return None
         expected = expected_status or (201 if method == 'POST' and path not in (
             '/v1/accounts/me/rotate', '/v1/accounts/me/recover') else 200)
         if method in ('GET', 'POST') and response.status == expected:
-            data = json.loads(response.read(4096))
+            data = json.loads(response.read(65536 if path == SUMMARY else 4096))
             if isinstance(data, dict):
                 return data
         raise ValueError('Unexpected Cloud response.')
+
+
+def home_summary(config):
+    """A read never enrolls, renews a credential or creates a pairing code."""
+    if config.cloud and config.write_token and not config.account_pending:
+        return cloud_request(config.origin, SUMMARY, 'GET', config.write_token)
 
 
 def write_private_bytes(path, contents):

@@ -16,7 +16,7 @@ import {auctionCoordinator, cnAuctionCoordinator, cnAuctionsEnabled, publicAucti
 import {auctionSlot, detectAuctionHouse} from '../server/public-auctions.mjs'
 import {marketDeadline, marketWithin} from '../server/public-market-results.mjs'
 import {CN_MATCH_ITEMS} from '../server/wuxian-auctions.mjs'
-import {accessLifetime, accountStub, armoryTTL, boundedBody, browserTTL, byteLimit, codeTTL, computerLimit, computerLinkTTL, day, decodeUpload, digest, exemptAccounts, InputError, json, empty, fail, idleTTL, idleLiveInterval, liveInterval, noStore, onboardingTTL, pairLimit, pairTTL,
+import {appName, accessLifetime, accountStub, armoryTTL, boundedBody, browserTTL, byteLimit, codeTTL, computerLimit, computerLinkTTL, day, decodeUpload, digest, exemptAccounts, InputError, json, empty, fail, idleTTL, idleLiveInterval, liveInterval, noStore, onboardingTTL, pairLimit, pairTTL,
   pairUses, pairWindow, protocolLimit, random, rateLimited, refreshRetryTTL, refreshTTL, registry, reviewAccess, sealComputer, signingKeys, questionLimit, uploadLimit, reviewOnly, scope, signInNeeded, socketLiveLimit, uploads} from './protocol.mjs'
 
 // Tells companions they may send gzip uploads (see data() in worker.mjs).
@@ -516,6 +516,106 @@ export class CloudAccount extends DurableObject {
     const live = pending && pending.expires > now
     return {id: live ? pending.id ?? null : null, expires: live ? pending.expires : null,
       uses: live ? pending.uses ?? 1 : 0, connections: this.#connections(now)}
+  }
+
+  // Read only owner records. A normal LiveState constructor creates tables, prunes history and schedules
+  // alarms, even on a cold read. Reuse its checkpoint/delta decoder without running any of that maintenance.
+  homeSummary(upload) {
+    const account = this.#account()
+    if (!this.#owns(account, upload) || account.armory) return null
+    const now = Date.now()
+    const apps = []
+    for (const [, grant] of this.#kv.list({prefix: 'grant:'})) {
+      if (!(grant.refreshUntil > now) || grant.review || reviewOnly(grant.redirect)) continue
+      // Refresh replaces the original expiry. Do not present a renewal as a connection date.
+      const connected = grant.previousRefresh ? null : grant.refreshUntil - refreshTTL
+      apps.push({name: appName(grant), connected_at: connected > 0 && connected <= now ? connected : null})
+      if (apps.length === 64) break
+    }
+    const computers = new Set(this.#computers())
+    const keys = signingKeys(this.env)
+    for (const [key, reader] of this.#kv.list({prefix: 'reader:'})) {
+      if (reader.usedAt + refreshTTL > now && keys.some(k => k.id === reader.keyId)) computers.add(key.slice(7))
+    }
+    const characters = [], received = {}, observed = {}
+    const result = {characters, received, observed, apps, linked_computers: computers.size,
+      sync_stopped: Boolean(this.#usage().uploadFailure)}
+    const {sql} = this.ctx.storage
+    if (!sql.exec("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='live'").toArray().length) return result
+    const reader = {ctx: this.ctx, env: {hosted: true}, liveCache: new Map(), read: LiveState.prototype.read}
+    const live = LiveState.prototype.get.call(reader, false)
+    const read = pattern => JSON.parse(reader.read(pattern))
+    const snapshot = read('p*')
+    // A legacy snapshot may have unrelated bag records. Only its unique context belongs here.
+    const rows = snapshot?.characters ?? []
+    const selected = rows.length > 1 ? rows.filter(row => row.context) : rows
+    const saved = selected.length === 1 ? selected[0] : null
+    const id = saved?.id ?? live?.currentCharacter
+    const current = live?.characters?.[id]
+    const add = (name, player, job, synced, asOf) => {
+      characters.push({name: typeof name === 'string' ? name.slice(0, 64) : null,
+        level: Number.isInteger(player?.level) && player.level > 0 && player.level <= 255 ? player.level : null,
+        job: typeof job === 'string' && /^[a-zA-Z ]{1,24}$/.test(job) ? job : null,
+        synced_at: synced || null, as_of: asOf || null})
+    }
+    // A checkpoint is a real server receipt. A section's eventTime is only an observation. In particular,
+    // a heartbeat or a newer upload of a different kind is never a receipt for an older section.
+    const checkpoint = reader.capture?.persistedAt
+    const base = reader.checkpointContent?.characters?.[id]
+    const note = (key, at, receipt) => {
+      if (!/^[a-zA-Z][a-zA-Z0-9_]{0,47}$/.test(key) && key !== 'recipes:*') return
+      if (at > 0 && at <= now) observed[key] = Math.max(observed[key] ?? 0, at)
+      if (receipt > 0 && receipt <= now) received[key] = Math.max(received[key] ?? 0, receipt)
+    }
+    if (id) {
+      const player = current?.sections?.player?.data
+      const savedAt = (snapshot?.generation < 1e11 ? snapshot.generation * 1000 : snapshot?.generation) ||
+        Date.parse(saved?.levelAt)
+      const receipt = saved && snapshot.uploadClock?.received
+      if (saved) {
+        note('snapshot', savedAt, receipt)
+        for (const part of ['savedRecipes', 'readiness', 'bank', 'bags', 'questieCompleted', 'equipment', 'context',
+          'markets', 'auctionScans', 'auctionHistory', 'auctionPostings', 'auctionItems', 'talentTrees', 'goals']) {
+          const value = saved[part] ?? snapshot[part]
+          if (value && (Array.isArray(value) || Object.keys(value).length)) note(part, savedAt, receipt)
+        }
+        for (const [part, when] of Object.entries(saved.context?.saved_at ?? {})) {
+          note(part, Date.parse(when), receipt)
+        }
+      }
+      for (const [key, row] of Object.entries(current?.sections ?? {})) {
+        note(key, row.eventTime * 1000, base?.sections?.[key]?.eventTime === row.eventTime ? checkpoint : null)
+      }
+      for (const [key, row] of Object.entries(current?.recipes ?? {})) {
+        note('recipes:*', row.eventTime * 1000, base?.recipes?.[key]?.eventTime === row.eventTime ? checkpoint : null)
+      }
+      for (const event of current?.events ?? []) note('events', event.eventTime * 1000,
+        base?.events?.some(row => row.key === event.key) ? checkpoint : null)
+      if (current?.client) note('hello', current.client.eventTime * 1000,
+        base?.client?.eventTime === current.client.eventTime ? checkpoint : null)
+      const market = read('m*')
+      for (const [key, row] of Object.entries(market?.scans?.[id] ?? {})) note(key, row.eventTime * 1000, market.uploadClock?.received)
+      add(observedCharacterName(current, saved), player?.level ? player : saved, player?.class ?? saved?.job,
+        Math.max(receipt || 0, base ? checkpoint || 0 : 0), Math.max(0, ...Object.values(observed)))
+    }
+    // Bound the work even on an account with years of archives. Never return internal character keys.
+    let remaining = 8 * 1024 * 1024
+    const archived = pattern => {
+      if (remaining <= 0) return null
+      const length = sql.exec('SELECT sum(length(CAST(v AS BLOB))) AS n FROM live WHERE k GLOB ?', pattern).one().n
+      if (!length || length > remaining) return null
+      remaining -= length
+      return read(pattern)
+    }
+    for (const {v} of sql.exec("SELECT v FROM live_meta WHERE k GLOB 'alt:*' ORDER BY k LIMIT 49").toArray()) {
+      const alt = JSON.parse(v)
+      if (!/^[\w-]{1,64}$/.test(alt.id) || alt.id === id) continue
+      const prefix = 'z' + alt.id + ':'
+      const old = archived(prefix + 'p*')?.characters?.[0]
+      const player = old?.level ? old : archived(prefix + 's*')?.characters?.[alt.id]?.sections?.player?.data
+      add(alt.observedName, player, alt.job, null, Date.parse(alt.as_of))
+    }
+    return result
   }
 
   #character(account) {

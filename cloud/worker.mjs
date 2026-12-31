@@ -1,3 +1,5 @@
+import helperRelease from '../data/helper-release.json' with {type: 'json'}
+import addonToc from '../addon/ForeverLink/ForeverLink.toc' with {type: 'text'}
 import privacy from './privacy.html'
 import terms from './terms.html'
 import support from './support.html'
@@ -57,6 +59,15 @@ async function signup(req, env) {
   const {value, hash} = await credential(env, 'u', account)
   if (!await accountStub(env, account).create(hash)) return fail(503, 'temporarily_unavailable', 'Try creating the account again.')
   return json(201, {account_id: account, upload_token: value, live_interval_seconds: liveInterval(env)})
+}
+
+async function homeSummary(req, env) {
+  const token = await ownerToken(req, env)
+  if (!token) return uploadDenied()
+  const summary = await accountStub(env, token.account).homeSummary(token.hash)
+  if (!summary) return uploadDenied()
+  return json(200, {...summary, latest_helper: helperRelease.version,
+    latest_addon: addonToc.match(/^## Version: (\S+)/m)?.[1] ?? null})
 }
 
 async function pair(req, env) {
@@ -132,7 +143,7 @@ async function browserLinkPage(req, env, url) {
   if (!post || (previous?.id ?? '') !== (fields.previous ?? '')) {
     const result = await stub.linkOfferDetails(nonce)
     if (!result) return linkPage(lang, {status: 403})
-    return linkPage(lang, {...result, ticket, previous, origin: url.origin})
+    return linkPage(lang, {...result, ticket, previous})
   }
   const id = random(16)
   const result = await stub.redeemLink(nonce, id)
@@ -140,7 +151,7 @@ async function browserLinkPage(req, env, url) {
   return linkPage(lang, {...result, headers: {'Set-Cookie': await browserCookie(env, url.origin, account, id)}})
 }
 
-function linkPage(lang, {label, saved, ticket, previous, origin, status = 200, headers}) {
+function linkPage(lang, {label, saved, ticket, previous, status = 200, headers}) {
   const t = strings[lang] ?? strings.en
   const character = label ? t.character(escapeHtml(label)) : saved ? t.saveReceived : t.waitingForSave
   const [title, body] = ticket ? [t.confirmLinkTitle, character]
@@ -151,12 +162,7 @@ function linkPage(lang, {label, saved, ticket, previous, origin, status = 200, h
     <input type="hidden" name="t" value="${ticket}">
     ${previous ? `<input type="hidden" name="previous" value="${previous.id}">` : ''}
     <div class="actions"><button class="primary" type="submit">${t.confirmLink}</button></div>
-  </form>
-  <details>
-    <summary>${t.copyLink}</summary>
-    <label for="copy-browser-link">${t.copyLinkHint}</label>
-    <input id="copy-browser-link" readonly value="${escapeHtml(origin + '/link?t=' + encodeURIComponent(ticket))}">
-  </details>` : ''
+  </form>` : ''
   return page(`<!doctype html>
 <html lang="${t.lang}">
 <meta charset="utf-8">
@@ -296,13 +302,13 @@ const strings = {
     approveHere: 'Approve on this computer',
     approveHint: 'Opens ForeverLink on this computer. <a href="https://wowforeverlink.com" target="_blank" rel="noopener">Install it first</a>. If your browser shows an error, go back to this page and open the steps below.',
     pairOther: 'Approval didn’t work, or your AI is on another device?',
-    pairFallback: 'AI on another device? On the computer where you play, open <strong>ForeverLink Pairing</strong>, click Get pairing code and paste it here.',
+    pairFallback: 'AI on another device? On the computer where you play, open <strong>ForeverLink Pairing</strong>, choose Connect another AI if shown, then click Get pairing code and paste it here.',
     phone: [
       'On the computer where you play, double-click <strong>ForeverLink Pairing</strong> on the desktop. If it is not there, open <strong>wowforeverlink.com</strong> on that computer and install ForeverLink first.',
-      'Click <strong>Get pairing code</strong>.',
+      'Choose <strong>Connect another AI</strong> if shown, then click <strong>Get pairing code</strong>.',
       'Enter the code here.',
     ],
-    hint: `On the computer where you play, open <strong>ForeverLink Pairing</strong> from its desktop shortcut and copy the code. One code connects up to ${pairUses} apps for ${pairTTL / 60_000} minutes.`,
+    hint: `On the computer where you play, open <strong>ForeverLink Pairing</strong> from its desktop shortcut. Choose Connect another AI if shown, then Get pairing code. One code connects up to ${pairUses} apps for ${pairTTL / 60_000} minutes.`,
     allow: 'Allow read access', next: 'Continue', cancel: 'Cancel',
     armory: 'No addon? Use your Armory character', region: 'Region',
     armoryLevel: (level, job) => [`level ${level}`, job].filter(Boolean).join(' '),
@@ -310,8 +316,6 @@ const strings = {
     confirmLinkTitle: 'Link this browser',
     replaceLink: label => `Confirm to switch this browser from ${label ? `<strong>${label}</strong>` : 'the previous account'}. Their uploads and existing assistant access stay in place.`,
     confirmLink: 'Confirm link',
-    copyLink: 'AI in a different web browser? Copy link',
-    copyLinkHint: 'Copy this link before confirming and open it in that browser.',
     linkedTitle: 'This browser is linked',
     linkedBody: 'Go back to your AI app and click Connect.',
     expiredTitle: 'This link has expired',
@@ -333,7 +337,7 @@ const strings = {
       help: 'Nothing opened?',
       steps: [
         'If ForeverLink is not on this computer yet, open <a href="https://wowforeverlink.com" target="_blank" rel="noopener">wowforeverlink.com</a> and install it. If it is, double-click <strong>ForeverLink Pairing</strong> on the desktop.',
-        'If the game is open, quit it fully. Start it and log in to your character. Press Enter, type /reload and press Enter again.',
+        'If the game is open, quit it fully. Start it and log in to your character. Click “Client installed: save character” in the ForeverLink guide.',
         'Come back to this page, reload it and click <strong>Approve on this computer</strong>.',
         'Choose the line with your character’s name and click <strong>Allow and connect</strong>.',
       ],
@@ -360,13 +364,13 @@ const strings = {
     approveHere: '在这台电脑上批准',
     approveHint: '会打开这台电脑上的 ForeverLink 客户端，需要<a href="https://wowforeverlink.com/zh" target="_blank" rel="noopener">先安装</a>。如果浏览器显示出错，请返回这个页面，展开下面的步骤。',
     pairOther: '批准没成功，或 AI 在另一台设备上？',
-    pairFallback: 'AI 在另一台设备上？在玩游戏的电脑上打开桌面上的 <strong>ForeverLink Pairing</strong>，点「获取配对码」，粘贴到这里。',
+    pairFallback: 'AI 在另一台设备上？在玩游戏的电脑上打开桌面上的 <strong>ForeverLink Pairing</strong>。如果看到「连接其他 AI」，先点它，再点「获取配对码」，粘贴到这里。',
     phone: [
       '在你玩游戏的电脑上，双击桌面上的 <strong>ForeverLink Pairing</strong>。如果没有这个图标，先在那台电脑上打开 <strong>wowforeverlink.com/zh</strong> 安装 ForeverLink。',
-      '点<strong>「获取配对码」</strong>。',
+      '如果看到「连接其他 AI」，先点它，再点<strong>「获取配对码」</strong>。',
       '把配对码填到这里。',
     ],
-    hint: `在你玩游戏的电脑上，从桌面快捷方式打开 <strong>ForeverLink Pairing</strong>，复制配对码。一个配对码 ${pairTTL / 60_000} 分钟内最多可连接 ${pairUses} 个应用。`,
+    hint: `在你玩游戏的电脑上，从桌面快捷方式打开 <strong>ForeverLink Pairing</strong>。如果看到「连接其他 AI」，先点它，再点「获取配对码」。一个配对码 ${pairTTL / 60_000} 分钟内最多可连接 ${pairUses} 个应用。`,
     allow: '允许读取', next: '继续', cancel: '取消',
     armory: '没装插件？使用英雄榜角色', region: '地区',
     armoryLevel: (level, job, separator = ' ') => {
@@ -382,8 +386,6 @@ const strings = {
     confirmLinkTitle: '关联此浏览器',
     replaceLink: label => `确认后，此浏览器将切换到新角色，${label ? `<strong>${label}</strong>` : '原账号'}的存档和现有 AI 授权会保留。`,
     confirmLink: '确认关联',
-    copyLink: 'AI 在另一个浏览器的网页里？复制链接',
-    copyLinkHint: '请在确认前复制链接，并在那个浏览器中打开。豆包、千问办公、Kimi 工作电脑版不用这一步。',
     linkedTitle: '此浏览器已关联',
     linkedBody: '请回到 AI 应用点「连接」。',
     expiredTitle: '链接已过期',
@@ -418,7 +420,7 @@ const strings = {
       help: '点了没反应？',
       steps: [
         '这台电脑还没装 ForeverLink：打开 <a href="https://wowforeverlink.com/zh" target="_blank" rel="noopener">wowforeverlink.com</a> 安装。已经装了：双击桌面上的 <strong>ForeverLink Pairing</strong>。',
-        '如果游戏开着，先完全退出。启动游戏，登录你的角色。按回车，输入 /reload，再按回车。',
+        '如果游戏开着，先完全退出。启动游戏，登录你的角色。在 ForeverLink 教程里点「客户端已装好，保存角色」。',
         '回到这个页面，刷新一下，再点<strong>「在这台电脑上批准」</strong>。',
         '选择有你角色名字的那一行，点<strong>「允许并连接」</strong>。',
       ],
@@ -1349,6 +1351,7 @@ async function route(req, env, ctx) {
     if (path === '/mcp' || path === '/live/socket' || path === '/live/status' || uploads.has(path)) return await data(req, env, url, ctx)
     if (connectRoutes.has(path)) return path === '/connect/finish' ? await connectFinish(req, env, url) : await companionConnect(req, env, url)
     if (path === '/authorize' && ['GET', 'POST'].includes(req.method)) return await authorize(req, env, url)
+    if (path === '/v1/accounts/me/summary' && req.method === 'GET') return await homeSummary(req, env)
     if (path === '/v1/pairing' && req.method === 'GET') return await pairStatus(req, env)
     if (path === '/computer' && req.method === 'GET') return connectEnabled(env) ? await computerPage(req, env, url) : empty(404)
     if (path === '/computer/remove' && ['GET', 'POST'].includes(req.method)) return await computerRemove(req, env, url)
