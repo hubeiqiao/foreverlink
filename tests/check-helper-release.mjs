@@ -27,7 +27,7 @@ const repository = t => {
     git('commit', '-qm', 'fixture')
     if (tag) git('tag', tag)
   }
-  const helper = version => ({'data/helper-release.json': JSON.stringify({version})})
+  const helper = version => ({'data/data-catalog.json': '{"groups":[],"addons":[]}', 'data/helper-release.json': JSON.stringify({version})})
   return {cwd, git, commit, helper, plan: (published, tag) => planHelper({cwd, published, tag})}
 }
 
@@ -56,7 +56,9 @@ test('every input of the program counts', t => {
     assert.equal(plan(['v0.4.79']).reuse, false, name)
     git('reset', '-q', '--hard', 'v0.4.79')
   }
-  for (const name of INPUTS) assert.ok(existsSync(join(root, name)), name)
+  for (const name of INPUTS) {
+    if (name !== 'data/data-catalog.json') assert.ok(existsSync(join(root, name)), name)
+  }
 })
 
 test('the packaged files are all covered by the inputs', () => {
@@ -132,4 +134,66 @@ test('the release attests only new files and cannot skip the antivirus scan', ()
   assert.match(job('attach-release'), /if: needs\.plan\.outputs\.reuse != 'true'\n\s+uses: actions\/attest-build-provenance/)
   assert.match(job('scan'), /scan-with-defender\.ps1/)
   assert.doesNotMatch(job('scan'), /continue-on-error|ReportOnly|\n    if:/)
+})
+
+test('catalog may be absent in development but is mandatory for a release', t => {
+  const {cwd, commit, helper, plan} = repository(t)
+  commit({'data/helper-release.json': helper('1.0.0')['data/helper-release.json']})
+  assert.equal(plan([]).reuse, false)
+  assert.throws(() => plan([], 'v1.0.0'), /data-catalog/)
+  commit({'data/data-catalog.json': '{"groups":[],"addons":[]}'})
+  assert.equal(plan([], 'v1.0.0').reuse, false)
+  assert.ok(INPUTS.includes('data/data-catalog.json'))
+  assert.match(readFileSync(join(root, 'installer/ForeverLink.spec'), 'utf8'), /data-catalog\.json/)
+})
+
+test('the release accepts only a verified Mac image and the Windows GUI bootloader', () => {
+  const read = file => readFileSync(join(root, file), 'utf8')
+  const workflow = read('.github/workflows/helper.yml')
+  assert.match(read('installer/ForeverLink.spec'), /console=mac/)
+  assert.match(read('installer/build-windows.ps1'), /runw/)
+  assert.match(workflow, /ForeverLink-macos-unsigned/)
+  assert.match(workflow, /verify-macos\.sh/)
+  const release = workflow.split('  attach-release:')[1]
+  assert.doesNotMatch(release, /macos-unsigned/)
+  assert.match(release, /ForeverLink-macos-signed/)
+  assert.match(release, /ForeverLink-macos\.dmg/)
+  const sign = read('tools/sign-macos.sh')
+  for (const check of ['--options runtime', 'notarytool submit', 'stapler staple', 'verify-macos.sh']) assert.ok(sign.includes(check))
+})
+
+test('the Windows launcher waits for confirmation and exit before deleting exact files', async () => {
+  const {runInNewContext} = await import('node:vm')
+  const source = readFileSync(join(root, 'installer/ForeverLink-remove.js'), 'utf8')
+  for (const status of [0, 1, 2]) {
+    const removed = [], child = {Status: 0, ExitCode: status}
+    const shell = {
+      Exec(command) {
+        assert.equal(command, '"Fixture Folder/ForeverLink.exe" --remove')
+        return child
+      },
+      RegDelete(key) { removed.push(key) },
+    }
+    const files = {
+      GetParentFolderName: () => 'Fixture Folder', BuildPath: (dir, file) => dir + '/' + file,
+      FileExists: path => !removed.includes(path),
+      DeleteFile(path) { assert.equal(child.Status, 1); removed.push(path) },
+    }
+    const script = 'Fixture Folder/ForeverLink-remove.js'
+    const context = {
+      ActiveXObject: function (type) { return type === 'WScript.Shell' ? shell : files },
+      WScript: {ScriptFullName: script, Sleep: () => { child.Status = 1 }, Quit: code => { throw Error('exit ' + code) }},
+    }
+    if (status) assert.throws(() => runInNewContext(source, context), new RegExp('exit ' + status))
+    else runInNewContext(source, context)
+    assert.deepEqual(removed, status ? [] : ['Fixture Folder/ForeverLink.exe',
+      'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\ForeverLink\\', script])
+  }
+})
+
+test('signing refuses missing credentials before starting a build', {skip: process.platform === 'win32'}, () => {
+  for (const args of [[], ['Developer ID Application: Fixture'], ['', 'fixture']]) {
+    assert.throws(() => execFileSync('bash', ['tools/sign-macos.sh', ...args], {cwd: root, stdio: 'pipe'}),
+      error => error.status === 64 && /identity.*profile/i.test(error.stderr))
+  }
 })

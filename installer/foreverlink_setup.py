@@ -27,8 +27,19 @@ PAYLOAD = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parents[1]
 # Load the script-local modules from the bundled companion directory so their __file__
 # paths still resolve the bundled data directory one level above.
 sys.path.insert(0, str(PAYLOAD / 'companion'))
+
+
+def ensure_streams():
+    # Restore streams before multiprocessing dispatch, which can bypass main entirely.
+    for name in ('stdout', 'stderr'):
+        if getattr(sys, name) is None:
+            setattr(sys, name, open(os.devnull, 'w', encoding='utf-8'))
+
+
 if __name__ == '__main__':
+    ensure_streams()
     sys.dont_write_bytecode = True
+    sys.path.insert(1, str(PAYLOAD))
     multiprocessing.freeze_support()
 
 import cloud_route
@@ -65,10 +76,10 @@ TEXT = {
         'home': r'Prepare %LOCALAPPDATA%\ForeverLink.',
         'game': 'Find World of Warcraft: Forever.',
         'addon': 'Install or update the ForeverLink addon.',
-        'privacy': 'ForeverLink sends your character data to ForeverLink Cloud so your AI app can read it. Boss fights also include the names and combat numbers of your group, except in China. Privacy policy: https://mcp.wowforeverlink.com/privacy\nTo install only the addon and send nothing, close this window and run setup with --addon-only.',
+        'privacy': 'ForeverLink sends your character data to ForeverLink Cloud so your AI app can read it. Boss fights also include the names and combat numbers of your group, except in China. Privacy policy: https://mcp.wowforeverlink.com/privacy',
         'done_addon': 'Addon ready. No helper was installed and nothing is sent. {restart}',
-        'config': 'Prepare ForeverLink Pairing.',
-        'shortcut': 'Create the ForeverLink Pairing desktop shortcut.',
+        'config': 'Prepare ForeverLink.',
+        'shortcut': 'Create the ForeverLink desktop shortcut.',
         'task': 'Schedule the helper to start at sign-in.',
         'start': 'Start the helper and open the setup page.',
         'connect_url': 'https://wowforeverlink.com/#connect',
@@ -76,11 +87,10 @@ TEXT = {
         'kept': 'Your existing ForeverLink setup was kept.',
         'done_linked': 'Setup complete. {restart}Already connected an AI app? It keeps working. Not yet? Add ForeverLink in your AI app and click Connect: wowforeverlink.com/#connect',
         'restart_wow': pair_page.TEXT['en']['restart_wow'],
-        'enter': 'Press Enter to close.',
         'folder': 'Choose your World of Warcraft or _forever_ folder',
         'game_error': 'No valid game folder selected. In Battle.net, choose Show in Explorer and run setup again.',
-        'shortcut_error': 'Desktop shortcut unavailable. Setup continues; run ForeverLink Setup again later to add ForeverLink Pairing.',
-        'guide_error': 'ForeverLink Pairing could not open. Wait a moment, then use the ForeverLink Pairing shortcut.',
+        'shortcut_error': 'Desktop shortcut unavailable. Setup continues; run ForeverLink Setup again later to add ForeverLink.',
+        'guide_error': 'ForeverLink could not open. Wait a moment, then use the ForeverLink shortcut.',
         'unsupported': 'Run ForeverLinkSetup.exe on Windows to install. Use --dry-run to preview from source.',
         'busy': 'Another ForeverLink setup is running. Try again when it finishes.',
         'failed': 'Setup could not finish this step: {step} ({reason})',
@@ -90,7 +100,7 @@ TEXT = {
         'setup_again': 'Run ForeverLinkSetup.exe again.',
         'uninstall_again': 'Uninstall ForeverLink again.',
         'permission': 'Check that you can write to the game folder, then run setup again.',
-        'uninstall': 'Remove helper autostart and the ForeverLink Pairing shortcut.',
+        'uninstall': 'Remove helper autostart and the ForeverLink shortcut.',
         'removed': 'Helper autostart and pairing shortcut removed.',
     },
     'zh-CN': {
@@ -99,9 +109,9 @@ TEXT = {
         'home': r'准备 %LOCALAPPDATA%\ForeverLink 安装目录。',
         'game': '查找《魔兽世界：无限》。',
         'addon': '安装或更新 ForeverLink 插件。',
-        'privacy': 'ForeverLink 会把你的角色数据发送到 ForeverLink Cloud，供你的 AI 应用读取。BOSS 战也包含队友的名字和战斗数据（国服除外）。隐私政策：https://wowforeverlink.com/zh/privacy\n如果只想装插件、不发送任何数据，请关闭此窗口，再用 --addon-only 运行安装程序。',
+        'privacy': 'ForeverLink 会把你的角色数据发送到 ForeverLink Cloud，供你的 AI 应用读取。BOSS 战也包含队友的名字和战斗数据（国服除外）。隐私政策：https://wowforeverlink.com/zh/privacy',
         'done_addon': '插件已就绪。没有安装客户端，也不会发送任何数据。{restart}',
-        'config': '准备 ForeverLink 配对页（桌面快捷方式名为 ForeverLink Pairing）。',
+        'config': '准备 ForeverLink 设置。',
         'shortcut': '创建桌面快捷方式。',
         'task': '设置 ForeverLink 客户端在登录 Windows 时启动。',
         'start': '启动 ForeverLink 客户端并打开设置页面。',
@@ -110,11 +120,10 @@ TEXT = {
         'kept': '已保留你现有的 ForeverLink 设置。',
         'done_linked': '安装完成。{restart}已经连接过 AI 的不用再操作。还没连接？请在 AI 应用里添加 ForeverLink 并点「连接」：wowforeverlink.com/zh#connect',
         'restart_wow': pair_page.TEXT['zh']['restart_wow'],
-        'enter': '按回车键关闭。',
         'folder': '请选择 World of Warcraft 或 _forever_ 文件夹',
         'game_error': '未选择有效的游戏目录。请在战网中选择「在资源管理器中显示」，然后重新安装。',
-        'shortcut_error': '无法创建桌面快捷方式，安装继续。之后重新运行 ForeverLink 安装程序即可补上 ForeverLink Pairing。',
-        'guide_error': '无法打开设置页面。请稍等片刻，再打开桌面上的 ForeverLink Pairing。',
+        'shortcut_error': '无法创建桌面快捷方式，安装继续。之后重新运行 ForeverLink 安装程序即可补上 ForeverLink。',
+        'guide_error': '无法打开设置页面。请稍等片刻，再打开桌面上的 ForeverLink。',
         'unsupported': '请在 Windows 中运行 ForeverLinkSetup.exe。源码可通过 --dry-run 预览。',
         'busy': '另一个 ForeverLink 安装程序正在运行。请等待完成后重试。',
         'failed': '无法完成此步骤：{step}（{reason}）',
@@ -125,21 +134,21 @@ TEXT = {
         'setup_again': '重新运行 ForeverLinkSetup.exe。',
         'uninstall_again': '重新卸载 ForeverLink。',
         'permission': '请确认游戏目录可写，然后重新运行安装程序。',
-        'uninstall': '移除ForeverLink 客户端的登录启动项和 ForeverLink Pairing 快捷方式。',
-        'removed': '已移除ForeverLink 客户端的登录启动项和 ForeverLink Pairing 快捷方式。',
+        'uninstall': '移除ForeverLink 客户端的登录启动项和 ForeverLink 快捷方式。',
+        'removed': '已移除ForeverLink 客户端的登录启动项和 ForeverLink 快捷方式。',
     },
 }
 MAC_TEXT = {
     'en': {
         'home': 'Prepare ~/Library/Application Support/ForeverLink.',
-        'game_auto': 'Found multiple WoW installations. Using {game} because there is no interactive terminal.',
+        'game_auto': 'Found multiple WoW installations. Using {game} for this installation.',
         'game_error': 'No valid game folder selected. In Battle.net, choose Show in Finder and run setup again.',
         'guide_port_busy': pair_page.TEXT['en']['port_busy'].format(port=pair_page.PORT),
         'unsupported': 'Run the bundled ForeverLinkSetup-macos to install. Use --dry-run to preview from source.',
     },
     'zh-CN': {
         'home': '准备 ~/Library/Application Support/ForeverLink 安装目录。',
-        'game_auto': '找到多个魔兽世界安装目录。当前没有交互式终端，将使用 {game}。',
+        'game_auto': '找到多个魔兽世界安装目录。将使用 {game}。',
         'task': '设置 ForeverLink 客户端在登录 macOS 时启动。',
         'game_error': '未选择有效的游戏目录。请在战网中选择「在访达中显示」，然后重新安装。',
         'guide_port_busy': pair_page.TEXT['zh']['port_busy'].format(port=pair_page.PORT),
@@ -653,6 +662,8 @@ def copy_program(home, recovery):
 
 def copy_payload(home):
     paths = [EXAMPLE, Path('data/forever_content.json'), Path('data/helper-release.json')]
+    if (PAYLOAD / 'data/data-catalog.json').is_file():
+        paths.append(Path('data/data-catalog.json'))
     paths.extend(path.relative_to(PAYLOAD) for path in (PAYLOAD / 'addon' / ADDON).rglob('*') if path.is_file())
     with tempfile.TemporaryDirectory(dir=home) as staging:
         for relative in paths:
@@ -667,6 +678,9 @@ def install_task(config):
     log = launch_agent.log_file(sys.platform, Path.home())
     args = launch_agent.companion_command(config)
     if sys.platform == 'darwin':
+        # The bundle signature seals Info.plist. Its executable cannot be moved out on its own.
+        if current_app():
+            args[0] = str(installed_app() / 'Contents/MacOS/ForeverLink')
         log.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         plist, domain = launch_agent.launchd_location()
         launch_agent.install_launchd(plist, launch_agent.launchd_plist(args, log), domain)
@@ -706,19 +720,199 @@ def unlink_startup():
     pair_page.remove_shortcut(permanent_home() / CONFIG, sys.platform)
 
 
-def report_error(t, message, *, dialog=True):
+def register_uninstall(home):
+    import winreg
+    script = home / 'ForeverLink-remove.js'
+    launch_agent.replace_job_file(script, (PAYLOAD / 'installer/ForeverLink-remove.js').read_bytes())
+    version = json.loads((PAYLOAD / 'data/helper-release.json').read_text(encoding='utf-8'))['version']
+    values = {
+        'DisplayName': ADDON, 'Publisher': ADDON, 'DisplayVersion': version,
+        'InstallLocation': str(home), 'DisplayIcon': str(home / 'ForeverLink.exe'),
+        'UninstallString': subprocess.list2cmdline([processes.windows_utility('wscript'), str(script)]),
+        'NoModify': 1, 'NoRepair': 1,
+    }
+    key = r'Software\Microsoft\Windows\CurrentVersion\Uninstall\ForeverLink'
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, key) as handle:
+        for name, value in values.items():
+            kind = winreg.REG_DWORD if isinstance(value, int) else winreg.REG_SZ
+            winreg.SetValueEx(handle, name, 0, kind, value)
+
+
+def installed_app():
+    return Path.home() / 'Applications/ForeverLink.app'
+
+
+def current_app():
+    binary = Path(sys.executable)
+    if (sys.platform == 'darwin' and binary.parent.name == 'MacOS' and binary.parent.parent.name == 'Contents'
+            and binary.parent.parent.parent.suffix == '.app'):
+        return binary.parent.parent.parent
+    return None
+
+
+def check_app(path):
+    if redirected(path.lstat()) or not path.is_dir():
+        raise PermissionError
+    with (path / 'Contents/Info.plist').open('rb') as stream:
+        if plistlib.load(stream).get('CFBundleIdentifier') != launch_agent.APP_ID:
+            raise PermissionError
+
+
+def install_app(source, recovery, cleanup):
+    target = installed_app()
+    check_app(source)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    # Keep the old signed bundle until the new startup job has been registered.
+    if source == target:
+        return target
+    staging = Path(cleanup.enter_context(tempfile.TemporaryDirectory(dir=target.parent)))
+    staged, old = staging / target.name, staging / 'previous.app'
+    if Path('/usr/bin/ditto').is_file():
+        # Preserve the notarization ticket, extended attributes and resource forks.
+        processes.run(['/usr/bin/ditto', str(source), str(staged)], check=True, capture_output=True)
+    else:
+        shutil.copytree(source, staged, symlinks=True)
+    if target.exists() or target.is_symlink():
+        check_app(target)
+        target.rename(old)
+    try:
+        staged.rename(target)
+    except OSError:
+        if old.exists():
+            old.rename(target)
+        raise
+
+    def restore():
+        target.rename(staged)
+        if old.exists():
+            old.rename(target)
+
+    recovery.callback(restore)
+    return target
+
+
+def remove_tree(parent, name):
+    # The parent stays pinned through the last unlink. Never follow a reparse point.
+    with ExitStack() as stack:
+        folder = parent.child(stack, name, name)
+        for child in folder.names():
+            info = folder.info(child)
+            if redirected(info):
+                raise UnsafeLink(name)
+            if stat.S_ISDIR(info.st_mode):
+                remove_tree(folder, child)
+            else:
+                os.unlink(folder.entry(child), dir_fd=folder.fd)
+    os.rmdir(parent.entry(name), dir_fd=parent.fd)
+
+
+def remove_install(game, *, remove_addon, remove_data):
+    home = permanent_home()
+    with ExitStack() as stack:
+        home.mkdir(mode=0o700, parents=True, exist_ok=True)
+        root = Directory(stack, home)
+        if not stack.enter_context(file_lock(home / 'setup.lock', wait=False)):
+            raise launch_agent.InstallError('busy')
+        unlink_startup()
+        if remove_addon and game:
+            if game.name.lower() != '_forever_':
+                raise PermissionError
+            with suppress(FileNotFoundError):
+                _, addons = addon_folders(stack, game)
+                with ExitStack() as check:
+                    if not addon_version(addons.child(check, ADDON, ADDON)):
+                        raise PermissionError
+                remove_tree(addons, ADDON)
+        for name in ('ForeverLink-start.js', 'pair-shortcut.sha256'):
+            (home / name).unlink(missing_ok=True)
+        for name in ('addon', 'examples', 'data'):
+            with suppress(FileNotFoundError):
+                folder = root.child(stack, name, name)
+                if name == 'addon':
+                    remove_tree(folder, ADDON)
+                else:
+                    for file in (('forever_content.json', 'helper-release.json', 'data-catalog.json')
+                                 if name == 'data' else (EXAMPLE.name,)):
+                        with suppress(FileNotFoundError):
+                            os.unlink(folder.entry(file), dir_fd=folder.fd)
+        if remove_data:
+            with suppress(FileNotFoundError):
+                remove_tree(root, '.forever-state')
+            for name in (CONFIG, CONFIG + '.lock', 'pair-launch.key', 'pair-launch.lock', 'cloud-route.json'):
+                (home / name).unlink(missing_ok=True)
+            log = launch_agent.log_file(sys.platform, Path.home())
+            with suppress(FileNotFoundError):
+                logs = Directory(stack, log.parent)
+                os.unlink(logs.entry(log.name), dir_fd=logs.fd)
+        if sys.platform == 'darwin':
+            installed_program().unlink(missing_ok=True)
+            app = installed_app()
+            if app.exists():
+                check_app(app)
+                shutil.rmtree(app)
+    for name in ('addon', 'examples', 'data'):
+        with suppress(OSError):
+            (home / name).rmdir()
+    with suppress(OSError):
+        (home / 'setup.lock').unlink()
+        home.rmdir()
+
+
+class SetupFailure(Exception):
+    """Only an action key is passed to the UI. Never expose raw exceptions or paths."""
+
+
+def configured_game():
+    config = permanent_home() / CONFIG
+    with suppress(OSError, ValueError, TypeError, launch_agent.InstallError, plistlib.InvalidFileException):
+        if not config.exists() and sys.platform == 'darwin':
+            config = previous_job_config() or config.parent.with_name('ForeverMCP') / CONFIG
+        game = read_owned_config(config).get('wow_dir')
+        if game:
+            return game_folder(config.parent / Path(game).expanduser())
+    return None
+
+
+def delete_account():
+    from cloud_client import manage_cloud
+    home = permanent_home()
+    with file_lock(home / 'setup.lock', wait=False) as acquired, ExitStack() as recovery:
+        if not acquired:
+            raise launch_agent.InstallError('busy')
+        if not read_owned_config(home / CONFIG).get('cloud_token'):
+            raise ValueError('No linked cloud account')
+        pause_existing_companion(recovery)
+        manage_cloud(home / CONFIG, 'delete')
+
+
+def open_home():
+    return pair_page.open_page(permanent_home() / CONFIG, wait=20, serve=False, report_errors=False)
+
+
+def run_window(t, *, remove=False):
+    from installer.setup_window import show
+    return show(sys.modules[__name__], t, remove=remove)
+
+
+def report_error(t, message):
     print(message, file=sys.stderr, flush=True)
-    if dialog and FROZEN and sys.platform == 'win32':
-        ctypes.windll.user32.MessageBoxW(None, message, t['title'], 0x10)
     return 1
 
 
-def run_setup(game_option, dry_run, uninstall, t, *, choose=False, addon_only=False):
+def run_setup(game_option, dry_run, uninstall, t, *, choose=False, addon_only=False, progress=None):
     step = 'game'
+
+    def fail(message):
+        if progress:
+            raise SetupFailure('game_error' if step == 'game' else 'retry')
+        return report_error(t, message)
 
     def show(key):
         nonlocal step
         step = key
+        if progress:
+            progress(key)
+            return
         print((t['preview'] if dry_run else '') + t[key], flush=True)
 
     def select_game():
@@ -727,6 +921,8 @@ def run_setup(game_option, dry_run, uninstall, t, *, choose=False, addon_only=Fa
         else:
             selected = game_folder(game_option)
             candidates = [selected] if selected else []
+        if progress and not candidates:
+            return None
         if len(candidates) == 1:
             return candidates[0]
         if sys.platform == 'darwin' and (sys.stdin is None or not sys.stdin.isatty()):
@@ -744,14 +940,16 @@ def run_setup(game_option, dry_run, uninstall, t, *, choose=False, addon_only=Fa
                 return 0
             game = select_game()
             if not game:
-                return report_error(t, t['game_error'], dialog=False)
+                return fail(t['game_error'])
             check_game_folders(game)
             for key in ('game', 'addon') if addon_only else STEPS:
                 show(key)
             return 0
         if not FROZEN or sys.platform not in ('win32', 'darwin'):
-            return report_error(t, t['unsupported'])
+            return fail(t['unsupported'])
 
+        if progress and (not game_option or not game_folder(game_option)):
+            raise SetupFailure('game_error')
         home = permanent_home()
         player = processes.windows_sid() if processes.elevated() and not uninstall else None
         if player:
@@ -761,33 +959,38 @@ def run_setup(game_option, dry_run, uninstall, t, *, choose=False, addon_only=Fa
             show('game')
             game = select_game()
             if not game:
-                return report_error(t, t['game_error'])
+                return fail(t['game_error'])
             show('addon')
             repair_addon(game, player)
             restart = t['restart_wow'] if wow_running() else ''
             install_addon(PAYLOAD / 'addon' / ADDON, game)
-            print(t['done_addon'].format(restart=restart).strip(), flush=True)
+            if progress and restart:
+                progress('restart_wow')
+            if not progress:
+                print(t['done_addon'].format(restart=restart).strip(), flush=True)
             return 0
 
-        if not uninstall:
+        if not uninstall and not progress:
             print(t['privacy'], flush=True)
         show('uninstall' if uninstall else 'home')
         if player:
             for folder in (home, launch_agent.log_file(sys.platform, Path.home()).parent):
                 give_to_player(folder, player)
-        with file_lock(home / 'setup.lock', wait=False) as acquired, ExitStack() as recovery:
+        with file_lock(home / 'setup.lock', wait=False) as acquired, ExitStack() as cleanup, ExitStack() as recovery:
             if not acquired:
-                return report_error(t, t['busy'])
+                return fail(t['busy'])
             if uninstall:
                 unlink_startup()
                 print(t['removed'], flush=True)
                 return 0
-            copy_program(home, recovery)
+            app = install_app(current_app(), recovery, cleanup) if current_app() else None
+            if not app:
+                copy_program(home, recovery)
             copy_payload(home)
             show('game')
             game = select_game()
             if not game:
-                return report_error(t, t['game_error'])
+                return fail(t['game_error'])
 
             validate_save_folders(game)
             show('addon')
@@ -798,56 +1001,86 @@ def run_setup(game_option, dry_run, uninstall, t, *, choose=False, addon_only=Fa
             config = home / CONFIG
             with file_lock(config.with_name(config.name + '.lock'), timeout=5) as locked:
                 if not locked:
-                    return report_error(t, t['busy'])
+                    return fail(t['busy'])
                 kept = prepare_config(config, game, choose, recovery)
-            if kept:
+            if kept and not progress:
                 print(t['kept'], flush=True)
             show('shortcut')
+            previous = None
+            if app or (sys.platform == 'win32' and (progress or getattr(sys, 'frozen', False))):
+                with suppress(OSError, ValueError, launch_agent.InstallError, plistlib.InvalidFileException, ET.ParseError):
+                    previous = previous_job_config()
             try:
-                shortcut = pair_page.create_shortcut(config, sys.platform, executable=installed_program())
+                shortcut = pair_page.create_shortcut(config, sys.platform, executable=app or installed_program(),
+                                                     previous_config=previous)
             except (OSError, subprocess.SubprocessError):
                 shortcut = None
             show('task')
+            if sys.platform == 'win32' and (progress or getattr(sys, 'frozen', False)):
+                register_uninstall(home)
             install_task(config)
             recovery.pop_all()
+            if app:
+                with suppress(OSError):
+                    installed_program().unlink(missing_ok=True)
             show('start')
-            if not shortcut:
-                # A missing shortcut (for example, macOS denies Desktop access) only loses the pairing-code
-                # fallback; same-computer approval works without it, so warn and keep going.
+            if not shortcut and not progress:
+                # Desktop access can be denied independently of the installation.
                 print(t['shortcut_error'], file=sys.stderr, flush=True)
+            if progress:
+                if restart:
+                    progress('restart_wow')
+                if not shortcut:
+                    progress('shortcut_error')
+                return 0
             guide_status = open_guide(config, t['connect_url'])
             if guide_status:
-                return report_error(t, t['guide_port_busy' if guide_status == pair_page.PORT_BUSY else 'guide_error'])
+                return fail(t['guide_port_busy' if guide_status == pair_page.PORT_BUSY else 'guide_error'])
             print(t['done_linked' if kept else 'done'].format(restart=restart), flush=True)
             return 0
     except (launch_agent.InstallError, OSError, ValueError, subprocess.SubprocessError) as error:
+        if progress:
+            if isinstance(error, launch_agent.HelperRunning):
+                raise SetupFailure('running') from None
+            if sys.platform == 'win32' and not processes.elevated() and (
+                    step == 'task' and isinstance(error, launch_agent.InstallError) or
+                    step in ('home', 'config', 'task') and isinstance(error, PermissionError) and made_by_administrator(home)):
+                raise SetupFailure('repair') from None
+            raise SetupFailure('game_error' if step in ('game', 'addon') else 'retry') from None
         if isinstance(error, UnsafeLink):
-            return report_error(t, t.get('unsafe_link', str(error)).format(section=error.section, reason=error.reason), dialog=not dry_run)
+            return report_error(t, t.get('unsafe_link', str(error)).format(section=error.section, reason=error.reason))
         again = t['uninstall_again' if uninstall else 'setup_again']
         if isinstance(error, launch_agent.HelperRunning):
-            return report_error(t, t['helper_running'].format(again=again))
+            return fail(t['helper_running'].format(again=again))
         if sys.platform == 'win32' and not uninstall and not processes.elevated() and (
                 step == 'task' and isinstance(error, launch_agent.InstallError) or
                 step in ('home', 'config', 'task') and isinstance(error, PermissionError) and made_by_administrator(home)):
             detail = str(error) if isinstance(error, launch_agent.InstallError) else failure_detail(error)
-            return report_error(t, t['admin_once'].format(reason=f'{step}, {detail}'))
+            return fail(t['admin_once'].format(reason=f'{step}, {detail}'))
         blocked = getattr(error, 'filename2', None) or getattr(error, 'filename', None)
         if sys.platform == 'win32' and step in ('home', 'config', 'task') and isinstance(error, PermissionError) and blocked:
-            return report_error(t, t['locked'].format(file=Path(blocked).name, reason=failure_detail(error), again=again))
+            return fail(t['locked'].format(file=Path(blocked).name, reason=failure_detail(error), again=again))
         reason = failure_detail(error) if step in ('game', 'addon') else type(error).__name__
         failure = t['failed'].format(step=t[step], reason=reason)
         if step == 'addon' and isinstance(error, PermissionError):
             failure += '\n' + t['permission']
-        return report_error(t, failure, dialog=not dry_run)
+        return fail(failure)
 
 
 def main(argv=None):
+    ensure_streams()
     if FROZEN and sys.platform == 'darwin':
         # The bundled Python cannot use an OpenSSL path from the build machine.
         os.environ.setdefault('SSL_CERT_FILE', '/etc/ssl/cert.pem')
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ['--companion']:
         return run_companion(argv[1:])
+    if FROZEN and sys.platform in ('win32', 'darwin') and (not argv or argv == ['--remove']):
+        if not argv and sys.platform == 'darwin' and current_app() == installed_app():
+            with suppress(OSError, ValueError, subprocess.SubprocessError):
+                if open_home() == 0:
+                    return 0
+        return run_window(messages(), remove=bool(argv))
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--dry-run', action='store_true')
     parser.add_argument('--game')
@@ -866,37 +1099,32 @@ def main(argv=None):
         try:
             game = game_folder(options.game) if options.game else None
             if not game:
-                return report_error(t, t['game_error'], dialog=False)
+                return report_error(t, t['game_error'])
             if options.check_game_folders:
                 print(json.dumps(check_game_folders(game)))
             elif not install_addon(PAYLOAD / 'addon' / ADDON, game, expected_link=options.install_linked_addon,
                                    replace=options.replace_addon):
                 raise FolderCheckFailed('the installed ForeverLink path is not a directory')
         except UnsafeLink as error:
-            return report_error(t, str(error), dialog=False)
+            return report_error(t, str(error))
         except (OSError, ValueError) as error:
-            return report_error(t, f'{operation} failed ({failure_detail(error)}). {t["permission"]}', dialog=False)
+            return report_error(t, f'{operation} failed ({failure_detail(error)}). {t["permission"]}')
         return 0
     if options.prepare_cloud_config:
         config = options.prepare_cloud_config.resolve()
         game = game_folder(options.game) if options.game else None
         if not game:
-            return report_error(t, t['game_error'], dialog=False)
+            return report_error(t, t['game_error'])
         try:
             with file_lock(config.with_name(config.name + '.lock'), timeout=5) as locked:
                 if not locked:
-                    return report_error(t, t['busy'], dialog=False)
+                    return report_error(t, t['busy'])
                 select_account(config, game, choose=options.choose_account)
         except (OSError, ValueError) as error:
-            return report_error(t, str(error), dialog=False)
+            return report_error(t, str(error))
         return 0
-    try:
-        return run_setup(options.game, options.dry_run, options.uninstall, t, choose=options.choose_account,
-                         addon_only=options.addon_only)
-    finally:
-        if FROZEN and sys.platform == 'win32' and not options.dry_run and sys.stdin and sys.stdin.isatty():
-            with suppress(EOFError, KeyboardInterrupt):
-                input(t['enter'] + ' ')
+    return run_setup(options.game, options.dry_run, options.uninstall, t, choose=options.choose_account,
+                     addon_only=options.addon_only)
 
 
 if __name__ == '__main__':

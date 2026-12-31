@@ -10,6 +10,9 @@ on:
 permissions:
   contents: read
 
+env:
+  FOREVERLINK_RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') && '1' || '0' }}
+
 jobs:
   # A release that did not change the helper carries the published files again instead of new ones.
   plan:
@@ -63,7 +66,7 @@ jobs:
           $expected = [ordered]@{
             CompanyName = 'ForeverLink'
             ProductName = 'ForeverLink'
-            FileDescription = 'ForeverLink Setup and helper'
+            FileDescription = 'ForeverLink'
             FileVersion = $version
             ProductVersion = $version
             OriginalFilename = 'ForeverLinkSetup.exe'
@@ -88,8 +91,8 @@ jobs:
           $game = Join-Path $fixture 'World of Warcraft\_forever_'
           $addons = New-Item -ItemType Directory -Path (Join-Path $game 'Interface\AddOns') -Force
           $setup = (Resolve-Path .\dist\ForeverLinkSetup.exe).Path
-          & $setup --dry-run --game $game
-          if ($LASTEXITCODE -ne 0 -or (Test-Path (Join-Path $addons.FullName 'ForeverLink'))) {
+          $dry = Start-Process -Wait -PassThru -FilePath $setup -ArgumentList "--dry-run --game ""$game"""
+          if ($dry.ExitCode -ne 0 -or (Test-Path (Join-Path $addons.FullName 'ForeverLink'))) {
             throw 'Frozen dry run failed or changed the fake game.'
           }
 
@@ -114,8 +117,8 @@ jobs:
             if ($ping -ne '204') { throw 'Frozen companion never served the local guide.' }
           } finally {
             if (!$worker.HasExited) { taskkill.exe /PID $worker.Id /T /F }
-            '' | & $setup --uninstall
-            if ($LASTEXITCODE -ne 0 -or !(Test-Path $config)) { throw 'Frozen uninstall failed.' }
+            $removed = Start-Process -Wait -PassThru -FilePath $setup -ArgumentList '--uninstall'
+            if ($removed.ExitCode -ne 0 -or !(Test-Path $config)) { throw 'Frozen uninstall failed.' }
           }
 
           $capture = Join-Path $fixture 'Local Snapshot'
@@ -125,8 +128,9 @@ jobs:
           @{ wow_dir = (Join-Path $capture 'World of Warcraft\_forever_') } |
             ConvertTo-Json | Set-Content -Encoding utf8NoBOM $captureConfig
           '{"raid_dates":[]}' | Set-Content -Encoding utf8NoBOM (Join-Path $capture 'goals.json')
-          & $setup --companion --config $captureConfig --local --once --autostart-log (Join-Path $capture 'companion.log')
-          if ($LASTEXITCODE -ne 0 -or !(Test-Path (Join-Path $capture '.forever-state\latest.json'))) {
+          $captureLog = Join-Path $capture 'companion.log'
+          $captured = Start-Process -Wait -PassThru -FilePath $setup -ArgumentList "--companion --config ""$captureConfig"" --local --once --autostart-log ""$captureLog"""
+          if ($captured.ExitCode -ne 0 -or !(Test-Path (Join-Path $capture '.forever-state\latest.json'))) {
             throw 'The frozen snapshot worker did not capture the synthetic character.'
           }
       - name: Upgrade a running released helper through its real task
@@ -174,7 +178,7 @@ jobs:
             $process = Start-Process -FilePath $setup -ArgumentList "--game ""$game""" -PassThru -NoNewWindow `
               -RedirectStandardInput "$work\empty" -RedirectStandardOutput "$work\$name.out" -RedirectStandardError "$work\$name.err"
             $null = $process.Handle  # Keeps the exit code readable.
-            # A failed setup waits in its error window. The same text is on its error output.
+            # The windowed build reports unattended status through its process exit code.
             $finished = $process.WaitForExit(120000)
             Get-Content "$work\$name.out", "$work\$name.err" | Out-Host
             if ($finished) { return $process.ExitCode }
@@ -216,9 +220,17 @@ jobs:
             $before = $after
           }
 
-          # As documented: uninstall with the installed program itself.
-          '' | & $helper --uninstall
-          if ($LASTEXITCODE -ne 0) { throw 'Uninstall failed.' }
+          $entry = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ForeverLink'
+          if ($entry.Publisher -ne 'ForeverLink' -or $entry.DisplayVersion -ne $version -or $entry.UninstallString -notmatch 'ForeverLink-remove.js') {
+            throw 'Missing per-user uninstall entry.'
+          }
+          $desktop = [Environment]::GetFolderPath('DesktopDirectory')
+          if (!(Test-Path (Join-Path $desktop 'ForeverLink.lnk')) -or (Test-Path (Join-Path $desktop 'ForeverLink Pairing.lnk'))) {
+            throw 'Expected exactly one ForeverLink desktop shortcut.'
+          }
+          # The legacy silent action still removes startup without deleting settings.
+          $removed = Start-Process -Wait -PassThru -FilePath $helper -ArgumentList '--uninstall'
+          if ($removed.ExitCode -ne 0) { throw 'Uninstall failed.' }
           if (Get-Helper) { throw 'Uninstall left the helper running.' }
           if (Get-ScheduledTask 'Forever MCP Companion' -ErrorAction SilentlyContinue) { throw 'Uninstall left the task.' }
           if ((Get-Content -Raw $config) -cne $settings) { throw 'Uninstall changed the settings.' }
@@ -237,8 +249,8 @@ jobs:
             python tests/player_access.py $paths
             if ($LASTEXITCODE -ne 0) { throw "Elevated setup '$name' left files the player cannot open." }
             $null = Wait-Helper $version
-            '' | & $helper --uninstall
-            if ($LASTEXITCODE -ne 0) { throw "Uninstall after '$name' failed." }
+            $removed = Start-Process -Wait -PassThru -FilePath $helper -ArgumentList '--uninstall'
+            if ($removed.ExitCode -ne 0) { throw "Uninstall after '$name' failed." }
             Remove-Item -Recurse -Force $homePath, (Join-Path $game 'Interface\AddOns\ForeverLink')
           }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -289,6 +301,12 @@ jobs:
         env:
           SSL_CERT_FILE: /etc/ssl/cert.pem
         run: bash installer/build-macos.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: needs.plan.outputs.reuse != 'true'
+        with:
+          name: ForeverLink-macos-unsigned
+          path: dist/ForeverLink-macos-unsigned.dmg
+          if-no-files-found: error
       - name: Take the published macOS helper
         if: needs.plan.outputs.reuse == 'true'
         env:
@@ -297,6 +315,34 @@ jobs:
         run: |
           node tools/helper-release.mjs fetch ForeverLinkSetup-macos "$TAG"
           chmod +x dist/ForeverLinkSetup-macos
+      - name: Verify the operator-signed disk image
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          REUSE: ${{ needs.plan.outputs.reuse }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+          IMAGE_URL: ${{ vars.FOREVERLINK_DMG_URL }}
+          IMAGE_SHA: ${{ vars.FOREVERLINK_DMG_SHA256 }}
+          TEAM: ${{ vars.FOREVERLINK_APPLE_TEAM }}
+        run: |
+          set -euo pipefail
+          image=dist/ForeverLink-macos.dmg
+          revision=$(git rev-parse HEAD)
+          if [[ "$REUSE" == true ]]; then
+            node tools/helper-release.mjs fetch ForeverLink-macos.dmg "$TAG"
+            revision=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
+          else
+            [[ "$IMAGE_SHA" =~ ^[0-9a-f]{64}$ ]]
+            curl -q --proto '=https' --proto-redir '=https' -fsSL "${IMAGE_URL:?}" -o "$image"
+            printf '%s  %s\n' "$IMAGE_SHA" "$image" | shasum -a 256 -c
+          fi
+          bash installer/verify-macos.sh "$image" "$TEAM" "$revision"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: ForeverLink-macos-signed
+          path: dist/ForeverLink-macos.dmg
+          if-no-files-found: error
       - name: Smoke test the frozen helper
         run: |
           export PATH=/opt/homebrew/opt/node@22/bin:$PATH
@@ -306,6 +352,10 @@ jobs:
           mkdir -p "$game/Interface/AddOns" "$HOME/Desktop"
           setup="$PWD/dist/ForeverLinkSetup-macos"
           "$setup" --dry-run --game "$game"
+          if [[ -d dist/ForeverLink.app ]]; then
+            codesign --verify --deep --strict dist/ForeverLink.app
+            dist/ForeverLink.app/Contents/MacOS/ForeverLink --dry-run --game "$game"
+          fi
           test ! -e "$game/Interface/AddOns/ForeverLink"
           test ! -e "$HOME/Library"
 
@@ -339,6 +389,7 @@ jobs:
           trap - EXIT
           test -f "$config"
           test ! -e "$HOME/Desktop/ForeverLink Pairing.command"
+          test ! -e "$HOME/Desktop/ForeverLink.app"
           test ! -e "$HOME/Library/LaunchAgents/local.forever-mcp.companion.plist"
 
           capture="$fixture/Local Snapshot"
@@ -398,6 +449,9 @@ jobs:
           name: ForeverLinkSetup-macos
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
+          name: ForeverLink-macos-signed
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
           name: ForeverLink-addon
           path: addon
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
@@ -410,6 +464,7 @@ jobs:
           subject-path: |
             ForeverLinkSetup.exe
             ForeverLinkSetup-macos
+            ForeverLink-macos.dmg
       - name: Verify provenance and publish the complete release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -418,10 +473,10 @@ jobs:
           HELPER_TAG: ${{ needs.plan.outputs.tag }}
         run: |
           set -euo pipefail
-          for file in ForeverLinkSetup.exe ForeverLinkSetup-macos; do
+          for file in ForeverLinkSetup.exe ForeverLinkSetup-macos ForeverLink-macos.dmg; do
             gh attestation verify "$file" --repo "$GITHUB_REPOSITORY"               --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/helper.yml" --source-ref "refs/tags/$HELPER_TAG"
           done
-          sha256sum ForeverLinkSetup.exe ForeverLinkSetup-macos > SHA256SUMS.txt
+          sha256sum ForeverLinkSetup.exe ForeverLinkSetup-macos ForeverLink-macos.dmg > SHA256SUMS.txt
           python3 - <<'PYTHON'
           import hashlib
           import json
@@ -429,7 +484,7 @@ jobs:
           from pathlib import Path
 
           assets = {}
-          for name in ('ForeverLinkSetup.exe', 'ForeverLinkSetup-macos', 'SHA256SUMS.txt', 'ForeverLink-plugin.zip'):
+          for name in ('ForeverLinkSetup.exe', 'ForeverLinkSetup-macos', 'ForeverLink-macos.dmg', 'SHA256SUMS.txt', 'ForeverLink-plugin.zip'):
               path = Path(name)
               with path.open('rb') as stream:
                   digest = hashlib.file_digest(stream, 'sha256').hexdigest()
@@ -439,7 +494,7 @@ jobs:
           }) + '\n')
           PYTHON
 
-          files=(addon/*.zip ForeverLinkSetup.exe ForeverLinkSetup-macos SHA256SUMS.txt ForeverLink-plugin.zip helper-manifest.json)
+          files=(addon/*.zip ForeverLinkSetup.exe ForeverLinkSetup-macos ForeverLink-macos.dmg SHA256SUMS.txt ForeverLink-plugin.zip helper-manifest.json)
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft > release.json; then
             gh api "repos/$GITHUB_REPOSITORY/contents/docs/RELEASE-NOTES.md?ref=$TAG" -H 'Accept: application/vnd.github.raw+json' > release-notes.md
             awk -v head="## ${TAG#v}" '$0 == head { on = 1; next } /^## / { on = 0 } on' release-notes.md > notes.md

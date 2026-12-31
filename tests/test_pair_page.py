@@ -1087,11 +1087,12 @@ class ShortcutTests(Settings):
     def test_shortcuts_launch_the_local_helper_without_embedding_the_key(self):
         with patch('pair_page.windows_shortcut', side_effect=lambda target, args: target.write_text(str(args))) as win:
             mac = pair_page.create_shortcut(self.settings, 'darwin', self.root)
-            self.assertEqual(mac.name, 'ForeverLink Pairing.command')
+            self.assertEqual(mac.name, 'ForeverLink.app')
+            mac = mac / 'Contents/MacOS/ForeverLink'
             self.assertTrue(mac.read_bytes().startswith(b'#!/bin/sh'))
             self.assertIn('--pair-page', mac.read_text(encoding='utf-8'))
             windows = pair_page.create_shortcut(self.settings, 'win32', self.root)
-            self.assertEqual(windows.name, 'ForeverLink Pairing.lnk')
+            self.assertEqual(windows.name, 'ForeverLink.lnk')
             self.assertIn('--pair-page', win.call_args.args[1])
             linux = pair_page.create_shortcut(self.settings, 'linux', self.root)
             key = self.root / 'pair-launch.key'

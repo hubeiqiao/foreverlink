@@ -1,121 +1,58 @@
-# Set up ForeverLink on macOS
+# ForeverLink for Mac
 
-## Install from Terminal
+## Install
 
-Open **Terminal**, paste the following line, and press Return. The helper supports Apple silicon and Intel Macs. It runs without Python, Node.js, or `sudo`.
+Use the **Mac** download on [wowforeverlink.com](https://wowforeverlink.com) when **ForeverLink-macos.dmg** is available. Open the disk image and double-click **ForeverLink**. It supports Apple silicon and Intel Macs. If macOS blocks the download, stop and contact [support](mailto:support@wowforeverlink.com).
 
-```bash
-curl -fsSL https://wowforeverlink.com/mac | bash
-```
+Check the game folder. In Battle.net, click the gear next to **Play** and choose **Show in Finder**. Use **Change** to select the game folder or its **_forever_** folder.
 
-The script downloads `ForeverLinkSetup-macos` and `SHA256SUMS.txt` through `wowforeverlink.com` using a single release tag. It retries a failed download directly from GitHub. It checks the binary's SHA-256 before running it, then removes the temporary download. A matching checksum confirms the bytes match the published release manifest. Publisher identity requires a signed attestation. To verify it before running the helper, use the manual release download steps below. [ForeverLink releases](https://github.com/hubeiqiao/foreverlink/releases)
+**Install** adds the WoW addon and a helper that starts now and at sign-in. It sends your character and game data to ForeverLink Cloud. Boss fights include group names and combat numbers except on China clients. [What gets synced](https://wowforeverlink.com/data) · [Privacy policy](https://wowforeverlink.com/privacy)
 
-If setup asks for a folder, choose your World of Warcraft folder or its `_forever_` subfolder. In Battle.net, use the gear next to **Play** and choose **Show in Finder**. If setup finds multiple installs without an interactive terminal, it prints the first folder found and uses it.
+**Addon only** adds no helper. The addon alone sends nothing. If you already have a helper, it keeps its settings and continues syncing. Choose **Cancel** to leave everything unchanged.
 
-If setup asks you to restart WoW, quit the game completely, reopen it, and log in. Otherwise, log in and type `/reload`.
+Choose **Open ForeverLink** to see your characters, sync and AI connections. If WoW was open, quit it fully and reopen it. Log in and log out of your character to save. Choose **Connect** in [ChatGPT](https://chatgpt.com/plugins/plugin_asdk_app_6b19c25d84688191a7457cb7cdf257aa) or another supported AI app. Review your character before allowing access.
 
-In ChatGPT, open [ForeverLink in the plugin directory](https://chatgpt.com/plugins/plugin_asdk_app_6b19c25d84688191a7457cb7cdf257aa) and choose **Connect**. In Claude, you can upload [ForeverLink-plugin.zip](https://wowforeverlink.com/download/plugin) and click **Connect**. Other compatible AI apps can add the same server URL with OAuth.
+You can eject the disk image. Open **ForeverLink** from your desktop or **Finder → Go → Home → Applications** to return to your home page.
 
-On the ForeverLink consent page, click **Approve on this computer**. In the local ForeverLink page, check your character and WoW account folder, then click **Allow and connect**. You return to your AI app automatically.
+## Update
 
-If approval doesn’t work, or your AI is on another device, open **ForeverLink Pairing** from the desktop of the computer where you play. Click **Get pairing code**, copy the code, then go back to the consent page and paste it there. Click **Continue**, check your character, then click **Allow read access**.
-
-To switch accounts, run the installed helper with `--choose-account` and approve the new folder on the local page. Switching revokes the previous account’s assistant grants and browser links.
+Quit WoW. Open the newest disk image, double-click **ForeverLink** inside it and choose **Update**. This also moves older installations to the app while keeping matching AI connections. For just the addon, open **CurseForge → World of Warcraft → Forever → ForeverLink → Update**. Neither component updates itself. Their versions can differ.
 
 ## Play on two computers
 
-Connect your AI app on one computer, then add the other one once:
+Install ForeverLink and save your character on the other computer. Close WoW on the first computer and ask your connected AI “Is ForeverLink connected?” Open the add-computer option on the other computer and confirm the account there. AI apps on the first computer can then read characters from the second. This is one-way access. Ask the same question and choose **Remove link** to disconnect a computer.
 
-1. On the other computer, install ForeverLink from [wowforeverlink.com](https://wowforeverlink.com), start the game, log in and type `/reload`.
-2. Close the game on the first computer. Ask your AI “Is ForeverLink connected?”. The answer has a link that works once, for 30 minutes.
-3. Open the link on the other computer. Click **Approve on this computer**, then **Allow and connect**.
+## Startup and files
 
-From then on your AI reads the computer where the game is running. If it runs on neither, the newest upload answers. If it runs on both, the first computer answers unless the other was played clearly later, by at least 5 minutes. An answer from the added computer says so and names the character. Each answer comes from one computer, and their histories are not merged. You can add up to four computers.
-
-The link goes one way: AI apps connected to the first computer, now or later, can read the characters you play on the second, not the reverse.
-
-To remove it, ask your AI “Is ForeverLink connected?”. The answer has a remove link. Open it and click **Remove link**. An AI connected on either computer can give you one, and the page you see after linking has it too. Choosing another WoW account folder on either computer, or deleting its ForeverLink account, also ends the link. If your AI says a computer was added and it is not yours, use the remove link in that answer. The other computer’s ForeverLink Pairing page counts it as one connected app.
-
-## What the helper installs
-
-WoW addons run in a sandbox without network access. ForeverLink's desktop helper reads the addon's saved data and sends it to ForeverLink Cloud so your AI assistant can read it with your approval. WeakAuras Companion, the Raider.IO client, and the Warcraft Logs uploader use a similar desktop helper to bridge local game files and the web. ForeverLink is read-only with respect to gameplay. It never reads game memory or sends keystrokes. [WeakAuras Companion](https://weakauras.wtf/) · [Raider.IO client](https://raider.io/addon/) · [Warcraft Logs uploader](https://www.warcraftlogs.com/help/start)
-
-| What | Where |
-| --- | --- |
-| Addon | `_forever_/Interface/AddOns/ForeverLink` in your WoW folder. An older copy that setup replaces goes into `_forever_/Interface/ForeverLink Backups`. |
-| Helper, bundled files, configuration, and local state | `~/Library/Application Support/ForeverLink`. The helper is `ForeverLink` and settings are in `forever.config.json`. |
-| Helper log | `~/Library/Logs/forever-mcp/companion.log` |
-| Sign-in startup | `~/Library/LaunchAgents/local.forever-mcp.companion.plist`. It starts the helper now and when you sign in. |
-| Pairing shortcut | `~/Desktop/ForeverLink Pairing.command` |
-
-## Verify the download
-
-Download `ForeverLinkSetup-macos` and `SHA256SUMS.txt` from the same release. Open Terminal in that folder, run the check, and look for `ForeverLinkSetup-macos: OK`. [ForeverLink releases](https://github.com/hubeiqiao/foreverlink/releases)
-
-```bash
-grep '  ForeverLinkSetup-macos$' SHA256SUMS.txt | shasum -a 256 -c
-```
-
-For publisher provenance, authenticate the GitHub CLI and verify the signed GitHub Actions attestation against the official ForeverLink repository. [GitHub CLI attestation docs](https://cli.github.com/manual/gh_attestation_verify)
-
-```bash
-gh attestation verify ./ForeverLinkSetup-macos -R hubeiqiao/foreverlink
-```
-
-After both checks pass, run the manual download in Terminal.
-
-```bash
-chmod +x ./ForeverLinkSetup-macos
-./ForeverLinkSetup-macos
-```
-
-The helper has no Apple Developer ID signature or notarization. The Terminal install uses `curl`, which normally leaves the quarantine flag unset. This requires no changes to Gatekeeper settings. On Windows, the unsigned `.exe` may trigger SmartScreen. [Windows setup and SmartScreen](WINDOWS.md#install-foreverlinksetupexe)
+Review **ForeverLink** in **System Settings → General → Login Items & Extensions**. Its background job starts at sign-in and restarts after an exit. The app lives in your home **Applications** folder, settings in `~/Library/Application Support/ForeverLink`, and logs in `~/Library/Logs/forever-mcp`. The addon lives in `_forever_/Interface/AddOns/ForeverLink`. Changes to a synced AddOns folder also affect its other copies.
 
 ## Uninstall
 
-Delete your hosted account while the installed helper still has its owner credential. Run this in Terminal and wait for “ForeverLink Cloud account deleted.”
+Open **ForeverLink** inside the disk image and choose **Remove**. To erase the current cloud account, choose **Delete cloud account** and confirm separately before removing local settings. This disconnects its AI apps. Removing the app alone leaves cloud data in place.
 
-```bash
-"$HOME/Library/Application Support/ForeverLink/ForeverLink" --companion --delete-cloud-account
-```
-
-Then stop the helper and remove the LaunchAgent and desktop shortcut.
-
-```bash
-"$HOME/Library/Application Support/ForeverLink/ForeverLink" --uninstall
-```
-
-Exit WoW before removing local files. For complete cleanup, delete the addon folder, any ForeverLink backups you no longer need, and the files named `ForeverLink.lua` and `ForeverLink.lua.bak` in both locations below.
-
-- `_forever_/WTF/Account/<account>/SavedVariables/`
-- `_forever_/WTF/Account/<account>/<group>/<character>/SavedVariables/`
-
-Then delete `~/Library/Application Support/ForeverLink` and the helper log.
+**Remove the ForeverLink addon** and **Remove local data** are separate options, both off by default. Local data includes this installation’s settings, synced copies and log. Click **Remove** to stop the helper and remove the login item, app and desktop shortcut. WoW’s **SavedVariables**, other addons, addon backups and any original source folder stay in place.
 
 ## 简体中文
 
+当 [ForeverLink 官网](https://wowforeverlink.com/zh) 提供 **ForeverLink-macos.dmg** 时，选择 **Mac** 下载。打开磁盘映像，双击其中的 **ForeverLink**。支持 Apple 芯片和 Intel Mac。如果 macOS 拦截了文件，请停止安装并联系[客服](mailto:support@wowforeverlink.com)。
+
+核对游戏文件夹。可在战网点“开始游戏”旁的齿轮，选“在访达中显示”。点 **更改** 可选择游戏目录或其中的 **_forever_** 文件夹。
+
+点 **安装** 会安装插件和客户端。客户端会立即启动，以后每次登录电脑时自动启动，把角色和游戏数据同步到 ForeverLink 云端。首领战包含队友名字和战斗数据，国服客户端不发送这些队友信息。[查看同步内容](https://wowforeverlink.com/zh/data) · [隐私政策](https://wowforeverlink.com/zh/privacy)
+
+**仅安装插件** 不会新增客户端。插件本身不发送数据。已有客户端会按原设置继续同步。选 **取消** 不会更改安装。
+
+点 **打开 ForeverLink** 可查看角色、同步状态和已连接的 AI 应用。若游戏开着，请完全退出再重开。登录角色后返回角色选择画面即可保存。在 [ChatGPT](https://chatgpt.com/plugins/plugin_asdk_app_6b19c25d84688191a7457cb7cdf257aa) 或其他支持的 AI 应用中点 **连接**，核对角色后授权。安装后可以推出磁盘映像。以后从桌面或 **访达 → 前往 → 个人 → 应用程序** 打开 ForeverLink 即可回到主页。
+
+更新时请退出游戏，打开新版磁盘映像，双击其中的 **ForeverLink** 并选 **更新**。旧版安装也可这样迁移，匹配的 AI 连接会保留。单独更新插件可打开 **CurseForge → World of Warcraft → Forever → ForeverLink → Update**。客户端和插件版本可能不同，两者都不会自行更新。
+
+在 **系统设置 → 通用 → 登录项与扩展** 查看 ForeverLink。后台任务在登录时启动，退出后会重新启动。应用位于个人目录的“应用程序”文件夹，设置位于 `~/Library/Application Support/ForeverLink`，日志位于 `~/Library/Logs/forever-mcp`。插件位于 `_forever_/Interface/AddOns/ForeverLink`。如果使用共享插件目录，更改会同步到其他副本。
+
+卸载时打开磁盘映像内的 **ForeverLink**，选 **卸载**。如需清除当前云端账号，请在移除本地设置之前选 **删除云端账号** 并单独确认。这会断开该账号的 AI 连接。只卸载应用会保留云端数据。
+
+**移除 ForeverLink 插件** 和 **删除本地数据** 默认都不勾选。后者包括本次安装的设置、同步副本和日志。点 **卸载** 后，客户端会停止运行，登录项、应用和桌面快捷方式会被移除。游戏存档、其他插件、插件备份和原有源码目录会保留。
+
+
 ### 在两台电脑上玩
 
-先在一台电脑上连接 AI 应用，再把另一台加进来，只需一次：
-
-1. 在另一台电脑上从 [wowforeverlink.com/zh](https://wowforeverlink.com/zh) 安装 ForeverLink，启动游戏，登录角色，输入 `/reload`。
-2. 关掉第一台电脑上的游戏，问你的 AI「ForeverLink 连上了吗？」。回答里会有一个链接，只能用一次，30 分钟内有效。
-3. 在另一台电脑上打开这个链接，点「在这台电脑上批准」，再点「允许并连接」。
-
-以后游戏在哪台电脑上运行，AI 就读取哪台。两台都没开游戏时，用最新上传的那台；两台都开着时，用第一台，除非另一台明显玩得更晚（至少晚 5 分钟）。回答来自后加的电脑时，会说明并写出角色名。每次回答只来自一台电脑，两边的历史记录不会合并。最多可以加四台。
-
-关联是单向的：连接到第一台的 AI 应用，不论现在还是以后连接，都能读取你在第二台上玩的角色，反过来不行。
-
-想解除时，问你的 AI「ForeverLink 连上了吗？」，回答里会有解除链接，打开后点「解除关联」。任意一台上连接的 AI 都能给出这个链接，关联完成的页面上也有。任意一台改选别的魔兽账号文件夹，或删除它的 ForeverLink 账号，关联也会解除。如果 AI 说新关联了一台电脑，但那不是你的，请用那条回答里的解除链接。
-
-打开「终端」，粘贴 `curl -fsSL https://wowforeverlink.com/mac | bash`，按回车即可安装。脚本优先通过 wowforeverlink.com 下载同一个 GitHub Release 的ForeverLink 客户端和校验文件，核对 SHA-256 后才运行。也可以按上面的命令手动校验 SHA-256，并用 `gh attestation verify` 验证 GitHub Actions 构建来源。
-
-如果安装时魔兽世界开着，请完全退出并重开。登录要连接的角色后输入 `/reload` 保存角色。
-
-在 ChatGPT 打开 [ForeverLink 插件页](https://chatgpt.com/plugins/plugin_asdk_app_6b19c25d84688191a7457cb7cdf257aa)，点 **Connect**。Claude 也可以上传 [ForeverLink-plugin.zip](https://wowforeverlink.com/download/plugin) 后点 **Connect**。其他兼容的 AI 应用可添加同一服务器地址并选 OAuth。
-
-在 ForeverLink 授权页点 **在这台电脑上批准**。在本机 ForeverLink 页面核对角色和魔兽账号文件夹，点 **允许并连接**，会自动回到 AI。
-
-如果批准没成功，或 AI 在另一台设备上，请在玩魔兽的电脑上打开桌面的 **ForeverLink Pairing**，点 **获取配对码**。复制配对码，然后返回授权页粘贴，点 **继续**，核对角色后点 **允许读取**。
-
-魔兽插件在沙盒中运行，无法联网。ForeverLink 客户端读取插件保存的数据，连接云端，供你授权的 AI 助手读取。它不会读取游戏内存或发送按键。插件装在 `_forever_/Interface/AddOns/ForeverLink`，ForeverLink 客户端和设置放在 `~/Library/Application Support/ForeverLink`。安装会创建桌面快捷方式 **ForeverLink Pairing**，ForeverLink 客户端会在登录时启动。移除登录启动项和配对快捷方式，请运行上面 **Uninstall** 中的命令。
+在另一台电脑上安装 ForeverLink 并保存角色。关闭第一台电脑上的游戏，问已连接的 AI“ForeverLink 连上了吗？”在另一台电脑上打开添加电脑的选项并核对账号。关联后，第一台电脑连接的 AI 可以读取第二台电脑的角色。这是单向授权。要解除关联，请再问一次并选择 **解除关联**。

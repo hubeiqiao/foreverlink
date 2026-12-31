@@ -1363,8 +1363,8 @@ def desktop_folder(platform=sys.platform, home=None):
 
 def shortcut(platform=sys.platform):
     return {
-        'darwin': SHORTCUT + '.command',
-        'win32': SHORTCUT + '.lnk',
+        'darwin': 'ForeverLink.app',
+        'win32': 'ForeverLink.lnk',
     }.get(platform, 'foreverlink-pairing.desktop')
 
 
@@ -1391,37 +1391,94 @@ def windows_shortcut(path, args):
         temp.replace(path)
 
 
-def create_shortcut(config, platform=sys.platform, folder=None, *, executable=None):
+def create_shortcut(config, platform=sys.platform, folder=None, *, executable=None, previous_config=None):
     folder = Path(folder) if folder else desktop_folder(platform)
     if not folder.is_dir():
         return None
     config = Path(config).expanduser().resolve()
     launch_secret(config)
+    receipt = config.with_name('pair-shortcut.sha256')
     target = folder / shortcut(platform)
+    old = folder / ('ForeverLink Pairing.lnk' if platform == 'win32' else 'ForeverLink Pairing.command')
+
+    def digest_at(path):
+        if not path.is_symlink() and path.is_file() and path.stat().st_size == 64:
+            return path.read_bytes().decode('ascii', errors='ignore')
+        return None
+
+    previous = digest_at(receipt)
+    legacy = digest_at(Path(previous_config).with_name(receipt.name)) if previous_config else None
+
+    def owned(path):
+        return (not path.is_symlink() and path.is_file() and
+                hashlib.sha256(path.read_bytes()).hexdigest() in (previous, legacy))
+
     args = launcher_args(config, executable)
     if platform == 'win32':
+        if (target.exists() or target.is_symlink()) and not owned(target):
+            return None
         windows_shortcut(target, args)
+        digest = hashlib.sha256(target.read_bytes()).hexdigest()
     elif platform == 'darwin':
-        write_private_bytes(target, ('#!/bin/sh\nexec ' + shlex.join(args) + '\n').encode())
-        target.chmod(0o700)
+        # The signed distribution gets a Finder link. Source and legacy standalone installs
+        # need a Finder launcher of their own, so opening the shortcut never opens a shell window.
+        if target.is_dir() and not target.is_symlink():
+            remove_legacy_shortcut(folder, platform, receipts=(previous, legacy))
+        if executable and Path(executable).suffix == '.app':
+            if not target.is_symlink() and not target.exists():
+                target.symlink_to(executable, target_is_directory=True)
+            elif not target.is_symlink() or target.readlink() != Path(executable):
+                return None
+            digest = 'app'
+        else:
+            import tempfile
+            if target.exists() or target.is_symlink():
+                return None
+            launcher = ('#!/bin/sh\nexec ' + shlex.join(args) + '\n').encode()
+            info = plistlib.dumps({'CFBundleName': 'ForeverLink', 'CFBundleExecutable': 'ForeverLink',
+                                   'CFBundleIdentifier': 'com.wowforeverlink.launcher', 'CFBundlePackageType': 'APPL'})
+            with tempfile.TemporaryDirectory(dir=folder) as directory:
+                staged = Path(directory) / target.name
+                program = staged / 'Contents/MacOS/ForeverLink'
+                program.parent.mkdir(parents=True)
+                program.write_bytes(launcher)
+                program.chmod(0o700)
+                (staged / 'Contents/Info.plist').write_bytes(info)
+                staged.rename(target)
+            digest = hashlib.sha256(info + launcher).hexdigest()
     else:
         # Desktop Entry Exec uses double quotes and its own escaping, independent of a shell.
         quoted = ' '.join('"' + re.sub(r'([\"`$\\])', r'\\\1', arg.replace('%', '%%')) + '"' for arg in args)
         write_private_bytes(target, (f'[Desktop Entry]\nType=Application\nName={SHORTCUT}\nExec={quoted}\n'
                                      'Icon=web-browser\n').encode())
-    digest = hashlib.sha256(target.read_bytes()).hexdigest()
-    write_private_bytes(config.with_name('pair-shortcut.sha256'), digest.encode('ascii'))
+        digest = hashlib.sha256(target.read_bytes()).hexdigest()
+    # Only retire the old file after creating its replacement, and only with a matching receipt.
+    if platform in ('win32', 'darwin') and owned(old):
+        old.unlink()
+    write_private_bytes(receipt, digest.encode('ascii'))
     remove_legacy_shortcut(folder, platform)
     return target
 
 
-def remove_legacy_shortcut(folder, platform):
+def remove_legacy_shortcut(folder, platform, *, receipts=()):
+    if platform == 'darwin' and receipts:
+        target = folder / 'ForeverLink.app'
+        contents = target / 'Contents'
+        info, program = contents / 'Info.plist', contents / 'MacOS/ForeverLink'
+        if (not any(p.is_symlink() for p in (target, contents, info, program.parent, program)) and
+                info.is_file() and program.is_file() and
+                hashlib.sha256(info.read_bytes() + program.read_bytes()).hexdigest() in receipts):
+            program.unlink()
+            info.unlink()
+            program.parent.rmdir()
+            contents.rmdir()
+            target.rmdir()
     address = 'http://127.0.0.1:47615/'
     if platform == 'darwin':
-        path = folder / (SHORTCUT + '.webloc')
+        path = folder / 'ForeverLink Pairing.webloc'
         expected = plistlib.dumps({'URL': address})
     elif platform == 'win32':
-        path = folder / (SHORTCUT + '.url')
+        path = folder / 'ForeverLink Pairing.url'
         expected = f'[InternetShortcut]\r\nURL={address}\r\n'.encode()
     else:
         return
@@ -1433,8 +1490,26 @@ def remove_shortcut(config, platform):
     folder = desktop_folder(platform)
     target = folder / shortcut(platform)
     receipt = Path(config).with_name('pair-shortcut.sha256')
-    if target.is_file() and not target.is_symlink() and receipt.is_file() and \
-            hashlib.sha256(target.read_bytes()).hexdigest() == receipt.read_text(encoding='ascii'):
-        target.unlink()
-        receipt.unlink()
+    if receipt.is_file() and not receipt.is_symlink():
+        digest = receipt.read_text(encoding='ascii')
+        app = folder / 'ForeverLink.app'
+        if platform == 'darwin' and digest == 'app' and app.is_symlink() and \
+                app.readlink() == Path.home() / 'Applications/ForeverLink.app':
+            app.unlink()
+            receipt.unlink()
+        elif platform == 'darwin' and target.is_dir() and not target.is_symlink():
+            remove_legacy_shortcut(folder, platform, receipts=(digest,))
+            if not target.exists():
+                receipt.unlink()
+        else:
+            candidates = [target]
+            if platform == 'darwin':
+                candidates.append(folder / 'ForeverLink Pairing.command')
+            if platform == 'win32':
+                candidates.append(folder / 'ForeverLink Pairing.lnk')
+            for path in candidates:
+                if not path.is_symlink() and path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == digest:
+                    path.unlink()
+                    receipt.unlink()
+                    break
     remove_legacy_shortcut(folder, platform)

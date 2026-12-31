@@ -9,6 +9,20 @@ Cloud accepts the original workers.dev origin (`server/deploy.mjs`), checks the 
 `server/worker.mjs` checks document version 1, generation and character shape. The heartbeat's
 helper version drives Cloud pacing and update hints. It is never an authorization or quota exemption.
 
+## Desktop release handoff for maintainers
+
+The helper version comes from `data/helper-release.json`. The bundled addon uses its own TOC version. Addon-only releases reuse the original helper binaries, checksums and attestations. Changes to the catalog count as helper changes. Development builds tolerate a missing catalog while a tagged build and the signing tool reject it. None of these paths fetches program updates on players’ computers.
+
+Keep the **onefile** build. On a local Apple silicon comparison of the same universal2 analysis with Tk, onefile occupied 21 MiB as one executable. An experimental PyInstaller COLLECT build occupied 59 MiB across 458 regular files. These Mac disk sizes give no evidence about Windows startup time or antivirus behavior. Onefile extracts its runtime on launch. Onedir avoids extraction but would require a new installer, a transactional directory upgrade and a different Windows shutdown/removal path. See [PyInstaller operating modes](https://pyinstaller.org/en/stable/operating-mode.html). Windows still builds the pinned bootloader from source, uses the windowed subsystem with UPX off and retains the Defender release gate. There is no Windows certificate.
+
+The internal Windows task name stays **Forever MCP Companion**. Its registration identifies ForeverLink. The installed Windows Script Host removal launcher waits for the interactive helper to exit successfully before deleting the executable, HKCU entry and launcher. The legacy unattended uninstall action removes startup and the shortcut, preserving settings. The macOS job keeps `local.forever-mcp.companion` and is associated with `com.wowforeverlink.ForeverLink`. Its executable must remain **inside** the installed signed bundle. Matching owner settings are migrated before the old launch job is replaced. Original source folders and game saves are never recursively uninstalled.
+
+### Mac signing and delivery
+
+CI produces **ForeverLink-macos-unsigned.dmg** for testing and retains **ForeverLinkSetup-macos** for the existing download script. The unsigned artifact is never a release input. Build a signed image on a Mac using the exact clean release commit, the pinned universal2 Python, an installed Developer ID Application identity and an existing notarytool keychain profile. The release operator runs `tools/sign-macos.sh` with the full identity including Team ID as the first argument and the profile name as the second. The script rebuilds to sign embedded binaries before archival, signs the app with hardened runtime, notarizes and staples the app, then signs, notarizes, staples and verifies the disk image. This CPython build needs neither JIT nor relaxed library validation. [PyInstaller signing](https://pyinstaller.org/en/stable/feature-notes.html#macos-binary-code-signing)
+
+Before tagging a new helper, stage **dist/ForeverLink-macos.dmg** at an HTTPS location accessible to the runner. Configure the repository variables **FOREVERLINK_DMG_URL**, **FOREVERLINK_DMG_SHA256** (lowercase digest printed by the signing tool) and **FOREVERLINK_APPLE_TEAM**. No signing credentials go to CI. The Mac job checks the digest, both Developer ID signatures and Team IDs, both stapled tickets, Gatekeeper, universal slices, bundle ID, helper version and exact source revision. Missing or mismatched inputs stop the release. Only the verified **ForeverLink-macos-signed** artifact enters attestation, checksums and the release manifest. Addon-only tags fetch that same DMG from the helper’s immutable release and verify it against the original commit.
+
 ## Cloud upload compatibility through 0.4.46
 
 The desktop helper has its own UTC clock and byte counter. In the frozen

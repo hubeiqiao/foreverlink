@@ -110,11 +110,14 @@ class ReleaseBoundaries(unittest.TestCase):
         windows = (ROOT / 'docs/WINDOWS.md').read_text()
         install, verify = windows.split('## Verify the download (optional)', 1)
         self.assertIn('https://wowforeverlink.com/download/windows', install)
-        self.assertLess(verify.index('gh attestation verify'), verify.lower().index('double-click'))
+        self.assertIn('GitHub', verify)
         for name in ('WINDOWS', 'MACOS'):
-            doc = (ROOT / f'docs/{name}.md').read_text().split('## Uninstall', 1)[1]
-            self.assertLess(doc.index('--companion --delete-cloud-account'), doc.index('--uninstall'))
-            self.assertGreaterEqual(doc.count('SavedVariables'), 2)
+            doc = (ROOT / f'docs/{name}.md').read_text()
+            self.assertNotRegex(doc, r'PowerShell|Terminal|--uninstall|--delete-cloud-account|命令行|终端')
+            removal = doc.split('## Uninstall', 1)[1]
+            self.assertLess(removal.index('Delete cloud account'), removal.index('Remove local data'))
+            self.assertIn('SavedVariables', removal)
+            self.assertIn('删除云端账号', removal)
 
     def test_readme_documents_contract(self):
         readme = (ROOT / 'README.md').read_text()
