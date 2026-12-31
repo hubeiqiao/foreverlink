@@ -1109,7 +1109,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(403)
             try:  # Opens the removal window. Nothing is removed until the player confirms there.
                 processes.run(['/usr/bin/open', '-n', str(home_page.mac_app()), '--args', '--remove'], check=True,
-                              capture_output=True, timeout=15)
+                              capture_output=True, timeout=15, env=processes.fresh_env())
             except (OSError, subprocess.SubprocessError):
                 session['home_error'] = self.path
             return self.send(303, headers={'Location': '/'})

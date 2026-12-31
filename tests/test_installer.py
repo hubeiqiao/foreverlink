@@ -605,6 +605,16 @@ class InstallerTest(unittest.TestCase):
             window.assert_called_once()
             self.assertEqual(list(self.root.iterdir()), [])
 
+    def test_app_window_can_open_the_app_again(self):
+        """The window outlives the process that started it, and hands its environment to the app it opens again."""
+        from installer import setup_page
+        (self.root / 'ForeverLinkWindow').touch()
+        with patch.object(setup_page.sys, 'platform', 'darwin'), patch.object(setup_page.sys, 'frozen', True, create=True), \
+                patch.object(setup_page.sys, 'executable', str(self.root / 'ForeverLink')), \
+                patch.object(setup_page.subprocess, 'Popen') as popen:
+            setup_page.app_window('http://127.0.0.1/')
+        self.assertEqual(popen.call_args.kwargs['env']['PYINSTALLER_RESET_ENVIRONMENT'], '1')
+
     def setup_page(self, *, remove=False, installed=False, **api):
         """The installer page and its server, with every installer step replaced."""
         from installer import setup_page

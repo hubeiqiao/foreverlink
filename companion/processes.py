@@ -30,6 +30,12 @@ def run(args, **options):
     return subprocess.run(args, **hidden(options))
 
 
+def fresh_env():
+    """A copy of the app that this one starts unpacks itself. Otherwise it uses this one's temporary folder, which is
+    deleted when this one ends."""
+    return {**os.environ, 'PYINSTALLER_RESET_ENVIRONMENT': '1'}
+
+
 def launch_window(args, **options):
     """A player-requested native GUI must stay visible even when started from the scheduler."""
     return subprocess.Popen(args, **options)
