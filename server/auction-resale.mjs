@@ -1,5 +1,6 @@
 // A scan can have more units than its saved price levels. Only the original
 // levels tell us what clearing a price costs. Craft quotes floor them at p25.
+import {bulkMarket, houseDemand, itemLimit, sizeBulk, sliding, weekLow} from './auction-bulk.mjs'
 import {afterCut} from './auction-deposits.mjs'
 import {MIN_SALES_PER_DAY, THIN_UNITS, median, round2, weekHistory} from './auction-economics.mjs'
 import {EVIDENCE_WEIGHT, EXIT_DROP, HOLD_DAYS, THIN_LISTINGS} from './auction-flips.mjs'
@@ -13,7 +14,9 @@ const MAX_NEAR = 5
 
 // Size a prefix of the book, paying the actual price of each unit. Revisit all
 // limits after earlier purchases: a smaller purse can change which level wins.
-function sizeLot({limits, house, deposit, loss, vendor, salesPerDay}, cash) {
+function sizeLot(candidate, cash) {
+  if (candidate.demand) return sizeBulk(candidate, cash)
+  const {limits, house, deposit, loss, vendor, salesPerDay} = candidate
   let best = null, watchAt = 0
   for (const {price, count, priorUnits, priorCost, sellAt, instant} of limits) {
     const proceeds = afterCut(sellAt, house) - loss
@@ -38,43 +41,58 @@ function sizeLot({limits, house, deposit, loss, vendor, salesPerDay}, cash) {
   return {best, watchAt}
 }
 
-// The hourly snapshot has no listing depth. A scan of the last three hours keeps its levels while the snapshot agrees:
+// For legacy summaries without levels, keep a scan under three hours old while the snapshot agrees:
 // levels under its lowest price are sold. Sellers undercut each other by a little all day.
 // Only a new low more than 5% cheaper means the price is still falling.
 const UNDERCUT = 0.05
-function confirmedScan({quote, older, levels}) {
-  if (quote.source !== PUBLIC_AUCTION_SOURCE) return {q: quote, levels}
-  if (!older || older.estimate || !levels?.length || older.ageSeconds * 1000 >= AUCTION_STALE) return {q: quote}
+function confirmedScan({quote, older, prior, levels, publicLevels, publicBook, assumed, scanKind}) {
+  if (quote.source === PUBLIC_AUCTION_SOURCE && !assumed && publicLevels?.length)
+    return {q: quote, levels: publicLevels, recheck: true}
+  if (quote.source !== PUBLIC_AUCTION_SOURCE && !quote.estimate) return {q: quote, levels}
+  older = prior ?? older
+  if (publicBook && !publicBook.stale && (!older || older.estimate || publicBook.ageSeconds < older.ageSeconds)) {
+    older = publicBook
+    levels = publicLevels
+  }
+  if (assumed || !older || older.estimate || !levels?.length || !(older.ageSeconds >= 0 && older.ageSeconds * 1000 < AUCTION_STALE))
+    return {q: quote, missing: assumed ? 'assumed_house' : older && !older.estimate && levels?.length ? 'old_scan' : scanKind ?? 'public_only'}
   if (quote.low < older.low * (1 - UNDERCUT)) return {code: 'price_still_falling'}
   const left = levels.filter(([price]) => price >= quote.low)
   if (!left.length) return {code: 'cheap_listings_gone'}
   const gone = levels.reduce((sum, [price, units]) => sum + (price < quote.low ? units : 0), 0)
+  if (left.reduce((n, [, units]) => n + units, 0) > quote.totalUnits) return {code: 'depth_changed'}
   return {q: {...older, low: left[0][0], copper: Math.max(older.copper, left[0][0]), totalUnits: older.totalUnits - gone, listings: quote.listings,
-    hourly: quote.hourly, left: quote.left, supply: quote.totalUnits}, levels: left, recheck: true}
+    hourly: quote.hourly, left: quote.left, usualLeftPerDay: quote.usualLeftPerDay, stockDrop: quote.stockDrop, removals: quote.removals, supply: quote.totalUnits}, levels: left, recheck: true}
 }
 
-export function sameHouseResale({items, reserved = new Set(), quotes, assess, facts, cash, changedOn, name, now, batch, considerSlow, zh = false}) {
+export function sameHouseResale({items, own, reserved = new Set(), quotes, assess, facts, cash, changedOn, name, now, batch, considerSlow, zh = false}) {
   const passed = [], misses = [], rejectedCounts = {}, rows = []
+  const bulk = [], noDepthByCause = {}
   const screened = new Set(), history = new Set(), evidence = new Set(), depth = new Set(), priced = new Set()
   const reject = code => { rejectedCounts[code] = (rejectedCounts[code] ?? 0) + 1 }
   const evaluate = (item, house) => {
     const view = quotes(item, house), {days, dailyLows, disagreement} = view
     if (!view.quote) return
     priced.add(house)
-    const {q, levels, recheck, code} = confirmedScan(view), day = view.day
+    const {q, levels, recheck, code, missing} = confirmedScan(view), day = view.day
     if (code) {
       depth.add(house)
       if (!reserved.has(item)) reject(code)
       return
     }
-    const real = q.source !== PUBLIC_AUCTION_SOURCE && !q.estimate && levels?.length
+    const real = !q.estimate && levels?.length
     if (real) depth.add(house)
     if (reserved.has(item)) return
-    if (!real) return reject('no_depth')
+    if (!real) {
+      const cause = missing ?? 'missing_levels'
+      noDepthByCause[cause] = (noDepthByCause[cause] ?? 0) + 1
+      return reject('no_depth')
+    }
     screened.add(item)
     if (q.stale) return reject('stale_price')
-    if (disagreement) return reject('source_disagreement')
-    if (q.bait) return reject('bait_listing')
+    if (disagreement || view.assumed) return reject('source_disagreement')
+    if (q.bait || (levels[0][1] <= 2 && levels[0][0] * 2 <= levels[1]?.[0])) return reject('bait_listing')
+    if (levels[0][0] !== q.low) return reject('invalid_depth')
     if (q.totalUnits < THIN_UNITS || (q.listings != null && q.listings < THIN_LISTINGS) || q.warnings?.includes('insufficient_depth')) return reject('thin_market')
     if (!days || days.length < 3) return reject('no_week_of_prices')
     const price = dailyLows ? q.low : q.copper
@@ -85,6 +103,8 @@ export function sameHouseResale({items, reserved = new Set(), quotes, assess, fa
     const falling = recent[0] > recent[1] && recent[1] > recent[2]
     if (falling && recent[2] > price) return reject('slide')
     if (medianUnits != null && Math.max(q.totalUnits, q.supply ?? 0) > 1.5 * medianUnits) return reject('supply_flood')
+    const commodity = bulkMarket(view)
+    if (commodity && sliding(view.history?.hourly)) return reject('slide')
     const normal = Math.floor(Math.min(medianCopper, median(recent)))
     const low = levels[0][0]
     if (afterCut(normal, house) <= low) return reject('no_margin')
@@ -94,7 +114,7 @@ export function sameHouseResale({items, reserved = new Set(), quotes, assess, fa
     let priorCost = 0, priorUnits = 0, unknown = false, cheaper = false
     for (let i = 0; i < levels.length; i++) {
       const [price, count] = levels[i], next = levels[i + 1]?.[0]
-      if (!(price > 0 && count > 0) || next <= price || priorUnits + count > q.totalUnits) return reject('invalid_depth')
+      if (!(Number.isFinite(price) && price > 0 && Number.isSafeInteger(count) && count > 0) || next <= price || priorUnits + count > q.totalUnits) return reject('invalid_depth')
       if (next == null && priorUnits + count < q.totalUnits) {
         unknown = true
         break
@@ -120,10 +140,33 @@ export function sameHouseResale({items, reserved = new Set(), quotes, assess, fa
       return reject('slow_market')
     }
     evidence.add(item)
-    if (salesPerDay * HOLD_DAYS < 1) return reject('slow_for_you')
+    const bulkOrder = commodity && salesBasis !== 'own_sales'
+    if (!bulkOrder && salesPerDay * HOLD_DAYS < 1) return reject('slow_for_you')
     if (cash == null) return reject('gold_unknown')
     const {depositCopper: deposit, expectedDepositLossCopper: loss} = quote
     if (deposit == null || loss == null) return reject('unknown_deposit')
+    if (bulkOrder) {
+      const demand = houseDemand(view, liquidity, own?.byHouse[house]?.[item]?.open)
+      if (!demand) return reject('no_house_flow')
+      if (!demand.cap) return reject('stock_covers_demand')
+      if (medianUnits == null) return reject('unknown_supply')
+      if (levels.length === 1) return reject('no_margin')
+      if (demand.dailySales * 7 < q.totalUnits) return reject('heavy_supply')
+      if (view.quote.low < levels[0][0]) return reject('unknown_queue')
+      const supported = earlier.map(r => r[1]).sort((a, b) => b - a)[2]
+      // A regional ceiling or a quieter recent day can increase expected relists.
+      const relistLoss = deposit * Math.max(0, Math.max(q.totalUnits, q.supply ?? 0) / demand.dailySales - 1)
+      const candidate = {item, house, low, levels, demand, deposit, loss: Math.max(loss, relistLoss), itemBudget: itemLimit(cash), vendorBuy,
+        normal: Math.min(normal, supported), lowWeek: weekLow(view, now),
+        check: [pace === 'region_best_case' && pace, 'recheck_price'].filter(Boolean).join(', ')}
+      const {best, code} = sizeBulk(candidate, cash)
+      if (!best) {
+        if (code === 'over_budget') batch?.limit('budget')
+        return reject(code)
+      }
+      passed.push({candidate, best, score: best.profitTotal * EVIDENCE_WEIGHT[salesBasis]})
+      return
+    }
     // A lower low can itself trigger a slide or the scan's bait guard. Such a
     // price is not a useful watch point, even if the arithmetic would pass.
     const candidate = {item, house, low, normal, limits, deposit, loss, salesPerDay, shareBasis: liquidity.shareBasis,
@@ -145,18 +188,28 @@ export function sameHouseResale({items, reserved = new Set(), quotes, assess, fa
   // The display limit is not a spending limit. Reserve and total every funded
   // lot, and show the highest-ranked ten without repeating names for the rest.
   const fundedItems = new Set(), profits = []
+  const bulkSpend = new Map()
   let remainingCopper = cash
   for (const {candidate, best} of passed) {
     const {item, house, normal, check} = candidate
+    if (candidate.demand) candidate.itemBudget -= bulkSpend.get(item) ?? 0
     const sized = remainingCopper === cash ? {best} : sizeLot(candidate, remainingCopper)
     if (!sized.best) {
-      miss(candidate, sized.watchAt, remainingCopper)
+      if (sized.code === 'over_budget') batch?.limit('budget')
+      if (sized.code) reject(sized.code)
+      else miss(candidate, sized.watchAt, remainingCopper)
       continue
     }
     const lot = sized.best
     const scenario = batch?.trade({item, buyHouse: house, sellHouse: house, kind: 'resale', units: lot.units,
       buyPrice: lot.buyUpTo, spendCopper: lot.cash - lot.units * candidate.deposit, deposit: candidate.deposit, loss: candidate.loss})
-    if (scenario?.profitLow < 0) {
+    // The standard historical scenario excludes today's current quote. A bulk
+    // buyer could have to exit at this very dip, even if no earlier low did.
+    if (lot.detail && scenario && lot.detail.weekLow < scenario.low) {
+      scenario.low = lot.detail.weekLow
+      scenario.profitLow = lot.detail.profitAtWeekLow
+    }
+    if (!candidate.demand && scenario?.profitLow < 0) {
       const first = candidate.limits[0]
       batch.bet({...batch.trade({item, buyHouse: house, sellHouse: house, kind: 'resale', units: 1,
         buyPrice: first.price, deposit: candidate.deposit, loss: candidate.loss}), sellAt: first.sellAt})
@@ -165,27 +218,28 @@ export function sameHouseResale({items, reserved = new Set(), quotes, assess, fa
     }
     if (lot.limit) batch?.limit(lot.limit)
     batch?.fund(scenario, lot.daysToSell, candidate.shareBasis)
+    if (candidate.demand) bulkSpend.set(item, (bulkSpend.get(item) ?? 0) + lot.cash)
     remainingCopper -= lot.cash
     fundedItems.add(item)
     profits.push(daily(lot.profitTotal, lot.daysToSell))
     if (rows.length >= MAX_ROWS) continue
-    rows.push([item, name(item), house, lot.buyUpTo, lot.units, lot.cash, lot.sellAt, normal, lot.netEach,
+    if (lot.detail) bulk.push({item, house, ...lot.detail})
+    rows.push([item, [...(name(item) || String(item))].slice(0, 40).join(''), house, lot.buyUpTo, lot.units, lot.cash, lot.sellAt, normal, lot.netEach,
       lot.profitTotal, lot.daysToSell, lot.stopAt, lot.kind, check])
   }
   const nearest = misses.sort((a, b) => b.watchAt / b.low - a.watchAt / a.low || a.item - b.item)
-    .slice(0, MAX_NEAR).map(r => ({...r, name: name(r.item)}))
+    .slice(0, MAX_NEAR).map(r => ({...r, name: [...(name(r.item) || String(r.item))].slice(0, 40).join('')}))
   const unavailable = {}
   for (const house of houses) if (!depth.has(house)) unavailable[house] = priced.has(house)
     ? (zh ? '未知。只有汇总价，没有各档数量。' : 'Unknown. Summary prices have no real listing depth.')
     : (zh ? '未知。没有价格。' : 'Unknown. No prices.')
-  return {remainingCopper, fundedItems, resale: {columns, rows, rejectedCounts, nearest, unavailable, funded: profits.length,
+  return {remainingCopper, fundedItems, resale: {columns, rows, rejectedCounts, noDepthByCause, ...(bulk.length && {bulk}), nearest, unavailable, funded: profits.length,
     ...(screened.size && cash != null ? {profitPerDay: sum(profits)}
       : {profitPerDay: null, why: cash == null ? 'The gold on hand is unknown.' : 'No scan with listing depth.'}),
     screened: screened.size, withWeek: history.size, withSales: evidence.size},
     resaleRules: 'Copper. Top 10 by evidence-weighted profit. Count all funded lots once at most per day. Cash includes deposits. ' +
       'Normal is the lower 7/3-day median. Instant undercuts below normal. Recovery bets on a rebound. Skip slides, supply floods and recent changes. ' +
-      'Size for 3 days of sales and at most 5% loss at stopAt. Check region_best_case first. recheck_price: listings come from a scan older than the latest hourly prices, so look before buying. watchAt assumes unchanged supply and demand. ' +
-      'Counts are distinct items with depth, enough history, then potentially profitable dips with sales evidence.'}
+      'Bulk includes cheaper units ahead in 10% of estimated daily house sales, capped by regional sales and 5% of cash per item. Check the weekly downside. Other lots use 3 days of personal sales. Recheck prices before buying.'}
 }
 
 // A fast sale does not prove that a second cheap lot will appear the same day.
@@ -214,6 +268,6 @@ export function goldPerDay({budget, crossHouse, resale, slowLots, vendor, remain
       slowLots?.why,
       target && (zh ? '这些批次不一定每天都有，无法推算达标时间。' : 'These batches may not recur, so there is no goal date.')
     ].filter(Boolean).join(' ')} : {}),
-    say: zh ? '这只是所列批次按所示价格全部卖出时的每日净利（铜）。批量取得保守，所以不是市场上限，也不能用来推算多久达标。切勿把目标拆成虚构的分类收入。' :
-      'Net copper/day of the listed batches if all sell at the prices shown. The batches are small by design, so this is not the most the market allows. Never work out the days to a goal from it. Never split a goal into invented category amounts.'}
+    say: zh ? '这只是所列批次按所示价格全部卖出时的每日净利（铜）。不是市场上限，也不能用来推算多久达标。切勿把目标拆成虚构的分类收入。' :
+      'Net copper/day of the listed batches if all sell at the prices shown. This is not the most the market allows. Never work out the days to a goal from it. Never split a goal into invented category amounts.'}
 }

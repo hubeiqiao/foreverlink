@@ -16,6 +16,7 @@ import {auctionCashFlow} from './ledger.mjs'
 import {auctionBatch} from './auction-batch.mjs'
 import {crossHouseFlips} from './auction-flips.mjs'
 import {slowLotScreen} from './auction-slow-lots.mjs'
+import {disenchantScreen, enchanterOf, SHARD} from './auction-disenchant.mjs'
 import {goldPerDay, sameHouseResale} from './auction-resale.mjs'
 import {PUBLIC_AUCTION_SOURCE, SELL_ITEM_LIMIT, validAuctionItem} from './public-auctions.mjs'
 import {herbs, priceEvents, recipeKey, reviewRecipes} from './market-impact.mjs'
@@ -31,7 +32,7 @@ import {auctionBids, completedSummary, lockoutDetails, newerCounts, questDetails
 import {legacyChallengeProgress} from './legacy-challenges.mjs'
 import {auctionDeposit, depositNote, saleCutPercent} from './auction-deposits.mjs'
 import {DELIVERY_DELAY, outcomeAt, attributeResults, atRecentPrice, dailyDrops, expectedSales, listingUnitPrice, openListings, ownOutcomes, recentChange, round2, salesPace, UNCOUNTED_DAILY_CAP, weekStats} from './auction-economics.mjs'
-import {dailySeries, depthPrice, market as houseMarket, masterChef, newestQuotes, priceSources, sellRecommendations, weeklyOutcomes} from './sell-recommendations.mjs'
+import {dailySeries, depthPrice, market as houseMarket, masterChef, newestQuotes, priceSources, publicPrice, sellRecommendations, weeklyOutcomes} from './sell-recommendations.mjs'
 import {canTrade, cooldownKey, craftLimit} from './feasibility.mjs'
 import {spellEstimates} from './spell-damage.mjs'
 import {pricedStation, requiredNames, stationNote, stationOf, stationShare, stationTotal} from './stations.mjs'
@@ -2053,7 +2054,7 @@ const flipBooks = (c, snapshot, snapChar, now, wanted) => {
 }
 
 // Prioritize items seen at both houses.
-export function flipItems(live, snapshot, args, now) {
+export function flipItems(live, snapshot, args, now, enchanting = false) {
   const [, c] = pickCharacter(live, args, snapshot)
   const snapChar = snapshot?.characters?.find(x => x.id === args.id) ?? snapshot?.characters?.[0]
   const facts = vendorFacts(c, snapChar, snapshot)
@@ -2066,7 +2067,7 @@ export function flipItems(live, snapshot, args, now) {
     const station = stationOf(r)
     return [r.item, ...(r.mats ?? []).map(m => m[0]), station?.item, ...(station?.mats ?? []).map(m => m[0])]
   })
-  return [...new Set([...inputs, ...both, ...either, ...vendor])].filter(validAuctionItem).slice(0, SELL_ITEM_LIMIT)
+  return [...new Set([...(enchanting ? [SHARD] : []), ...inputs, ...both, ...either, ...vendor])].filter(validAuctionItem).slice(0, SELL_ITEM_LIMIT)
 }
 
 function vendorFlips(live, snapshot, args, now, db, reference, news, context) {
@@ -2118,6 +2119,13 @@ function vendorFlips(live, snapshot, args, now, db, reference, news, context) {
       ...(gone ? {goneSinceScan: gone} : {}), items: rank(items)}
   }
 
+  // A quick scan can be newer than the other saved copy of the same house.
+  // Retain the older listing book only for confirmation against a newer low.
+  const priorBooks = {}
+  for (const house of ['faction', 'neutral']) {
+    const saved = savedFullScan(snapshot, snapChar, house), liveScan = c?.sections?.[scanKey(house)]?.data
+    if (saved && liveScan) priorBooks[house] = scanPrices(liveScanWins(liveScan.at, saved.at) ? saved : liveScan, house, now)
+  }
   const used = new Map()
   const quotes = (item, house) => {
     const key = house + item
@@ -2125,10 +2133,21 @@ function vendorFlips(live, snapshot, args, now, db, reference, news, context) {
     const scan = scans.books[house][item]
     const quote = price(item, house), older = depthPrice(scan, house)
     const assumed = quote?.source === PUBLIC_AUCTION_SOURCE && byHouse.get(house)?.selection === 'assumed'
-    const view = {quote, older, assumed, levels: scan?.depth, ...dailySeries(own, byHouse.get(house), item, house, quote),
+    const market = byHouse.get(house)
+    const trusted = market && market.selection !== 'assumed' && market.ownScanAgrees !== false
+    const prior = (scan && (!older || older.estimate)) && priorBooks[house]?.[item]
+    const publicLevels = trusted && market.depth?.[item]
+    const publicBook = publicLevels?.length && quote?.estimate && publicPrice(market, item, nowMs)
+    const listing = prior?.unitsAtLowest > 0 ? prior : scan
+    const levels = listing?.depth?.length ? listing.depth : listing?.unitsAtLowest > 0 ? [[listing.copper, listing.unitsAtLowest]] : []
+    const view = {quote, older, assumed, levels, ...(prior && {prior: depthPrice(prior, house)}),
+      scanKind: scan?.estimate ? 'quick_scan' : scan?.kind, gear: !!db?.gear?.items?.[item],
+      ...(trusted && {history: market.history?.[item], marketAge: nowMs - market.observedAt,
+        publicBook, publicLevels, summary: market.current[item]}),
+      ...dailySeries(own, market, item, house, quote),
       day: quote ? dayOf(Date.parse(quote.seen) / 1000) : null,
       // A wide gap to the player's own scan of the last day means two houses were mixed up, or one of the two is bait.
-      disagreement: books[house][item]?.comparison === 'source_disagreement' ||
+      disagreement: market?.ownScanAgrees === false || books[house][item]?.comparison === 'source_disagreement' ||
         !!(quote && older && quote.source !== older.source && older.ageSeconds < DAY && differs(quote, older))}
     used.set(key, view)
     return view
@@ -2186,9 +2205,10 @@ function vendorFlips(live, snapshot, args, now, db, reference, news, context) {
     warnings: vendorWarnings(p), recommendBuy: !vendorWarnings(p).length && !!p.product.vendorObserved && !reserved.has(p.product.item)}))
   const buyAndVendor = list(books.faction, 'faction'), buyAtNeutralAndVendor = list(books.neutral, 'neutral')
   for (const row of flips.crossHouse ?? []) if (row.recommendBuy) reserved.add(row.item)
-  const {resale, resaleRules, remainingCopper, fundedItems} = sameHouseResale({batch, items, quotes, assess, facts, reserved, considerSlow: slow.considerSlow,
+  const {resale, resaleRules, remainingCopper, fundedItems} = sameHouseResale({batch, items, quotes, assess, facts, reserved, own, considerSlow: slow.considerSlow,
     cash: flips.remainingCopper, changedOn, name: itemName, now, zh: zh(args)})
   for (const item of fundedItems) reserved.add(item)
+  for (const row of resale.bulk ?? []) if (row.basis === 'region_cap') reference?.soldPerDay(row.item)
   const stockStep = (zh(args) ? '在售金额未知。请查看阵营和中立两边的拍卖列表。' :
     'Outstanding listing value is unknown. Check your own auctions at both houses.') + steps('own_auctions')
   const changesChecked = (news?.checkedAt || news?.marketCheckedAt) && !news.marketUnavailable
@@ -2209,6 +2229,11 @@ function vendorFlips(live, snapshot, args, now, db, reference, news, context) {
   }
   if (resale.why) resale.why += remainingCopper == null ? readAgain(c) : scanMarks(c)
   for (const house of Object.keys(resale.unavailable)) resale.unavailable[house] += scanMarks(c, [house])
+  const enchanter = context?.enchanter || enchanterOf(id, snapshot, live, context?.identity)
+  const disenchant = enchanter && disenchantScreen({enchanter, items, quotes, assess, facts, db, own, reserved,
+    changedOn, cash: flips.remainingCopper, name: itemName, now, zh: zh(args)})
+  if (disenchant?.basis === 'region_cap') reference?.soldPerDay(SHARD)
+  if (disenchant?.spendCopper) flips.remainingCopper -= disenchant.spendCopper
   const consumed = new Map()
   const vendor = [...buyAndVendor.items, ...buyAtNeutralAndVendor.items, ...crafts]
   for (const row of vendor) {
@@ -2238,7 +2263,7 @@ function vendorFlips(live, snapshot, args, now, db, reference, news, context) {
   }
   const combinedPlan = batch.summary(budget, flips.remainingCopper, budget.onHandCopper == null ? readAgain(c) : scanMarks(c), args.offset)
   const flow = auctionCashFlow(snapChar?.context ?? {}, c, now, daily.total, zh(args))
-  return {goldPerDay: daily, auctionCashFlow: flow, batchLimits: batch.limits, combinedPlan, slowLots, resale, resaleRules, character: id, buyAndVendor, buyAtNeutralAndVendor, craftReserveCopper: budget.totalCashCopper == null ? null :
+  return {goldPerDay: daily, auctionCashFlow: flow, batchLimits: batch.limits, combinedPlan, slowLots, resale, resaleRules, ...(disenchant && {disenchant}), character: id, buyAndVendor, buyAtNeutralAndVendor, craftReserveCopper: budget.totalCashCopper == null ? null :
       budget.totalCashCopper + budget.depositCopper + budget.trialReserveCopper + (budget.repairCopper ?? 0),
     sellGuidance, priceSources: priceSources(markets, {...scans, scanProblem: scanProblem(c), scanSteps: scanMarks(c)}, nowMs, {requested: !!context?.auctionMarkets, late: markets.late}),
     ...flips, craftAndVendor: uncosted ? null : crafts,

@@ -85,6 +85,7 @@ export function auctionBatch({quotes, zh, name, own}) {
     houseDemand: zh ? '按全行约一天的预计销量备货。' : 'Size for one day of estimated house sales.',
     sameEffect: zh ? '没有独立需求和至少13天低价记录时，同效果只选一道菜。' : 'One dish per effect group unless separate demand and at least 13 daily lows support more.',
     station: zh ? '按近期最低价售出这一批也无法收回制作台成本。' : 'At the recent low, this batch cannot cover the station cost.',
+    bulk: zh ? '计入排在前面的低价库存，按本行估计日销量的10%备货。' : 'Bulk lots and cheaper stock ahead share 10% of estimated daily house sales.',
     budget: zh ? '可用金币或单品、品类预算限制了购买量。' : 'Available cash or the item or category budget limited purchases.',
     risk: zh ? '可能的滞销损失限制了购买量。' : 'Risk of unsold stock limited purchases.',
     supply: zh ? '可买的材料或商品数量有限。' : 'Available materials or listings limited purchases.',

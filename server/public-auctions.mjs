@@ -426,9 +426,10 @@ export async function summarizeAuctions(sources, previous, elapsed, salt) {
       removed.set(item, row)
     }
   }
-  const summaries = new Map()
+  const summaries = new Map(), depth = new Map()
   for (const [item, {quantity, count, priced, commodity}] of items) {
     const prices = [...priced].sort((a, b) => a[0] - b[0])
+    if (prices.length) depth.set(item, prices.slice(0, 5))
     const volume = prices.reduce((sum, [, amount]) => sum + amount, 0)
     let cumulative = 0, p25 = null, median = null
     for (const [price, amount] of prices) {
@@ -442,7 +443,7 @@ export async function summarizeAuctions(sources, previous, elapsed, salt) {
   for (const [item, {quantity, commodity}] of removed) {
     if (!summaries.has(item)) summaries.set(item, [null, null, null, 0, 0, quantity, commodity])
   }
-  return {items: summaries, diffRows}
+  return {items: summaries, diffRows, depth}
 }
 
 export function unpackAuctionSummary([minUnitPrice, p25, median, totalQuantity, listingCount, removedQuantity, commodity]) {

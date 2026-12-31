@@ -200,6 +200,7 @@ export class PublicAuctionMarket extends DurableObject {
     const cached = kv.get('diff')
     if (cached?.at <= now - AUCTION_MAX_AGE) {
       for (let i = 0; i < cached.shards; i++) kv.delete('diff:' + i)
+      for (let i = 0; i < (cached.depthShards ?? 0); i++) kv.delete('depth:' + i)
       kv.delete('diff')
     }
   }
@@ -252,7 +253,7 @@ export class PublicAuctionMarket extends DurableObject {
         for (let i = 0; i < (cached?.shards ?? 0); i++) yield* JSON.parse(kv.get('diff:' + i))
       }
       const salt = kv.get('salt') ?? crypto.randomUUID()
-      const {items, diffRows} = await summarizeAuctions(results.map(result => result.rows), previous(), elapsed, salt)
+      const {items, diffRows, depth} = await summarizeAuctions(results.map(result => result.rows), previous(), elapsed, salt)
       // Keep the lowest observed listing and measured removals when the
       // closing snapshot replaces an earlier one. Index 7 stays internal.
       const previousDay = new Map()
@@ -263,6 +264,8 @@ export class PublicAuctionMarket extends DurableObject {
       rollupAuctionDay(items, previousDay, observed - (last?.observed ?? observed))
       const summary = packAuctionRows([...items].sort(([a], [b]) => a - b), 256)
       const diff = packAuctionRows(diffRows, 12_000)
+      // Keep exact buyout levels only for the latest snapshot, outside the historical summaries.
+      const books = packAuctionRows(depth, 12000)
       if (await storage.getAlarm() === null) await storage.setAlarm(fetched + AUCTION_DAY)
       this.#dayLeft = null
       storage.transactionSync(() => {
@@ -273,7 +276,9 @@ export class PublicAuctionMarket extends DurableObject {
         for (const {first, last, json} of summary) sql.exec('INSERT INTO auction_summaries VALUES (?, ?, ?, ?)', observed, first, last, json)
         for (const [i, shard] of diff.entries()) kv.put('diff:' + i, shard.json)
         for (let i = diff.length; i < (cached?.shards ?? 0); i++) kv.delete('diff:' + i)
-        kv.put('diff', {at: observed, shards: diff.length})
+        for (const [i, shard] of books.entries()) kv.put('depth:' + i, shard.json)
+        for (let i = books.length; i < (cached?.depthShards ?? 0); i++) kv.delete('depth:' + i)
+        kv.put('diff', {at: observed, shards: diff.length, depthShards: books.length})
         kv.put('salt', salt)
         kv.put('feeds', next)
       })
@@ -363,7 +368,14 @@ export class PublicAuctionMarket extends DurableObject {
         const entry = left.get(Number(id))
         if (entry?.left[1]) series.left = entry.left
       }
-      return {observedAt, fetchedAt: latest.fetched, current, history, complete: true}
+      const depth = {}
+      if (mode === 'flips') {
+        const {kv} = this.ctx.storage, cached = kv.get('diff')
+        if (cached?.at === latest.observed) for (let i = 0; i < cached.depthShards; i++) {
+          for (const [id, levels] of JSON.parse(kv.get('depth:' + i))) if (ids.has(id)) depth[id] = levels
+        }
+      }
+      return {observedAt, fetchedAt: latest.fetched, current, history, complete: true, ...(mode === 'flips' && {depth})}
     }
     const dailySince = Math.floor(now / AUCTION_DAY) * AUCTION_DAY - (days - 1) * AUCTION_DAY
     const hourlySince = now - historyHours * AUCTION_HOUR

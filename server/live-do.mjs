@@ -23,6 +23,7 @@ import {dateByEquipment, baseId, claimRecord, derivedId, heldId, isolateLogin, i
   renameLive, sameGear, saveOwner, separated, splitHistory, uncertainAfter, waits, withdrawBagRows, withoutUncertain} from './namesakes.mjs'
 import {preRaidRequest} from './pre-raid.mjs'
 import {levelingRequest} from './leveling.mjs'
+import {enchanterOf} from './auction-disenchant.mjs'
 import {archiveScans, archiveStock, craftReportRequested, dungeonSince, feedStatus, inventoryNames, marketNotesRequested, marketScanTimes, observedCharacterName, sameHouse, withSiblingScans} from './live-tools.mjs'
 import {mergeSavedBank} from './bank.mjs'
 import {mergeHistories} from './history-schema.mjs'
@@ -1048,6 +1049,9 @@ export class LiveState extends DurableObject {
     }
     if (knownCharacters?.[0] && this.#separated(knownCharacters[0].id)) knownCharacters[0] = withLevel(knownCharacters[0], activeSnapshot, activeLive)
     const otherNames = (args.id && args.id !== owner) || armory?.status === 'known' ? [] : undefined
+    const checkEnchanting = name === 'vendor_flips'
+    let enchanter = checkEnchanting && enchanterOf(owner, snapshot, state, identity)
+    if (checkEnchanting && !enchanter && alt) enchanter = enchanterOf(current, activeSnapshot, activeLive, this.#identity(current))
     const altStock = levelingRequest(name, args) ? [] : null
     if (altStock && alt) altStock.push(archiveStock(current, activeSnapshot, activeLive, this.#identity(current)))
     // Prices can come from another character's scan of the same auction house.
@@ -1057,6 +1061,10 @@ export class LiveState extends DurableObject {
     if (list || otherNames || altStock || scanRows) {
       for (const {v} of this.ctx.storage.sql.exec("SELECT v FROM live_meta WHERE k GLOB 'alt:*' ORDER BY k").toArray()) {
         const {observedName, identity: prior, identityConflict, ...record} = JSON.parse(v)
+        if (checkEnchanting && !enchanter && record.id !== owner && !identityConflict && this.hasAlt(record.id)) {
+          const old = this.#alt(record.id, false)
+          enchanter = enchanterOf(record.id, old.snapshot, old.state, prior)
+        }
         if (altStock && record.id !== owner && this.hasAlt(record.id)) {
           const old = this.#alt(record.id, false)
           altStock.push(archiveStock(record.id, old.snapshot, old.state, prior))
@@ -1110,7 +1118,7 @@ export class LiveState extends DurableObject {
     const scanRecord = scanOwners ? {read: (house, item, from) => this.#scans.read(scanOwners, house, item, from)} : name === 'price' && owner ? {} : undefined
     const growth = name === 'character' && isGrowthSection(args.section) && owner
     const input = assembleState(scanRows ? withSiblingScans(snapshot, scanRows) : snapshot, state, db, {
-      armory, armoryOnly, referencePrices, cloudUpload, current, knownCharacters, altStock, identity, otherNames,
+      armory, armoryOnly, referencePrices, cloudUpload, current, knownCharacters, altStock, identity, otherNames, enchanter,
       news: await news,
       farm: name === 'farm_report' || name === 'next_steps' ? this.getFarm(owner) : growth ? this.#growthHistory(owner) : dungeonFarm ?? null,
       combat: ['my_combat', 'loadout_audit', 'dungeon_log'].includes(name) || growth ? this.getCombat(owner) : null,

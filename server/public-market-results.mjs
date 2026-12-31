@@ -275,11 +275,11 @@ async function marketAnswer(result, name, args, input, armory, load, now, inspec
   // Rank every eligible item before selecting the small public display block.
   const flips = name === 'vendor_flips'
   const craft = name === 'craft_plan' && !query && !plan && ownerCraftItems(result.structuredContent, args, live, char)
-  const requested = query?.ids ?? (flips ? flipItems(input.live, input.snapshot, {...args, id: args.id ?? input.owner}, now / 1000) : craft || items)
+  const requested = query?.ids ?? (flips ? flipItems(input.live, input.snapshot, {...args, id: args.id ?? input.owner}, now / 1000, !!result.structuredContent.disenchant) : craft || items)
   let quotes
   try {
     quotes = await load({keys, items: requested, days, owner: input.owner, market: char?.auctionMarket,
-      ...(query || flips || craft?.length > AUCTION_ITEM_LIMIT ? {sell: true} : {}),
+      ...(query || flips || craft?.length > AUCTION_ITEM_LIMIT ? {sell: flips ? 'flips' : true} : {}),
       scans: Object.fromEntries(Object.entries(scans).map(([house, scan]) => [house, auctionScanSample(scan, now)]))})
   } catch (error) {
     if (!query && !flips) throw error

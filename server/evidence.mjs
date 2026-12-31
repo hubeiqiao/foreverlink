@@ -363,7 +363,7 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
       }
     }
     // Reviews and recaps bound their own rows. Cutting them again would change their meaning.
-    if (v === out.combinedPlan || options.has(v) || v === out.review || v === out.runRecap || v === out.weeklyRecap) cap = Infinity
+    if (v === out.combinedPlan || v === out.disenchant || v === out.resale || options.has(v) || v === out.review || v === out.runRecap || v === out.weeklyRecap) cap = Infinity
     const localSource = source(v)
     const observed = localSource && evidence.observations.filter(r => r.src === localSource || r.src.startsWith(localSource + '/'))
     const datedSource = observed?.length ? chronology(observed.map(r => r.as_of))[0] : null
@@ -762,7 +762,7 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
   // scan instructions even when there is no room for that recipe or its board.
   if (out.goldPerDay) {
     const {goldPerDay, auctionCashFlow, batchLimits, combinedPlan, slowLots, resale, resaleRules, character, notLive, crossHouseResult, officialChanges, remainingCopper} = out
-    const summary = {goldPerDay, auctionCashFlow, batchLimits, ...(combinedPlan && {combinedPlan}), slowLots, resale, resaleRules, character, remainingCopper, ...(notLive && {notLive}),
+    const summary = {goldPerDay, auctionCashFlow, batchLimits, ...(combinedPlan && {combinedPlan}), slowLots, resale, resaleRules, ...(out.disenchant && {disenchant: out.disenchant}), character, remainingCopper, ...(notLive && {notLive}),
       ...(crossHouseResult && {crossHouseResult}), ...(officialChanges && {officialChanges}),
       page: {truncated: true, why: 'Other flip details exceeded the response budget.'}}
     const result = finish(withEvidence(visit(summary, evidence, 8)))
