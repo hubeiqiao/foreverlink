@@ -13,6 +13,9 @@ stage=$(mktemp -d "$RUNNER_TEMP/app.XXXXXXXX")
 app="$stage/ForeverLink.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp dist/ForeverLinkSetup-macos "$app/Contents/MacOS/ForeverLink"
+clang -arch arm64 -arch x86_64 -mmacosx-version-min=11.0 -fobjc-arc -framework Cocoa -framework WebKit \
+  installer/window-macos.m -o "$app/Contents/MacOS/ForeverLinkWindow"
+if [[ -z "${FOREVERLINK_IDENTITY:-}" ]]; then codesign --force --sign - "$app/Contents/MacOS/ForeverLinkWindow"; fi
 if [[ -n "${FOREVERLINK_UPDATE_PUBLIC_KEY:-}" ]]; then
   native="$RUNNER_TEMP/native-update"
   frameworks="$app/Contents/Frameworks"
@@ -45,7 +48,9 @@ info = dict(CFBundleName='ForeverLink', CFBundleDisplayName='ForeverLink', CFBun
             CFBundleIconFile='ForeverLink.icns', CFBundleIdentifier='com.wowforeverlink.ForeverLink',
             CFBundlePackageType='APPL', CFBundleShortVersionString=version, CFBundleVersion=version,
             NSHighResolutionCapable=True, LSMinimumSystemVersion='11.0', ForeverLinkSource=sys.argv[2],
-            CFBundleLocalizations=['en', 'zh-Hans'])
+            CFBundleLocalizations=['en', 'zh-Hans'],
+            # The app's window only loads its own pages from 127.0.0.1.
+            NSAppTransportSecurity={'NSAllowsArbitraryLoadsInWebContent': True})
 if key := os.environ.get('FOREVERLINK_UPDATE_PUBLIC_KEY'):
     info.update(SUPublicEDKey=key, SUFeedURL=f'https://wowforeverlink.com/updates/mac/{version}.xml',
                 SUEnableAutomaticChecks=False, SUAllowsAutomaticUpdates=False, SUAutomaticallyUpdate=False,
