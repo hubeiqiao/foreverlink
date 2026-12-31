@@ -16,7 +16,7 @@ The addon and the helper update by hand. ForeverLink Cloud updates by itself, so
 
 ## Cloud, December 30, 2026
 
-- The daily gold figure now says it only covers the small batches listed. It no longer calls itself the most the market allows.
+- Daily gold covers only the listed batches. Auction flips now explain what limited their size, compare recent auction cash flow separately and show how long each lot may take to sell.
 - Auction flips now combine crafts and trades across both houses, show where to buy materials and compare profit at the 14-day low, usual price and current price. Bets that lose at the low stay outside the totals.
 - Auction flips now show slower trades separately, including relisting costs, gold tied up and estimated days to sell.
 - Ask what to buy and resell at the same auction house and how much you could earn per day if everything sells at the prices shown.

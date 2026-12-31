@@ -12,6 +12,7 @@ import {scanMarks, scanProblem, scanStepFor} from './addon-hints.mjs'
 import {canonicalClass, identityWarning} from './character-records.mjs'
 import {baseId} from './namesakes.mjs'
 import {craftShopping} from './craft-shopping.mjs'
+import {auctionCashFlow} from './ledger.mjs'
 import {auctionBatch} from './auction-batch.mjs'
 import {crossHouseFlips} from './auction-flips.mjs'
 import {slowLotScreen} from './auction-slow-lots.mjs'
@@ -2152,7 +2153,7 @@ function vendorFlips(live, snapshot, args, now, db, reference, news, context) {
     return herbs.has(itemNameKey(name)) || /\b(potion|elixir|flask)\b/i.test(name)
   }
   // Spend the same unfiltered craft plan first, even on a later flip page.
-  const batch = auctionBatch({quotes, name: itemName, zh: zh(args)})
+  const batch = auctionBatch({quotes, own, name: itemName, zh: zh(args)})
   const plan = craftPlan(live, snapshot, {id, lang: args.lang}, now, db, reference, news, {...context, batch})
   const budget = plan.sellRecommendations.capitalPlan
   const reserved = new Set(budget.rows.flatMap(r => [r.item, ...r.materialsToBuy.map(m => m.item)]))
@@ -2235,8 +2236,9 @@ function vendorFlips(live, snapshot, args, now, db, reference, news, context) {
     if (flips.remainingCopper == null) daily.why += readAgain(c)
     else if (daily.resale == null || daily.crossHouse == null || daily.crafts == null) daily.why += scanMarks(c, unpriced.length ? unpriced : undefined)
   }
-  const combinedPlan = batch.summary(budget, flips.remainingCopper, budget.onHandCopper == null ? readAgain(c) : scanMarks(c))
-  return {goldPerDay: daily, combinedPlan, slowLots, resale, resaleRules, character: id, buyAndVendor, buyAtNeutralAndVendor, craftReserveCopper: budget.totalCashCopper == null ? null :
+  const combinedPlan = batch.summary(budget, flips.remainingCopper, budget.onHandCopper == null ? readAgain(c) : scanMarks(c), args.offset)
+  const flow = auctionCashFlow(snapChar?.context ?? {}, c, now, daily.total, zh(args))
+  return {goldPerDay: daily, auctionCashFlow: flow, batchLimits: batch.limits, combinedPlan, slowLots, resale, resaleRules, character: id, buyAndVendor, buyAtNeutralAndVendor, craftReserveCopper: budget.totalCashCopper == null ? null :
       budget.totalCashCopper + budget.depositCopper + budget.trialReserveCopper + (budget.repairCopper ?? 0),
     sellGuidance, priceSources: priceSources(markets, {...scans, scanProblem: scanProblem(c), scanSteps: scanMarks(c)}, nowMs, {requested: !!context?.auctionMarkets, late: markets.late}),
     ...flips, craftAndVendor: uncosted ? null : crafts,

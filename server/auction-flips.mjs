@@ -86,9 +86,14 @@ export function crossHouseFlips({items, quotes, assess, facts, cash, regionPerDa
     if (trial?.gap && !demand) return reject('unconfirmed_gap')
     if (failure) return reject(failure)
     const affordable = cash == null ? Infinity : Math.floor(cash * GOLD_SHARE / buy.copper)
-    if (affordable < 1) return reject('over_budget')
+    if (affordable < 1) {
+      batch?.limit('budget')
+      return reject('over_budget')
+    }
     const existing = own?.byHouse[sellHouse]?.[item]?.open ?? 0
-    const target = demand || Math.min(Math.max(1, Math.floor(marketSales * SIZE_OF_SALES * SIZE_DAYS)), Math.max(1, Math.floor(salesPerDay * SIZE_DAYS)))
+    const marketLimit = Math.max(1, Math.floor(marketSales * SIZE_OF_SALES * SIZE_DAYS))
+    const ownLimit = Math.max(1, Math.floor(salesPerDay * SIZE_DAYS))
+    const target = demand || Math.min(marketLimit, ownLimit)
     const unitsToBuy = Math.min(buy.accessible, affordable, target - existing)
     if (unitsToBuy < 1) return reject('stock_covers_demand')
     const daysToSell = round2(unitsToBuy / salesPerDay)
@@ -110,7 +115,8 @@ export function crossHouseFlips({items, quotes, assess, facts, cash, regionPerDa
       ...(liquidity.sharePercent ? {marketSalesPerDay: liquidity.marketSalesPerDay, sharePercent: liquidity.sharePercent, shareBasis: liquidity.shareBasis} : {}),
       reason: `${salesBasis === 'own_sales' ? '~' : 'At most ~'}${round2(marketSales)} sales/day ${liquidity.pace === 'region_best_case' ? 'in the whole region, so fewer ' : ''}at ${sellHouse}, ${round2(daysOfSupply)} days of supply, ${Math.round(100 * netProfitEach / buy.copper)}% net after the ${cut}% cut.`,
       buy: view(buy), sell: view(sell), warnings, recommendBuy: warnings.every(w => w.code === 'volatile')},
-    stats, marketSales, score: netProfitEach * salesPerDay * EVIDENCE_WEIGHT[salesBasis], reject})
+    limit: affordable < Math.min(buy.accessible, target - existing) ? 'budget' : buy.accessible < target - existing ? 'supply' : null,
+    liquidity, ownLimited: ownLimit <= marketLimit, stats, marketSales, score: netProfitEach * salesPerDay * EVIDENCE_WEIGHT[salesBasis], reject})
   }
   for (const item of items) for (const [from, to] of [['neutral', 'faction'], ['faction', 'neutral']]) evaluate(item, from, to)
   passed.sort((a, b) => Number(b.row.recommendBuy) - Number(a.row.recommendBuy) || b.score - a.score || a.row.item - b.row.item)
@@ -122,13 +128,17 @@ export function crossHouseFlips({items, quotes, assess, facts, cash, regionPerDa
       const each = row.buyPrice + row.depositCopper
       const grouped = consumable(row.item)
       const units = Math.min(row.unitsToBuy, Math.floor(remaining / each), grouped ? Math.floor(consumableGold / row.buyPrice) : Infinity)
+      if (units < row.unitsToBuy || candidate.limit === 'budget') batch?.limit('budget')
+      else if (candidate.limit) batch?.limit(candidate.limit)
+      else if (row.batchDemand || candidate.ownLimited) batch?.demandLimit(row.batchDemand, candidate.liquidity)
+      else batch?.limit('twoDays')
       if (units < 1) {
         reject(remaining < each ? 'over_budget' : 'category_budget')
         continue
       }
       row.unitsToBuy = units
       row.daysToSell = round2(units / row.salesPerDay)
-      batch?.fund(batch.trade({...row, units, loss: row.expectedDepositLossCopper, deposit: row.depositCopper, kind: 'flip'}))
+      batch?.fund(batch.trade({...row, units, loss: row.expectedDepositLossCopper, deposit: row.depositCopper, kind: 'flip'}), row.daysToSell, row.shareBasis)
       remaining -= units * each
       if (grouped) consumableGold -= units * row.buyPrice
     }

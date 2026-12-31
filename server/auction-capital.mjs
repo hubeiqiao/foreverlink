@@ -126,6 +126,7 @@ export function capitalPlan(ctx, current, makes, cartFor) {
     // With independent demand and a full floor test each item/house gets
     // one order. Shared inventory offsets the first route only.
     if (allocated.has(route) || claimed.has(group) && !target) {
+      if (!inventoryApplied.has(item) && substitutes.has(item) && m.make > 0 && !row.sellInstead) ctx.batch?.limit('sameEffect')
       stop(m, 'same_effect')
       continue
     }
@@ -228,6 +229,7 @@ export function capitalPlan(ctx, current, makes, cartFor) {
       limit = 'risk'
     } else if (limit === 'risk') limits.add(say('gold loss limit', '亏损上限'), weight)
     if (limit === 'cash' || limit === 'risk') goldLimited = true
+    if (limit !== 'demand') ctx.batch?.limit(limit === 'cash' ? 'budget' : limit)
     if (limit === 'cash') limits.add(say('gold after deposits', '预留押金后的金币'), weight)
     if (!selected) {
       if (limit === 'supply') limits.add(say('material supply', '材料供应'), weight)
@@ -263,13 +265,17 @@ export function capitalPlan(ctx, current, makes, cartFor) {
       limit: limit !== 'demand' ? limit : clock ? 'cooldown' : trial ? 'trial' : failures ? 'returns' : 'demand',
       ...(row.stations?.length && !newStations.length ? {sharesStation: row.stations.map(s => s.name).join('+')} : {}),
       sold: liquidity.sold, failures, ...(liquidity.unassignedFailures ? {confidence: 'low'} : {}), ...(trial ? {trial: true} : {})}
+    if (entry.limit === 'demand') {
+      if (row.availableUnits != null && m.make === row.availableUnits) ctx.batch?.limit('supply')
+      else ctx.batch?.demandLimit(target, liquidity)
+    }
     ctx.batch?.fund(scenario && {item, kind: 'craft', sellHouse: house, profession: plan.profession, crafts, units: quantity,
       spendCopper: cashNeededCopper, depositCopper: deposit, ...scenario, soldInWeek: liquidity.sold,
       ...(cost !== cashNeededCopper && {costCopper: cost}),
       materials: materialsToBuy.map(({name, ...line}) => {
         const p = line.source === 'auction' && current.inputs[line.item]
         return p ? {...line, src: p.source, as_of: p.seen} : line
-      }), ...(fromStock.length && {fromStock: fromStock.map(({item, quantity}) => ({item, quantity}))})})
+      }), ...(fromStock.length && {fromStock: fromStock.map(({item, quantity}) => ({item, quantity}))})}, entry.daysToSell, liquidity.shareBasis)
     allocated.add(route)
     inventoryApplied.add(item)
     claimed.add(group)

@@ -22,15 +22,17 @@ function sizeLot({limits, house, deposit, loss, vendor, salesPerDay}, cash) {
     const risk = cash * LOSS_SHARE - (priorCost - priorUnits * exit)
     const funds = cash - priorCost - priorUnits * deposit
     if (!priorUnits) watchAt = Math.min(Math.ceil(proceeds) - 1, Math.floor(exit + risk), funds - deposit)
-    const take = Math.min(count, Math.floor(HOLD_DAYS * salesPerDay) - priorUnits, Math.floor(funds / (price + deposit)),
-      price > exit ? Math.floor(risk / (price - exit)) : Infinity)
+    const demand = Math.min(count, Math.floor(HOLD_DAYS * salesPerDay) - priorUnits)
+    const safe = price > exit ? Math.min(demand, Math.floor(risk / (price - exit))) : demand
+    const take = Math.min(safe, Math.floor(funds / (price + deposit)))
     // A partial extra level leaves the same competing price as the previous
     // limit. Buying a slice of the first level is a recovery bet only.
     if (take < 1 || (priorUnits && take < count)) continue
     const units = priorUnits + take, cost = priorCost + price * take
     const profitTotal = round2(proceeds * units - cost)
     if (profitTotal <= (best?.profitTotal ?? 0)) continue
-    best = {buyUpTo: price, units, cash: cost + units * deposit, sellAt, netEach: round2(profitTotal / units), profitTotal,
+    best = {limit: take < safe ? 'budget' : safe < demand ? 'risk' : null,
+      buyUpTo: price, units, cash: cost + units * deposit, sellAt, netEach: round2(profitTotal / units), profitTotal,
       daysToSell: round2(units / salesPerDay), stopAt, kind: instant && take === count ? 'instant' : 'recovery'}
   }
   return {best, watchAt}
@@ -124,7 +126,7 @@ export function sameHouseResale({items, reserved = new Set(), quotes, assess, fa
     if (deposit == null || loss == null) return reject('unknown_deposit')
     // A lower low can itself trigger a slide or the scan's bait guard. Such a
     // price is not a useful watch point, even if the arithmetic would pass.
-    const candidate = {item, house, low, normal, limits, deposit, loss, salesPerDay,
+    const candidate = {item, house, low, normal, limits, deposit, loss, salesPerDay, shareBasis: liquidity.shareBasis,
       watchFloor: Math.max(dailyLows && falling ? recent[2] : 1,
         levels[0][1] <= 2 && levels.length > 1 ? Math.floor(levels[1][0] / 2) + 1 : 1),
       vendor: facts[item]?.sellObserved ? facts[item].sell : 0, check: [pace === 'region_best_case' && pace, recheck && 'recheck_price'].filter(Boolean).join(', ') || 'passes'}
@@ -134,6 +136,7 @@ export function sameHouseResale({items, reserved = new Set(), quotes, assess, fa
   }
   const miss = ({item, house, low, deposit, watchFloor}, watchAt, balance) => {
     const code = balance < low + deposit ? 'over_budget' : 'loss_or_margin'
+    if (code === 'over_budget') batch?.limit('budget')
     reject(code)
     if (watchAt >= watchFloor && watchAt < low) misses.push({item, house, low, watchAt, code})
   }
@@ -160,7 +163,8 @@ export function sameHouseResale({items, reserved = new Set(), quotes, assess, fa
       reject('loss_at_recent_low')
       continue
     }
-    batch?.fund(scenario)
+    if (lot.limit) batch?.limit(lot.limit)
+    batch?.fund(scenario, lot.daysToSell, candidate.shareBasis)
     remainingCopper -= lot.cash
     fundedItems.add(item)
     profits.push(daily(lot.profitTotal, lot.daysToSell))

@@ -121,17 +121,24 @@ export function slowLotScreen({now, own, quotes, facts, name, category, referenc
     let tiedUpCopper = 0, stopLossCopper = 0, daily = 0
     offers.sort((a, b) => b.score - a.score || b.units - a.units || a.item - b.item)
     for (const r of offers) {
-      if (reserved.has(r.item) || listed.has(r.item) || tiedUpCopper + r.cash > capacity ||
-          r.cash > capacity * GOLD_SHARE || stopLossCopper + r.stopLoss > lossLimitCopper) continue
+      if (reserved.has(r.item) || listed.has(r.item)) continue
+      if (tiedUpCopper + r.cash > capacity || r.cash > capacity * GOLD_SHARE || stopLossCopper + r.stopLoss > lossLimitCopper) {
+        batch?.limit(stopLossCopper + r.stopLoss > lossLimitCopper ? 'risk' : 'budget')
+        continue
+      }
       const group = category(r.item)
       const cost = (groups.get(group) ?? 0) + r.cash
-      if (cost > capacity * CONSUMABLE_GOLD_SHARE) continue
+      if (cost > capacity * CONSUMABLE_GOLD_SHARE) {
+        batch?.limit('budget')
+        continue
+      }
       groups.set(group, cost)
       reserved.add(r.item)
       tiedUpCopper += r.cash
       stopLossCopper += r.stopLoss
       daily += r.daily
-      batch?.fund(r.scenario)
+      batch?.limit('slow')
+      batch?.fund(r.scenario, r.daysToSell, r.salesBasis !== 'own_sales')
       rows.push([r.item, [...(name(r.item) || String(r.item))].slice(0, 40).join(''), r.buyHouse, r.sellHouse, r.buyPrice,
         r.units, r.cash, r.sellAt, r.profitTotal, r.daysToSell, r.stopAt, r.stopLoss, r.lostDeposits, r.salesPerDay,
         r.salesBasis, r.sold, r.priceDays, r.recheck ? 'recheck_price' : 'passes'])

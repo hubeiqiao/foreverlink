@@ -521,7 +521,7 @@ test('one funded batch splits dishes across houses, shares one oven and sizes a 
   gun.daily = week(Array(7).fill(98000), 6)
   input.referencePrices = reference({13139: [98000, 98000, 79000, 0.1, 5]})
   for (const lang of ['en', 'zh']) {
-    const {combinedPlan: p, goldPerDay: g, remainingCopper, slowLots} = readBatch(input, lang)
+    const {combinedPlan: p, goldPerDay: g, remainingCopper, slowLots, crossHouse, batchLimits} = readBatch(input, lang)
     const dishes = p.rows.filter(r => r.item === 250081)
     assert.deepEqual(dishes.map(r => r.sellHouse).sort(), houses)
     assert.equal(dishes.reduce((sum, r) => sum + r.units, 0), 100)
@@ -531,6 +531,14 @@ test('one funded batch splits dishes across houses, shares one oven and sizes a 
     assert.equal(p.rows.find(r => r.item === 13139).units, 1)
     assert.ok(p.rows.flatMap(r => r.materials ?? []).every(m => m.house && !m.why))
     assert.equal(slowLots.rows.length, 1)
+    assert.ok(p.rows.every(r => r.daysToSell > 0))
+    assert.equal(p.rows.find(r => r.kind === 'slow').daysToSell, slowLots.rows[0][9])
+    assert.equal(p.rows.find(r => r.kind === 'flip').daysToSell, crossHouse.find(r => r.item === 21546).daysToSell)
+    assert.ok(!batchLimits.sameEffect)
+    assert.equal(batchLimits.recordedSoldUnits7d, 252)
+    assert.match(batchLimits.saleTime, lang === 'en' ? /own share/ : /个人份额/)
+    assert.ok(batchLimits.houseDemand && batchLimits.twoDays)
+    if (lang === 'en') console.log('Synthetic batch limits', JSON.stringify(batchLimits))
     assert.equal(p.rows.flatMap(r => r.materials ?? []).filter(r => r.item === 279982).length, 1)
     for (const field of ['spendCopper', 'profitLow', 'profitUsual', 'profitCurrent'])
       assert.equal(p[field], p.rows.reduce((n, r) => n + r[field], 0))
@@ -607,6 +615,11 @@ test('the resale ledger also excludes losing orders and counts each funded route
   const body = readBatch(f)
   assert.equal(body.resale.funded, 19)
   assert.equal(body.combinedPlan.funded, 39)
+  assert.equal(body.combinedPlan.rows.length + body.combinedPlan.otherLots.length, 39)
+  assert.match(body.batchLimits.saleTime, /own share/)
+  assert.deepEqual(body.combinedPlan.otherColumns, ['item', 'sellHouse', 'units', 'daysToSell'])
+  assert.ok(body.combinedPlan.otherLots.every(([item, house, units, days]) => item && houses.includes(house) && units > 0 && days > 0))
+  assert.ok(body.combinedPlan.rows.filter(r => r.kind === 'resale').every(r => r.daysToSell === body.resale.rows[0][10]))
   assert.equal(body.combinedPlan.rows.some(r => r.item === 600001), false)
   assert.equal(body.goldPerDay.resale, Math.round(19 * body.resale.rows[0][9] / Math.max(1, body.resale.rows[0][10])))
   const next = callTool('vendor_flips', {offset: 2}, f, now)
@@ -694,4 +707,126 @@ test('an incomplete daily floor cannot qualify a craft spike for the combined pl
   const {combinedPlan, goldPerDay} = readBatch(f.input)
   assert.equal(combinedPlan.funded, 0)
   assert.equal(goldPerDay.crafts, 0)
+})
+
+test('the cash-flow check counts recorded UTC days once, including spending and quiet days', () => {
+  const f = slowBook()
+  const total = slowRead(f).body.goldPerDay.total
+  const days = [{day: today - 30, kinds: {Invoices: 999999}},
+    {day: today - 4, kinds: {Invoices: 310010, Posting: -10, Looting: 7000}},
+    {day: today - 3, kinds: {Invoices: total + 5, Posting: -5}},
+    {day: today - 2, kinds: {Invoices: -290000}}, {day: today - 1, kinds: {Questing: 999999}},
+    {day: today, kinds: {Invoices: 300001, Posting: -1}}]
+  f.live.characters.fixture.sections.ledgerDays = {eventTime: now - 1, data: {from: (today - 30) * day, recorded: true, days}}
+  for (const lang of ['en', 'zh']) {
+    const {auctionCashFlow: flow, goldPerDay, followUp} = slowRead(f, lang).body
+    assert.equal(goldPerDay.total, total)
+    assert.equal(flow.recordedDays, 5)
+    assert.equal(flow.daysAboveBatch, 2)
+    assert.equal(flow.daysAbove30Gold, 1)
+    assert.equal(flow.netCopper, 320000 + total)
+    assert.match(flow.say, lang === 'en' ? /cash flow.*not profit/i : /现金流.*不是利润/)
+    assert.match(flow.say, lang === 'en' ? /own use.*another day/i : /自用.*另一天/)
+    assert.match(flow.say, lang === 'en' ? /never extrapolate/i : /不能外推/)
+    assert.match(followUp.how, /auctionCashFlow/)
+    assert.ok(Buffer.byteLength(followUp.how) < 500)
+    if (lang === 'en') console.log('Synthetic cash flow', JSON.stringify(flow))
+  }
+  f.snapshot.characters[0].context = {saved_at: {ledger: new Date(now * 1000).toISOString()}, ledger: {entries: [
+    {t: now - 31 * day, kind: 'Invoices', gold_copper: 500000},
+    {t: now - 20, kind: 'Invoices', gold_copper: 350000},
+    {t: now - 10, kind: 'Posting', gold_copper: -60000},
+    {t: now + 10, kind: 'Posting', gold_copper: -100000}]}}
+  const {auctionCashFlow: helper} = slowRead(f).body
+  assert.deepEqual([helper.netCopper, helper.recordedDays, helper.daysAbove30Gold], [290000, 1, 0])
+  f.snapshot.characters[0].context.ledger.unreadable_archives = 1
+  assert.equal(slowRead(f).body.auctionCashFlow.recordedDays, 5)
+})
+
+test('unknown cash flow carries ledger steps and an unknown batch has no comparison count', () => {
+  const input = slowBook()
+  const {auctionCashFlow: flow, playerSteps} = slowRead(input).body
+  assert.equal(flow.netCopper, null)
+  assert.ok(flow.why && playerSteps.procedures.some(p => p.id === 'ledger'))
+  const f = fixture({goods: [], cash: null, publicData: false})
+  f.live.characters.fixture.sections.ledgerDays = {eventTime: now - 1, data: {from: now - day, recorded: true,
+    days: [{day: today, kinds: {Posting: -20}}]}}
+  const body = callTool('vendor_flips', {}, assembleState(f.snapshot, f.live), now).structuredContent
+  assert.equal(body.goldPerDay.total, null)
+  assert.equal(body.auctionCashFlow.netCopper, -20)
+  assert.equal(body.auctionCashFlow.daysAboveBatch, null)
+  assert.ok(body.auctionCashFlow.why)
+})
+
+test('batch limits distinguish listing share, short supply of gold and covered house demand', () => {
+  const run = (cash, full) => {
+    const f = batchInput({cash})
+    f.quote(610001, 'faction', 1000, 900, 950, 60, 640)
+    const series = f.quote(610001, 'neutral', 2400, 1900, 2100, 240, 160)
+    if (!full) series.lows = series.lows.slice(-6)
+    return readBatch(f.input)
+  }
+  const small = run(4000000, false)
+  assert.ok(small.combinedPlan.funded)
+  assert.match(small.batchLimits.ownShare, /1.*listings/)
+  assert.match(small.batchLimits.twoDays, /two days/i)
+  assert.ok(!small.batchLimits.budget)
+  const covered = run(4000000, true)
+  assert.ok(covered.combinedPlan.rows[0].units > small.combinedPlan.rows[0].units)
+  assert.ok(!covered.batchLimits.ownShare && !covered.batchLimits.twoDays)
+  assert.match(covered.batchLimits.houseDemand, /house/)
+  const limited = run(80000, true)
+  assert.match(limited.batchLimits.budget, /budget/i)
+  assert.ok(!limited.batchLimits.houseDemand)
+})
+
+test('one dish per effect is reported only when it actually excludes another dish', () => {
+  const goods = [20452, 250071].map(item => ({item, cost: 200, profession: 'Cooking', quotes: {}, sell: 1}))
+  const f = batchInput({goods})
+  for (const {item} of goods) f.quote(item, 'faction', 1000, 800, 900, 100, 100).lows = []
+  for (const lang of ['en', 'zh']) {
+    const body = readBatch(f.input, lang)
+    assert.match(body.batchLimits.sameEffect, lang === 'en' ? /one dish/i : /一道/)
+    assert.ok(!body.batchLimits.budget)
+  }
+})
+
+test('even an oversized plan can page every sale time without changing any scenario total', () => {
+  const f = fixture({goods: [], publicData: false, cash: 8000000})
+  for (let i = 0; i < 360; i++) {
+    const item = 710000 + i
+    f.snapshot.auctionItems.vendor[item] = [1, null, 0]
+    f.live.characters.fixture.sections.ahScan.data.items.push([item, 600, 3, 40, 1000, [[600, 3], [920, 37]]])
+    f.live.priceHistory.fixture.faction[item] = week(undefined, 400).map(([d, p, u]) => [d, p, p, u])
+  }
+  const input = assembleState(f.snapshot, f.live)
+  const seen = new Set()
+  let offset = 0, totals
+  do {
+    const result = callTool('vendor_flips', {lang: 'en', offset}, input, now)
+    assert.ok(size(result) <= 48 * 1024)
+    const p = result.structuredContent.combinedPlan
+    assert.equal(p.funded, 360)
+    const amounts = [p.profitLow, p.profitUsual, p.profitCurrent]
+    if (totals) assert.deepEqual(amounts, totals)
+    totals = amounts
+    for (const [item, , , days] of p.otherLots) {
+      assert.ok(days > 0 && !seen.has(item))
+      seen.add(item)
+    }
+    assert.ok(!p.nextLotsOffset || p.nextLotsOffset > offset)
+    offset = p.nextLotsOffset
+  } while (offset)
+  assert.equal(seen.size, 360)
+})
+
+test('a partially affordable resale names the budget only when it cuts the order', () => {
+  const run = cash => {
+    const limits = new Set()
+    const batch = {trade: () => null, fund() {}, limit: key => limits.add(key)}
+    const {row} = screen({cash, batch})
+    return [row.units, limits.has('budget')]
+  }
+  assert.deepEqual(run(1210), [2, true])
+  assert.deepEqual(run(1815), [3, false])
 })
