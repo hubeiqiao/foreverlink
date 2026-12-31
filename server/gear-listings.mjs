@@ -55,9 +55,27 @@ export function gearListingsData(value) {
   for (const [i, text] of texts.entries()) if (typeof text === 'string') texts[i] = text.replace(/\|c(?:n[^:|]*:|[0-9a-f]{8})|\|[nr]|[\p{Cc}|]+/giu, ' ')
   if (!texts.every(text => line(text, 1000))) return
   if (value.part !== undefined && !(Number.isInteger(value.part) && value.part > 0 && value.part < 100)) return
-  const {v, at, part, level, seen, beaten, more, unread, stats, rows, names, own, ownNames} = value
-  const data = {v, at, ...(value.quick === 1 ? {quick: 1} : {}), ...(part ? {part} : {}), level, seen, beaten, more, unread, stats, texts, rows, names, own, ownNames}
+  const {v, at, part, level, seen, beaten, more, unread, why, load, stats, rows, names, own, ownNames} = value
+  const data = {v, at, ...(value.quick === 1 ? {quick: 1} : {}), ...(part ? {part} : {}), level, seen, beaten, more, unread,
+    ...(typeof why === 'string' && /^[a-z]{1,12}:\d{1,6}(?:,[a-z]{1,12}:\d{1,6}){0,11}$/.test(why) ? {why} : {}),
+    ...(typeof load === 'string' && /^\d{1,7}(?:,\d{1,7}){3}$/.test(load) ? {load} : {}), stats, texts, rows, names, own, ownNames}
   return readGearListings(data) ? data : undefined
+}
+
+// Why listings stayed unread, from addon records that count the causes. The largest known one is named.
+const UNREAD = {
+  list: 'The auction house window was closed or the list changed before the game gave most of them. Next time keep the auction house window open for a few minutes after the scan ends.',
+  time: 'The game loaded those items too slowly, and the addon stopped at its limit of 5 minutes.',
+  silent: 'The addon asked for those items several times, but the game did not answer.',
+  refused: 'The game has no data for most of those items.',
+  nolink: 'The game did not give the link or stats of most of them, although the items were loaded.',
+  error: 'Reading most of them failed because of an error in the addon.',
+  left: 'A logout or /reload cut the reading short.',
+}
+UNREAD.info = UNREAD.nolink
+function unreadCause(why) {
+  const [code] = (why ?? '').split(',').map(pair => pair.split(':')).filter(([code]) => Object.hasOwn(UNREAD, code)).sort((a, b) => b[1] - a[1])[0] ?? []
+  return UNREAD[code]
 }
 
 // How far the addon got with the gear of one scan (record gearReading).
@@ -300,7 +318,7 @@ export function auctionGear({character, job, version, db, args = {}, now, needsU
       ...(data.part ? {incomplete: `The auction house window closed or the list changed after ${data.part}% of the list was read, so better or cheaper gear can be missing. For all of it, run a full scan again and wait 10 seconds after it ends before closing the window.` + steps(...gearScan)}
         : missed >= 10 ? {incomplete: `The stats of about ${missed}% of the gear listings were not read, so better or cheaper gear can be missing. Say this with the answer. ` +
           (rest?.goesOn ? `${rest.text} For all of it, do not scan again: stay logged in and out of combat for about 5 minutes, then ask again.` + steps('gear_reading')
-            : (rest ? rest.text : sameScan ? 'The addon read to the end, but the game did not load those items.' : 'A /reload, logout or fight soon after the scan can cut the reading short.') +
+            : (rest ? rest.text : unreadCause(data.why) ?? (sameScan ? 'The addon read to the end, but the game did not load those items.' : 'A /reload, logout or fight soon after the scan can cut the reading short.')) +
               ' For all of it, run a full scan again and do not /reload or log out for 5 minutes after it ends.' + steps(...gearScan))} : {}),
       note: 'price is copper for one item. change is against what is worn now, without enchants. effects are the game\'s own words and are not in the numbers. With effectsUnread, the item can do more than its stats say. Listings can be gone.' +
         (dual ? ' Dual wielding misses more and the off hand deals half damage; that is not calculated.' : '') +

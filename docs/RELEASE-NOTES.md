@@ -6,6 +6,8 @@ The addon and the helper update by hand. ForeverLink Cloud updates by itself, so
 
 - The addon also reads your key ring, so AI knows which dungeon keys you have without another addon.
 - 插件现在也会读钥匙链。不装别的插件，AI 也知道你有哪些副本钥匙。
+- After a full scan of a large auction house, the addon keeps asking for items the game has not loaded, for up to five minutes. If some gear still stays unread, AI can say why.
+- 在大型拍卖行全扫描后，游戏还没加载的物品，插件会继续请求，最多五分钟。仍有装备没读到时，AI 会说明原因。
 
 ## 0.4.82
 

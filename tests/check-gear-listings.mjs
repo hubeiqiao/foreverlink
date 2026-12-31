@@ -51,7 +51,7 @@ const stored = record => live(record).characters[id].sections.gearListings?.data
 const names = set => set.items.map(item => item.name).join(' + ')
 
 test('the addon reads the gear in the list the player downloaded, with each suffix', () => {
-  for (const scenario of ['gear-listings', 'gear-quick', 'gear-resume']) execFileSync('luajit', ['tests/addon_harness.lua', 'addon/ForeverLink/ForeverLink.lua', scenario], {encoding: 'utf8', timeout: 30_000})
+  for (const scenario of ['gear-listings', 'gear-quick', 'gear-resume', 'gear-load']) execFileSync('luajit', ['tests/addon_harness.lua', 'addon/ForeverLink/ForeverLink.lua', scenario], {encoding: 'utf8', timeout: 30_000})
 })
 
 test('a scan that was read in part says so and asks for a full one', () => {
@@ -64,6 +64,28 @@ test('a scan that was read in part says so and asks for a full one', () => {
   // A /reload before the addon had read the stats: a real scan had 14,524 read and 19,225 unread.
   const cut = ask(live(body(listed, owned, {seen: 14524, beaten: 7862, unread: 19225})))
   assert.match(cut.auctionGear.incomplete, /about 57% of the gear listings were not read.*do not \/reload/)
+})
+
+test('a scan with many unread listings names the largest cause', () => {
+  const say = more => ask(live(body(listed, owned, {seen: 60, unread: 40, ...more}))).auctionGear.incomplete
+  assert.match(say({why: 'list:30,silent:10', load: '50,120,20,240'}), /about 40% .*window was closed or the list changed.*keep the auction house window open/)
+  assert.match(say({why: 'list:10,time:30'}), /too slowly.*limit of 5 minutes/)
+  assert.match(say({why: 'silent:40'}), /game did not answer/)
+  assert.match(say({why: 'refused:40'}), /game has no data/)
+  assert.match(say({why: 'info:10,nolink:30'}), /game did not give the link or stats/)
+  assert.match(say({why: 'error:40'}), /error in the addon/)
+  assert.match(say({why: 'left:40'}), /logout or \/reload/)
+  for (const why of ['list:30,silent:10', 'silent:40', 'time:40']) {
+    assert.doesNotMatch(say({why}), /soon after the scan can cut the reading short/)
+    assert.match(say({why}), /run a full scan again/)
+  }
+  // Records of older addons have no cause, and a new or broken one never costs the scan.
+  assert.match(say({}), /can cut the reading short/)
+  assert.match(say({why: 'other:40'}), /can cut the reading short/)
+  const kept = stored(body(listed, owned, {why: 'list:3,silent:1', load: '5,8,3,240'}))
+  assert.deepEqual([kept.why, kept.load], ['list:3,silent:1', '5,8,3,240'])
+  for (const broken of [{why: 'PrivatePlayer'}, {why: 7}, {load: '1,2'}, {load: 'x'.repeat(300)}]) assert.deepEqual(stored(body(listed, owned, broken)), body())
+  assert.equal(ask(live(body(listed, owned, {seen: 95, unread: 5, why: 'silent:5'}))).auctionGear.incomplete, undefined)
 })
 
 test('a line break or color code in one effect does not cost the whole scan', () => {

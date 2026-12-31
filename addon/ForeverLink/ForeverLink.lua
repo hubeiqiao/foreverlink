@@ -248,7 +248,7 @@ local supplementFields = {
   bossHealth = {"file", "since", "rows"}, ownfights = {"v", "fights", "meter"}, mobfights = {"v", "fights"}, bagLayout = {"slots"}, bankLayout = {"slots"},
   timeLedger = {"file", "since", "first", "rows", "places", "quests", "levels", "gold"},
   lootLedger = {"file", "since", "rows", "names", "skipped"}, vendors = {"file", "since", "rows", "more", "skipped"},
-  gearListings = {"v", "at", "quick", "part", "level", "seen", "beaten", "more", "unread", "stats", "texts", "rows", "names", "own", "ownNames"},
+  gearListings = {"v", "at", "quick", "part", "level", "seen", "beaten", "more", "unread", "why", "load", "stats", "texts", "rows", "names", "own", "ownNames"},
   gearReading = {"at", "state", "reason", "part", "kept"},
   skills = {"other", "collapsed"}, talents = {"specGroups", "unspentGroups", "unreadGroups"},
   statsSheet = {"dodge", "parry", "block", "blockValue", "defense", "spellPower", "spellHealing", "spellCrit", "hit", "haste", "expertise",
@@ -6525,7 +6525,12 @@ function frame.gearRecord(job)
     end
     turn = turn + 1
   end
-  return { v = 1, at = job.at, quick = job.quick and 1 or nil, part = job.part, level = job.level, seen = job.seen, beaten = job.beaten, more = more, unread = job.unread,
+  local why, load = {}, job.load
+  for code, count in pairs(job.why) do why[#why + 1] = code .. ":" .. count end
+  table.sort(why)
+  return { v = 1, why = why[1] and table.concat(why, ",") or nil,
+    load = load.ids > 0 and table.concat({ load.ids, load.asks, load.lost, math.floor(frame.gearClock(job)) }, ",") or nil,
+    at = job.at, quick = job.quick and 1 or nil, part = job.part, level = job.level, seen = job.seen, beaten = job.beaten, more = more, unread = job.unread,
     stats = table.concat(statNames, ","), texts = texts, rows = table.concat(rows, ";"), names = table.concat(names, ";"),
     own = table.concat(own, ";"), ownNames = table.concat(ownNames, ";") }
 end
@@ -6552,11 +6557,133 @@ function frame.gearResume(reloading)
   end
 end
 
+-- Loading the items that the client does not have yet. It asks for the items' own data only, which is not an auction
+-- query. The client does not say how many requests it takes, so few are open at once, fewer when most stay without an
+-- answer, and each item is asked for up to four times.
+
+-- Seconds of work on this scan, without the time in combat. A clock that stands still counts the waits instead.
+function frame.gearClock(job)
+  return math.max(job.idle * 0.25, (api(GetTime) or 0) - job.began)
+end
+
+-- Only looks. The function that reads an item can also make the client ask for it.
+function frame.gearLoaded(id)
+  if C_Item and C_Item.IsItemDataCachedByID then return api(C_Item.IsItemDataCachedByID, id) == true end
+  return isPlainString((api(ItemInfo, id)))
+end
+
+function frame.gearMissed(job, row, code)
+  if row.where then return end
+  job.unread, job.why[code] = job.unread + 1, (job.why[code] or 0) + 1
+end
+
+function frame.gearWait(job, row, now)
+  if now then return frame.gearMissed(job, row, "left") end
+  local load, id = job.load, row.id
+  if not load.rows[id] then
+    load.rows[id], load.order[#load.order + 1], load.count = {}, id, load.count + 1
+    if not load.tries[id] then load.tries[id], load.ids = 0, load.ids + 1 end
+  end
+  table.insert(load.rows[id], row)
+end
+
+-- Takes the rows of one item off the list: to be read, or counted with the reason.
+function frame.gearFree(job, id, code)
+  local load = job.load
+  for _, row in ipairs(load.rows[id]) do
+    if not code then job.queue[#job.queue + 1] = row
+    else
+      frame.gearMissed(job, row, code ~= "tried" and code or row.err and "error" or load.refused[id] and "refused"
+        or not frame.gearLoaded(id) and "silent" or row.index and "nolink" or "info")
+    end
+  end
+  if load.open[id] then load.open[id], load.opened = nil, load.opened - 1 end
+  load.rows[id], load.count = nil, load.count - 1
+end
+
+-- The client's answer to a request, from any addon.
+function frame.gearHeard(id, success)
+  local load = frame.gearJob and frame.gearJob.load
+  if load and load.open[id] and type(success) == "boolean" then load.heard[id] = success end
+end
+
+-- The end of the waiting: what has loaded by now is still read. At most 500 items a frame, except at logout.
+function frame.gearGive(job, code)
+  local ids = {}
+  for id in pairs(job.load.rows) do
+    ids[#ids + 1] = id
+    if #ids >= 500 and code ~= "left" then break end
+  end
+  for _, id in ipairs(ids) do frame.gearFree(job, id, not (frame.gearLoaded(id) and job.load.tries[id] < 4) and code or nil) end
+end
+
+-- Four times a second: takes what has loaded, then fills up the open requests.
+function frame.gearLoad(job, t)
+  local load, done, silent = job.load, {}, {}
+  load.at = t
+  for id, asked in pairs(load.open) do
+    local age, heard = t - asked, load.heard[id]
+    if (heard or frame.gearLoaded(id)) and (load.tries[id] == 1 or age >= 1) then done[#done + 1] = id
+    elseif age >= 4 or heard == false and age >= 1 then
+      -- The two functions of the client can disagree.
+      local list = heard == nil and isPlainString((api(ItemInfo, id))) and done or silent
+      list[#list + 1] = id
+    end
+  end
+  for _, id in ipairs(done) do frame.gearFree(job, id) end
+  for _, id in ipairs(silent) do
+    load.open[id], load.opened, load.order[#load.order + 1] = nil, load.opened - 1, id
+    if load.heard[id] == false then load.refused[id] = true else load.lost, load.bad = load.lost + 1, load.bad + 1 end
+  end
+  load.good = load.good + #done
+  if load.bad > 0 then
+    if load.bad > load.good and load.most > 25 then
+      -- Too many were open. That is not the fault of these items, so this round does not count against them.
+      for _, id in ipairs(silent) do load.tries[id] = load.tries[id] - 1 end
+      load.most, load.slow = math.max(25, math.floor(load.most / 2)), true
+    end
+    load.good, load.bad = 0, 0
+  elseif load.opened + #done >= load.most then load.most = math.min(200, load.most + (load.slow and math.min(1, #done) or #done)) end
+  local asks = 0
+  while asks < 50 and load.opened < load.most do
+    local id = load.order[load.next]
+    if not id then break end
+    load.next = load.next + 1
+    if load.tries[id] >= 4 then frame.gearFree(job, id, "tried")
+    else
+      asks, load.asks, load.tries[id], load.opened = asks + 1, load.asks + 1, load.tries[id] + 1, load.opened + 1
+      load.open[id], load.heard[id], load.refused[id] = t, nil, nil
+      api(C_Item and C_Item.RequestLoadItemDataByID, id)
+    end
+  end
+end
+
+-- The link of a listing whose item was not loaded when the list was read. True when there is nothing more to wait for.
+function frame.gearLink(job, late)
+  local gear, link = job.gear, api(C_AuctionHouse.GetReplicateItemLink, late.index)
+  if isPlainString(link) and itemIDFromLink(link) == late.id then
+    local key = frame.gearKey(link)
+    local known = gear.byKey[key]
+    local row = frame.gearAdd(gear, key, { id = late.id, link = link, price = late.price, count = late.count, kind = gear.kinds[late.id] })
+    if not known and job.stage == "read" then job.queue[#job.queue + 1] = row end
+    job.late = job.late - 1
+    return true
+  end
+  -- The window can have closed, or the game can have replaced the list. Then nothing or another item is at this place.
+  local ok, id = pcall(function() return (select(17, C_AuctionHouse.GetReplicateItemInfo(late.index))) end)
+  if isPlainString(link) or ok and not api(issecretvalue, id) and id ~= late.id then
+    frame.gearMissed(job, late, "list")
+    return true
+  end
+  return false
+end
+
 -- One slice of work. Returns the delay before the next, or nothing when the record is sent.
 function frame.gearStep(job, now)
   if not now and api(InCombatLockdown) then
     job.held = (job.held or 0) + 1
     if job.held == 10 then frame.gearTell(job, "paused", "combat") end
+    job.began = job.began + 3
     return 3
   end
   if not now and (job.held or 0) >= 10 then frame.gearTell(job, "reading", job.resumed) end
@@ -6570,23 +6697,14 @@ function frame.gearStep(job, now)
     if clock then return done <= 1000 and clock - began <= 4 end
     return done <= (most or 10)
   end
-  -- Another pass a second later, as long as the client keeps loading items. Without progress it ends after `most` passes.
-  local function again(most)
-    local left = #job.waiting
-    if left == 0 or now or job.passes >= 120 then return false end
-    if left < (job.least or math.huge) then job.least, job.tries = left, 0 end
-    if job.tries >= most then return false end
-    job.tries, job.passes, job.next = job.tries + 1, job.passes + 1, 1
-    return true
-  end
-  local function ask(id)
-    if job.asked[id] or now then return end
-    job.asked[id] = true
-    api(C_Item and C_Item.RequestLoadItemDataByID, id)
+  local t = frame.gearClock(job)
+  if job.stage == "look" or job.stage == "read" then
+    if now or t >= 300 then frame.gearGive(job, now and "left" or "time")
+    elseif t - (job.load.at or -1) >= 0.25 then frame.gearLoad(job, t) end
   end
   while job.stage == "saved" do
     local text = job.saved[job.next]
-    if not text then job.stage, job.next, job.saved = "links", 1, nil
+    if not text then job.stage, job.next, job.saved = "look", 1, nil
     else
       if not busy(100) then return 0 end
       job.next = job.next + 1
@@ -6598,55 +6716,46 @@ function frame.gearStep(job, now)
       end
     end
   end
-  while job.stage == "links" do
-    local gear, late = job.gear, job.gear.late[job.next]
-    if not late then
-      if again(4) then
-        gear.late, job.waiting = job.waiting, {}
-        return 1
-      end
-      job.lost = job.lost + #job.waiting
-      job.unread, job.all = job.lost, gear.list
-      for _, row in ipairs(gear.list) do job.queue[#job.queue + 1] = row end
-      job.stage, job.next, job.tries, job.least, job.waiting, job.gear = "read", 1, 0, nil, {}, nil
+  -- What the client has loaded is read first. The rest waits, the listings without a link in front: they need the list.
+  while job.stage == "look" do
+    local gear = job.gear
+    local late = gear.late[job.next]
+    local row = late or gear.list[job.next - #gear.late]
+    if not row then job.stage, job.next = "read", 1
     else
       if not busy(100) then return 0 end
       job.next = job.next + 1
-      -- The game can have replaced the list by now. Then another item is at this place.
-      local link = api(C_AuctionHouse.GetReplicateItemLink, late.index)
-      if isPlainString(link) and itemIDFromLink(link) == late.id then
-        frame.gearAdd(gear, (frame.gearKey(link)), { id = late.id, link = link, price = late.price, count = late.count, kind = gear.kinds[late.id] })
-      else
-        job.waiting[#job.waiting + 1] = late
-        ask(late.id)
-      end
+      if late then
+        if not frame.gearLink(job, late) then frame.gearWait(job, late, now) end
+      elseif now or frame.gearLoaded(row.id) then job.queue[#job.queue + 1] = row
+      else frame.gearWait(job, row) end
     end
   end
   while job.stage == "read" do
     local row = job.queue[job.next]
     if not row then
-      if again(8) then
-        job.queue, job.waiting = job.waiting, {}
-        return 1
+      if job.load.count > 0 then
+        job.idle = job.idle + 1
+        return 0.25
       end
-      for _, late in ipairs(job.waiting) do if not late.where then job.unread = job.unread + 1 end end
       job.stage, job.next = "compare", 1
     else
       if not busy() then return 0 end
       job.next = job.next + 1
-      local ok, state = pcall(frame.readGear, row, job.level, row.where ~= nil)
-      if not ok then state = "wait" end
-      if state == "wait" then
-        job.waiting[#job.waiting + 1] = row
-        -- Asks the client for the item's own data only. It is not an auction query.
-        ask(row.id)
-      elseif state then
-        row.read = true
-        if not row.where then
-          job.seen = job.seen + 1
-          job.groups[row.group] = job.groups[row.group] or {}
-          table.insert(job.groups[row.group], row)
-          row.order, job.listed[job.seen] = job.seen, row
+      if row.index then
+        if not frame.gearLink(job, row) then frame.gearWait(job, row, now) end
+      else
+        local ok, state = pcall(frame.readGear, row, job.level, row.where ~= nil)
+        row.err = not ok or nil
+        if not ok or state == "wait" then frame.gearWait(job, row, now)
+        elseif state then
+          row.read = true
+          if not row.where then
+            job.seen = job.seen + 1
+            job.groups[row.group] = job.groups[row.group] or {}
+            table.insert(job.groups[row.group], row)
+            row.order, job.listed[job.seen] = job.seen, row
+          end
         end
       end
     end
@@ -6678,8 +6787,10 @@ function frame.gearStart(scan, market, quick)
   scan.gear = nil
   local level = itemNumber(api(UnitLevel, "player"), 0, 1000)
   if market ~= "faction" or not level then return end
-  local job = { at = scan.at, quick = quick, part = scan.part, level = level, saved = scan.saved, resumed = scan.resumed, lost = scan.lost or 0, stage = scan.saved and "saved" or "links", gear = gear, asked = {}, queue = frame.gearOwn(), next = 1, tries = 0, passes = 0, waiting = {},
-    unread = 0, seen = 0, beaten = 0, listed = {}, groups = {}, kept = {} }
+  local job = { at = scan.at, quick = quick, part = scan.part, level = level, saved = scan.saved, resumed = scan.resumed, lost = scan.lost or 0, stage = scan.saved and "saved" or "look", gear = gear, queue = frame.gearOwn(), next = 1, idle = 0, began = api(GetTime) or 0,
+    late = #gear.late, unread = scan.lost or 0, why = { left = (scan.lost or 0) > 0 and scan.lost or nil }, seen = 0, beaten = 0, listed = {}, groups = {}, kept = {} }
+  -- Items to load: the rows that wait for each, the requests without an answer yet, and the order to ask in.
+  job.load = { rows = {}, open = {}, heard = {}, refused = {}, tries = {}, order = {}, next = 1, count = 0, opened = 0, most = 100, good = 0, bad = 0, ids = 0, asks = 0, lost = 0 }
   job.own = {}
   for i, row in ipairs(job.queue) do job.own[i] = row end
   frame.gearJob = job -- a newer scan replaces an unfinished one
@@ -6697,7 +6808,7 @@ end
 function frame.gearLeave()
   local job = frame.gearJob
   if not job then return end
-  local rows, list, saved = job.saved or {}, job.all or job.gear.list, frame.history("gearReading")
+  local rows, list, saved = job.saved or {}, job.gear.list, frame.history("gearReading")
   if not job.saved and #list <= 8000 then
     for i, row in ipairs(list) do
       rows[i] = table.concat({ row.id, ("%.14g"):format(row.price), row.count, row.link and "" or row.level or "", row.link and "" or row.suffix or "", row.link and frame.withoutMaker(row.link) or "" }, " ")
@@ -6705,7 +6816,7 @@ function frame.gearLeave()
   end
   job.leaving = true
   frame.gearTell(job, "left", nil, rows)
-  saved.quick, saved.lost = job.quick, job.lost + (job.all and 0 or #job.gear.late + #job.waiting - (job.stage == "links" and job.next - 1 or 0))
+  saved.quick, saved.lost = job.quick, job.lost + job.late
   frame.gearRun(frame.gearStep, job, true)
   flushPad(true) -- the padding timer would never run
 end
@@ -7654,7 +7765,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
       if not ok or registered == false then pcall(frame.RegisterEvent, frame, event) end
     end
     for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "CHAT_MSG_LOOT", "CHAT_MSG_MONEY", "CHAT_MSG_SYSTEM", "PLAYER_DEAD",
-      "UNIT_INVENTORY_CHANGED", "GET_ITEM_INFO_RECEIVED", "UNIT_PET", "UNIT_HAPPINESS", "UNIT_LEVEL", "UNIT_MAXHEALTH",
+      "UNIT_INVENTORY_CHANGED", "GET_ITEM_INFO_RECEIVED", "ITEM_DATA_LOAD_RESULT", "UNIT_PET", "UNIT_HAPPINESS", "UNIT_LEVEL", "UNIT_MAXHEALTH",
       "MAJOR_FACTION_RENOWN_LEVEL_CHANGED", "UPDATE_BATTLEFIELD_STATUS", "UPDATE_BATTLEFIELD_SCORE",
       "MERCHANT_SHOW", "MERCHANT_UPDATE", "MERCHANT_FILTER_ITEM_UPDATE", "MERCHANT_CLOSED", "LOOT_READY", "LOOT_OPENED", "LOOT_CLOSED", "TAXIMAP_OPENED", "TIME_PLAYED_MSG", "BANKFRAME_CLOSED", "UI_INFO_MESSAGE",
       "ENCOUNTER_START", "ENCOUNTER_END", "BOSS_KILL", "PLAYER_LOGOUT",
@@ -7766,6 +7877,9 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     if containerUse.names[arg1] == false and ... == true then schedule("bags") end
     if bankOpen and containerUse.bankNames[arg1] == false and ... == true then schedule("bank") end
     if frame.vendor and frame.vendor.loading then frame.vendorSoon(0.2) end
+    pcall(frame.gearHeard, arg1, ...)
+  elseif event == "ITEM_DATA_LOAD_RESULT" then
+    pcall(frame.gearHeard, arg1, ...)
   elseif event == "MAJOR_FACTION_RENOWN_LEVEL_CHANGED" then
     if arg1 == PVP_RANK_FACTION then schedule("pvp") end
   elseif event == "UNIT_AURA" and arg1 == "player" then

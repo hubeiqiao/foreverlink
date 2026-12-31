@@ -682,7 +682,7 @@ const supplements = {
   completedQuests: ['base', 'gaps'], completedQuestsNew: ['base', 'gaps'], questDetail: ['logged', 'read', 'collapsed', 'rows'],
   mountList: ['total', 'unread', 'rows'], petList: ['total', 'rows'], toyList: ['total', 'of', 'listed', 'rows'], appearances: ['rows'],
   ownfights: ['v', 'fights', 'status', 'reason', 'meter'], mobfights: ['v', 'fights'], bagLayout: ['slots'], bankLayout: ['slots'],
-  gearListings: ['v', 'at', 'quick', 'part', 'level', 'seen', 'beaten', 'more', 'unread', 'stats', 'texts', 'rows', 'names', 'own', 'ownNames'],
+  gearListings: ['v', 'at', 'quick', 'part', 'level', 'seen', 'beaten', 'more', 'unread', 'why', 'load', 'stats', 'texts', 'rows', 'names', 'own', 'ownNames'],
   gearReading: ['at', 'state', 'reason', 'part', 'kept'],
   flightMap: ['total', 'rows'], lockoutDetail: ['rows', 'world'], auctionBids: ['own', 'bids', 'partialHouses'],
 }

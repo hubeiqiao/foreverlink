@@ -508,7 +508,7 @@ all, one with 20 schematics for a currency about 1,300. `false` means the record
 `!FLK2:gearListings` is a standalone record from addon 0.4.71, one per scan at a faction auction house: `v` (1), `at` (scan time), `quick`
 (1 for Auctionator's quick scan), `part` (from addon 0.4.74, the percentage of the list that was read when the window closed or the list
 changed; absent for a full read), `level`, `seen` (listings read, one per item and suffix), `beaten` (left out because a cheaper listing or
-worn gear has at least the same of everything), `more` (no room), `unread` (no link or item data), `stats` (stat names, `a,b`), `texts`
+worn gear has at least the same of everything), `more` (no room), `unread` (no link or item data), `why` and `load` (below), `stats` (stat names, `a,b`), `texts`
 (effect lines), `rows`, `names`, `own` and `ownNames`.
 
 A row is `item,suffix,price,count,item level,required level,equip place,class,subclass,tooltip read,stats,effects`, separated by `;`, with
@@ -521,6 +521,14 @@ need two better listings before they are left out, and weapons and off-hand item
 Rows are added one per kind of item in turn until the record has about 12 KB. A synthetic scan of 7,400 rows with 1,200 kinds of
 gear gives 12,220 bytes (13,384 in the log). The limit is 16 KiB.
 
+After 0.4.82 the record also has `why`, the causes of `unread` as `code:count,...` (absent when nothing is unread): `list` (the window closed
+or the list changed before the link was there), `time` (the limit of 300 seconds), `silent` (four requests without an answer), `refused`
+(the game answered that it has no data), `nolink` and `info` (the item is loaded, but its link or its stats never came), `error` and `left`
+(logout or `/reload`). `load` is `items,requests,unanswered,seconds`: items that were not loaded at first, requests for their data, requests
+without an answer after 4 seconds, and the time from the scan to the record without combat. Listings without a link count one by one,
+all others once per item and suffix. The addon keeps at most 200 requests open and sends at most 50 at a time, four times a second.
+Both fields are strings inside the JSON text that every helper passes on whole.
+
 ## How far reading that gear got
 
 `!FLK2:gearReading` is a standalone record beside `gearListings`: `at` (scan time), `state`, `reason`, `part` (percentage of the list) and
@@ -528,7 +536,7 @@ gear gives 12,220 bytes (13,384 in the log). The limit is 16 KiB.
 after 30 seconds of a fight), `left` (logout or `/reload`), `lost` (`closed`, `changed` or `unreadable` before half the list was read),
 `failed` and `done`. A scan sends two records and at most two more for each long fight or logout. Without the record the server names every possible cause.
 
-At logout the addon saves the unfinished listings in `ForeverLinkCharDB.gearReading` (at most 8,000, none older than a day) and reads what
+At logout the addon saves the unfinished listings in `ForeverLinkCharDB.gearReading` (at most 8,000, none older than a day; 28,000 would be about 3 MB to write and to load) and reads what
 the client has loaded. 20 seconds after the next login it reads the saved listings again, without any auction query, and sends the whole
 record with the same `at`. The game itself tells a `/reload` from a login. A client that crashes saves nothing, so the last state stays `reading`.
 

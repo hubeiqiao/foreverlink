@@ -289,6 +289,9 @@ for (const tag of ['v0.4.25', 'v0.4.2', 'v0.4.4', 'v0.4.9', 'v0.4.10', 'v0.4.31'
           const wrath = data.texts.indexOf('+# Fire Spell Damage') + 1
           assert.ok(wrath > 0 && data.rows.split(';').some(row => row.startsWith('50002,101,70000,') && row.endsWith(`,${wrath}=27`)), data.rows)
           assert.equal(data.quick, scenario === 'gear-quick' ? 1 : undefined)
+          // One item of the fixture never loads. Why it stayed unread passes every helper.
+          assert.deepEqual([data.unread, data.why], [1, 'silent:1'])
+          assert.match(data.load, /^\d+,\d+,\d+,\d+$/)
         }
         const local = assembleState(null, structuredClone(requests['/live'])).live.characters.fixture
         assert.deepEqual(local.sections.gearListings.data, data)

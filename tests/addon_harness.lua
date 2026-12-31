@@ -3462,8 +3462,8 @@ if scenario == "vendors" or scenario == "vendors-old-api" then
   return
 end
 -- Gear in the scanned auction list, with the stats of each random suffix. All items are invented.
-if scenario == "gear-listings" or scenario == "gear-quick" or scenario == "gear-resume" then
-  local quick, resume = scenario == "gear-quick", scenario == "gear-resume"
+if scenario == "gear-listings" or scenario == "gear-quick" or scenario == "gear-resume" or scenario == "gear-load" then
+  local quick, resume, loading = scenario == "gear-quick", scenario == "gear-resume", scenario == "gear-load"
   local secret, combat, forbidden, rows, level = {}, false, 0, {}, 40
   function issecretvalue(v) return v == secret end
   InCombatLockdown = function() return combat end
@@ -3677,6 +3677,106 @@ if scenario == "gear-listings" or scenario == "gear-quick" or scenario == "gear-
     eq(forbidden, 0)
     return
   end
+  if loading then
+    -- A client with a clock that loads item data over time. It takes no new request while `most` are open and says
+    -- nothing about the ones it dropped. Which of these a real client does is not known, so every case has to end well.
+    local function client(o)
+      local clock, queue, cached, open, waiting, stats = 0, {}, {}, 0, {}, { asks = 0, most = 0, frame = 0, dropped = 0 }
+      local function at(delay, fn) queue[#queue + 1] = { clock + math.max(delay, 0.016), fn } end
+      local function request(id)
+        stats.asks, stats.now = stats.asks + 1, stats.now + 1
+        if cached[id] or waiting[id] then return end
+        if open >= (o.most or math.huge) then stats.dropped = stats.dropped + 1; return end
+        open, waiting[id] = open + 1, true
+        o.free = math.max(o.free or 0, clock) + 1 / o.rate
+        at(o.free - clock + 0.1, function()
+          open, waiting[id] = open - 1, nil
+          if o.silent and o.silent(id) then return end
+          local ok = not (o.refused and o.refused(id))
+          cached[id] = ok or nil
+          fire("ITEM_DATA_LOAD_RESULT", id, ok)
+        end)
+      end
+      local after, info, ask, isCached, stop = C_Timer.After, C_Item.GetItemInfo, C_Item.RequestLoadItemDataByID, C_Item.IsItemDataCachedByID, debugprofilestop
+      debugprofilestop = function() return 0 end
+      GetTime = function() return clock end
+      C_Item.RequestLoadItemDataByID = request
+      C_Item.IsItemDataCachedByID = function(id) return cached[id] == true end
+      C_Item.GetItemInfo = function(item)
+        local id = parts(item)
+        if not cached[id] then if o.implicit then request(id) end return end
+        return info(item)
+      end
+      local list, count = {}, o.count or 6000
+      for i = 1, count do
+        local id = 80000 + i
+        items[id] = { "Fixture Load " .. i, "INVTYPE_HEAD", 4, 1, 30, 30, { STAMINA = i % 13 + 1 }, {} }
+        list[i] = { id = id, price = 1000 + i, late = o.late and i % o.late == 0 }
+      end
+      for _, id in ipairs({ 50001, 50011, 50003, 50002 }) do cached[id] = true end
+      rows, stats.now = list, 0
+      s.login() -- the addon keeps the function that reads an item from its start
+      C_Timer.After = at
+      local real, realInfo = C_AuctionHouse.GetReplicateItemLink, C_AuctionHouse.GetReplicateItemInfo
+      C_AuctionHouse.GetReplicateItemInfo = function(i)
+        if o.closes and clock >= o.closes then return end
+        return realInfo(i)
+      end
+      C_AuctionHouse.GetReplicateItemLink = function(i)
+        local r = rows[i + 1]
+        if o.closes and clock >= o.closes or r and r.late and (o.nolink or not cached[r.id]) then return end
+        return real(i)
+      end
+      now = now + 1000; s.clear(); place(false)
+      fire("AUCTION_HOUSE_SHOW"); begin()
+      local body
+      while not body and queue[1] and clock < 3600 do
+        local first = 1
+        for i = 2, #queue do if queue[i][1] < queue[first][1] then first = i end end
+        local job = table.remove(queue, first)
+        clock, stats.now = math.max(clock, job[1]), 0
+        job[2]()
+        stats.frame, stats.most = math.max(stats.frame, stats.now), math.max(stats.most, open)
+        if o.logout and clock >= o.logout then o.logout = nil; fire("PLAYER_LOGOUT") end
+        body = sent()
+      end
+      stats.seconds, stats.unread, stats.seen = math.floor(clock), tonumber(field(body, "unread")), tonumber(field(body, "seen"))
+      stats.why, stats.load = field(body, "why"), field(body, "load")
+      C_Timer.After, C_Item.GetItemInfo, C_Item.RequestLoadItemDataByID, C_Item.IsItemDataCachedByID, debugprofilestop = after, info, ask, isCached, stop
+      C_AuctionHouse.GetReplicateItemLink, C_AuctionHouse.GetReplicateItemInfo = real, realInfo
+      fire("AUCTION_HOUSE_CLOSED"); timers = {}
+      return stats
+    end
+    local cases = {
+      { "drops, asked only on request", { most = 100, rate = 200 }, 0 },
+      { "drops, every read asks", { most = 100, rate = 200, implicit = true }, 0 },
+      { "drops most", { most = 30, rate = 50 }, 0 },
+      { "slow, keeps every request", { rate = 40 }, 0 },
+      { "slow, every read asks", { rate = 40, implicit = true }, 0 },
+      { "slow, links late", { rate = 40, late = 3 }, 0 },
+      { "far too slow", { rate = 5 }, nil, "^time:%d+$" },
+      { "some never answered", { rate = 200, silent = function(id) return id % 100 == 0 end }, 60, "^silent:60$" },
+      { "some refused", { rate = 200, refused = function(id) return id % 100 == 0 end }, 60, "^refused:60$" },
+      { "loaded without a link", { rate = 200, count = 600, late = 10, nolink = true }, 60, "^nolink:60$" },
+      { "window closes before the links", { rate = 40, count = 3000, late = 3, closes = 10 }, nil, "^list:%d+$" },
+      { "logout in the middle", { rate = 40, logout = 20 }, nil, "^left:%d+$" },
+    }
+    for _, case in ipairs(cases) do
+      local out = client(case[2])
+      if arg[3] == "report" then
+        io.write(("%-34s %4d s, seen %4d, unread %4d, %6d requests, %4d in one frame, %5d dropped, why %s, load %s\n"):format(case[1], out.seconds, out.seen, out.unread, out.asks, out.frame, out.dropped, tostring(out.why), tostring(out.load)))
+      else
+        local said = case[1] .. ": " .. tostring(out.unread) .. " unread, " .. tostring(out.why) .. ", " .. out.seconds .. " s"
+        if case[3] then assert(out.unread == case[3], said) else assert(out.unread > 0, said) end
+        assert(case[4] and tostring(out.why):find(case[4]) or not case[4] and out.why == nil, said)
+        assert(out.seconds <= 400, said)
+        assert(out.frame <= 200, said .. ", " .. out.frame .. " requests in one frame")
+        assert(tostring(out.load):find("^%d+,%d+,%d+,%d+$"), said .. ", load " .. tostring(out.load))
+      end
+    end
+    eq(forbidden, 0)
+    return
+  end
   if quick then rows[7].usable, rows[8].usable = nil, nil; table.remove(rows, 1) end
   scan(); eq(#s.sent(), 0); fire("AUCTION_HOUSE_CLOSED"); drain()
   local body, count = sent()
@@ -3691,7 +3791,7 @@ if scenario == "gear-listings" or scenario == "gear-quick" or scenario == "gear-
   eq(stats(body, row(body, 50004)), "hit_rating 8|stamina 5")
   assert(not body:find("Improves hit", 1, true) and body:find("hit_rating", 1, true), body)
   assert(row(body, 50007), "an item that loaded late was lost")
-  eq(row(body, 50008), nil); eq(field(body, "unread"), "1"); assert(loads[50008] == 1, "asked for the item more than once")
+  eq(row(body, 50008), nil); eq(field(body, "unread"), "1"); assert(loads[50008] >= 2 and loads[50008] <= 7, loads[50008] .. " requests for an item that never loads")
   eq(row(body, 50005), nil); eq(row(body, 50006), nil); eq(row(body, 50009), nil); eq(row(body, 50010), nil)
   eq(row(body, 50011), nil); eq(row(body, 50002, 0), nil); eq(field(body, "beaten"), "2"); eq(field(body, "seen"), "7"); eq(field(body, "more"), "0")
   -- Worn gear without its enchant, the bags, and the bank from its last visit.
