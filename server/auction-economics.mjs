@@ -197,7 +197,11 @@ export function ownOutcomes(own, house, item, now, price) {
     if (r.house === house) {
       week[r.status] += r.quantity
       first = Math.min(first, time - DAY / 2, r.seenListedAt || time)
-    } else week.unassignedFailures = (week.unassignedFailures ?? 0) + r.quantity / r.possibleHouses.length
+    } else {
+      // Split for sell-through accounting, but size each possible house for the full downside.
+      week.unassignedFailures = (week.unassignedFailures ?? 0) + r.quantity / r.possibleHouses.length
+      week.unassignedUnits = (week.unassignedUnits ?? 0) + r.quantity
+    }
     if (r.status !== 'sold') {
       const failed = r.quantity / (r.possibleHouses?.length ?? 1)
       week.cohort = Math.max(week.cohort, weight * failed)
@@ -250,6 +254,12 @@ export function ownOutcomes(own, house, item, now, price) {
   week.days = Math.min(7, (now - first) / DAY)
   week.exposure = (1 - 2 ** (-week.days / 5)) * 5 / Math.LN2
   return week
+}
+
+// netReturns is a recency-weighted balance with price-adjusted sale credits.
+// Subtracting it here would charge the same failures twice.
+export function netSoldUnits({sold = 0, expired = 0, cancelled = 0, unassignedFailures = 0, unassignedUnits = unassignedFailures}) {
+  return sold - expired - cancelled - unassignedUnits
 }
 
 // Units that left between daily observations [day, low, reference, units] in the last week.

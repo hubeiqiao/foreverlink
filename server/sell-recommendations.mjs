@@ -150,7 +150,7 @@ export function market(item, p, own, vendorSell, inbox, regionCap = null, vendor
   if (thin || (!resolved && scans < 2)) warnings.push('thin_market')
   if (salesPerDay !== null && totalUnits > FLOODED_DAYS * movement) warnings.push('flooded_market')
   const liquidity = {salesBasis, salesPerDay, ...salesPace({salesBasis, salesPerDay, ...estimate, sold}, totalUnits), ...estimate, scans, sold, expired, cancelled,
-    ...(unassignedFailures ? {unassignedFailures} : {}),
+    ...(unassignedFailures ? {unassignedFailures, unassignedUnits: outcomes.unassignedUnits} : {}),
     ...(dropsPerDay != null ? {dropsPerDay: round(dropsPerDay)} : {}),
     src: resolved ? 'ForeverLink/auctionResults' : removals ? p.removals?.src ?? p.source : dropsPerDay == null ? p.source : 'Saved daily units',
     as_of: resolved ? iso(inbox?.eventTime) : removals ? p.removals?.as_of ?? p.seen : daily.as_of}
@@ -286,7 +286,7 @@ function candidate(item, cost, market, quotes, previouslySold, name) {
   if (cost.stationCostCopper > 0 && cost.unitCostCopper != null && netPerUnitCopper != null) {
     const each = (netPerUnitCopper - cost.unitCostCopper) * cost.expectedYield
     const rate = liquidity.salesPerDay
-    const batch = batchDemand(market.window, liquidity)
+    const batch = batchDemand(market.window, liquidity, quote.warnings)
     const share = rate > 0 ? round(stationShare(cost.stationCostCopper, Math.max(rate, batch / 7), cost.expectedYield, cost.availableUnits)) : 0
     // Without local sales nobody knows how large a batch would sell, so the object cannot be spread over one.
     if (rate == null) warnings.push('station_batch_unproven')
@@ -466,7 +466,7 @@ export function compactSell(block, limit = 19_900, lean = false) {
       quotes[house] = {unitPriceCopper, totalUnits, cutPercent, expectedDepositLossCopper, netPerUnitCopper,
         stale, ageSeconds, src, as_of, ...(q.warnings.length && house !== row.bestHouse ? {warnings: q.warnings} : {})}
     }
-    const {sold, expired, cancelled, marketSalesPerDay, marketSalesCap, shareBasis, sales, cohort, repeat, repeatDayUnits, netReturns, recentCopper, ...rates} = liquidity
+    const {sold, expired, cancelled, unassignedUnits, marketSalesPerDay, marketSalesCap, shareBasis, sales, cohort, repeat, repeatDayUnits, netReturns, recentCopper, ...rates} = liquidity
     const lines = reagents?.map(({name, bait, stale, trend: change, as_of, house, ...line}) => {
       // Only reference identical earlier quotes so truncation cannot orphan a reagent.
       const key = [line.item, house, line.unitCopper, line.source, line.src, as_of].join('/')
@@ -1147,7 +1147,7 @@ function makeRow(ctx, option, options, plan) {
   const needs = demand(ctx, row, daily, test || unproven || reject === 'low_level_slow')
   const lines = row.reagents.map(r => round(r.quantity / row.recipe.crafts) + ' ' + (r.name ?? r.item) + ' @' + moneyText(r.unitCopper))
   const target = !judged.waits && !test && !unproven && !row.cooldown && !q.stale &&
-    !row.warnings.some(w => unsafe.includes(w) || w === 'flooded_market') ? batchDemand(window, liquidity) : 0
+    !row.warnings.some(w => unsafe.includes(w)) ? batchDemand(window, liquidity, q.warnings) : 0
   const gapWatch = window?.gap && !target
   const make = judged.waits || unproven || gapWatch ? 0 : needs.make
   return {row, window, target, ...needs, make, test, unproven, order: orderOf(option), unit: row.profitPerUnitCopper, profit: unproven || test ? 0 : weighted(option), cells: [item, row.name ? [...row.name].slice(0, 40).join('') : null, plan?.profession ?? null, house,
@@ -1395,7 +1395,7 @@ function report(ctx, current, graph, region, listingTrends, inspectCandidate, so
     '上限按挂价售出，下限按近期参考价售出并多流拍一次。销量未知时，请查看拍卖行的拍卖标签和邮箱。')
   const unknown = ctx.own.results.filter(r => r.possibleHouses?.length > 1 && r.status !== 'sold').reduce((sum, r) => sum + (r.quantity ?? 0), 0)
   const advice = {language: ctx.zh ? 'zh' : 'en', capitalPlan: plan, ...(groups.length ? {effectGroups: groups, effectSource} : {}),
-    ...(unknown ? {unknownReturns: {units: unknown, why: say('House unknown. Each return counts once, split across possible houses.', '退货来自哪个拍卖行尚不确定，每件只计一次，在可能的拍卖行之间均分。')}} : {})}
+    ...(unknown ? {unknownReturns: {units: unknown, why: say('Sell-through splits returns across possible houses. Larger batches deduct them in full at each possible house.', '售出率按可能的拍卖行均分退货。扩大批量时，每个可能的拍卖行都扣除全部退货。')}} : {})}
   for (const m of compared) {
     m.cells[11] = Math.floor(m.make)
     if (m.stop) m.cells[13] += ', hold, ' + m.stop

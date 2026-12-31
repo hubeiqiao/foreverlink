@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {buildToolResult} from '../server/evidence.mjs'
+import {batchDemand} from '../server/auction-batch.mjs'
 import {goldPerDay, sameHouseResale} from '../server/auction-resale.mjs'
 import {depthPrice, market} from '../server/sell-recommendations.mjs'
 import {resolveTool} from '../server/tool-query.mjs'
@@ -386,6 +387,14 @@ test('only repeat personal sale days support two units and a slow lot never exce
   assert.equal(read([slowSale]).length, 0)
 })
 
+test('slow lots only restock the units left after possible returns', () => {
+  const sale = days => ({item: 700001, house: 'faction', at: now - days * day, gross: 100000, quantity: 1, status: 'sold'})
+  const read = quantity => slowRead(slowBook({count: 1, results: [sale(1), sale(3),
+    {item: 700001, house: 'house-unknown', at: now - 60, quantity, status: 'expired'}]})).lots
+  assert.deepEqual(read(1).map(r => r.units), [1])
+  assert.deepEqual(read(2), [])
+})
+
 test('7,500 items at both houses fit the sell deadline with the slow screen enabled', () => {
   const f = slowBook({count: 7500})
   for (let id = 700001; id <= 707500; id++) for (const m of f.auctionMarkets)
@@ -502,6 +511,64 @@ const readBatch = (input, lang = 'en') => {
   assert.ok(body.combinedPlan)
   return body
 }
+
+test('batch demand charges each possible house the full return without double counting weighted failures', () => {
+  const item = 250081
+  const results = houses.flatMap(house => [5, 6].map(age =>
+    ({item, status: 'sold', quantity: 20, gross: 20000, at: now - age * day, house})))
+  results.push({item, status: 'expired', quantity: 20, at: now - 60, possibleHouses: houses, house: 'house-unknown'},
+    {item, status: 'cancelled', quantity: 3, at: now - 60, house: 'neutral'},
+    {item, status: 'expired', quantity: 1, at: now - 60, house: 'faction'})
+  for (const house of houses) {
+    const {liquidity} = market(item, {house, listCopper: 1000, totalUnits: 10, warnings: []}, {all: {results}, now}, 1)
+    assert.equal(liquidity.unassignedFailures, 10, 'sell-through keeps the split accounting')
+    assert.ok(liquidity.netReturns > 0, 'recent returns outweigh older sales by recency')
+    assert.equal(batchDemand({priceDays: 14}, liquidity), house === 'faction' ? 5 : 4)
+    for (const sold of [20, 21]) assert.equal(batchDemand({priceDays: 14, usualLeftPerDay: 80},
+      {...liquidity, sold, marketSalesPerDay: 40}), 0, 'house turnover cannot erase a net failure')
+  }
+})
+
+test('a crowded dish sizes from repeat sales after returns and needs a shared oven to cover the low', () => {
+  const item = 250081
+  const dish = (item, cost) => ({item, cost, profession: 'Cooking', requires: [[0, 'Iron Oven']], quotes: {}, sell: 1})
+  const results = Array.from({length: 7}, (_, i) => ({item, status: 'sold', house: 'faction',
+    at: now - i * day - 3600, quantity: 37, gross: 37 * 1017}))
+  results.push({item, status: 'expired', house: 'house-unknown', at: now - 120, quantity: 20})
+  const run = (shared, days) => {
+    const goods = [dish(item, 640)]
+    if (shared) goods.push(dish(250071, 1470))
+    const {input, quote, markets, live} = batchInput({results, goods})
+    // A separate neutral listing makes both houses possible for the returned stack.
+    live.characters.fixture.sections.auctions.data.houses.neutral.items.push({item, quantity: 1, buyout: 1800})
+    markets[0].current[279982] = [3469, 3469, 3469, 12, 4]
+    const h = quote(item, 'faction', 1017, 696, 900, 60, 3176)
+    markets[0].current[item][4] = 38
+    h.lows.length = days
+    if (shared) quote(250071, 'neutral', 4001, 2000, 2400, 60)
+    return readBatch(input)
+  }
+  for (const days of [14, 13]) {
+    const {combinedPlan: p, batchLimits} = run(true, days)
+    const row = p.rows.find(r => r.item === item)
+    assert.equal(row?.units, 68, 'two days of (259 - 20) / 7')
+    assert.deepEqual([row.soldInWeek, row.netSoldInWeek], [259, 239])
+    assert.deepEqual([row.priceDays, row.low, row.current, row.spendCopper], [days, 696, 1017, 68 * 640])
+    assert.equal(row.profitLow, 68 * (696 - 34 - 640) - row.lostDeposits)
+    assert.ok(row.profitLow < 3469)
+    // At 230 copper per unit, the first search midpoint (15) misses the oven by 19 copper.
+    assert.equal(p.rows.find(r => r.item === 250071)?.units, 30)
+    assert.equal(p.rows.flatMap(r => r.materials).filter(m => m.item === 279982).length, 1)
+    assert.deepEqual([p.spendCopper, p.profitLow, p.profitUsual, p.profitCurrent], [91089, 4924, 28248, 76694])
+    assert.ok(batchLimits.twoDays && !batchLimits.ownShare)
+    assert.match(batchLimits.returns, /each possible house/)
+    if (days === 14) console.log('Synthetic shared oven', JSON.stringify({plan: p, batchLimits}))
+  }
+  const single = run(false, 14)
+  assert.equal(single.combinedPlan.funded, 0)
+  assert.equal(single.goldPerDay.crafts, 0)
+  assert.match(single.batchLimits.station, /station/i)
+})
 
 test('one funded batch splits dishes across houses, shares one oven and sizes a covered flip by house demand', () => {
   const dish = (item, cost) => ({item, cost, profession: 'Cooking', requires: [[0, 'Iron Oven']], quotes: {}, sell: 1, depth: 800})
@@ -638,7 +705,7 @@ test('full demand cannot override existing stock, source disagreement, missing f
     f => { f.live.characters.fixture.sections.auctions.data.houses.faction.items.push({item: 7067, quantity: 20, buyout: 560000}) },
     f => { f.markets[1].selection = 'assumed' },
     f => { delete f.snapshot.auctionItems.vendor[7067] },
-    f => { f.markets[0].history[7067].lows.shift() },
+    f => { f.markets[0].history[7067].lows.length = 12 },
     f => { const h = f.markets[0].history[7067]; delete h.usualLeft; h.left = [580, 3600000, 2] },
   ]) {
     const f = make()
@@ -700,10 +767,13 @@ test('both professions share cash with flips and keep the unsold loss separate f
   assert.equal(plan.worstCaseLossCopper, plan.rows.reduce((s, r) => s + r.lossAtRiskCopper, 0))
 })
 
-test('an incomplete daily floor cannot qualify a craft spike for the combined plan', () => {
+test('a craft spike tolerates one missing daily low but still requires 13 completed days', () => {
   const f = batchInput({goods: [{item: 250067, cost: 900, quotes: {}}]})
   const h = f.quote(250067, 'faction', 5300, 1600, 2000, 40, 56)
-  h.lows.shift()
+  h.lows.pop()
+  const [row] = readBatch(f.input).combinedPlan.rows
+  assert.deepEqual([row?.priceDays, row?.low, row?.units], [13, 1600, 20])
+  h.lows.pop()
   const {combinedPlan, goldPerDay} = readBatch(f.input)
   assert.equal(combinedPlan.funded, 0)
   assert.equal(goldPerDay.crafts, 0)

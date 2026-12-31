@@ -1,10 +1,12 @@
 // One view of the orders actually funded by the cash and depth ledgers.
 // All prices are copper per unit. Scenario profits cover the entire order.
 import {afterCut} from './auction-deposits.mjs'
-import {dayOf, median, round2} from './auction-economics.mjs'
+import {dayOf, median, netSoldUnits, round2} from './auction-economics.mjs'
 import {AUCTION_DAY, AUCTION_HOUR} from './public-auctions.mjs'
 
 const WINDOW = 14
+// Allow one missed close while retaining at least one observation for every weekday.
+const MIN_PRICE_DAYS = WINDOW - 1
 // A single bargain is not a normal price. Require three days and a 40% premium.
 const GAP = 1.4
 const MAX_DETAIL_BYTES = 6800
@@ -47,14 +49,18 @@ export function normalFlow(history) {
 // Two days of repeat personal sales or one day of estimated house sales.
 // The latter still discounts removals for cancellations. Never add the two.
 function repeatDemand(liquidity) {
-  return liquidity.repeatDayUnits > 0 ? (liquidity.sold - liquidity.expired - liquidity.cancelled) / 7 : 0
+  return liquidity.repeatDayUnits > 0 ? netSoldUnits(liquidity) / 7 : 0
 }
 
-export function batchDemand(window, liquidity) {
-  if (window?.priceDays !== WINDOW || liquidity.netReturns > 0 || liquidity.unassignedFailures ||
-      liquidity.marketSalesCap && !liquidity.sold) return 0
+export function batchDemand(window, liquidity, warnings = []) {
+  if (!(window?.priceDays >= MIN_PRICE_DAYS)) return 0
+  const net = netSoldUnits(liquidity)
+  // With no personal outcomes the house estimate can still stand on its own.
+  if (net < 0 || (net === 0 && liquidity.sold > 0)) return 0
   const own = repeatDemand(liquidity)
-  const house = liquidity.salesBasis !== 'market_drops' && window.usualLeftPerDay > 0
+  // Crowding can invalidate a house estimate without erasing repeat personal sales.
+  const house = !warnings.includes('flooded_market') && !(liquidity.marketSalesCap && !liquidity.sold) &&
+    liquidity.salesBasis !== 'market_drops' && window.usualLeftPerDay > 0
     ? Math.min(liquidity.marketSalesPerDay ?? 0, window.usualLeftPerDay / 2) : 0
   return Math.floor(Math.max(2 * own, house))
 }
@@ -74,8 +80,11 @@ export function auctionBatch({quotes, zh, name, own}) {
       'Sale times without personal sales use your own share of demand. Even one day of house sales can take much longer to sell.',
     ownShare: zh ? '按 1/(挂单数或价格档数+1) 估算个人份额。' : 'Estimated own share starts at 1/(1 + competing listings or price levels).',
     twoDays: zh ? '按约两天销量备货，再扣除库存。' : 'Size for about two days of sales, less stock.',
+    returns: zh ? '按七天成交量扣除退货。来源不明的退货在每个可能的拍卖行全额扣除。' :
+      'Weekly sales are reduced by returns. Deduct unassigned returns in full at each possible house.',
     houseDemand: zh ? '按全行约一天的预计销量备货。' : 'Size for one day of estimated house sales.',
-    sameEffect: zh ? '没有独立需求和完整低价记录时，同效果只选一道菜。' : 'One dish per effect group unless separate demand and a full price history support more.',
+    sameEffect: zh ? '没有独立需求和至少13天低价记录时，同效果只选一道菜。' : 'One dish per effect group unless separate demand and at least 13 daily lows support more.',
+    station: zh ? '按近期最低价售出这一批也无法收回制作台成本。' : 'At the recent low, this batch cannot cover the station cost.',
     budget: zh ? '可用金币或单品、品类预算限制了购买量。' : 'Available cash or the item or category budget limited purchases.',
     risk: zh ? '可能的滞销损失限制了购买量。' : 'Risk of unsold stock limited purchases.',
     supply: zh ? '可买的材料或商品数量有限。' : 'Available materials or listings limited purchases.',
@@ -84,6 +93,7 @@ export function auctionBatch({quotes, zh, name, own}) {
   const limit = key => { limits[key] = reasons[key] }
   function demandLimit(target, liquidity) {
     if (target && Math.floor(2 * repeatDemand(liquidity)) < target) return limit('houseDemand')
+    if (target && netSoldUnits(liquidity) < liquidity.sold) limit('returns')
     limit('twoDays')
     if (!target && liquidity.shareBasis) limit('ownShare')
   }

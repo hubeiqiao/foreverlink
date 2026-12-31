@@ -1,6 +1,6 @@
 // Screen during the existing walks, then spend only what the faster plans leave.
 import {afterCut} from './auction-deposits.mjs'
-import {listingUnitPrice, round2, weekHistory} from './auction-economics.mjs'
+import {listingUnitPrice, netSoldUnits, round2, weekHistory} from './auction-economics.mjs'
 import {CONSUMABLE_GOLD_SHARE, EVIDENCE_WEIGHT, EXIT_DROP, GOLD_SHARE, MIN_RETURN, THIN_LISTINGS} from './auction-flips.mjs'
 import {AUCTION_DAY, AUCTION_STALE} from './public-auctions.mjs'
 
@@ -69,11 +69,10 @@ export function slowLotScreen({now, own, quotes, facts, name, category, referenc
       if (conflicts.length < 4 && reference.averageSale(item)) conflicts.push([item, sellHouse, sellAt, average])
       return
     }
-    if (!(salesPerDay * MAX_DAYS >= 1) || liquidity.netReturns > 0 || liquidity.unassignedFailures > 0 ||
-        quote.warnings?.includes('flooded_market')) return
+    if (!(salesPerDay * MAX_DAYS >= 1) || quote.warnings?.includes('flooded_market')) return
     const priceDays = prices.filter(p => p >= sellAt).length
     const stopAt = Math.floor(sellAt * (1 - EXIT_DROP))
-    const max = personal && repeatDayUnits > 0 && sold >= 2 ? 2 : 1
+    const max = personal ? Math.min(netSoldUnits(liquidity), repeatDayUnits > 0 ? 2 : 1) : 1
     // Keep the single as a fallback when a second unit no longer fits.
     let single
     for (let units = 1; units <= max; units++) {
