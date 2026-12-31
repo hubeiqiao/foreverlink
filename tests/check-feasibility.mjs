@@ -153,6 +153,9 @@ test('quest-bound products have no auction price, and dropped professions make n
   for (const item of [PICKUP, QUEST]) assert.equal(craft(f, {item})[0].copper.sellProductsNet, null)
   f.live.characters.x.recipes.Alchemy.data.recipes = [recipe(908, 109, [[FORMER, 1]])]
   f.live.characters.x.sections.ahScan.data.items = []
+  // The former profession is unavailable, but its product can still be bought.
+  assert.equal(craft(f, {item: 109})[0].reagentCostCopper, 2500)
+  f.live.characters.x.sections.ahScanNeutral.data.items = []
   assert.equal(craft(f, {item: 109})[0].reagentCostCopper, null)
   assert.equal(craft(f, {item: FORMER}).length, 1, 'an exact question still finds the old recipe')
   const gear = {items: {710: ['Ring', 3, 20, 20, 4, 0, 'Neck', ''], 711: ['Bound', 3, 50, 50, 4, 0, 'Neck', '']}}

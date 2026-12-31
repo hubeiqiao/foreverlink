@@ -32,7 +32,7 @@ const timeOf = o => iso(o.as_of) || iso(o.asOf) || iso(o.eventTime) || iso(o.obs
 const liveReads = {
   quests: ['quests', 'guideStep', 'completedQuests', 'questDetail'], talents: ['talents', 'legacy', 'legacyChallenges', 'legacyTrack'], pvp_status: ['pvp'], reputation: ['rep'], professions: ['skills', 'craftCooldowns'],
   craft_plan: ['prices', 'pricesNeutral', 'pricesSaved', 'ahScan', 'ahScanNeutral', 'legacy', 'auctionResults'],
-  price_history: ['ahScan', 'ahScanNeutral', 'prices', 'pricesNeutral'], vendor_flips: ['ahScan', 'ahScanNeutral', 'prices', 'legacy'],
+  price_history: ['ahScan', 'ahScanNeutral', 'prices', 'pricesNeutral'], vendor_flips: ['ahScan', 'ahScanNeutral', 'prices', 'legacy', 'auctions', 'auctionResults', 'player', 'bags', 'repair', 'ledgerDays'],
   my_auctions: ['auctions', 'auctionBids', 'auctionPending', 'auctionResults', 'prices', 'ahScan'], income: ['auctionPending', 'auctionResults', 'ledgerDays'],
   loadout_audit: ['actionbars', 'macros', 'spellbook', 'bags', 'talents', 'equip'],
   raid_ready: ['equip', 'bags', 'pet', 'stats', 'auras', 'rep', 'repair', 'lockouts'],
@@ -43,7 +43,7 @@ const liveReads = {
   character: ['stats', 'equip', 'repair', 'pet', 'auras', 'played', 'meta', 'pvp', 'collections', 'bags', 'weaponEnchants', 'petCare'],
 }
 const savedReads = {net_worth: ['bindings', 'ledger'], income: ['ledger', 'runs', 'nit'], farm_report: ['ledger', 'runs'],
-  my_auctions: ['ledger'],
+  my_auctions: ['ledger'], vendor_flips: ['ledger'],
   raid_ready: ['reputation'], reputation_plan: ['rep', 'bindings'], attunements: ['attune', 'bindings'], next_steps: ['attune', 'bindings']}
 const sectionKinds = {skills: 'skills', skill: 'skills', weaponskills: 'skills', currencies: 'meta', currency: 'meta'}
 const loadoutSections = ['actionbars', 'macros', 'spellbook']
@@ -312,7 +312,7 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
       // The board is a small printable table of plain values. Its lists and tuples stay whole.
       // The resale tables cover the whole market, so every page and vendor offset keeps them.
       if (v === out.resale?.nearest) return v.map(x => visit(x, inherited, Infinity, depth + 1))
-      if (v === out.board?.rows || v === out.board?.columns || v === out.resale?.rows || v === out.resale?.columns || Object.values(out.byDirection ?? {}).includes(v)) return v
+      if (v === out.board?.rows || v === out.board?.columns || v === out.slowLots?.rows || v === out.slowLots?.columns || v === out.resale?.rows || v === out.resale?.columns || Object.values(out.byDirection ?? {}).includes(v)) return v
       // The event selector limits these stamped rows. Preserve each link and relation together.
       if (v === out.marketEvents) return v
       // The flight list shares one source and capture time, even after a cooldown refresh.
@@ -363,7 +363,7 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
       }
     }
     // Reviews and recaps bound their own rows. Cutting them again would change their meaning.
-    if (options.has(v) || v === out.review || v === out.runRecap || v === out.weeklyRecap) cap = Infinity
+    if (v === out.combinedPlan || options.has(v) || v === out.review || v === out.runRecap || v === out.weeklyRecap) cap = Infinity
     const localSource = source(v)
     const observed = localSource && evidence.observations.filter(r => r.src === localSource || r.src.startsWith(localSource + '/'))
     const datedSource = observed?.length ? chronology(observed.map(r => r.as_of))[0] : null
@@ -761,8 +761,8 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
   // A single vendor recipe can exceed the budget. Keep the funded screen and
   // scan instructions even when there is no room for that recipe or its board.
   if (out.goldPerDay) {
-    const {goldPerDay, resale, resaleRules, character, notLive, crossHouseResult, officialChanges, remainingCopper} = out
-    const summary = {goldPerDay, resale, resaleRules, character, remainingCopper, ...(notLive && {notLive}),
+    const {goldPerDay, auctionCashFlow, batchLimits, combinedPlan, slowLots, resale, resaleRules, character, notLive, crossHouseResult, officialChanges, remainingCopper} = out
+    const summary = {goldPerDay, auctionCashFlow, batchLimits, ...(combinedPlan && {combinedPlan}), slowLots, resale, resaleRules, character, remainingCopper, ...(notLive && {notLive}),
       ...(crossHouseResult && {crossHouseResult}), ...(officialChanges && {officialChanges}),
       page: {truncated: true, why: 'Other flip details exceeded the response budget.'}}
     const result = finish(withEvidence(visit(summary, evidence, 8)))

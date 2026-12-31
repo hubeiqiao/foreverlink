@@ -7,6 +7,7 @@ import {factMarketLimits} from './forever-facts.mjs'
 import {applyPlanPrices, priceRequest} from './plan-prices.mjs'
 import {enchantPriceRequest} from './enchant-options.mjs'
 import {preRaidQuery} from './pre-raid.mjs'
+import {normalFlow} from './auction-batch.mjs'
 import {removalSales} from './auction-economics.mjs'
 import {removalRate, sellQuery} from './sell-recommendations.mjs'
 import {possibleCrafts} from './possible-crafts.mjs'
@@ -39,8 +40,10 @@ function resultItems(name, args, out) {
   const items = name === 'craft_plan'
     ? (out.plans ?? [out]).flatMap(row => [row.product?.item, ...reagents(row)])
     : name === 'vendor_flips'
-      ? [...(out.buyAndVendor?.items ?? []), ...(out.buyAtNeutralAndVendor?.items ?? []), ...(out.crossHouse ?? [])]
-        .map(row => row.item).concat((out.craftAndVendor ?? []).flatMap(reagents))
+      ? (out.slowLots?.rows ?? []).map(([item]) => item).concat(
+        [...(out.buyAndVendor?.items ?? []), ...(out.buyAtNeutralAndVendor?.items ?? []), ...(out.crossHouse ?? [])].map(row => row.item),
+        (out.craftAndVendor ?? []).flatMap(reagents),
+        [...(out.combinedPlan?.rows ?? []), ...(out.combinedPlan?.bets ?? [])].flatMap(r => [r.item, ...(r.materials ?? []).map(m => m.item)]))
       : [out.item ?? (/^\d{1,9}$/.test(String(args.item)) ? Number(args.item) : null), ...reagents(out.foreverRecipe)]
   return [...new Set(items.filter(validAuctionItem))].slice(0, AUCTION_ITEM_LIMIT)
 }
@@ -311,7 +314,9 @@ async function marketAnswer(result, name, args, input, armory, load, now, inspec
       const values = summary ? unpackAuctionSummary(summary) : null
       // Only this house's own hourly record counts. Divided by the sales of the whole region, a slow item looked sold out within a day.
       const removed = removalRate(market.history?.[item]?.hourly ?? [], market.history?.[item]?.left)
-      const sales = removed && removalSales(removed.dropsPerDay, removed.scans)
+      const flow = normalFlow(market.history?.[item])
+      const sales = flow.usualLeftPerDay != null ? removalSales(flow.usualLeftPerDay) :
+        !flow.stockDrop && removed && removalSales(removed.dropsPerDay, removed.scans)
       // One house cannot sell more than its region.
       const region = market.region.toUpperCase() === input.referencePrices?.region ? tsm.soldPerDay(item, true) : null
       const capped = region > 0 && sales > region, soldPerDay = capped ? region : sales

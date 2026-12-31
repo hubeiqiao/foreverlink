@@ -593,7 +593,9 @@ test('flips are checked again with the public snapshots of both houses', async (
   f.char.faction = 'Alliance'
   f.sections.player = capture({money: 5_000_000})
   f.sections.ahScan.data.at = f.sections.ahScanNeutral.data.at = now - 9 * 3600
-  // 101 is sound, 102 has gone since the scan, 103 has no buyers, 104 is falling into rising supply.
+  // 101 is sound, including its saved daily lows. The default 180 would lose against a 200 purchase.
+  f.series.faction[101] = history(400)
+  // 102 has gone since the scan, 103 has no buyers, 104 is falling into rising supply.
   f.faction.length = 0
   for (const item of [101, 102, 103, 104]) {
     f.vendor[item] = [10, null, 0]
