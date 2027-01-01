@@ -872,7 +872,7 @@ def render(facts, zh, nonce, csrf, expires, error=False):
     if packaged:
         notices.insert(0, '<p>' + t('The Microsoft Store updates the desktop app. A new version starts after you restart your computer. If sync stops, open ForeverLink from the Start menu.',
                                     '客户端由微软商店更新，重启电脑后换成新版本。如果同步停了，请从「开始」菜单打开 ForeverLink。') + '</p>')
-    changes = external(site + '/changes', t('What changed', '更新内容'))
+    changes = external(site + '/changes', t('What changed', '更新内容'), 'link')
     notices.append('<div class="links">' + changes + (
         '' if notices else external(site + '/data#updates', t('How to update', '如何更新'))) + '</div>')
     step = facts.get('step', 'save')

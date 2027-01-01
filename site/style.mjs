@@ -117,7 +117,7 @@ h1 { margin: 0; font: 700 clamp(2rem, 4.2vw, 3.75rem)/1.08 var(--display); lette
 .catalog nav a, .release-line, .download-data a { display: inline-flex; align-items: center; min-height: 44px; }
 .catalog nav a { font-weight: 600; }
 .catalog section { padding-top: 42px; }
-.changes ul { margin-top: 14px; padding-left: 1.3em; color: var(--soft); }
+.changes ul { list-style: disc; margin-top: 14px; padding-left: 1.3em; color: var(--soft); }
 .changes li + li { margin-top: 10px; }
 .catalog p { color: var(--soft); margin-top: 14px; }
 .catalog .record-groups, .catalog table, .catalog section > dl { margin-top: 22px; }

@@ -697,6 +697,7 @@ class LocalServer(ThreadingHTTPServer):
     """Pages for this computer only. HTTPServer would look up the name of 127.0.0.1 while binding,
     and a router that never answers held the window back for 22 seconds on a Mac."""
     daemon_threads = True
+    request_queue_size = 64  # The browser asks for many icons at once. With the usual 5, some were refused and stayed blank.
 
     def server_bind(self):
         TCPServer.server_bind(self)

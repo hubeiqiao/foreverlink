@@ -821,6 +821,26 @@ class PairingPageTests(Settings):
             self.assertRegex(page, r'href="https://wowforeverlink.com/[^"]*#connect"')
             self.assertIn('href="/pair"', page)
 
+    def test_many_icons_at_once_all_arrive(self):
+        start, results = threading.Barrier(30), []
+
+        def fetch():
+            start.wait()
+            try:
+                connection = http.client.HTTPConnection('127.0.0.1', self.port, timeout=10)
+                connection.request('GET', '/icons/gold.webp')
+                results.append(len(connection.getresponse().read()) > 1000)
+                connection.close()
+            except (OSError, http.client.HTTPException) as error:
+                results.append(repr(error))
+
+        threads = [threading.Thread(target=fetch) for _ in range(30)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertEqual(results, [True] * 30)
+
     def test_home_links_to_what_changed(self):
         summary = self.home_fixture()
         link = {'en': 'href="https://wowforeverlink.com/changes"', 'zh': 'href="https://wowforeverlink.com/zh/changes"'}
