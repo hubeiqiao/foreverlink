@@ -329,7 +329,7 @@ export function reportSavedDataSync(feed, {snapshot, live, owner}) {
 export function reportStillOffline(feed, live, now) {
   if (!['companion_offline', 'capture_stale'].includes(feed?.status) || now - live?.updatedAt <= HEARTBEAT_OK) return
   feed.how = 'If the player already restarted the computer, do not repeat that: the helper may have been removed. On Windows, ' +
-    'Windows Security > Virus & threat protection > Protection history shows it. Installing ForeverLink again brings a missing helper back.' +
+    'Windows Security > Virus & threat protection > Protection history shows it. Installing ForeverLink again brings a missing helper back, but Windows may remove it again.' +
     steps('helper_restart', 'helper_reinstall')
 }
 

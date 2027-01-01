@@ -1,5 +1,6 @@
 // Checks the wowforeverlink.com homepage Worker: routes, headers, both languages, the six setup
 // guides, the required disclaimer, and wording the site must never use.
+import {offeredHelper} from '../server/helper-offer.mjs'
 import assert from 'node:assert/strict'
 import {verifySiteDownloads} from '../server/deploy.mjs'
 import {spawnSync} from 'node:child_process'
@@ -73,7 +74,7 @@ for (const [name, html] of Object.entries({en, zh, guideEn, guideZh, downloadWin
   if (name.startsWith('data')) assert.deepEqual(text.match(files) ?? [], [], name + ' names a download without its link')
 }
 const catalog = JSON.parse(readFileSync(new URL('../data/data-catalog.json', import.meta.url)))
-const versions = [JSON.parse(readFileSync(new URL('../data/helper-release.json', import.meta.url))).version,
+const versions = [offeredHelper,
   readFileSync(new URL('../addon/ForeverLink/ForeverLink.toc', import.meta.url), 'utf8').match(/^## Version: (\S+)/m)[1]]
 for (const [i, path, home, guide, mac, win, html] of [[0, '/data', en, guideEn, downloadMacEn, downloadWinEn, dataEn],
   [1, '/zh/data', zh, guideZh, downloadMacZh, downloadWinZh, dataZh]]) {

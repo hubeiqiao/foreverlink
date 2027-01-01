@@ -1,4 +1,4 @@
-import helperRelease from '../data/helper-release.json' with {type: 'json'}
+import {offeredHelper} from '../server/helper-offer.mjs'
 import addonToc from '../addon/ForeverLink/ForeverLink.toc' with {type: 'text'}
 import privacy from './privacy.html'
 import terms from './terms.html'
@@ -68,7 +68,7 @@ async function homeSummary(req, env) {
   const versionsOnly = url.searchParams.get('versions') === '1'
   const result = await accountStub(env, token.account).homeSummary(token.hash, versionsOnly)
   if (!result) return uploadDenied()
-  const versions = {latest_helper: helperRelease.version, latest_addon: addonToc.match(/^## Version: (\S+)/m)?.[1] ?? null}
+  const versions = {latest_helper: offeredHelper, latest_addon: addonToc.match(/^## Version: (\S+)/m)?.[1] ?? null}
   if (versionsOnly) return json(200, versions)
   // Keep account keys inside the Worker. Both sides must still agree on the link.
   const {incoming, ...summary} = result
