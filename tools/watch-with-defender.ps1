@@ -1,0 +1,82 @@
+# Install ForeverLink with Microsoft Defender's real-time and behaviour protection on, and report every detection.
+# For a throwaway GitHub runner only. It turns protection ON there; the image has it off and excludes its drives.
+param(
+  [Parameter(Mandatory)][string]$Path,
+  [Parameter(Mandatory)][string]$Name,
+  [string]$Upgrade,            # A second setup, started from a temporary folder as the updater does.
+  [int]$Seconds = 120
+)
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $false
+if ($env:GITHUB_ACTIONS -ne 'true') { throw 'This script changes Defender settings. Run it on a GitHub runner only.' }
+function Say([string]$text) {
+  Write-Host $text
+  if ($env:GITHUB_STEP_SUMMARY) { "- $text" | Add-Content -Encoding utf8 $env:GITHUB_STEP_SUMMARY }
+}
+
+if ((Get-Service WinDefend).Status -ne 'Running') { Start-Service WinDefend }
+for ($try = 1; ; $try++) {
+  try {
+    $old = Get-MpPreference
+    foreach ($kind in 'ExclusionPath', 'ExclusionProcess', 'ExclusionExtension') {
+      if ($old.$kind) { $set = @{ $kind = $old.$kind }; Remove-MpPreference @set }
+    }
+    # Cloud lookups on, as on a player's computer. Never submit samples.
+    Set-MpPreference -DisableRealtimeMonitoring $false -DisableBehaviorMonitoring $false -DisableIOAVProtection $false `
+      -DisableScriptScanning $false -DisableBlockAtFirstSeen $false -MAPSReporting Advanced -SubmitSamplesConsent NeverSend
+    break
+  } catch { if ($try -ge 6) { throw }; Write-Host "Defender is not ready yet: $_"; Start-Sleep 10 }
+}
+Update-MpSignature -ErrorAction Continue
+for ($try = 1; $try -le 12; $try++) {
+  $status = Get-MpComputerStatus
+  if ($status.RealTimeProtectionEnabled -and $status.BehaviorMonitorEnabled) { break }
+  Start-Sleep 5
+}
+$prefs = Get-MpPreference
+Say "$Name`: real-time $($status.RealTimeProtectionEnabled), behaviour $($status.BehaviorMonitorEnabled), engine $($status.AMEngineVersion), definitions $($status.AntivirusSignatureVersion), cloud $($prefs.MAPSReporting), exclusions '$($prefs.ExclusionPath -join ',')'"
+if (!$status.RealTimeProtectionEnabled -or !$status.BehaviorMonitorEnabled -or $prefs.ExclusionPath) { throw 'Protection is not fully on, so a pass would mean nothing.' }
+# The harmless EICAR test file must be removed without a scan, or real-time protection does not work here.
+$test = Join-Path $env:LOCALAPPDATA 'eicar.com'
+try { [IO.File]::WriteAllText($test, 'X5O!P%@AP[4\PZX54(P^)7CC)7}$' + 'EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*') } catch { Write-Host $_ }
+for ($try = 1; $try -le 30 -and !(Get-MpThreatDetection | Where-Object { $_.Resources -match 'eicar' }); $try++) { Start-Sleep 2 }
+if (!(Get-MpThreatDetection | Where-Object { $_.Resources -match 'eicar' })) { throw 'Real-time protection did not react to the antivirus test file.' }
+
+$game = Join-Path $env:RUNNER_TEMP 'Fixture'
+python tests/make_wow_fixture.py $game
+$game = Join-Path $game 'World of Warcraft\_forever_'
+$app = Join-Path $env:LOCALAPPDATA 'ForeverLink'
+New-Item -ItemType Directory $app -Force | Out-Null
+# A reserved address: nothing here may reach the real Cloud.
+@{ wow_dir = $game; account = 'FIXTURE_ACCOUNT'; mode = 'cloud'; cloud_origin = 'https://cloud.example'; cloud_token = ('x' * 64) } |
+  ConvertTo-Json | Set-Content -Encoding utf8NoBOM (Join-Path $app 'forever.config.json')
+
+function Watch([string]$setup, [string]$what) {
+  $since = Get-Date
+  $run = Start-Process -PassThru -FilePath $setup -ArgumentList "--game ""$game"""
+  if (!$run.WaitForExit(180000)) { Write-Host 'Setup is still open.' }
+  Say "$what`: setup ended with $(if ($run.HasExited) { $run.ExitCode } else { 'no answer' })"
+  $end = (Get-Date).AddSeconds($Seconds)
+  do {
+    Start-Sleep 5
+    $found = @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Windows Defender/Operational'; Id = 1116, 1117; StartTime = $since } -ErrorAction SilentlyContinue)
+  } while (!$found -and (Get-Date) -lt $end)
+  Start-Sleep 20
+  $exe = Test-Path (Join-Path $app 'ForeverLink.exe')
+  schtasks.exe /Query /TN 'Forever MCP Companion' /FO LIST /V | Out-Host
+  $task = $LASTEXITCODE -eq 0
+  $running = @(Get-Process ForeverLink -ErrorAction SilentlyContinue).Count
+  Get-ChildItem $app -ErrorAction SilentlyContinue | Format-Table Name, Length | Out-Host
+  Say "$what`: program $exe, task $task, processes $running, detections $($found.Count)"
+  foreach ($event in $found) { Write-Host $event.Message; if ($event.Message -match '(?m)^\s*Name:\s*(.+)$') { Say "  $($event.Id) $($Matches[1].Trim())" } }
+  # Without the task and a running program nothing was tested.
+  return [bool]$found -or !$exe -or !$task -or !$running
+}
+
+$bad = Watch (Resolve-Path $Path).Path "$Name, started directly"
+if ($Upgrade) {
+  $folder = New-Item -ItemType Directory (Join-Path $env:TEMP "Update-$([guid]::NewGuid())")
+  Copy-Item $Upgrade (Join-Path $folder 'ForeverLinkSetup.exe')
+  $bad = (Watch (Join-Path $folder 'ForeverLinkSetup.exe') "$Name, then upgraded from a temporary folder") -or $bad
+}
+exit [int][bool]$bad
