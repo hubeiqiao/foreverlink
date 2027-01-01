@@ -1,4 +1,4 @@
-name: Defender behaviour
+name: Windows install
 
 on:
   push:
@@ -9,20 +9,65 @@ permissions:
   contents: read
 
 jobs:
-  watch:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {name: '0.4.85', first: v0.4.85, then: ''}
-          - {name: '0.4.86', first: v0.4.86, then: ''}
-          - {name: '0.4.85 to 0.4.86', first: v0.4.85, then: v0.4.86}
+  build:
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version-file: installer/python-version
+      - shell: pwsh
+        run: ./installer/build-windows.ps1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: setup
+          path: dist/ForeverLinkSetup.exe
+          retention-days: 3
+
+  startup:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        old: ['', v0.4.85, v0.4.86]
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: {name: setup, path: new}
+      - shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OLD: ${{ matrix.old }}
+        run: |
+          $more = @{}
+          if ($env:OLD) { gh release download $env:OLD -p ForeverLinkSetup.exe -D old; $more.Old = (Resolve-Path old/ForeverLinkSetup.exe).Path }
+          ./tools/check-windows-startup.ps1 -New (Resolve-Path new/ForeverLinkSetup.exe).Path @more
+
+  watch:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: '0.4.86', first: v0.4.86, then: ''}
+          - {name: '0.4.85 to 0.4.86', first: v0.4.85, then: v0.4.86}
+          - {name: 'fix', first: new, then: ''}
+          - {name: '0.4.85 to fix', first: v0.4.85, then: new}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: {name: setup, path: new}
       - name: Install and watch
         shell: pwsh
         env:
@@ -31,7 +76,7 @@ jobs:
           THEN: ${{ matrix.then }}
           NAME: ${{ matrix.name }}
         run: |
-          gh release download $env:FIRST -p ForeverLinkSetup.exe -D first
+          foreach ($tag in @($env:FIRST, $env:THEN) | Where-Object { $_ -and $_ -ne 'new' }) { gh release download $tag -p ForeverLinkSetup.exe -D $tag }
           $more = @{}
-          if ($env:THEN) { gh release download $env:THEN -p ForeverLinkSetup.exe -D then; $more.Upgrade = (Resolve-Path then/ForeverLinkSetup.exe).Path }
-          ./tools/watch-with-defender.ps1 -Path first/ForeverLinkSetup.exe -Name $env:NAME @more
+          if ($env:THEN) { $more.Upgrade = (Resolve-Path "$env:THEN/ForeverLinkSetup.exe").Path }
+          ./tools/watch-with-defender.ps1 -Path "$env:FIRST/ForeverLinkSetup.exe" -Name $env:NAME @more
