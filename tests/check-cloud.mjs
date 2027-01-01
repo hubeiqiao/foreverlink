@@ -7556,6 +7556,25 @@ await test('a helper with a recent ping is still asked', () => runtime(async f =
   socket.close()
 }))
 
+await test('owner home counts an open connection as synced, without a question from an AI', () => runtime(async f => {
+  const {owner, at, connect, stub} = await silentHelper(f)
+  await stub.summaryOldCheckpoint()
+  const home = async () => {
+    const {characters: [row], online} = await (await f.request('/v1/accounts/me/summary', {headers: auth(owner.upload_token)})).json()
+    return {at: row.synced_at, online}
+  }
+  assert.deepEqual(await home(), {at: at * 1000, online: false})
+  const {socket} = await connect()
+  const started = Date.now()
+  socket.send('ping')
+  for (let i = 0; i < 100 && await stub.fixtureHeard() === null; i++) await new Promise(resolve => setTimeout(resolve, 20))
+  const open = await home()
+  assert.ok(open.online && open.at >= started - 1000 && open.at <= Date.now())
+  await stub.fixturePingAge(1_200_000)
+  assert.equal((await home()).at, at * 1000, 'a silent connection is not fresh')
+  socket.close()
+}))
+
 // A second computer: the AI app stays connected to one account, which may also read others that approved it.
 const otherSnapshot = {...fixtures.b, characters: [{...fixtures.b.characters[0], name: 'Fixture Beta', level: 60, realm: 'Fixture Realm'}]}
 const otherSelected = {character_name: 'Fixture Beta', wow_account: 'Other WoW Account'}

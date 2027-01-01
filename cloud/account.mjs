@@ -541,11 +541,11 @@ export class CloudAccount extends DurableObject {
         if (reader.nonce && !this.#reviewer()) incoming.push([key.slice(7), reader.nonce, reader.createdAt])
       }
     }
-    const characters = [], received = {}, observed = {}
+    const characters = [], received = {}, observed = {}, socket = this.#openSocket()
     const result = {characters, received, observed, apps, incoming, linked_computers: computers.size,
       sync_stopped: Boolean(this.#usage().uploadFailure),
       // Between questions a connected helper may send nothing for a long time. That is not a fault.
-      online: Boolean(this.#openSocket())}
+      online: Boolean(socket)}
     const {sql} = this.ctx.storage
     if (!sql.exec("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='live'").toArray().length) return result
     const reader = {ctx: this.ctx, env: {hosted: true}, liveCache: new Map(), read: LiveState.prototype.read}
@@ -602,7 +602,9 @@ export class CloudAccount extends DurableObject {
       const market = read('m*')
       for (const [key, row] of Object.entries(market?.scans?.[id] ?? {})) note(key, row.eventTime * 1000, market.uploadClock?.received)
       // The character's own sync time counts every accepted live upload, bounded by its receipt. Sections stay strict.
-      const sent = current ? Math.min(now, live.updatedAt * 1000 || 0) : 0
+      // A connected helper uploads only when asked, and released ones know no `online`, so its last ping counts too.
+      const heard = socket && live?.heartbeat?.gameRunning !== false ? this.lastPing(socket) || 0 : 0
+      const sent = current ? Math.min(now, Math.max(live.updatedAt * 1000 || 0, heard)) : 0
       add(observedCharacterName(current, saved), player?.level ? player : saved, player?.class ?? saved?.job,
         Math.max(receipt || 0, base ? checkpoint || 0 : 0, sent), Math.max(0, ...Object.values(observed)))
     }
