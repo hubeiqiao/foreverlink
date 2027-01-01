@@ -27,6 +27,7 @@ jobs:
           ./installer/build-store.ps1
           ./installer/build-store.ps1 -SkipProgram -Build 9999 -Out dist/ForeverLink-next.msix
           $env:FOREVERLINK_STORE = ''
+          $env:RUNNER_TEMP = (New-Item -ItemType Directory "$env:RUNNER_TEMP\download").FullName  # A build environment of its own.
           ./installer/build-windows.ps1
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
