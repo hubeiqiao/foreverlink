@@ -457,3 +457,15 @@ test('the source date follows the winning public observation regardless of input
   const out = await ask(player({age: 48 * HOUR, faction: [lot(101, 9000, 20)]}), 'craft_plan', {}, {markets: [older, latest]})
   assert.equal(out.sellRecommendations.priceSources[0].as_of, new Date(latest.observedAt).toISOString())
 })
+
+test('an untagged reagent minimum keeps owned stock and purchased units in the same trial valuation', async () => {
+  for (const quantity of [1, 3]) {
+    const state = player({recipes: [{...recipe(101), mats: [[201, 3]]}], age: 48 * HOUR,
+      sections: {bags: capture({items: [[201, quantity]]})}, faction: [lot(101, 9000, 40), lot(201, 90, 400)]})
+    state.snapshot.characters[0].market = 'fixture'
+    state.snapshot.markets = {fixture: {101: {copper: 20000, scanDay: '2026-12-14'}, 201: {copper: 40, scanDay: '2026-12-14'}}}
+    const out = await ask(state, 'craft_plan')
+    const [row] = out.sellRecommendations.capitalPlan.rows
+    assert.deepEqual([row.crafts, row.cashNeededCopper, row.expectedProfitCopper], [1, (3 - quantity) * 40, 18880])
+  }
+})

@@ -3,7 +3,7 @@ import guidance from '../data/auction-guidance.json' with {type: 'json'}
 import {batchDemand, HOUSE_SHARE, houseSales, lotTiming, normalFlow, outcomes, priceWindow, repeatDemand, stockLimit} from './auction-batch.mjs'
 import {capitalPlan, listingDeposit, demand, effectGroups, effectSource} from './auction-capital.mjs'
 import {stationShare, stationTotal} from './stations.mjs'
-import {auctionDeposit, saleCutPercent} from './auction-deposits.mjs'
+import {auctionDeposit, reagentAfterCut, saleCutPercent} from './auction-deposits.mjs'
 import {MAX_GAP} from './auction-flips.mjs'
 import {SHORT_HINT, BOARD_ROWS, atRecentPrice, money as moneyText, round2 as round, dayOf, outcomeAt, board, boardRow, dailyDrops, recentChange, salesPace, MAX_SUPPLY_DAYS, weekdayPattern, weekStats, expectedSales, FLOODED_DAYS, ownOutcomes, removalSales, THIN_UNITS, UNCOUNTED_DAILY_CAP} from './auction-economics.mjs'
 import {canTrade, isOneOffTool} from './feasibility.mjs'
@@ -243,7 +243,7 @@ function craftCost(plan, ctx, book) {
   const made = mats.filter(([id]) => craftSteps.some(step => step.item === id) && id !== item && positive(book[id]?.copper) && canTrade(facts[id]) !== false)
   const rest = made.length ? replacement(plan, ctx, book, mats.filter(row => !made.includes(row)), plan.quantity).shoppingList.totalCopper : null
   const materialsSoldCopper = rest == null || !expectedYield ? null : round((rest / plan.quantity +
-    made.reduce((sum, [id, need]) => sum + need * (book[id].copper - Math.floor(book[id].copper * (saleCutPercent[book[id].house] ?? saleCutPercent.faction) / 100)), 0)) / expectedYield)
+    made.reduce((sum, [id, need]) => sum + need * reagentAfterCut(book[id].copper, book[id].house), 0)) / expectedYield)
   const intermediates = craftSteps.filter(step => step.item !== item).map(({item, crafts, src, as_of}) => ({item, crafts, src, as_of}))
   return {source: 'craft', reagentCostCopper: shoppingList.totalCopper, unitCostCopper, expectedYield, ...(masterChef ? {masterChef} : {}), ...(limit ? {cooldown: limit.shown} : {}),
     ...(Number.isFinite(crafts) && expectedYield ? {availableUnits: round(crafts * expectedYield)} : {}),

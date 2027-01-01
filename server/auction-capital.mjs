@@ -3,7 +3,7 @@
 import boosts from '../data/leveling-boosts.json' with {type: 'json'}
 import {lotTiming, outcomes, repeatDemand} from './auction-batch.mjs'
 import {money, netSoldUnits, ownOutcomes, round2} from './auction-economics.mjs'
-import {afterCut, auctionDeposit, saleCutPercent} from './auction-deposits.mjs'
+import {afterCut, auctionDeposit, reagentAfterCut, saleCutPercent} from './auction-deposits.mjs'
 import {cooldownKey} from './feasibility.mjs'
 
 export const effectSource = boosts.source
@@ -193,7 +193,7 @@ export function capitalPlan(ctx, current, makes, cartFor) {
         const owned = cart.stockUsed.reduce((sum, {item, quantity}) => {
           const p = current.inputs[item]
           const resale = p && !p.stale && ctx.facts[item]?.bop !== true ? p.listCopper : null
-          return sum + quantity * Math.max(ctx.facts[item]?.sell ?? 0, resale ? resale - Math.floor(resale * saleCutPercent[p.house] / 100) : 0)
+          return sum + quantity * Math.max(ctx.facts[item]?.sell ?? 0, resale ? reagentAfterCut(resale, p.house) : 0)
         }, 0)
         cost = fixed + Math.max(replacement.totalCopper, list.totalCopper + owned)
       }
