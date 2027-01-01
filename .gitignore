@@ -61,3 +61,4 @@ last-upload*
 dist/
 
 /_status.md
+build/

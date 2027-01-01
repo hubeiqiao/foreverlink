@@ -894,6 +894,22 @@ class InstallerTest(unittest.TestCase):
             setup.remove_install(None, remove_addon=False, remove_data=False)
         self.assertFalse(shared.exists() or own.exists())
 
+    @unittest.skipIf(os.name == 'nt' or getattr(os, 'geteuid', lambda: 1)() == 0, 'folder permissions')
+    def test_removal_without_permission_cleans_up_and_points_to_the_trash(self):
+        from installer.setup_window import words
+        shared = self.make_app(self.shared)
+        self.on_mac(shared / 'Contents/MacOS/ForeverLink')
+        home, _, _ = self.mac_home(shared, '0.0.1')
+        self.shared.chmod(0o555)
+        self.addCleanup(self.shared.chmod, 0o755)
+        with patch.object(setup, 'unlink_startup') as unlink, self.assertRaises(setup.SetupFailure) as failure:
+            setup.remove_install(None, remove_addon=False, remove_data=False)
+        unlink.assert_called_once()
+        self.assertTrue((shared / 'Contents/Info.plist').is_file())  # Whole, not half removed.
+        self.assertFalse((home / 'data').exists())
+        for zh, place in ((False, 'Trash'), (True, '废纸篓')):
+            self.assertIn(place, words(zh)[str(failure.exception)])
+
     @unittest.skipIf(os.name == 'nt', 'Mac app bundle')
     def test_a_dragged_app_is_new_until_it_is_set_up(self):
         shared = self.make_app(self.shared)

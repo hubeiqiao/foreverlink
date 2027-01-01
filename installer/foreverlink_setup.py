@@ -913,7 +913,7 @@ def remove_updater_data():
 
 
 def remove_install(game, *, remove_addon, remove_data):
-    home = permanent_home()
+    home, by_hand = permanent_home(), False
     with ExitStack() as stack:
         home.mkdir(mode=0o700, parents=True, exist_ok=True)
         root = Directory(stack, home)
@@ -962,13 +962,17 @@ def remove_install(game, *, remove_addon, remove_data):
             retire_copies(app)
             if app.exists():
                 check_app(app)
-                shutil.rmtree(app)
+                # macOS asks for an administrator when the player drags it. This window cannot.
+                if not (by_hand := not writable_app(app)):
+                    shutil.rmtree(app)
     for name in ('addon', 'examples', 'data', 'native-update'):
         with suppress(OSError):
             (home / name).rmdir()
     with suppress(OSError):
         (home / 'setup.lock').unlink()
         home.rmdir()
+    if by_hand:
+        raise SetupFailure('trash_app')
 
 
 class SetupFailure(Exception):
