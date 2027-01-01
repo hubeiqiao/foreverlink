@@ -2,6 +2,11 @@
 
 You update the addon and the helper yourself. From helper 0.4.84, click **Update** on its home page. ForeverLink Cloud updates by itself, so what is listed under Cloud needs nothing from you.
 
+## 0.4.86
+
+- The home page no longer says that syncing stopped after you switch to a character with the same first name, while live data goes on.
+- 切换到同名角色后，只要实时数据还在同步，主页就不会再误报「同步已停止」。
+
 ## 0.4.85
 
 - The home page lists each character once. Characters with the same first name also show their surname.

@@ -809,6 +809,22 @@ class PairingPageTests(Settings):
             self.authorize()
             with patch('cloud_client.cloud_request', return_value={**summary, **changes}):
                 self.assertIn(f'data-status="{expected}"', self.call('GET', '/')[1])
+        # A login with the previous character's save: Cloud refuses that one save, and live data goes on.
+        from sync import cloud_files, cloud_target
+        config = load_config(self.settings)
+        pause = cloud_files(config.state_dir, cloud_target(config.origin, TOKEN))['pause']
+        refused = {'at': time.time(), 'status': 409, 'error': 'outdated_upload', 'rejected': 'fixture'}
+        for kind, detail, cloud, expected in [
+                ('snapshot', refused, False, 'healthy'), ('snapshot', refused, True, 'stopped'),
+                ('snapshot', {**refused, 'status': 401, 'error': 'unauthorized'}, False, 'stopped'),
+                ('snapshot', {'at': time.time(), 'error': 'URLError'}, False, 'stopped'), ('live', refused, False, 'stopped')]:
+            marker = pause.with_name(f'{pause.name}.{kind}.json')
+            marker.write_text(json.dumps(detail))
+            self.authorize()
+            with self.subTest(kind=kind, detail=detail, cloud=cloud), \
+                    patch('cloud_client.cloud_request', return_value={**summary, 'sync_stopped': cloud}):
+                self.assertIn(f'data-status="{expected}"', self.call('GET', '/')[1])
+            marker.unlink()
         self.authorize()
         self.settings.write_text(json.dumps({**json.loads(self.settings.read_text()), 'region': 'CN'}))
         with patch('cloud_client.cloud_request', side_effect=TimeoutError()):

@@ -135,6 +135,7 @@ class UploadFailure:
         except (OSError, ValueError):
             saved = None
         self.rejected = saved.get('rejected') if isinstance(saved, dict) else None
+        self.error = saved.get('error') if isinstance(saved, dict) else None
         self.failed = bool(saved)
 
     def record(self, error, digest, quiet_until=None):

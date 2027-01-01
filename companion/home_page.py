@@ -212,8 +212,11 @@ def local_facts(config, facts):
     except OSError:
         pass
     pause = cloud_files(config.state_dir, target)['pause']
+    failures = {kind: UploadFailure(pause, kind) for kind in ('live', 'snapshot', 'market', 'questdb')}
+    # At a login the save still holds the character that logged out last, so Cloud keeps its own record until the next
+    # save. Cloud knows the reason for such a refusal and reports the ones that stop the sync.
     facts['stopped'] = paused_for(pause) > 0 or any(
-        UploadFailure(pause, kind).failed for kind in ('live', 'snapshot', 'market', 'questdb'))
+        failure.failed and not (kind == 'snapshot' and failure.error == 'outdated_upload') for kind, failure in failures.items())
     # Keep the account and character filters used by discovery. Bag-only records can belong to other players.
     saves = sorted(_character_candidates(config, foreverlink_only=True), key=lambda item: item[:2], reverse=True)
     if not saves:
