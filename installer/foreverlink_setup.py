@@ -48,6 +48,7 @@ import companion
 import launch_agent
 import pair_page
 import processes
+import store_app
 import updater
 from cloud_client import write_private_config
 from forever_config import (CLOUD_ACCOUNT_FIELDS, account_scope, cloud_origin, default_game_dirs, find_game,
@@ -669,6 +670,9 @@ def stop_helper(recovery):
 
 def pause_existing_companion(recovery):
     """Keep the previous companion stopped while setup writes a newly approved first snapshot."""
+    if processes.package_family():
+        from installer import store_setup
+        return store_setup.pause_own(permanent_home(), recovery)
     if sys.platform == 'darwin':
         plist, domain = launch_agent.launchd_location()
         target = f'{domain}/{launch_agent.LABEL}'
@@ -827,7 +831,7 @@ def install_task(config, app=None):
 
 def app_disappeared():
     """Security software can remove the program a moment after setup started it. Only Windows is known to do this."""
-    return sys.platform == 'win32' and not installed_program().is_file()
+    return sys.platform == 'win32' and not processes.package_family() and not installed_program().is_file()
 
 
 def open_guide(config, destination):
@@ -888,6 +892,8 @@ def installed_app():
 
 def already_installed():
     """A copy that was only dragged into place has not been set up yet."""
+    if processes.package_family():
+        return (permanent_home() / CONFIG).is_file()
     return installed_program().is_file() or sys.platform == 'darwin' and (
         launch_agent.launchd_file().is_file() or installed_app().is_dir() and installed_app() != current_app())
 
@@ -1074,6 +1080,8 @@ def configured_game():
     with suppress(OSError, ValueError, TypeError, launch_agent.InstallError, plistlib.InvalidFileException):
         if not config.exists() and sys.platform == 'darwin':
             config = previous_job_config() or config.parent.with_name('ForeverMCP') / CONFIG
+        elif not config.exists() and processes.package_family():
+            config = launch_agent.downloaded_home() / CONFIG
         game = read_owned_config(config).get('wow_dir')
         if game:
             return game_folder(config.parent / Path(game).expanduser())
@@ -1193,6 +1201,22 @@ def run_setup(game_option, dry_run, uninstall, t, *, choose=False, addon_only=Fa
 
         if not uninstall and not progress:
             print(t['privacy'], flush=True)
+        if processes.package_family():
+            if uninstall:
+                return fail(t['unsupported'])  # Windows removes the app.
+            from installer import store_setup
+            show('game')
+            game = select_game()
+            if not game:
+                return fail(t['game_error'])
+            restart = wow_running()
+            kept = store_setup.install(sys.modules[__name__], game, show, choose=choose)
+            if progress:
+                if restart:
+                    progress('restart_wow')
+            else:
+                print(t['done_linked' if kept else 'done'].format(restart=f"{t['restart_wow']} " if restart else ''), flush=True)
+            return 0
         show('uninstall' if uninstall else 'home')
         if player:
             for folder in (home, launch_agent.log_file(sys.platform, Path.home()).parent):
@@ -1360,11 +1384,20 @@ def main(argv=None):
         # The bundled Python cannot use an OpenSSL path from the build machine.
         os.environ.setdefault('SSL_CERT_FILE', '/etc/ssl/cert.pem')
     argv = sys.argv[1:] if argv is None else argv
+    packaged = processes.package_family()
+    if packaged and argv == ['--companion']:  # The startup task in the package manifest.
+        return store_app.watch(permanent_home() / CONFIG)
     if argv[:1] == ['--companion']:
         return run_companion(argv[1:])
     if FROZEN:  # Setup starts no worker, but its window or a browser can open this app again.
         os.environ.update(processes.fresh_env())
-    if FROZEN and sys.platform == 'win32':
+    if packaged and not argv:
+        from installer import store_setup
+        with suppress(OSError, ValueError, subprocess.SubprocessError, launch_agent.InstallError):
+            if store_setup.configured(sys.modules[__name__]) and store_setup.open_home(sys.modules[__name__]) == 0:
+                return 0
+        return run_window(messages())
+    if FROZEN and sys.platform == 'win32' and not packaged:
         if len(argv) == 2 and argv[0] == '--check-update':
             return updater.windows_main(argv[1])
         if argv == ['--update']:

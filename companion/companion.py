@@ -17,10 +17,12 @@ import time
 from forever_config import DEFAULT_CONFIG, REPO_ROOT, GameNotFound, NoCharacterSave, first_player, load_config
 from feedback import pull_feedback
 import cloud_route
+import launch_agent
 import live
 import processes
 from setup_step import waiting_step
 from state_files import file_lock, log_fault
+import store_app
 from sync import NetworkStartup, StartupRetry, UPLOAD_ERRORS, http_detail, network_error, refresh, upload_status
 from wow_paths import UnsafeLink
 
@@ -288,7 +290,11 @@ def run(args):
     startup = NetworkStartup() if not args.once else None
     bundle, bundle_lost = bundle_paths() if not args.once else [], threading.Event()
     if sys.platform == 'win32' and getattr(sys, 'frozen', False) and not args.once:
-        processes.obey_stop_requests(Path(sys.executable).parent)
+        packaged = processes.package_family()
+        # The program folder of the Store app is read-only.
+        processes.obey_stop_requests(launch_agent.windows_home() if packaged else Path(sys.executable).parent)
+        if packaged and (parent := os.environ.pop(store_app.WATCHER, '')).isdecimal():
+            processes.end_with(int(parent))
     # Nobody sees a start at sign-in fail. The game drive may appear later, and settings can be busy for a moment.
     background = bool(args.autostart_log) and not args.once
     logged = None
@@ -313,6 +319,8 @@ def run(args):
         if not acquired:
             busy()
             return 0
+        if processes.package_family() and not args.once:
+            stack.enter_context(store_app.downloaded_helper_excluded(config.state_dir, on_wait=busy))
         if sys.platform == 'win32' and getattr(sys, 'frozen', False) and not args.once:
             threading.Thread(target=clear_old_bundles, args=(sys._MEIPASS,), daemon=True, name='old-bundles').start()
         register_stack_dump(stack)

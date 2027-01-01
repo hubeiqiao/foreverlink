@@ -19,6 +19,7 @@ from forever_config import (GameNotFound, _character_candidates, approval_candid
                             load_config)
 import launch_agent
 from live import COMPANION_VERSION, game_running
+import processes
 from setup_step import STEPS, missing_step
 from state_files import file_lock, read_json, write_json
 from sync import UPLOAD_ERRORS, UploadFailure, cloud_files, cloud_target, paused_for
@@ -270,6 +271,8 @@ def local_facts(config, facts):
 
 def cache_versions(folder, summary):
     versions = {k: summary.get('latest_' + k) for k in ('helper', 'addon')}
+    if processes.package_family():
+        versions['helper'] = COMPANION_VERSION  # The Store updates this app. The addon must not send players to a download.
     if all(isinstance(v, str) and VERSION.fullmatch(v) for v in versions.values()):
         write_json(folder / 'latest-versions.json', {**versions, 'at': int(time.time())})
 
@@ -347,6 +350,8 @@ def collect(path):
                 readers = [r for r in readers if isinstance(r, dict) and isinstance(r.get('remove'), str)
                            and cloud_client.REMOVAL.fullmatch(r['remove'])]
             summary = {**summary, 'readers': readers if isinstance(readers, list) else []}
+            if processes.package_family():
+                summary.pop('latest_helper', None)
             facts['summary'] = summary
             facts['summary_origin'] = cloud_route.answered(config.origin)
             LAST[facts.get('target')] = time.monotonic(), summary, facts['summary_origin']
@@ -959,6 +964,9 @@ def render(facts, zh, nonce, csrf, expires, error=False):
         'macOS': t('At sign-in, macOS starts ForeverLink in the background.',
                    '登录 Mac 时，系统会在后台启动 ForeverLink。'),
     }.get(os, t('With startup enabled, the desktop app starts at sign-in.', '启用自动启动后，客户端会在登录时启动。'))
+    if processes.package_family():
+        startup = t('ForeverLink starts at sign-in. To change that, open Windows Settings → Apps → Startup.',
+                    '登录 Windows 时会启动 ForeverLink。想关闭的话，打开 Windows「设置」→「应用」→「启动」。')
     remove = {
         'Windows': t('Quit WoW. In Task Scheduler Library, end and delete “Forever MCP Companion”. Restart Windows, then remove the ForeverLink folder in Local AppData and the desktop shortcut.',
                      '退出游戏。在「任务计划程序库」中结束并删除「Forever MCP Companion」。重启 Windows 后，删除本地 AppData 中的 ForeverLink 文件夹和桌面快捷方式。'),

@@ -6,6 +6,7 @@ starts would otherwise get a console window of its own that flashes over the gam
 from contextlib import contextmanager, suppress
 import ctypes
 from ctypes import wintypes
+from functools import cache
 import multiprocessing
 import ntpath
 import os
@@ -53,6 +54,21 @@ def windows_utility(name):
     if not 0 < size < len(buffer) or not ntpath.isabs(buffer.value):
         raise OSError('Could not resolve the Windows system directory.')
     return ntpath.normpath(ntpath.join(buffer.value, name + '.exe'))
+
+
+@cache
+def package_family():
+    """The package that Windows installed this app from, such as the Microsoft Store build, or None.
+
+    A source checkout never counts, because the Python from the Store has a package of its own."""
+    if sys.platform != 'win32' or not getattr(sys, 'frozen', False):
+        return None
+    size, name = wintypes.UINT(256), ctypes.create_unicode_buffer(256)
+    try:
+        status = ctypes.windll.kernel32.GetCurrentPackageFamilyName(ctypes.byref(size), name)
+    except (AttributeError, OSError):
+        return None
+    return name.value if status == 0 and name.value else None
 
 
 def windows_sid():
@@ -108,6 +124,23 @@ class ProgramRunning(Exception):
 
 # Setup leaves this file beside the installed helper, which then ends by itself. Older helpers do not look for it.
 STOP_REQUEST = 'stop-request'
+
+
+def end_with(parent):
+    """End this helper when the process that watches over it is gone, so that ending the app ends all of it."""
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    handle = kernel.OpenProcess(0x00100000, False, parent)  # SYNCHRONIZE
+
+    def watch():
+        if handle:
+            kernel.WaitForSingleObject(handle, 0xffffffff)
+        for worker in multiprocessing.active_children():
+            worker.terminate()
+        os._exit(0)
+
+    threading.Thread(target=watch, daemon=True).start()
 
 
 def obey_stop_requests(home, *, interval=1):

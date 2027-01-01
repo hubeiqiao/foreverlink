@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- installer/build-store.ps1 fills in the values between @ signs. The identity comes from Partner Center. -->
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+         xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+         xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
+         xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+         xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+         IgnorableNamespaces="uap uap10 desktop rescap">
+  <Identity Name="@IDENTITY_NAME@" Publisher="@PUBLISHER@" Version="@VERSION@" ProcessorArchitecture="x64"/>
+  <Properties>
+    <DisplayName>ForeverLink</DisplayName>
+    <PublisherDisplayName>@PUBLISHER_DISPLAY_NAME@</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+  </Properties>
+  <Dependencies>
+    <!-- 19041 is the first version that passes uap10:Parameters to the startup task. -->
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0"/>
+  </Dependencies>
+  <Resources>
+    <Resource Language="en-us"/>
+    <Resource Language="zh-cn"/>
+  </Resources>
+  <Applications>
+    <Application Id="App" Executable="ForeverLink.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="ForeverLink" Description="Lets your AI app read your WoW Forever character"
+                          BackgroundColor="transparent" Square150x150Logo="Assets\Square150x150Logo.png"
+                          Square44x44Logo="Assets\Square44x44Logo.png"/>
+      <Extensions>
+        <!-- Windows runs this at sign-in once the player has opened the app. It ends at once before setup is complete.
+             The player switches it off in Settings, Apps, Startup. -->
+        <desktop:Extension Category="windows.startupTask" Executable="ForeverLink.exe"
+                           EntryPoint="Windows.FullTrustApplication" uap10:Parameters="--companion">
+          <desktop:StartupTask TaskId="ForeverLinkStartup" Enabled="true" DisplayName="ForeverLink"/>
+        </desktop:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust"/>
+  </Capabilities>
+</Package>

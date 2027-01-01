@@ -21,6 +21,8 @@ _window = None
 def _settings():
     if not getattr(sys, 'frozen', False) or sys.platform not in ('win32', 'darwin'):
         return None
+    if processes.package_family():
+        return None  # Updates of the Store app come from the Store only.
     program = Path(sys.executable)
     if sys.platform == 'win32':
         if program != launch_agent.windows_home() / 'ForeverLink.exe':

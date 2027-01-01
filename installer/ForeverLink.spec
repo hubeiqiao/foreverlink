@@ -7,6 +7,7 @@ import sys
 
 root = Path(SPECPATH).parent
 mac = sys.platform == 'darwin'
+store = sys.platform == 'win32' and os.environ.get('FOREVERLINK_STORE') == '1'
 companion = root / 'companion'
 payload = [(str(path), 'companion') for pattern in ('*.py', '*.lua') for path in companion.glob(pattern)]
 payload += [
@@ -26,7 +27,7 @@ for name in ('site/assets/hero.jpg', 'site/assets/cinzel.woff2', 'site/assets/Ci
     elif os.environ.get('FOREVERLINK_RELEASE') == '1':
         raise SystemExit(f'A release requires {name}')
 
-if sys.platform == 'win32' and os.environ.get('FOREVERLINK_UPDATE_PUBLIC_KEY'):
+if sys.platform == 'win32' and not store and os.environ.get('FOREVERLINK_UPDATE_PUBLIC_KEY'):
     native = Path(os.environ['RUNNER_TEMP']) / 'native-update'
     for name in ('public.key', 'WinSparkle.dll', 'COPYING', 'COPYING.expat'):
         payload.append((str(native / name), 'native-update'))
@@ -36,7 +37,8 @@ if catalog.is_file():
     payload.append((str(catalog), 'data'))
 elif os.environ.get('FOREVERLINK_RELEASE') == '1':
     raise SystemExit('A release requires data/data-catalog.json')
-payload.append((str(root / 'installer' / 'ForeverLink-remove.js'), 'installer'))
+if not store:  # Windows removes the Store app itself.
+    payload.append((str(root / 'installer' / 'ForeverLink-remove.js'), 'installer'))
 windows_resources = {}
 if sys.platform == 'win32':
     from PyInstaller.utils.win32.versioninfo import (
@@ -61,7 +63,7 @@ if sys.platform == 'win32':
                     StringStruct('FileDescription', 'ForeverLink'),
                     StringStruct('FileVersion', version),
                     StringStruct('ProductVersion', version),
-                    StringStruct('OriginalFilename', 'ForeverLinkSetup.exe'),
+                    StringStruct('OriginalFilename', 'ForeverLink.exe' if store else 'ForeverLinkSetup.exe'),
                     StringStruct('LegalCopyright', 'Copyright (c) 2026 ForeverLink contributors'),
                 ])]),
                 VarFileInfo([VarStruct('Translation', [0x0409, 1200])]),
@@ -81,10 +83,10 @@ pyz = PYZ([entry for entry in analysis.pure if Path(entry[1]).parent != companio
 exe = EXE(
     pyz,
     analysis.scripts,
-    analysis.binaries,
-    analysis.datas,
+    *([] if store else [analysis.binaries, analysis.datas]),
     [],
-    name='ForeverLinkSetup-macos' if mac else 'ForeverLinkSetup',
+    exclude_binaries=store,
+    name='ForeverLink' if store else 'ForeverLinkSetup-macos' if mac else 'ForeverLinkSetup',
     target_arch='universal2' if mac else None,
     console=mac,  # The legacy Mac script still needs stdio. Finder does not start a shell.
     codesign_identity=os.environ.get('FOREVERLINK_IDENTITY') if mac else None,
@@ -93,3 +95,6 @@ exe = EXE(
     upx=False,
     **windows_resources,
 )
+if store:
+    # A package is a folder on disk already. One file would unpack itself into the temporary folder at every start.
+    COLLECT(exe, analysis.binaries, analysis.datas, upx=False, name='ForeverLink')

@@ -1,0 +1,68 @@
+# A prototype of the Microsoft Store package. Nothing here publishes, and the test certificate never leaves the runner.
+name: Store package prototype
+
+on:
+  push:
+    branches: [store-package]
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version-file: installer/python-version
+      - name: Check the packaged paths of the code
+        run: python -m unittest tests.test_store_app -v
+      - name: Build the package
+        shell: pwsh
+        run: |
+          ./installer/build-store.ps1
+          ./installer/build-store.ps1 -SkipProgram -Build 9999 -Out dist/ForeverLink-next.msix
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ForeverLink-msix-unsigned
+          path: dist/ForeverLink.msix
+          if-no-files-found: error
+      - name: Install, take over, update and uninstall
+        shell: powershell
+        run: ./tests/store-package.ps1
+      - name: Windows App Certification Kit
+        if: always()
+        continue-on-error: true
+        shell: powershell
+        timeout-minutes: 15
+        run: |
+          $kit = "${env:ProgramFiles(x86)}\Windows Kits\10\App Certification Kit\appcert.exe"
+          if (!(Test-Path $kit)) { 'The certification kit is not on this runner.' | Tee-Object -Append $env:GITHUB_STEP_SUMMARY; exit 0 }
+          & $kit reset
+          & $kit test -appxpackagepath (Resolve-Path dist\ForeverLink.msix).Path -reportoutputpath "$env:RUNNER_TEMP\wack.xml"
+          [xml]$report = Get-Content -Raw "$env:RUNNER_TEMP\wack.xml"
+          "Overall: $($report.REPORT.OVERALL_RESULT)" | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
+          $report.SelectNodes('//TEST') | ForEach-Object {
+            "- $($_.RESULT.InnerText) $($_.NAME) $(@($_.MESSAGES.MESSAGE.TEXT) -join ' | ')"
+          } | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
+
+  scan:
+    needs: package
+    if: always() && needs.package.result != 'cancelled'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ForeverLink-msix-unsigned
+          path: scan
+      - name: Scan the package with Microsoft Defender
+        shell: pwsh
+        run: ./tools/scan-with-defender.ps1 -Path scan/ForeverLink.msix -Name 'Store package'

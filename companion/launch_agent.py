@@ -41,7 +41,7 @@ def log_file(platform, home):
     if platform == 'darwin':
         directory = home / 'Library/Logs'
     elif platform == 'win32':
-        directory = Path(os.environ.get('LOCALAPPDATA') or home / 'AppData/Local')
+        directory = package_data() or Path(os.environ.get('LOCALAPPDATA') or home / 'AppData/Local')
     else:
         directory = Path(os.environ.get('XDG_STATE_HOME') or '')
         if not directory.is_absolute():
@@ -526,8 +526,24 @@ def install_windows_task(task, rendered, program, *, paused=False, run=processes
             restore_job(failure, restore, message)
 
 
+def local_app_data():
+    return Path(os.environ.get('LOCALAPPDATA') or Path.home() / 'AppData/Local')
+
+
+def package_data():
+    """The Store app's own data folder. Windows deletes it with the app. Anything else that the app creates in AppData
+    would land in a private copy that no other program sees, so settings and state use this folder by its real name."""
+    family = processes.package_family()
+    return local_app_data() / 'Packages' / family / 'LocalState' if family else None
+
+
+def downloaded_home():
+    """Where ForeverLinkSetup.exe installs."""
+    return local_app_data() / 'ForeverLink'
+
+
 def windows_home():
-    return Path(os.environ.get('LOCALAPPDATA') or Path.home() / 'AppData/Local') / 'ForeverLink'
+    return (package_data() or local_app_data()) / 'ForeverLink'
 
 
 def helper_program(platform):
@@ -536,7 +552,9 @@ def helper_program(platform):
 
 def companion_command(config, *, local=False):
     config = config.expanduser().resolve()
-    if getattr(sys, 'frozen', False):
+    if processes.package_family():
+        args = [sys.executable, '--companion']
+    elif getattr(sys, 'frozen', False):
         args = [str(config.with_name(helper_program(sys.platform))), '--companion']
     else:
         python = Path(sys.executable)
