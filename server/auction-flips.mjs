@@ -37,6 +37,7 @@ export function crossHouseFlips({items, quotes, assess, facts, cash, regionPerDa
     const buy = from.quote, sell = to.quote
     if (!buy) return reject('no_units')
     if (!sell) return reject('no_sell_price')
+    if (buy.missingDepth || sell.missingDepth) return reject('unknown_depth')
     if (buy.stale || sell.stale) return reject('stale_price')
     if (from.disagreement || to.disagreement || sell.copper > MAX_GAP * buy.copper) return reject('source_disagreement')
     const stats = weekStats(to.days, {price: to.dailyLows ? sell.low : sell.copper, units: sell.totalUnits, observedDay: to.day, now})

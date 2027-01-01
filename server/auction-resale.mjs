@@ -58,6 +58,7 @@ function sizeLot(candidate, cash) {
 // Only a new low more than 5% cheaper means the price is still falling.
 const UNDERCUT = 0.05
 function confirmedScan({quote, older, prior, levels, publicLevels, publicBook, assumed, scanKind}) {
+  if (quote.missingDepth && !quote.estimate) return {q: quote, missing: 'unknown_depth'}
   if (quote.source === PUBLIC_AUCTION_SOURCE && !assumed && publicLevels?.length)
     return {q: quote, levels: publicLevels, recheck: true}
   if (quote.source !== PUBLIC_AUCTION_SOURCE && !quote.estimate) return {q: quote, levels}

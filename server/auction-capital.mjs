@@ -175,7 +175,9 @@ export function capitalPlan(ctx, current, makes, cartFor) {
       for (const line of purchases) if (line.source === 'auction') {
         const price = current.inputs[line.item]
         const count = (needed.get(line.item) ?? bought.get(line.item) ?? 0) + line.quantity
-        if (!price || price.stale || price.house !== line.house || count > price.accessible) return null
+        if (!price || price.stale || price.house !== line.house) return null
+        // An unmeasured input supports a single trial cart, never repeated purchases.
+        if (price.missingDepth ? crafts > 1 || bought.has(line.item) : count > price.accessible) return null
         needed.set(line.item, count)
       }
       const cashNeededCopper = list.totalCopper + stations.reduce((sum, s) => sum + s.costCopper, 0)
@@ -298,6 +300,10 @@ export function capitalPlan(ctx, current, makes, cartFor) {
       limit: limit !== 'demand' ? limit : clock ? 'cooldown' : trial ? 'trial' : failures ? 'returns' : 'demand',
       ...(row.stations?.length && !newStations.length ? {sharesStation: row.stations.map(s => s.name).join('+')} : {}),
       sold: liquidity.sold, failures, ...(liquidity.unassignedFailures ? {confidence: 'low'} : {}), ...(trial ? {trial: true} : {})}
+    if (row.warnings.includes('unknown_depth')) {
+      entry.missingDepth = true
+      entry.depthNote = say('Verify the house and quantities at each price before trying one craft.', '各档数量未知，先核对拍卖行和数量，最多试做一次。')
+    }
     if (entry.limit === 'demand' || (entry.limit === 'returns' && target)) {
       if (row.availableUnits != null && m.make === row.availableUnits) ctx.batch?.limit('supply')
       else ctx.batch?.demandLimit(target, liquidity)

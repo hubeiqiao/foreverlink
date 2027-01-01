@@ -344,7 +344,7 @@ export function money(copper) {
 
 export function boardRow({item, name, house, copper, stats, unitsOnSale, marketSalesPerDay, salesPerDay, netCopper, units, action, reasons}) {
   return [item, name ? [...name].slice(0, 40).join('') : null, house, money(copper), stats.changePercent, stats.spark,
-    marketSalesPerDay > 0 ? Math.round(unitsOnSale / marketSalesPerDay * 10) / 10 : null, salesPerDay ?? null, money(netCopper), units ?? null,
+    unitsOnSale != null && marketSalesPerDay > 0 ? Math.round(unitsOnSale / marketSalesPerDay * 10) / 10 : null, salesPerDay ?? null, money(netCopper), units ?? null,
     action, [...new Set(reasons.filter(Boolean))].join(', ')]
 }
 // Crowded reports keep the one part of the hint that a table cannot show by itself.

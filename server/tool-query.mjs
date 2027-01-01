@@ -688,45 +688,41 @@ function queryTool(name, args, input, now, reference = null) {
   return query(d, name, args)
 }
 
-// Auctionator's saved minimum when it has one, else the latest observed scan per house, by ID or exact name.
+// Resolve numeric IDs and exact names through the same observation as history.
 function priceNow(d, live, args, now, db, reference, scanRecord) {
   const character = d?.characters?.find(row => row.id === args.id)
   const facts = vendorFacts(live?.characters?.[args.id], character, d)
   const deposits = item => Object.fromEntries(['faction', 'neutral'].map(house =>
     [house, auctionDeposit(facts[item]?.sell, house)]))
-  const saved = character && /^(gr:)?[0-9:]+$/.test(args.item ?? '') ? query(d, 'price', args) : null
-  const history = () => priceHistory(live, d, {...args, days: 1}, now, db, reference)
+  // Compound Auctionator keys have no numeric item to look up in a house scan.
+  if (character && /^(?:gr:|\d+:)[\d:]+$/.test(args.item ?? '')) {
+    const saved = query(d, 'price', args)
+    if (saved.status !== 'unknown') return {...saved, itemRecognized: true}
+  }
   const quotes = h => Object.fromEntries(['faction', 'neutral'].map(house => {
     const latest = h.series?.[house]?.latest, newer = h.series?.[house]?.quote
     // An addon read of a later day carries no quantities, but it is the newer price of this house.
-    if (newer?.day && newer.house === house && newer.kind === 'lowest' && newer.current && !newer.notInNewestScan) return [house,
-      {copper: newer.copper, kind: newer.kind, unitsAtLowest: null, totalUnits: null, src: newer.source, as_of: newer.day,
-        why: 'Newer than the last full scan. Quantities on sale are unknown.' + steps('auction_scan:' + house),
+    if (newer?.missingDepth) return [house,
+      {copper: newer.copper, kind: newer.kind, house: newer.house, missingDepth: true, stale: newer.stale, unitsAtLowest: null, totalUnits: null, src: newer.source, as_of: newer.day,
+        why: (args.lang === 'zh' ? '各档数量未知，请先核对拍卖行和在售数量。' :
+          'Quantities at each price are unknown. Verify the house and supply first.') + steps('auction_scan:' + house),
         ...(latest ? {lastFullScan: {copper: latest.copper, kind: latest.kind, totalUnits: latest.totalUnits ?? null, src: latest.source, as_of: latest.seen ?? null}} : {})}]
     return [house, latest ? {copper: latest.copper, kind: latest.kind, unitsAtLowest: latest.unitsAtLowest ?? null,
       ...(latest.estimate ? {estimate: latest.estimate} : {}),
       totalUnits: latest.totalUnits ?? null, src: latest.source ?? 'ForeverLink auction scan', as_of: latest.seen ?? null} : null]
   }))
-  if (saved && saved.status !== 'unknown') {
-    // A saved Auctionator minimum has no house. Include independent full scans
-    // for numeric item IDs without changing the legacy top-level quote.
-    const h = /^\d+$/.test(args.item) ? history() : null
-    const regionReference = h?.regionReference
-    return {...saved, itemRecognized: true,
-      ...(h ? {...h.nameEvidence, houses: quotes(h), warnings: h.warnings ?? [], deposits: deposits(Number(args.item)), depositNote} : {}),
-      ...priceHistoryPointer(live, d, args, Number(args.item), now, scanRecord), ...(regionReference ? {regionReference} : {})}
-  }
-  const h = history()
+  const h = priceHistory(live, d, {...args, days: 1}, now, db, reference)
   if (!h.item) return {status: h.status, itemRecognized: h.status === 'ambiguous' ? null : false,
     matches: h.matches ?? [], ...(h.suggestions?.length ? {suggestions: h.suggestions} : {}), value: null,
     why: h.status === 'ambiguous' ? 'Several items share that name; pass an item ID.' : h.why ?? nameSuggestionWhy([])}
   const houses = quotes(h)
-  // Exact names resolve through history. Keep the unlabelled minimum
-  // separate from the two house-specific scans, just as for an ID lookup.
-  const minimum = h.series?.['house-unknown']?.latest
+  const saved = h.series?.['house-unknown']?.latest
+  const own = h.series?.[args.house === 'neutral' ? 'neutral' : 'faction']?.quote
+  // Keep the legacy saved field on ties. Only a strictly later day supersedes it.
+  const minimum = saved && own?.current && own.kind === 'lowest' && own.seen?.slice(0, 10) > (saved.day ?? '') ? own : saved
   const known = !!minimum || Object.values(houses).some(Boolean)
   return {item: h.item, name: h.name, ...h.nameEvidence, itemRecognized: true, status: known ? 'known' : 'unknown', houses, warnings: h.warnings ?? [],
-    ...(minimum ? {copper: minimum.copper, house: minimum.house, kind: minimum.kind, scanDay: minimum.day, priceSource: minimum.source} : {}),
+    ...(minimum ? {copper: minimum.copper, house: minimum.house, kind: minimum.kind, scanDay: minimum.day ?? minimum.seen?.slice(0, 10), priceSource: minimum.source} : {}),
     deposits: deposits(h.item), depositNote,
     ...priceHistoryPointer(live, d, args, h.item, now, scanRecord),
     ...(h.regionReference ? {regionReference: h.regionReference} : {}),
