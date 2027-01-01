@@ -195,10 +195,12 @@ class WordsTest(StoreCase):
     def test_home_page_in_both_languages(self):
         facts = {'catalog': home_page.load_catalog(), 'os': 'Windows', 'helper': '0.4.86', 'addon': '0.4.86', 'uninstall': 'settings', 'local': [],
                  'installed': {}, 'reads': {}}
-        for zh, stays in ((False, 'The addon stays in the game.'), (True, '插件会留在游戏里。')):
+        for zh, stays, update in ((False, 'The addon stays in the game.', 'A new version starts after you restart your computer.'),
+                                  (True, '插件会留在游戏里。', '重启电脑后换成新版本')):
             page = home_page.render(facts, zh, 'n', 'c', 60)
             self.assertNotRegex(page, self.WRONG)
             self.assertEqual(page.count(stays), 1)
+            self.assertEqual(page.count(update), 1)  # The running helper keeps the old version in use until then.
             self.assertEqual(page.count('Interface → AddOns'), 1)
 
     def test_other_builds_keep_their_words(self):

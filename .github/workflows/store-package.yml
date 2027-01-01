@@ -63,7 +63,16 @@ jobs:
       fail-fast: false
       matrix:
         script: [store-package, store-second, store-screens]
-    name: ${{ matrix.script }}
+        run: [1]
+        include:  # The update depends on timing in Windows, so that test runs more often.
+          - { script: store-package, run: 2 }
+          - { script: store-package, run: 3 }
+          - { script: store-package, run: 4 }
+          - { script: store-package, run: 5 }
+          - { script: store-package, run: 6 }
+          - { script: store-package, run: 7 }
+          - { script: store-package, run: 8 }
+    name: ${{ matrix.script }} ${{ matrix.run }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:

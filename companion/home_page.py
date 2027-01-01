@@ -880,8 +880,8 @@ def render(facts, zh, nonce, csrf, expires, error=False):
                     f'退出游戏，在 {listing} 中选择「魔兽世界」→「无限」→ ForeverLink →「更新」，然后重新打开游戏。'))
         versions.append(version)
     if packaged:
-        notices.insert(0, '<p>' + t('The Microsoft Store updates the desktop app. If sync stops after an update, open ForeverLink from the Start menu.',
-                                    '客户端由微软商店更新。如果更新后没有继续同步，请从「开始」菜单打开 ForeverLink。') + '</p>')
+        notices.insert(0, '<p>' + t('The Microsoft Store updates the desktop app. A new version starts after you restart your computer. If sync stops, open ForeverLink from the Start menu.',
+                                    '客户端由微软商店更新，重启电脑后换成新版本。如果同步停了，请从「开始」菜单打开 ForeverLink。') + '</p>')
     elif not notices:
         notices.append(external(site + '/data#updates', t('How to update', '如何更新')))
     step = facts.get('step', 'save')

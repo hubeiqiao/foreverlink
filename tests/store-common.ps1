@@ -134,6 +134,19 @@ function Send-Page([string]$url, [string]$name, $value = $null) {
   $origin = ([uri]$url).GetLeftPart('Authority')
   Invoke-RestMethod ($url + 'act') -Method Post -ContentType 'application/json' -Headers @{ Origin = $origin } -Body (@{ name = $name; value = $value } | ConvertTo-Json)
 }
+# The processes of the package and its version, now.
+function Show-App([string]$when) {
+  Write-Host "$(Get-Date -Format HH:mm:ss.fff) $when, registered $((Get-AppxPackage PLACEHOLDER.ForeverLink).Version)"
+  foreach ($one in Get-New) { Write-Host "  $($one.ProcessId), parent $($one.ParentProcessId), started $($one.CreationDate.ToString('HH:mm:ss.fff')): $($one.ExecutablePath) | $($one.CommandLine)" }
+}
+# What Windows logged about the package since then.
+function Show-Deployment($since) {
+  foreach ($log in 'AppXDeploymentServer/Operational', 'AppModel-Runtime/Admin') {
+    Get-WinEvent -FilterHashtable @{ LogName = "Microsoft-Windows-$log"; StartTime = $since } -ErrorAction SilentlyContinue | Sort-Object TimeCreated |
+      Where-Object { $_.Id -in 201, 203, 210, 211, 217, 400, 401, 404, 603, 617, 638, 649, 658 } |
+      ForEach-Object { Write-Host "  $($_.TimeCreated.ToString('HH:mm:ss.fff')) $($_.Id) $($_.Message -replace '\s+', ' ' -replace 'S-1-5-21-[\d-]+', 'SID')" }
+  }
+}
 # What a player does in Settings, Apps: ForeverLink from the download, Uninstall. Returns the exit code.
 function Uninstall-Old([switch]$Data) {
   Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
