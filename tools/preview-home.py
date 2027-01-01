@@ -76,7 +76,7 @@ class Preview(pair_page.Handler):
                 return self.send(404)
             key = secrets.token_urlsafe(32)
             self.server.sessions[key] = dict(until=time.monotonic() + 600, csrf=secrets.token_urlsafe(24),
-                                             home=fixture(state), lang=lang, state=state)
+                                             home=fixture(state), looked=float('inf'), lang=lang, state=state)
             return self.send(303, headers={'Set-Cookie': f'{pair_page.COOKIE}={key}; HttpOnly; SameSite=Strict; Path=/',
                                            'Location': '/'})
         session = self.session()
