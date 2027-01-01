@@ -1081,7 +1081,7 @@ const savedRecipes = shape({source: text, ahScan: scan, ahScanNeutral: scan, ven
 const attuneStep = shape({id: text, type: text, name: text, location: maybeText, wowhead: maybeNumber,
   nameZh: text, locationZh: text, count: number, have: number, cost_copper: number})
 const savedContext = shape({
-  full_name: list(oneOf('ledger', 'bindings', 'attune', 'reputation', 'runs')),
+  full_name: list(oneOf('bags', 'questie', 'ledger', 'bindings', 'attune', 'reputation', 'runs')),
   saved_at: shape(Object.fromEntries(['ledger', 'bindings', 'attune', 'reputation', 'runs', 'nit'].map(key => [key, text]))),
   money: maybeNumber, bindings: numeric(shape(Object.fromEntries(['bags', 'bank', 'mail', 'equipped']
     .map(key => [key, shape({bound: number, unbound: number, unknown: number})])))),

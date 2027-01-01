@@ -210,6 +210,25 @@ class SetupTests(unittest.TestCase):
             character, = snapshot(config)['characters']
             self.assertEqual([row['count'] for row in character['bank'][6]], [4, None])
 
+    def test_bags_and_quests_are_marked_only_when_their_key_has_the_surname(self):
+        from snapshot import snapshot
+
+        with tempfile.TemporaryDirectory() as tmp:
+            game = Path(tmp)
+            saved = game / 'WTF/Account/demo/SavedVariables'
+            saved.mkdir(parents=True)
+            row = '{level=60, class="HUNTER", faction=true, [0]={items={"2589;%d"}}}'
+            (saved / 'BagBrother.lua').write_text(
+                'BrotherBags = {["91"] = {["Oak Elm"] = ' + row % 4 + ', ["Oak Ash"] = ' + row % 9 + '}}')
+            for keys, marked in ((('Oak Elm', 'Oak Ash'), ['bags', 'questie']), (('Oak Elm', 'Oak'), ['bags'])):
+                with self.subTest(keys=keys):
+                    (saved / 'Questie.lua').write_text('QuestieConfig = {char = {' + ', '.join(
+                        f'["{key}"] = {{complete = {{[{quest}] = true}}}}' for key, quest in zip(keys, (4, 9))) + '}}')
+                    character, = snapshot(Config(game, game / 'state', name='Oak', realm='Ash'))['characters']
+                    self.assertEqual(character['bags'][0][0]['count'], 9)
+                    self.assertEqual(character['questieCompleted'], [9] if len(marked) == 2 else None)
+                    self.assertEqual(character['context']['full_name'], marked)
+
     def test_bagbrother_bank_tabs_snapshot(self):
         from snapshot import snapshot
 

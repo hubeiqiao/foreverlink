@@ -516,9 +516,10 @@ def instance_runs(track, nit, realm, now, observations=(), *, name, realm_name):
 
 
 def read_character_context(saved, addons, read, realm, faction, now, completed=None, observations=(), job=None,
-                           level=None, *, name, realm_name, metadata=Path.stat):
+                           level=None, *, name, realm_name, metadata=Path.stat, named=()):
     # Parts whose every record names this character in full. Cloud may keep them for one of several same-name characters.
-    full_name = []
+    # named lists those the caller has read: 'bags' (also the class and level) and 'questie' (completed).
+    full_name = list(named)
     result = {'saved_at': {}, 'full_name': full_name}
 
     def load(name, *sections):
@@ -547,8 +548,9 @@ def read_character_context(saved, addons, read, realm, faction, now, completed=N
         result['attune'] = attune_data(path, owner, faction, completed, bindings, job, level)
         result['reputation'] = saved_reputation(owner)
         full_name.append('reputation')
-        # Other addons can key the finished quests, class and level by first name.
-        if result['attune'] == attune_data(path, owner, faction, None, bindings):
+        # Finished quests, class and level may come from a record with only the first name.
+        if result['attune'] == attune_data(path, owner, faction, completed if 'questie' in named else None, bindings,
+                                           *((job, level) if 'bags' in named else ())):
             full_name.append('attune')
     df = load('DungeonsForever', 'runs')
     track = table(table(table(df.get('DungeonsForeverDB')).get('dungeon')).get('instanceTrack'))

@@ -12,7 +12,7 @@ const time = value => Number.isFinite(value) && value > 0 ? value : 0
 const maxRecords = 8, maxTokens = 16, maxLogins = 12, maxSaves = 12
 // Item data can load a few seconds after login. Then stop waiting for evidence and keep the login separate.
 const equipmentWait = 120
-const addonRecord = 'SavedVariables:ForeverLink identity'
+const addonRecord = 'SavedVariables:ForeverLink identity', bagRecord = 'SavedVariables:BagBrother'
 
 // The token belongs to exactly one player observation. A record left over from another login, or a newer login
 // line without its player yet, proves nothing.
@@ -427,11 +427,13 @@ export function withdrawBagRows(snapshot) {
 // What each part of the saved context holds: its fields, and the dates of the files it came from.
 const contextParts = {ledger: [['ledger'], ['ledger']], bindings: [['bindings', 'money'], ['bindings']], attune: [['attune'], ['attune']],
   reputation: [['reputation'], ['reputation']], runs: [['runs'], ['runs', 'nit']]}
+// Parts that stand beside the context, by the file they came from.
+const saveParts = {bags: [['equipment', 'bags', 'bank'], '-BagBrother'], questie: [['questieCompleted'], '-Questie']}
 // Current helpers list the parts whose every record names the character in full, and mark a visit that only
 // ForeverLink's own events place here. Those are kept by first name. Used once to file the save, never stored.
 export function takeNameProof(doc) {
-  const context = doc.characters?.[0]?.context
-  const proof = {parts: context?.full_name ?? [], unsure: new Set()}
+  const {context, level, levelSource, levelAt} = doc.characters?.[0] ?? {}
+  const proof = {parts: context?.full_name ?? [], unsure: new Set(), ...(levelSource === bagRecord ? {level: {level, levelSource, levelAt}} : {})}
   if (!context) return proof
   delete context.full_name
   for (const row of context.runs?.entries ?? []) {
@@ -444,6 +446,7 @@ function namedContext(context, before, {parts, unsure}) {
   if (!context || !parts.length) return before
   const next = {...before, saved_at: {...before?.saved_at}}
   for (const part of parts) {
+    if (!contextParts[part]) continue
     const [fields, files] = contextParts[part]
     for (const [to, from, keys] of [[next, context, fields], [next.saved_at, context.saved_at ?? {}, files]]) {
       for (const key of keys) {
@@ -473,18 +476,29 @@ export function isolateSave(doc, record, prior, player, proof) {
     if (before?.[key] === undefined) delete next[key]
     else next[key] = before[key]
   }
+  const named = Object.entries(saveParts).filter(([part]) => proof?.parts.includes(part)).map(([, held]) => held)
+  for (const [fields] of named) {
+    for (const key of fields) {
+      if (saved[key] === undefined) delete next[key]
+      else next[key] = saved[key]
+    }
+  }
+  const bags = !!proof?.parts.includes('bags')
+  // dateByEquipment removed the level because a bag addon's row can be the other character's. This one is not.
+  if (bags && proof.level) Object.assign(next, proof.level)
   if (proof) {
     const context = namedContext(saved.context, before?.context, proof)
     if (context) next.context = context
   }
-  if (saved.cashSource !== addonRecord || !own(Date.parse(saved.cashAt) / 1000)) {
+  if (!(bags && saved.cashSource === bagRecord) && (saved.cashSource !== addonRecord || !own(Date.parse(saved.cashAt) / 1000))) {
     next.copper = null
     delete next.cashAt
     delete next.cashSource
   }
   doc.characters = [next]
   // What was carried over keeps the date of its own save.
-  doc.savedUTC = {...prior?.savedUTC, ...Object.fromEntries(Object.entries(doc.savedUTC ?? {}).filter(([key]) => key.endsWith('-ForeverLink')))}
+  doc.savedUTC = {...prior?.savedUTC, ...Object.fromEntries(Object.entries(doc.savedUTC ?? {}).filter(([key]) =>
+    ['-ForeverLink', ...named.map(([, file]) => file)].some(file => key.endsWith(file))))}
   for (const key of markets) {
     if (prior?.[key]) doc[key] = prior[key]
     else delete doc[key]

@@ -308,9 +308,11 @@ def build_snapshot(config, player, folder, addons):
             prices[key] = dict(copper=price,
                                scanDay=str(dt.date(2020, 1, 1) + dt.timedelta(days=day)) if day is not None else None)
     scoped_questie = realm_key(player.bucket) == realm_key(player.realm)
-    done = next((row['complete'] for key, row in q.items()
-                 if (text(key) == player.key or character_matches(key, player.name, player.realm, scoped=scoped_questie))
-                 and isinstance(row, dict) and row.get('complete') is not None), None)
+    quest_key, done = next(((key, row['complete']) for key, row in q.items()
+                            if (text(key) == player.key or character_matches(key, player.name, player.realm, scoped=scoped_questie))
+                            and isinstance(row, dict) and row.get('complete') is not None), (None, None))
+    named = [part for part, key in (('bags', player.key if c else None), ('questie', quest_key))
+             if character_matches(key, player.name, player.realm)]
     recipes = saved_recipes(dfp, names, (player.name, job), facts, zh) if dfp and job else None
     # Container 5 is the reagent bag, the bank is saved as character bank tabs from 6 up, and -1 is the keyring.
     # Classic Era kept its bank in -1 and 5..11.
@@ -382,6 +384,7 @@ def build_snapshot(config, player, folder, addons):
         character['context'] = read_character_context(
             saved_dir, addons, read_account, player.bucket, faction, now, character['questieCompleted'],
             observations, metadata=metadata, job=job, level=character['level'], name=player.name, realm_name=player.realm,
+            named=named,
         )
     selected = sorted(history, key=lambda item: (item not in wanted, item))[:HISTORY_ITEMS]
     talents = talent_trees(addons / 'DungeonsForeverClass/Core/Data/Data_TalentTrees.lua')
