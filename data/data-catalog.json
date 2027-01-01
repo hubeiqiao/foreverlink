@@ -6,7 +6,7 @@
       "rows": [
         {
           "id": "identity", "name": ["Character", "角色信息"],
-          "what": ["Name, hashed character ID, random addon code, region, class, race, faction, level, XP, rested XP and gold.", "名字、哈希角色标识、插件分配的随机代码、地区、职业、种族、阵营、等级、经验、休息奖励和金币。"],
+          "what": ["Name, hashed character ID, random addon code, start and end of recent logins, region, class, race, faction, level, XP, rested XP and gold.", "名字、哈希角色标识、插件分配的随机代码、最近登录的起止时间、地区、职业、种族、阵营、等级、经验、休息奖励和金币。"],
           "sections": ["player", "characters"], "sent": "always", "how": null, "addon": null
         },
         {

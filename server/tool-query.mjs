@@ -380,7 +380,8 @@ export function executeTool(name, args, input, now = Date.now() / 1000) {
         ? 'Characters appear after this account uploads them. Pass a listed ID to read that record. The job field shows the latest captured class. ' + (input.identity?.settled ? 'Characters that share a first name have separate records.'
           : input.identity?.collision || input.identity?.cloud ? separateSteps : 'This server keeps one record for characters that share a first name.')
         : 'One record per character this account has uploaded since it connected; a character appears after it logs in with ForeverLink enabled. Each id belongs to one name and realm, and job is its newest captured class. Pass id to read that character.' +
-          (records.some(row => row.level) ? ' Characters with the same first name have separate ids. Tell them apart by job and level.' : '')
+          (records.some(row => row.progressAsOf) ? ' level, levelPercent, restedXp and restedPercent are from progressAsOf, the last time the addon read them. Rested XP grows while a character is logged out, so it can be higher now. A row without restedXp was not read, or the character is at the level cap.' : '') +
+          (records.some(row => (row.level && !row.progressAsOf) || /-n\d+$/.test(row.id)) ? ' Characters with the same first name have separate ids. Tell them apart by job and level.' : '')
     }
   }
   if (observation) result.characterObservation = observation

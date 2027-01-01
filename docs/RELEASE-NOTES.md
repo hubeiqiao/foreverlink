@@ -54,6 +54,15 @@ You update the addon and the helper yourself. From helper 0.4.84, click **Update
 - When another addon provides prices through Auctionator’s API, ForeverLink only uses prices confirmed for the auction house you visited. Regional estimates no longer count as local quotes.
 - `/flk sync` now also sends vendor lists and bag slots again. The first login removes crafter names that addons before 0.4.80 kept in links in your local saved file. They were never uploaded.
 
+## Cloud, January 1, 2027
+
+- Ask how much rested XP each of your characters has. One answer now lists every character’s level, progress and rested XP, with the time it was last read.
+- 想知道哪个角色攒了休息经验，问一次就行。回答会列出每个角色的等级、升级进度和休息经验，并注明读取时间。
+- The action bar check now lists every spell on your bars with its slot and rank, and says which ones it could not check.
+- 检查动作条时，会列出每个技能的位置和等级，也会说明哪些没法核对。
+- Pet training answers now say that training points are not gold, and that ForeverLink can’t read what the pet trainer charges.
+- The privacy page now names the login times that the next helper sends and the image server that item and class pictures come from.
+
 ## Cloud, December 31, 2026
 
 - A question about your gear now also names the gear sets you saved in the game and says which one you wear.

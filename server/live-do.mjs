@@ -18,7 +18,7 @@ import {WuxianRecipeCache} from './wuxian-recipes.mjs'
 import {reserveFeedback, UsageStore} from './usage-store.mjs'
 import {accountHash, background, utcDay} from './usage-metrics.mjs'
 import {canonicalClass, capturedIdentity, classConflict, collisionGuard, describeCharacter, hideMixedStorage, identityWarning, isolateReturn,
-  observeChanges, withMarketCapture} from './character-records.mjs'
+  observeChanges, withMarketCapture, withProgress} from './character-records.mjs'
 import {dateByEquipment, baseId, claimRecord, derivedId, heldId, isolateLogin, isolateMarket, isolateSave, joinSaves, lastLogin, newFamily, noteSave, noteUnproven, ownerAt, proven,
   renameLive, sameGear, saveOwner, separated, splitFromItself, splitHistory, takeNameProof, uncertainAfter, waits, withdrawBagRows, withoutUncertain} from './namesakes.mjs'
 import {preRaidRequest} from './pre-raid.mjs'
@@ -911,14 +911,15 @@ export class LiveState extends DurableObject {
   // has waited out the normal save delay, logged in after everything known about the old one, and the old one sent nothing.
   // At login the save file still names whoever logged out last, and no other comes before /reload or logout. The token
   // of a newer addon already proves this login, so it does not wait for a save.
+  // {why} says what keeps the current character. The usage report counts it for socket answers.
   #liveSwitch(doc, snapshot, previous, owner, routed) {
     const claim = routed?.claim
     const [id, ...others] = Object.keys(doc.characters)
     const player = doc.characters[id]?.sections?.player
     if (others.length || doc.currentCharacter !== id || doc.heartbeat?.gameRunning !== true ||
-        player?.source !== 'general.log' || !player.data?.class || !/^[\w-]{1,64}$/.test(id)) return false
+        player?.source !== 'general.log' || !player.data?.class || !/^[\w-]{1,64}$/.test(id)) return {why: 'no_login'}
     const saved = Date.parse(snapshot?.savedUTC?.[owner.split('-')[0] + '-ForeverLink']) / 1000 || 0
-    if (!(player.eventTime > Math.max(saved, previous?.characters?.[owner]?.sections?.player?.eventTime ?? 0))) return false
+    if (!(player.eventTime > Math.max(saved, previous?.characters?.[owner]?.sections?.player?.eventTime ?? 0))) return {why: 'older_login'}
     // Anything the game reported about the current character after this login means that both are being played.
     const quiet = !Object.values(previous?.characters?.[owner]?.sections ?? {}).some(row => row?.eventTime >= claim?.since)
     const settled = claim && quiet && claim.since > saved && lastLogin(routed.record)?.[0] === claim.since
@@ -926,14 +927,14 @@ export class LiveState extends DurableObject {
       const waiting = this.#getSwitch('waiting')
       if (waiting?.id !== id) {
         this.#setSwitch('waiting', {id, since: Date.now()})
-        return false
+        return {why: 'waiting'}
       }
-      if (Date.now() - waiting.since < switchWait) return false
+      if (Date.now() - waiting.since < switchWait) return {why: 'waiting'}
     }
     const returning = this.hasAlt(id)
     const restored = returning ? JSON.parse(this.read('z' + id + ':p*')) : null
     const live = returning ? JSON.parse(this.read('z' + id + ':s*')) : null
-    if (latestAt(doc) <= latestAt(live)) return false
+    if (latestAt(doc) <= latestAt(live)) return {why: 'older_capture'}
     // Waiting longer cannot help, so do not report a switch that is still under way. Only a token that already told
     // namesakes apart outranks the class known for this ID.
     if (!(claim && separated(this.#family(baseId(id)))) && this.#guard(id, restored?.characters?.[0], live?.characters?.[id]?.sections?.player, player.data, player)?.blocked) {
@@ -1107,6 +1108,8 @@ export class LiveState extends DurableObject {
       return level > 0 ? {...record, level} : record
     }
     if (knownCharacters?.[0] && this.#separated(knownCharacters[0].id)) knownCharacters[0] = withLevel(knownCharacters[0], activeSnapshot, activeLive)
+    const overview = name === 'summary'
+    if (overview && knownCharacters?.[0]) knownCharacters[0] = withProgress(knownCharacters[0], activeLive?.characters?.[knownCharacters[0].id])
     const otherNames = (args.id && args.id !== owner) || armory?.status === 'known' ? [] : undefined
     const checkEnchanting = name === 'vendor_flips'
     let enchanter = checkEnchanting && enchanterOf(owner, snapshot, state, identity)
@@ -1134,8 +1137,10 @@ export class LiveState extends DurableObject {
         }
         if (list) {
           const warning = identityWarning(known(prior))
-          const old = this.#separated(record.id) && this.#alt(record.id, false)
-          const row = old ? withLevel(record, old.snapshot, old.state) : record
+          const apart = this.#separated(record.id)
+          const old = (apart || overview) && this.hasAlt(record.id) && this.#alt(record.id, false)
+          const leveled = old && apart ? withLevel(record, old.snapshot, old.state) : record
+          const row = old && overview ? withProgress(leveled, old.state?.characters?.[record.id]) : leveled
           knownCharacters.push(warning ? {identityConflict: warning, ...row} : row)
         }
         if (otherNames && observedName === undefined) {
@@ -1248,11 +1253,13 @@ export class LiveState extends DurableObject {
     }
     if ((owner && ids.some(id => id !== owner)) || (combatOnly && (!owner || doc.combat?.id !== owner))) {
       if (!this.env.hosted) return false
+      let why
       if (!market && !combatOnly) {
         const switched = routed?.active ? this.#claimSwitch(doc, this.documents.get('snapshot'), this.get(false), routed)
           : this.#liveSwitch(doc, snapshot, previous, owner, routed)
         if (switched?.rejected) return switched
-        if (switched) return this.put(doc, market, {checkpoint, combatOnly, receivedAt, routed: {...routed, switched: true}})
+        why = switched?.why
+        if (switched && !why) return this.put(doc, market, {checkpoint, combatOnly, receivedAt, routed: {...routed, switched: true}})
       }
       // Released helpers never resend an auction scan after a permanent refusal, and a retry would pause the /live that
       // completes the switch.
@@ -1261,7 +1268,7 @@ export class LiveState extends DurableObject {
         const scans = {[waiting.id]: doc.scans[waiting.id] ?? {}}
         return this.ctx.storage.transactionSync(() => this.#holdMarket({...doc, scans}))
       }
-      return {rejected: 'different_character'}
+      return {rejected: 'different_character', ...(why ? {why} : {})}
     }
     const { sql } = this.ctx.storage
     const hasGroups = [...(doc.combat?.encounters ?? []), ...(combatOnly && routed?.held || [])].some(row => row?.raid)

@@ -53,6 +53,7 @@ test('every pet answer names the stabled pets and the learned abilities', () => 
     assert.deepEqual(known.alreadyKnown, [{ability: 'Fixture Bite', ranks: '6-7'}], name)
     assert.deepEqual(known.notAvailable, [{ability: 'Fixture Bite', ranks: '8', requires: ['pet level 60', 'Fixture Bite']}, {ability: 'Fixture Dive'}], name)
     assert.match(known.note, /not listed is unconfirmed/)
+    assert.match(known.note, /trainingPoints are the pet’s points, not gold/)
     assert.match(found.petAdvice, /Beast Lore \(野兽知识\)/)
     assert.equal(JSON.stringify(out).split('Before advising to tame').length, 2, name + ': once')
     assert.deepEqual(stepIds(out).filter(step => ['stable', 'beast_training'].includes(step)), [], name)

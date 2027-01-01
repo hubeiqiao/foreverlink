@@ -40,8 +40,9 @@ export const hintSql = `SELECT day, kind, COUNT(*) AS players, SUM(shown) AS sho
 export const returnSql = 'SELECT connected, unit, n, accounts FROM returns WHERE connected BETWEEN ? AND ?'
 
 export const pullAccountSql = `SELECT day, COUNT(*) AS asked, SUM(late) AS late, SUM(timedOut) AS timedOut,
-  SUM(timedOut AND outcomes = 1) AS onlyTimedOut
-  FROM (SELECT day, MAX(outcome = 'late') AS late, MAX(outcome = 'timeout') AS timedOut, COUNT(*) AS outcomes
+  SUM(timedOut AND outcomes = 1) AS onlyTimedOut, SUM(refused) AS refused
+  FROM (SELECT day, MAX(outcome = 'late') AS late, MAX(outcome = 'timeout') AS timedOut,
+      MAX(outcome LIKE 'rejected%') AS refused, COUNT(*) AS outcomes
     FROM daily_pull_accounts WHERE day BETWEEN ? AND ? GROUP BY day, account_hash) GROUP BY day`
 
 export function aggregateReport(metrics, accounts, feedback, first, last, clients = [], pulls = [], invalid = [], uploads = [], pullAccounts = [], hints = [], returns = []) {
@@ -177,7 +178,8 @@ export function formatReport({daily, outcomes, refusedApps = [], feedback, clien
     }
     // fresh ≤600 ms or already current, late over 600 ms, silent and backoff answered without waiting.
     if (refreshes.length) lines.push('  Live refreshes: ' + refreshes.map(([outcome, count]) => `${outcome} ${count}`).join(', '))
-    if (refused.length) lines.push('  Refused refreshes: ' + refused.map(([reason, count]) => `${plain(reason)} ${count}`).join(', '))
+    if (refused.length) lines.push('  Refused refreshes: ' + refused.map(([reason, count]) => `${plain(reason)} ${count}`).join(', ') +
+      (pullAccounts?.refused ? ` (${pullAccounts.refused} accounts)` : ''))
     if (helpers.length) lines.push('  Helpers that had to answer, by version: ' + helpers.map(row => `${plain(row.version)} ${row.asked} asked, ${row.late} late, ${row.timeout} timed out`).join('; '))
     if (savedAnswers) lines.push(`  ${savedAnswers} answered from the saved capture after the helper did not reply in time`)
     if (pullAccounts) lines.push(`  Helpers asked: ${pullAccounts.asked} accounts, ${pullAccounts.late} answered late at least once, ` +

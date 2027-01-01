@@ -6003,7 +6003,7 @@ await test('a refused socket answer is recorded as rejected, not as a pull timeo
     await f.mcp(tokens.access_token, 'tools/call', {name: 'character', arguments: {view: 'status'}})
     assert.deepEqual(await acks.afterResponse(), [[false, 409]])
     const rows = await pullRows(f, 1)
-    assert.deepEqual(rows.map(row => row.outcome), ['rejected:different_character'])
+    assert.deepEqual(rows.map(row => row.outcome), ['rejected:different_character/no_login'])
   } finally { socket.close() }
 }, {}, {durableObjects: {...options.durableObjects, USAGE: {className: 'CloudUsage', useSQLite: true}}}))
 
@@ -7317,6 +7317,32 @@ await test('switching among four characters keeps four records, each with its ow
     }
     assert.equal(known.size, Math.min(step, 4))
   }
+}))
+
+await test('the overview compares level and rested experience of every character in one answer', () => runtime(async f => {
+  const account = await f.signUp()
+  const token = (await f.link(account, await (await f.register(callbacks[0])).json())).access_token
+  const ask = async view => (await (await f.mcp(token, 'tools/call', {name: 'character', arguments: {view}})).json()).result.structuredContent
+  const base = Math.floor(Date.now() / 1000) - 600
+  const roster = [['char-a', 'HUNTER', {level: 60, xp: 0, xpMax: 1000}], ['char-b', 'MAGE', {level: 20, xp: 250, xpMax: 1000, rested: 300}],
+    ['char-c', 'DRUID', {level: 14, xp: 100, xpMax: 1000, rested: 0}], ['char-d', 'PRIEST', {level: 9, xp: 5, xpMax: 1000}]]
+  for (const [step, [id, job, data]] of roster.entries()) {
+    const at = base + step * 10
+    assert.equal((await f.put('/snapshot', account.upload_token, {region: 'US', savedUTC: {}, markets: {}, generation: step + 1,
+      characters: [{id, job, level: data.level}]})).status, 204)
+    assert.equal((await f.put('/live', account.upload_token, {version: 1, updatedAt: at, currentCharacter: id,
+      heartbeat: {at, gameRunning: true}, characters: {[id]: {sections: {player: {eventTime: at, source: 'general.log',
+        data: {class: job, ...data}}}}}}, {'X-ForeverLink-Live-Checkpoint': '1'})).status, 204)
+  }
+  const overview = await ask('overview')
+  const rows = Object.fromEntries(overview.knownCharacters.map(row => [row.id, [row.level, row.levelPercent, row.restedXp, row.restedPercent]]))
+  assert.deepEqual(rows, {'char-a': [60, undefined, undefined, undefined], 'char-b': [20, 25, 300, 30],
+    'char-c': [14, 10, 0, 0], 'char-d': [9, 0.5, undefined, undefined]})
+  const progressAt = overview.knownCharacters.find(row => row.id === 'char-b').progressAsOf
+  assert.equal(progressAt, new Date((base + 10) * 1000).toISOString())
+  assert.match(overview.knownCharactersNote, /grows while a character is logged out/)
+  assert.doesNotMatch(overview.knownCharactersNote, /same first name/)
+  assert.ok((await ask('status')).knownCharacters.every(row => row.restedXp === undefined))
 }))
 
 await test('recipe lists outlive a new game log, a helper restart and cold storage', () => runtime(async f => {
