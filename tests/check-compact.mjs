@@ -18,6 +18,8 @@ const synthetic = (mutate = () => {}) => {
   const {snapshot, live, db, market, id} = fixture(now)
   const sections = live.characters[id].sections
   Object.assign(sections, {
+    // The addon compared everything with the game just now.
+    checked: capture(0, {readAt: now, kinds: ['player', 'equip', 'bags', 'quests', 'skills', 'rep', 'talents', 'stats', 'auras']}),
     stats: capture(-60, {rangedCrit: 19.25, resistances: {fire: 55}, hitModifier: 3, ratingBonus: {rangedHit: 1.5}, itemHitPercent: 2}),
     bank: capture(-180, {items: [[2453, 6]]}),
     mail: capture(-120, {shown: 2, total: 2, mails: [

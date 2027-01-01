@@ -62,6 +62,8 @@ const EVENT_DRIVEN_SECTIONS = {
   rep: ['UPDATE_FACTION', 'CHAT_MSG_COMBAT_FACTION_CHANGE'],
   talents: ['CHARACTER_POINTS_CHANGED', 'PLAYER_TALENT_UPDATE', 'TRAIT_CONFIG_UPDATED'],
 }
+// The addon leaves these for after a fight, so in a fight their record can be old without any word of it.
+const WAITS_FOR_CALM = new Set(['stats', 'auras', 'bags', 'skills', 'rep', 'talents'])
 // The player record also holds values without an event of their own, such as rested XP and the subzone.
 const confirmedPart = {player: 'level, XP and zone '}
 // The feed text names these. Every other section says it in its own freshness.
@@ -168,12 +170,32 @@ export function buffRead(c) {
   if (complete && !(unavailable >= complete.eventTime)) return complete
 }
 
+// Until when the record of one kind is known to be what the game showed, in seconds, or why that is not known.
+// Addon 0.4.87 and later reads each kind again every two minutes outside combat and says which reads arrived ("checked").
+// An older addon only writes changes. Its last record of any kind is the last moment it was heard, and for what waits
+// for the end of a fight even that proves nothing. The time of an upload never proves anything about the game.
+function confirmedThrough(c, kind, at) {
+  const checked = c.sections.checked
+  if (checked && checked.eventTime >= (c.client?.eventTime ?? 0)) {
+    const {readAt, kinds, failed} = checked.data
+    if (at > readAt) return {until: at}
+    return kinds.includes(kind) ? {until: readAt} : {why: failed?.includes(kind) ? 'failed' : 'unread'}
+  }
+  if (WAITS_FOR_CALM.has(kind)) return {why: 'old_addon'}
+  return (c.errors ?? []).some(error => error.eventTime >= at) ? {why: 'failed'} : {until: lastAddonRecord(c)}
+}
+const UNCONFIRMED = {
+  failed: ': the addon could not read it again',
+  old_addon: ': this addon version cannot confirm it',
+  fight: ': the addon waits for the end of a fight',
+}
+
 export function sectionFreshness(c, kind, confirmedAt) {
   const sec = c?.sections?.[kind]
   if (!sec || !Object.hasOwn(EVENT_DRIVEN_SECTIONS, kind)) return {}
   const at = sec.eventTime || sec.lineTime
   const lastChangedAt = iso(at)
-  // These only say something when they are confirmed. Their own date already says the rest.
+  // Without a live feed their own date already says everything.
   const quiet = !STATED.includes(kind)
   if (quiet && hiddenSince(c, kind)) return {}
   if (hiddenSince(c, kind)) return {state: 'as_of', lastChangedAt, explain: hiddenText(c, kind) + ' These are the last values it could read.'}
@@ -181,8 +203,13 @@ export function sectionFreshness(c, kind, confirmedAt) {
       sec.source === 'savedvariables' || c.unavailable?.[kind]?.eventTime >= at) {
     return quiet ? {} : {state: 'as_of', lastChangedAt}
   }
-  return {state: 'current', lastChangedAt, confirmedAt,
-    explain: `${confirmedPart[kind] ?? ''}unchanged since ${lastChangedAt}, confirmed current at ${confirmedAt}`}
+  const feedAt = Date.parse(confirmedAt) / 1000
+  const {until, why} = confirmedThrough(c, kind, at)
+  const through = Math.min(Math.max(until ?? 0, at), feedAt)
+  if (why || feedAt - through > ADDON_OK) return {state: 'as_of', lastChangedAt, ...(why ? {} : {lastReadAt: iso(through)}),
+    explain: `last read at ${iso(through)}. Later changes may be missing${UNCONFIRMED[why ?? 'fight'] ?? ''}. /reload outside combat reads it again.`}
+  return {state: 'current', lastChangedAt, confirmedAt: iso(through),
+    explain: `${confirmedPart[kind] ?? ''}unchanged since ${lastChangedAt}, confirmed current at ${iso(through)}`}
 }
 
 // Without a live current character, fall back to the saved character whose recipes were seen last, then the highest level.
@@ -338,12 +365,18 @@ export function feedStatus(live, c, now) {
     explain = 'Game, addon and companion are all reporting.'
   }
   // A successful pull arrives through the same capture path and advances updatedAt.
-  const confirmedAt = status === 'live' && now - hb.at <= HEARTBEAT_OK && captureIsCurrent ? iso(live.updatedAt) : null
+  // The newest word from the game, not the time of the upload that carried it.
+  const confirmedAt = status === 'live' && now - hb.at <= HEARTBEAT_OK && captureIsCurrent
+    ? iso(Math.min(live.updatedAt, lastAddonRecord(c, live.updatedAt) ?? live.updatedAt)) : null
   if (confirmedAt) {
+    // The reason is the same for most of them, so it is given once.
+    const unconfirmed = []
     for (const kind of FEED_SECTIONS) {
       const section = sectionFreshness(c, kind, confirmedAt)
-      if (section.explain) explain += ` ${kind}: ${section.explain}.`
+      if (section.state === 'as_of' && section.explain && !hiddenSince(c, kind)) unconfirmed.push(`${kind} (${section.lastReadAt ?? section.lastChangedAt})`)
+      else if (section.explain) explain += ` ${kind}: ${section.explain}.`
     }
+    if (unconfirmed.length) explain += ` Not confirmed since their last read: ${unconfirmed.join(', ')}. Later changes may be missing. /reload outside combat reads them again.`
   }
   if (status !== 'reconnecting' && addonVersion && companionVersion && versionOrder(addonVersion, latestAddon) < 0 &&
       versionOrder(addonVersion, companionVersion) < 0) {
@@ -3296,6 +3329,7 @@ export function liveQuery(snapshot, live, name, args = {}, now = Date.now() / 10
     const characterName = observedCharacterName(c, snapChar)
     return {character: cid, ...(characterName ? {characterName} : {}), feed, ...(c ? {group: groupObservation(c, now)} : {}),
       sections, unavailable: Object.fromEntries(Object.entries(c?.unavailable || {}).map(([k, u]) => [k, {...u, meaning: unreadMeaning(c, k)}])),
+      ...(c?.sections?.checked?.data.failed?.length ? {failedReads: {kinds: c.sections.checked.data.failed, at: iso(c.sections.checked.eventTime)}} : {}),
       recentErrors: (c?.errors || []).slice(-5), ...(c?.errors?.length ? {recentErrorsNote: RECENT_ERRORS_NOTE} : {}), client: c?.client?.data || null, probe: live?.probe || null,
       characters: Object.keys(live?.characters || {})}
   }

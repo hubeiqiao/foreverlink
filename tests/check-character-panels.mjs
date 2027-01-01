@@ -229,7 +229,8 @@ test('hidden reads keep the last good stats and buffs with their date, and say s
     return {[key]: {...at, data: {profession: key, count: 1, recipes: [{name: JSON.stringify({kinds})}]}}}
   }
   const withMarker = (kinds, sections = {stats: last.stats, auras: last.auras}) => projectLive({version: 1, generation: 1, currentCharacter: id, updatedAt: now - 5,
-    heartbeat: {at: now - 5, gameRunning: true}, characters: {[id]: {sections: Object.fromEntries(Object.entries({player: {name: 'Oak', level: 60}, ...sections}).map(([k, v]) => [k, wrap(v)])),
+    heartbeat: {at: now - 5, gameRunning: true}, characters: {[id]: {sections: Object.fromEntries(Object.entries({player: {name: 'Oak', level: 60},
+      checked: {readAt: now - 20, kinds: ['stats', 'auras']}, ...sections}).map(([k, v]) => [k, wrap(v)])),
       client: wrap({version: '0.4.66'}), recipes: marker(kinds)}}})
   for (const section of ['stats', 'auras']) {
     const out = ask('character', {view: 'detail', section}, withMarker(['auras', 'stats']))[section]

@@ -130,16 +130,19 @@ function sequence(seed) {
   return ops
 }
 
-// The last release did not confirm level, XP and zone. The times and values themselves must still match.
-const newer = 'level, XP and zone unchanged since '
+// The last release called a record current until the upload. Now it is current until the game last proved it, and
+// without that proof it says when it was read. The times and values themselves must still match.
+const proof = /(^|: )(level, XP and zone )?(unchanged since|last read at) \S+Z/
 const unconfirmed = entry => {
   // The overview now also gives each character's level and rested experience (withProgress).
   if (entry?.progressAsOf) {
     const {level, levelPercent, restedXp, restedPercent, progressAsOf, ...rest} = entry
     return rest
   }
-  if (typeof entry === 'string') return entry.replace(/ player: level, XP and zone unchanged since \S+ confirmed current at \S+Z\./, '')
-  if (!entry?.explain?.startsWith?.(newer)) return entry
+  if (typeof entry === 'string') return entry.replace(/ \w+: (level, XP and zone )?unchanged since \S+ confirmed current at \S+Z\./g, '')
+    .replace(/ Not confirmed since their last read: .*? reads them again\./, '')
+  if (entry?.uploadedAt && entry.confirmedAt) return {...entry, confirmedAt: undefined}
+  if (!proof.test(entry?.explain)) return entry
   const {state, lastChangedAt, confirmedAt, explain, ...rest} = entry
   return rest
 }

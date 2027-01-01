@@ -2930,6 +2930,65 @@ if scenario == "pet-hidden" then
   end
   return
 end
+if scenario == "checked" then
+  -- What the two-minute check may call confirmed.
+  local secret, combat, bagItems, broken = {}, false, 3, false
+  function issecretvalue(v) return v == secret end
+  function InCombatLockdown() return combat end
+  function UnitGUID(unit) return unit == "player" and "Player-1-00000001" or nil end
+  function GetContainerNumSlots(bag) return bag == 0 and 16 or 0 end
+  function GetContainerItemInfo(bag, slot)
+    assert(not broken, "restricted")
+    if bag == 0 and slot == 1 then return { stackCount = bagItems, itemID = 2589, hyperlink = "|Hitem:2589|h[Linen]|h", quality = 1 } end
+  end
+  C_Container = { GetContainerNumSlots = GetContainerNumSlots, GetContainerItemInfo = GetContainerItemInfo }
+  local beat
+  local s = ledgerSession("checked")
+  local made = C_Timer.NewTicker
+  C_Timer.NewTicker = function(delay, fn) if delay == 120 then beat = fn end return made(delay, fn) end
+  ForeverLinkDB, ForeverLinkCharDB = {}, {}
+  s.login()
+  local function checked()
+    local out = s.sent()
+    assert(#out <= 1, #out)
+    return out[1]
+  end
+  local function count(kind)
+    local n = 0
+    for _, line in ipairs(lines) do if line:find("^FLK1 %S+ %d+ " .. kind .. " 1/") then n = n + 1 end end
+    return n
+  end
+  local first = checked()
+  assert(first and first:find('"readAt":' .. now, 1, true) and first:find('"bags"', 1, true) and first:find('"player"', 1, true), tostring(first))
+  -- Nothing changed: the values are not written again, the time is.
+  now = now + 120; s.clear(); beat(); drain()
+  assert(count("bags") == 0 and count("player") == 0 and count("beat") == 1)
+  assert(checked():find('"readAt":' .. now, 1, true) and checked():find('"bags"', 1, true))
+  if arg[3] == "capture" then s.capture(); return end
+  -- A change without its event is found by the next check.
+  bagItems = 7; now = now + 120; s.clear(); beat(); drain()
+  assert(count("bags") == 1 and ForeverLinkDB.last.bags.body:find("2589,7", 1, true), ForeverLinkDB.last.bags.body)
+  assert(checked():find('"bags"', 1, true))
+  -- In combat nothing is read and nothing is confirmed. The check follows the fight.
+  combat, bagItems = true, 9; now = now + 120; s.clear(); beat(); drain()
+  assert(count("beat") == 1 and count("bags") == 0 and not checked(), "read in combat")
+  now = now + 30; combat = false; fire("PLAYER_REGEN_ENABLED"); drain()
+  assert(count("bags") == 1 and checked():find('"readAt":' .. now, 1, true))
+  s.clear(); fire("PLAYER_REGEN_ENABLED"); drain(); assert(not checked(), "one check is enough")
+  -- Combat that begins during the check ends it without a claim.
+  now = now + 120; s.clear(); beat(); combat = true; drain()
+  assert(not checked() and count("beat") == 1)
+  combat = false; fire("PLAYER_REGEN_ENABLED"); drain(); assert(checked())
+  -- A read that fails is not confirmed, and the others are.
+  broken, bagItems = true, 11; now = now + 120; s.clear(); beat(); drain()
+  assert(not checked():find('"kinds":[^%]]*"bags"') and checked():find('"failed":["bags"]', 1, true) and checked():find('"player"', 1, true), checked())
+  broken = false; now = now + 120; s.clear(); beat(); drain()
+  assert(checked():find('"bags"', 1, true) and not checked():find("failed", 1, true) and count("bags") == 1, checked())
+  -- A zone change in combat reads what it may. Bags wait, so they are not confirmed by what was read before it.
+  combat = true; now = now + 120; s.clear(); fire("PLAYER_ENTERING_WORLD", false, false); drain()
+  assert(checked() and not checked():find('"bags"', 1, true) and checked():find('"player"', 1, true), tostring(checked()))
+  return
+end
 if scenario == "fight-sessions" then
   -- The meter's list of combats. The newest one is not always the boss.
   local secret, combat, list, current, fromList = {}, false, {}, nil, 0

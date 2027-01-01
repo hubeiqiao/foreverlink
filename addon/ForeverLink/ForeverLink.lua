@@ -254,7 +254,7 @@ local supplementFields = {
   statsSheet = {"dodge", "parry", "block", "blockValue", "defense", "spellPower", "spellHealing", "spellCrit", "hit", "haste", "expertise",
     "armorPenetration", "spellPenetration", "mainDamage", "offDamage", "itemLevel", "attributeBuffs"},
   rep = {"flags"}, currencies = {"currencyDetails", "currencyCollapsed"}, spellbook = {"passive", "lowRanks", "future", "futureTotal"},
-  barExtras = {"other", "stances"}, hiddenNow = {"kinds", "partialBuffs", "readAt"}, readFailures = {"rows"},
+  barExtras = {"other", "stances"}, hiddenNow = {"kinds", "partialBuffs", "readAt"}, readFailures = {"rows"}, checked = {"readAt", "kinds", "failed"},
   beastTraining = {"readAt", "pet", "hidden", "names", "rows", "earlier"},
   stable = {"readAt", "slots", "maxSlots", "nextCost", "pets"}, gearSets = {"usable", "sets"}, titles = {"current", "known"},
   legacyTrack = {"level", "levels"}, weaponEnchants = {"readAt", "rows"}, petCare = {"name", "level", "xp", "xpNeeded", "foods", "changed"},
@@ -364,7 +364,7 @@ local function supplement(kind, payload, now, targets)
     or key == "bagSlots" or key == "bankSlots" or key == "owner"
     or key == "bankNames" or key == "equipQuality" or key == "ledgerDays" or key == "guideStep" or key == "statistics"
     or key == "bossHealth" or key == "ownfights" or key == "mobfights" or key == "bagLayout" or key == "bankLayout" or key == "timeLedger" or key == "lootLedger" or key == "vendors" or key == "gearListings" or key == "gearReading"
-    or key == "skills" or key == "talents" or key == "statsSheet" or key == "rep" or key == "currencies" or key == "spellbook" or key == "barExtras" or key == "hiddenNow" or key == "readFailures"
+    or key == "skills" or key == "talents" or key == "statsSheet" or key == "rep" or key == "currencies" or key == "spellbook" or key == "barExtras" or key == "hiddenNow" or key == "readFailures" or key == "checked"
     or key == "beastTraining" or key == "stable" or key == "gearSets" or key == "titles" or key == "legacyTrack" or key == "weaponEnchants" or key == "petCare"
     or key == "completedQuests" or key == "completedQuestsNew" or key == "questDetail" or key == "mountList" or key == "petList"
     or key == "toyList" or key == "appearances" or key == "flightMap" or key == "lockoutDetail" or key == "auctionBids" or key == "hintUse"
@@ -2079,8 +2079,21 @@ end
 local equipLevelsMissing, equipRetrying
 
 -- Equipped items by inventory slot (1 head .. 19 tabard); empty slots are left out.
+-- What is worn and how worn out it is, without a tooltip. Nil when a link is hidden.
+function frame.wornNow()
+  local out = {}
+  for slot = 1, 19 do
+    local link = api(GetInventoryItemLink, "player", slot)
+    if type(link) ~= "nil" and not isPlainString(link) then return end
+    local cur, max = api(GetInventoryItemDurability, slot)
+    out[slot] = (link or "") .. " " .. (itemNumber(cur, -1, 2^31) or "") .. "/" .. (itemNumber(max, -1, 2^31) or "")
+  end
+  return table.concat(out, "|")
+end
+
 local function collectEquip(durabilityOnly)
   if not (GetInventoryItemID or GetInventoryItemLink) then return nil, "no inventory API" end
+  if not durabilityOnly then frame.worn = frame.wornNow() end
   local out, missing = {}, false
   for slot = 1, 19 do
     local link = api(GetInventoryItemLink, "player", slot)
@@ -4759,6 +4772,7 @@ if type(addon) == "table" then
 end
 
 local schedule
+frame.good, frame.raised = {}, {} -- kinds whose last read arrived, and kinds whose last read failed
 local achievementCombat = false
 local function achievementLocked() return achievementCombat or api(InCombatLockdown) end
 -- Kinds whose last read was refused or hidden. Sent when that changes. rereadHidden tries them again.
@@ -4781,6 +4795,7 @@ end
 local function run(kind)
   if kind == "mail" and not mailboxOpen then return end -- read only while the mailbox is open
   if kind == "bank" and not bankOpen then return end
+  frame.good[kind] = nil -- until this read arrives
   if kind == "legacyChallenges" and achievementLocked() then
     pending[kind] = true
     return
@@ -4802,6 +4817,7 @@ local function run(kind)
   if kind == "skills" then crafting.ready = false end
   if kind == "bags" then crafting.dirtyBags = true end
   local ok, data, reason = pcall(collectors[kind])
+  frame.raised[kind] = not ok or nil
   if kind == "recipes" then
     if not ok and api(InCombatLockdown) then ok, data, reason, pending.recipes = true, nil, "combat", true end
     crafting.result(data, reason)
@@ -4870,7 +4886,7 @@ local function run(kind)
     return
   end
   if kind == "rep" then frame.rememberFactions(data) end
-  if (kind == "meta" or kind == "travel" or kind == "auras") and frame.sameTimers(kind, data) then return end
+  if (kind == "meta" or kind == "travel" or kind == "auras") and frame.sameTimers(kind, data) then frame.good[kind] = true return end
   if kind == "auras" and data.partial then
     -- Older servers infer absence even from a stale native list. Withdraw it before
     -- sending the readable rows and their warning together through released helpers.
@@ -4879,7 +4895,11 @@ local function run(kind)
     return
   end
   -- Timers only collect. emit compares the serialized content before writing.
+  local due = pending[kind]
+  pending[kind] = nil
   emit(kind, data, kind == "repair" or kind == "pvp")
+  frame.good[kind] = not pending[kind] or nil -- emit asks for another read when a hidden value stopped it
+  pending[kind] = pending[kind] or due
   if kind == "auras" or kind == "stats" then frame.setHidden(kind, false) end
   -- Item info loads on demand: read the equipment once more after the client has cached it.
   if kind == "equip" and equipLevelsMissing and not equipRetrying and C_Timer and C_Timer.After then
@@ -5185,7 +5205,51 @@ local function probe(announce)
   if announce then print("|cff88ccffForeverLink|r probe sent: " .. token) end
 end
 
+-- A record is written when its values change. That alone does not prove that an old record is still true: an event can be
+-- missed, and a read can fail or wait for the end of a fight. So every two minutes, outside combat, these are read again,
+-- one per frame. "checked" says when, and for which the record in the log is what the game shows. It has no values.
+frame.checkKinds = { "player", "equip", "bags", "quests", "skills", "rep", "talents", "stats", "auras" }
+function frame.sendChecked(at)
+  local kinds, failed = {}, {}
+  for _, kind in ipairs(frame.checkKinds) do if frame.good[kind] then kinds[#kinds + 1] = kind end end
+  for kind in pairs(frame.raised) do failed[#failed + 1] = kind end
+  table.sort(failed)
+  supplement("checked", { readAt = at, kinds = kinds, failed = failed[1] and failed or nil }, time(), activeSinks())
+end
+function frame.checkNow(done)
+  -- A sync reads everything and reports it itself.
+  if frame.syncStep or frame.checking then return done() end
+  frame.checkDue = api(InCombatLockdown) and true or nil
+  if frame.checkDue then return done() end
+  frame.checking = true
+  local at, i = time(), 0
+  local function look(kind)
+    -- The values of the last record need no second look from everything that run() sets off.
+    local ok, same = pcall(function()
+      -- The same links and durability as at the last read, so no tooltip has to be opened again.
+      if kind == "equip" and frame.good.equip and frame.worn and frame.worn == frame.wornNow() then return true end
+      local data = kind ~= "auras" and collectors[kind]()
+      return data and (kind ~= "skills" or data.skills) and lastHash[kind] == json(data)
+    end)
+    if ok and same then frame.good[kind], frame.raised[kind] = true, nil else run(kind) end
+  end
+  local function step()
+    i = i + 1
+    frame.checkDue = (api(InCombatLockdown) or frame.syncStep) and true or nil
+    if frame.checkKinds[i] and not frame.checkDue then
+      C_Timer.After(0, step)
+      pcall(frame.timed, "check", look, frame.checkKinds[i])
+      return
+    end
+    frame.checking = nil
+    if not frame.checkDue then pcall(frame.sendChecked, at) end
+    done()
+  end
+  step()
+end
+
 local function fullSync()
+  local began = time()
   if not frame.ownerSent and isPlainString(api(UnitGUID, "player")) then lastHash.player = nil end
   local kinds = { "player", "pos", "equip", "rep", "talents", "legacy", "quests", "skills", "bags", "lockouts", "prices",
     "stats", "pet", "auras", "meta", "actionbars", "macros", "spellbook", "pvp", "collections" }
@@ -5201,6 +5265,8 @@ local function fullSync()
     end
     frame.syncStep = nil
     schedule("travel")
+    frame.checkDue = nil
+    pcall(frame.sendChecked, began)
     crafting.synced = true
     schedule("exploration", 2)
     frame.repriceAuctions()
@@ -7890,7 +7956,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     if not beating and C_Timer.NewTicker then
       -- Lets the companion tell "nothing changed" from "the log channel stopped".
       beating = true
-      C_Timer.NewTicker(120, function() emit("beat", { t = time() }, true) end)
+      C_Timer.NewTicker(120, function() frame.checkNow(function() emit("beat", { t = time() }, true) end) end)
       C_Timer.NewTicker(10, function() frame.timed("pos", posTick) end)
       C_Timer.After(8, function() frame.readJournalator() end)
       C_Timer.NewTicker(300, function() frame.timed("journalator", frame.readJournalator) end)
@@ -7942,6 +8008,8 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     schedule("stats", 0.5)
     schedule("auras", 0.5)
     schedule("pet", 0.5)
+    -- A check that fell into the fight follows it.
+    if frame.checkDue then C_Timer.After(2, function() if frame.checkDue then frame.checkNow(function() end) end end) end
   elseif event == "CRAFT_CLOSE" then
     if crafting.craftOpen then scheduled.recipes, pending.recipes = nil, nil end
     crafting.craftOpen = nil

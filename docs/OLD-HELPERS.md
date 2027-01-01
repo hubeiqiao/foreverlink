@@ -400,6 +400,7 @@ same time. The cloud joins them to that record.
 | `!FLK2:barExtras` | `actionbars` | `other`, `stances` |
 | `!FLK2:pvp` | `pvp` | adds `season` and `nextReward` |
 | `!FLK2:hiddenNow` | none | `kinds`: `auras` or `stats` while the game hides them |
+| `!FLK2:checked` | none | `readAt`, `kinds`, `failed` |
 
 `auras.unavailable` makes every helper delete the last buffs, and a record with only health and resistances would replace
 the last stats. So a hidden read sends neither. `hiddenNow` says that the last record is not current, and an empty `kinds`
@@ -407,6 +408,19 @@ ends that.
 
 A field that was not read is absent. An empty `currencyCollapsed`, `passive` or `unreadGroups` was read and has no entry.
 Addons up to 0.4.65 sent yesterday's dishonorable kills as `yesterdayHonor`. The cloud drops that field.
+
+## What may be called current
+
+A record is written when its values change, so an old record is either still true or a missed change. An upload cannot tell
+them apart. Every two minutes outside combat, and after each full sync, the addon after 0.4.86 compares `player`, `equip`, `bags`,
+`quests`, `skills`, `rep`, `talents`, `stats` and `auras` with the game, one kind per frame. It sends a record for each
+difference and then `checked`. `readAt` is when the comparison began, `kinds` are those whose read arrived, and `failed` names
+the collectors that raised an error. A check that falls into combat runs two seconds after it.
+
+The cloud calls a section `current` only through `readAt`, or through its own record when that is newer, and for at most 330
+seconds. Otherwise it is `as_of` its last read. Addons without `checked` leave bags, skills, reputation, talents, stats and
+buffs for the end of a fight, so these are `as_of`. Their level, gear and quests are current through the last addon record.
+Helpers without this kind pass the carrier on as a recipe list. `tests/check-old-helpers.mjs` runs 0.4.79 and older ones.
 
 ## Countdowns in 0.4.66
 

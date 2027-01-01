@@ -44,7 +44,7 @@ const heavyRecipes = Object.fromEntries([...records.values()].map(text => {
   return [row.profession, row]
 }))
 assert.ok(heavyRecipes.Alchemy)
-assert.equal(Object.keys(heavyRecipes).length, 20)
+assert.equal(Object.keys(heavyRecipes).length, 21)
 const gearKey = '!FLK2:gearAdvice'.padEnd(121, '_')
 const advice = row => JSON.parse(row.recipes.map(r => r.name).join(''))
 const heavyGear = advice(heavyRecipes[gearKey])
@@ -75,7 +75,7 @@ async function upload(requests) {
 
 const data = records => Object.fromEntries(Object.entries(records).map(([name, row]) => [name, row.data]))
 for (const tag of ['v0.4.25', 'v0.4.2', 'v0.4.4', 'v0.4.9', 'v0.4.10', 'v0.4.31', 'v0.4.32', 'v0.4.34', 'v0.4.35',
-  'v0.4.36', 'v0.4.38', 'v0.4.44', 'v0.4.45', 'v0.4.47', 'current']) {
+  'v0.4.36', 'v0.4.38', 'v0.4.44', 'v0.4.45', 'v0.4.47', 'v0.4.79', 'current']) {
   test(tag + ' carries current addon observations through the Worker', async () => {
     const batch = tag === 'current' ? current : run(tag)
     if (tag === 'v0.4.34') {
@@ -218,6 +218,14 @@ for (const tag of ['v0.4.25', 'v0.4.2', 'v0.4.4', 'v0.4.9', 'v0.4.10', 'v0.4.31'
         // The fixture's clock stands still, and a pull of 0 seconds is dropped. test_fights.py covers a measured one.
         if (scenario === 'threat') expected.ownfights.fights = []
       } else assert.notEqual(scenario, 'own-fights')
+      // Which kinds the addon compared with the game goes out after every login, so that an old record can be confirmed.
+      const comparison = requests['/live'].characters.fixture.recipes['!FLK2:checked'.padEnd(121, '_')]
+      if (comparison) {
+        expected.checked = advice(comparison.data)
+        assert.ok(expected.checked.readAt > 0 && Array.isArray(expected.checked.kinds))
+        const local = assembleState(null, structuredClone(requests['/live'])).live.characters.fixture
+        assert.deepEqual(local.sections.checked.data, expected.checked)
+      } else assert.ok(!['basic', 'own-fights', 'threat'].includes(scenario), scenario)
       // How far reading the gear of a scan got. No released helper has this kind.
       const progress = requests['/live'].characters.fixture.recipes['!FLK2:gearReading'.padEnd(121, '_')]
       if (progress) {
