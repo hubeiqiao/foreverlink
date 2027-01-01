@@ -17,48 +17,78 @@ function Show-Events($since) {
         $m = ($_.Message -replace '\s+', ' '); Note "    event $($_.TimeCreated.ToString('HH:mm:ss.fff')) $($_.Id) $($m.Substring(0, [Math]::Min(330, $m.Length)))" }
   }
 }
-$rounds = 6
+$python = (Get-Command python).Source
+function Show-Container([string]$when) {
+  $out = "$work\job.json"; Remove-Item $out -ErrorAction SilentlyContinue
+  try { Invoke-CommandInDesktopPackage -PackageFamilyName $app.PackageFamilyName -AppId App -Command $python -Args """$PWD\tests\job_probe.py"" ""$out""" } catch { Note "container unreadable: $_"; return }
+  if (!(Wait-For 20 { Test-Path $out })) { Note "container unreadable"; return }
+  $job = Get-Content -Raw $out | ConvertFrom-Json
+  Note "container, $when | ok $($job.ok) error $($job.error)"
+  foreach ($one in $job.pids | Where-Object { $_ -notin $job.self, $job.parent }) {
+    $p = Get-CimInstance Win32_Process -Filter "ProcessId=$one"
+    Note "    in container: pid $one parent $($p.ParentProcessId) $($p.Name) $([Packaged]::Identity($one)) | $("$($p.CommandLine)".Substring(0, [Math]::Min(190, "$($p.CommandLine)".Length)))"
+  }
+  Start-Sleep 1
+}
+function Edges([string]$when) {
+  $e = @(Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'edge|identity_helper' })
+  Note "$when | Edge processes $($e.Count)"
+}
+$rounds = 4
 for ($i = 1; $i -le $rounds; $i++) {
   Write-Host "===== $Mode round $i"
+  Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
   Get-AppxPackage PLACEHOLDER.ForeverLink | Remove-AppxPackage
   Install-Package
   New-Config "$data\forever.config.json"
   $null = [Packaged]::Start($id, '--companion')
-  if (!(Wait-For 60 { Ping })) { Note 'NO HELPER'; Get-Content "$data\*.log" -ErrorAction SilentlyContinue; continue }
+  if (!(Wait-For 60 { Ping })) { Note 'NO HELPER'; continue }
   Start-Sleep 12
   $since = Get-Date
+  if ($Mode -match '^edge') {
+    $null = [Packaged]::Start($id, '')
+    $null = Wait-For 40 { Get-Process msedge -ErrorAction SilentlyContinue }
+    Start-Sleep 6
+    Edges 'window open'
+    Show-Container 'window open'
+  }
+  if ($Mode -eq 'edgekill') {
+    Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep 20
+    Edges 'Edge killed'
+    Show-Container 'Edge killed'
+  }
+  if ($Mode -eq 'child') {
+    Invoke-CommandInDesktopPackage -PackageFamilyName $app.PackageFamilyName -AppId App -Command "$env:SystemRoot\System32\PING.EXE" -Args '-n 45 127.0.0.1'
+    Start-Sleep 2
+    Show-Container 'child running'
+  }
   Add-AppxPackage dist\ForeverLink-next.msix -DeferRegistrationWhenPackagesAreInUse
   Show 'update added'
-  if ($Mode -eq 'worker') {
-    # A save of the game makes the helper start its snapshot worker.
+  if ($Mode -eq 'timing') {
     $save = Get-ChildItem "$game\WTF\Account\FIXTURE_ACCOUNT\SavedVariables\ForeverLink.lua"
     Start-Sleep 20; $save.LastWriteTime = Get-Date
-    $seen = Wait-For 90 { (Get-New).Count -gt 2 }
-    Note "worker seen: $seen"
-    Show 'with worker'
+    $null = Wait-For 90 { (Get-New).Count -gt 2 }
+    Start-Sleep -Milliseconds (250 * ($i - 1))
   } else { Start-Sleep 5 }
-  if ($Mode -eq 'window') { $r = [Packaged]::Start($id, '--companion'); Start-Sleep 5; Show 'started again while it runs' }
-  Stop-New
-  $stopped = Get-Date
-  Show 'stopped'
-  if ($Mode -eq 'wait') {
-    $null = Wait-For 45 { (Registered) -ne '1.4.86.0' }
-    Show "without a start, after $([int]((Get-Date) - $stopped).TotalSeconds) s"
-  }
-  for ($start = 1; $start -le 3; $start++) {
-    $began = Get-Date
+  # Everything that descends from the app, whatever its name.
+  $all = @(Get-CimInstance Win32_Process); $ours = @((Get-New).ProcessId)
+  do { $more = @($all | Where-Object { $ours -contains $_.ParentProcessId -and $ours -notcontains $_.ProcessId }); $ours += $more.ProcessId } while ($more.Count)
+  $all | Where-Object { $ours -contains $_.ProcessId } | ForEach-Object { Note "    descendant $($_.ProcessId) parent $($_.ParentProcessId) $($_.Name)" }
+  for ($start = 1; $start -le 4; $start++) {
+    if ($start -eq 3) { Get-Process msedge, PING -ErrorAction SilentlyContinue | Stop-Process -Force; Note 'Edge and the child are ended' }
+    Stop-New
+    $stopped = Get-Date
+    Show "stopped for start $start"
     $null = [Packaged]::Start($id, '--companion')
-    Note "start $start returned after $([int]((Get-Date) - $began).TotalMilliseconds) ms, $([int]($began - $stopped).TotalMilliseconds) ms after the stop"
+    Note "start $start returned $([int]((Get-Date) - $stopped).TotalMilliseconds) ms after the stop"
     $null = Wait-For 60 { Ping }
     $runs = Running
     Show "start $start"
     Write-Host "RESULT $Mode round $i start $start runs $runs"
     if ($runs -eq '1.4.9999.0') { break }
-    Start-Sleep 10
-    Show '10 s later'
-    Stop-New
-    $stopped = Get-Date
-    Start-Sleep $(if ($start -eq 2) { 20 } else { 0 })
+    Show-Container "start $start runs the old version"
+    Start-Sleep 8
   }
   Show-Events $since
   Stop-New
