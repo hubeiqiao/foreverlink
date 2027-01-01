@@ -36,11 +36,23 @@ for ($try = 1; $try -le 12; $try++) {
 $prefs = Get-MpPreference
 Say "$Name`: real-time $($status.RealTimeProtectionEnabled), behaviour $($status.BehaviorMonitorEnabled), engine $($status.AMEngineVersion), definitions $($status.AntivirusSignatureVersion), cloud $($prefs.MAPSReporting), exclusions '$($prefs.ExclusionPath -join ',')'"
 if (!$status.RealTimeProtectionEnabled -or !$status.BehaviorMonitorEnabled -or $prefs.ExclusionPath) { throw 'Protection is not fully on, so a pass would mean nothing.' }
-# The harmless EICAR test file must be removed without a scan, or real-time protection does not work here.
-$test = Join-Path $env:LOCALAPPDATA 'eicar.com'
-try { [IO.File]::WriteAllText($test, 'X5O!P%@AP[4\PZX54(P^)7CC)7}$' + 'EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*') } catch { Write-Host $_ }
-for ($try = 1; $try -le 30 -and !(Get-MpThreatDetection | Where-Object { $_.Resources -match 'eicar' }); $try++) { Start-Sleep 2 }
-if (!(Get-MpThreatDetection | Where-Object { $_.Resources -match 'eicar' })) { throw 'Real-time protection did not react to the antivirus test file.' }
+# The harmless EICAR test file must be stopped without a scan, or real-time protection does not work here. The filter
+# can need a while after it was switched on, so write and read a new file each time.
+$text = 'X5O!P%@AP[4\PZX54(P^)7CC)7}$' + 'EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*'
+$works = $false
+for ($try = 1; $try -le 18 -and !$works; $try++) {
+  $test = Join-Path $env:LOCALAPPDATA "check-$try.com"
+  try { [IO.File]::WriteAllText($test, $text); Start-Sleep 1; [void][IO.File]::ReadAllText($test) } catch { Write-Host "$($_.Exception.Message)" }
+  Start-Sleep 9
+  $works = !(Test-Path $test) -or [bool](Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Windows Defender/Operational'; Id = 1116 } -ErrorAction SilentlyContinue)
+}
+$status = Get-MpComputerStatus
+Say "$Name`: test file stopped $works after $($try - 1) tries, mode $($status.AMRunningMode), on-access $($status.OnAccessProtectionEnabled)"
+if (!$works) {
+  $status | Out-Host; Get-MpPreference | Out-Host; fltmc.exe filters | Out-Host
+  throw 'Real-time protection did not react to the antivirus test file.'
+}
+Get-ChildItem $env:LOCALAPPDATA -Filter 'check-*.com' | Remove-Item -ErrorAction SilentlyContinue
 
 $game = Join-Path $env:RUNNER_TEMP 'Fixture'
 python tests/make_wow_fixture.py $game
