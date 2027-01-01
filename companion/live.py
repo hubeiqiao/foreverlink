@@ -32,7 +32,7 @@ from forever_config import (DEFAULT_CONFIG, REGIONS, bag_keys, discover, discove
                             player_body, saved_body, saved_records)
 import cloud_route
 import processes
-from live_schema import DROP, FARM_DAYS, NATIVE_SUPPLEMENTS, SECTIONS, THREAT, project, project_market, project_upload
+from live_schema import DROP, FARM_DAYS, NATIVE_SUPPLEMENTS, OWNER_RECORD, SECTIONS, THREAT, project, project_market, project_upload
 from state_files import NoRedirect, log_fault, read_json, retry_sharing, write_json
 RECORD = re.compile(r'FLK1 (\S+) (\d+) (\S+) (\d+)/(\d+) (\d+) (.*)$')
 PROBE = re.compile(r'FLK1 PROBE (\S+) sink=(\S+) t=(\d+)')
@@ -41,6 +41,7 @@ STAMP = re.compile(r'^(\d{1,2})/(\d{1,2})(?:/(\d{4}))? (\d{2}):(\d{2}):(\d{2})\.
 EVENT_KINDS = {'loot', 'encounter', 'bosskill', 'moneyLoot', 'death'}
 SCAN_SECTIONS = {'faction': 'ahScan', 'neutral': 'ahScanNeutral'}
 MAX_EVENTS = 300
+MAX_LOGINS = 12  # as many as Cloud keeps per character
 MARKET_PUSH_SECONDS = 60
 MAX_LINE = 1 << 20
 CHECKPOINT_VERSION = 3  # Bump when a change makes old parser state unsafe to resume.
@@ -206,6 +207,9 @@ class State:
         self.active_at = float("-inf")
         self.active_session = None
         self.live_identity = None
+        self.logins = []                  # [session, character id, token, start, last record], oldest first
+        self.log_session = None           # the session of the newest record, and its latest time
+        self.log_at = self.ended_at = 0   # ended_at: the latest time of any session before it
         self.farm_owner = farm_owner
         self.region_override = None
         self.farm_events = {}
@@ -290,7 +294,8 @@ class State:
                       for key, (started, header, parts) in self.parts.items()],
             'seen': list(self.seen), 'sessionCharacters': self.session_char, 'pending': self.pending,
             'farmEvents': self.farm_events, 'farmLocation': self.farm_location, 'players': self.players,
-            'combat': self.combat.checkpoint(), **history,
+            'combat': self.combat.checkpoint(), 'logins': self.logins, 'logSession': self.log_session,
+            'logAt': self.log_at, 'endedAt': self.ended_at, **history,
         }
 
     def restore(self, checkpoint, combat_streams):
@@ -312,6 +317,8 @@ class State:
         self.farm_events, self.farm_location = checkpoint['farmEvents'], checkpoint['farmLocation']
         self.players = [tuple(player) for player in checkpoint['players']]
         self.combat.restore(checkpoint['combat'], combat_streams)
+        self.logins, self.log_session = checkpoint.get('logins', []), checkpoint.get('logSession')  # absent up to 0.4.84
+        self.log_at, self.ended_at = checkpoint.get('logAt', 0), checkpoint.get('endedAt', 0)
         if checkpoint.get('history') is not None:  # 0.4.77 and 0.4.78 saved an empty value
             self.history, self.history_dirty = checkpoint['history'], checkpoint['historyDirty']
         elif not self.read_history():
@@ -535,6 +542,37 @@ class State:
         rec = {'session': session, 'seq': int(seq), 'kind': kind, 'eventTime': int(t), 'lineTime': lt,
                'observedAt': round(now, 3), 'source': source, 'data': body}
         self.apply(rec)
+        self.note_login(rec)
+
+    def note_login(self, rec):
+        """Remember how long each login lasted, by the token that the addon sends beside its player record.
+
+        Characters with one first name can share an ID, and this state holds only the latest value of each kind. An
+        addon session is one login of one character, so its first and last record prove whose every value between
+        them is, even if lines in the middle were lost. Anything that another session overlaps is left out.
+        """
+        session, at, body = rec['session'], rec['eventTime'], rec['data']
+        if session != self.log_session:
+            self.ended_at = max(self.ended_at, self.log_at)
+            self.log_session, self.log_at = session, 0
+        self.log_at = max(self.log_at, at)
+        for login in self.logins:
+            if login[0] != session:
+                login[4] = min(login[4], at - 1)
+        if rec['kind'] == 'recipes' and isinstance(body, dict) and body.get('profession') == OWNER_RECORD:
+            try:
+                owner = json.loads(''.join(row['name'] for row in body['recipes']))
+                token, since = owner['token'], owner['since']
+            except (ValueError, KeyError, TypeError):
+                token = since = None
+            # An older session with a later time means two game clients, a changed clock or a log that is read again.
+            if isinstance(token, str) and type(since) is int and self.ended_at < since <= at:
+                self.logins = [login for login in self.logins if login[0] != session]
+                self.logins.append([session, self.session_char.get(session), token, since, at])
+        # Only the session that is still writing can go on. One that returns after another one has ended for good.
+        if self.logins and self.logins[-1][0] == session and self.logins[-1][3] > self.ended_at:
+            self.logins[-1][4] = max(self.logins[-1][4], at)
+        self.logins = [login for login in self.logins if login[3] <= login[4]][-MAX_LOGINS:]
 
     def apply(self, rec):
         session, kind, body = rec['session'], rec['kind'], rec['data']
@@ -785,6 +823,10 @@ class State:
             owner = snap['characters'][self.current]
             snap['characters'] = {**snap['characters'], self.current: {**owner,
                 'sections': {**owner['sections'], 'recentDamageTaken': taken}}}
+        # The current login proves itself. These are the ones before it.
+        ended = [login[2:] for login in self.logins if login[1] == self.current and login[0] != self.log_session]
+        if ended and self.current in snap['characters']:
+            snap['characters'] = {**snap['characters'], self.current: {**snap['characters'][self.current], 'logins': ended}}
         if not include_market:
             return snap
         market = self.market_snapshot()
