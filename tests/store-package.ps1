@@ -94,9 +94,13 @@ Check 'the old uninstaller removes the old program' (($code -eq 0) -and !(Test-P
 Check 'it leaves the addon, the settings and the running Store app alone' ((Test-Path "$addon\ForeverLink.toc") -and $kept.cloud_token -eq ('x' * 40) -and (Get-Owner) -eq 'new')
 Say "Old folder afterwards: $((Get-ChildItem -Force $oldHome -ErrorAction SilentlyContinue | ForEach-Object Name) -join ', ')"
 
-# 10. An update while the app runs. This Windows has UpdateWhileInUse, so even a forced update has to wait.
+# 10. An update while the app runs. This Windows has UpdateWhileInUse: a forced update is refused, and one that may
+# wait is kept for the next start. The Store itself cannot be tried here.
 $before = (Get-New).ProcessId | Sort-Object
-Add-AppxPackage dist\ForeverLink-next.msix -ForceApplicationShutdown
+$refused = ''
+try { Add-AppxPackage dist\ForeverLink-next.msix -ForceApplicationShutdown } catch { $refused = $_.Exception.Message }
+Check 'a forced update does not end the app' ($refused -match '0x80073D02' -and (Ping))
+Add-AppxPackage dist\ForeverLink-next.msix -DeferRegistrationWhenPackagesAreInUse
 Start-Sleep 20
 $after = (Get-New).ProcessId | Sort-Object
 Check 'the app keeps running through an update' (($before -join ' ') -eq ($after -join ' ') -and (Ping)) "processes $before, then $after"

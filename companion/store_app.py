@@ -90,7 +90,7 @@ def file_id(path):
 
 
 @contextmanager
-def downloaded_helper_excluded(own, *, on_wait=None, interval=3):
+def downloaded_helper_excluded(own, *, on_wait=None, interval=1):
     """For the Store helper: hold the lock of the helper that ForeverLinkSetup.exe installed. It waits for this lock
     itself, so the two never run together, whoever starts first. Only an existing file is sure to be the one that the
     other helper sees. An older ForeverLinkSetup.exe can come later, so keep looking."""
