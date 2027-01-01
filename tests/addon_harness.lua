@@ -2864,6 +2864,201 @@ if scenario == "mob-fights" then
   C_DamageMeter = nil; kill(); assert(#saved() == 40)
   return
 end
+if scenario == "pet-hidden" then
+  -- Every pet value of the client, hidden one at a time. Like the real ones, a hidden value keeps its type and raises when it
+  -- is compared, added or searched. It may cost its own field, never the pet.
+  local nativeType, hide, asked, secret = type, nil, {}, nil
+  local function raise() error("attempt to use a secret value") end
+  secret = setmetatable({}, { __index = raise, __add = raise, __sub = raise, __mul = raise, __div = raise, __mod = raise,
+    __lt = raise, __le = raise, __concat = raise, __len = raise, __call = raise, __tostring = raise })
+  local function shown(name, value) asked[name] = value; if hide == name then return secret end return value end
+  function type(value) if rawequal(value, secret) then return nativeType(asked[hide]) end return nativeType(value) end
+  function issecretvalue(value) return rawequal(value, secret) end
+  function UnitClass() return "Hunter", "HUNTER", 3 end
+  function UnitExists(unit) return shown("exists", unit == "pet") end
+  local level = UnitLevel
+  function UnitLevel(unit) if unit == "pet" then return shown("level", 41) end return level(unit) end
+  function UnitHealthMax(unit) if unit == "pet" then return shown("healthMax", 2400) end return 3500 end
+  function UnitName(unit) if unit == "pet" then return shown("name", "Testcat") end return "Hunterx" end
+  function UnitCreatureFamily() return shown("family", "Cat") end
+  function GetPetHappiness() return shown("happiness", 3), shown("damagePercent", 125), shown("loyaltyRate", 100) end
+  function GetPetLoyalty() return shown("loyalty", "Best Friend") end
+  function GetPetTrainingPoints() return shown("trainingPointsTotal", 150), shown("trainingPoints", 20) end
+  function HasPetSpells() return shown("spells", 2), "HUNTER" end
+  function GetSpellInfo(id) return ({ [17253] = "Fixture Bite", [3009] = "Fixture Claw" })[id] end
+  function GetSpellBookItemInfo(i, book)
+    if book ~= "pet" then return end
+    return "PETACTION", i == 1 and shown("bookSpell", 0xC1000000 + 17253) or 0x81000000 + 3009
+  end
+  function GetSpellBookItemName(i, book)
+    if book ~= "pet" then return end
+    if i == 1 then return shown("bookName", "Fixture Bite"), shown("bookRank", "Rank 3") end
+    return "Fixture Claw", "Rank 4"
+  end
+  C_Spell, C_SpellBook, C_PetInfo = nil, nil, nil
+  function GetPetActionInfo(i)
+    if i == 1 then return shown("barName", "Fixture Bite"), 132140, false, false, shown("barAllowed", true), shown("barEnabled", true), shown("barSpell", 17253) end
+    if i == 2 then return "Fixture Claw", 132140, false, false, true, false, 3009 end
+  end
+  local s = ledgerSession("checked")
+  local function read(name)
+    hide = name
+    ForeverLinkDB, ForeverLinkCharDB = {}, {}
+    s.login()
+    for _, line in ipairs(lines) do assert(not line:find('collector_failed.*"kind":"pet"'), tostring(name) .. " stopped the whole pet") end
+    local row = ForeverLinkDB.last.pet
+    return row and row.body
+  end
+  local whole = read()
+  assert(whole and whole:find('"trainingPoints":130', 1, true) and whole:find('"healthMax":2400', 1, true), whole)
+  local names = {}
+  for name in pairs(asked) do names[#names + 1] = name end
+  assert(#names == 19, #names)
+  for _, name in ipairs(names) do
+    local body = read(name)
+    if name == "exists" then assert(not body, "a hidden presence is neither a pet nor none")
+    else
+      assert(body, name .. " lost the whole pet")
+      assert(body:find('"present":true', 1, true) and body:find("Fixture Claw", 1, true), name .. ": " .. body)
+      for _, other in ipairs({ "level", "healthMax", "name", "family", "happiness", "damagePercent", "loyaltyRate", "loyalty", "trainingPointsTotal" }) do
+        -- "name" alone also names spells, so it is looked for with its value.
+        local field = other == "name" and '"name":"Testcat"' or '"' .. other .. '":'
+        assert((body:find(field, 1, true) ~= nil) == (other ~= name), name .. " hidden, " .. other .. " in " .. body)
+      end
+      if name == "barEnabled" then assert(not body:find('"autocastAllowed":true,"autocastEnabled":false,"name":"Fixture Bite"', 1, true), "a hidden switch was called off") end
+    end
+  end
+  return
+end
+if scenario == "checked" then
+  -- What the two-minute check may call confirmed.
+  local secret, combat, bagItems, broken = {}, false, 3, false
+  function issecretvalue(v) return v == secret end
+  function InCombatLockdown() return combat end
+  function UnitGUID(unit) return unit == "player" and "Player-1-00000001" or nil end
+  function GetContainerNumSlots(bag) return bag == 0 and 16 or 0 end
+  function GetContainerItemInfo(bag, slot)
+    assert(not broken, "restricted")
+    if bag == 0 and slot == 1 then return { stackCount = bagItems, itemID = 2589, hyperlink = "|Hitem:2589|h[Linen]|h", quality = 1 } end
+  end
+  C_Container = { GetContainerNumSlots = GetContainerNumSlots, GetContainerItemInfo = GetContainerItemInfo }
+  local beat
+  local s = ledgerSession("checked")
+  local made = C_Timer.NewTicker
+  C_Timer.NewTicker = function(delay, fn) if delay == 120 then beat = fn end return made(delay, fn) end
+  ForeverLinkDB, ForeverLinkCharDB = {}, {}
+  s.login()
+  local function checked()
+    local out = s.sent()
+    assert(#out <= 1, #out)
+    return out[1]
+  end
+  local function count(kind)
+    local n = 0
+    for _, line in ipairs(lines) do if line:find("^FLK1 %S+ %d+ " .. kind .. " 1/") then n = n + 1 end end
+    return n
+  end
+  local first = checked()
+  assert(first and first:find('"readAt":' .. now, 1, true) and first:find('"bags"', 1, true) and first:find('"player"', 1, true), tostring(first))
+  -- Nothing changed: the values are not written again, the time is.
+  now = now + 120; s.clear(); beat(); drain()
+  assert(count("bags") == 0 and count("player") == 0 and count("beat") == 1)
+  assert(checked():find('"readAt":' .. now, 1, true) and checked():find('"bags"', 1, true))
+  if arg[3] == "capture" then s.capture(); return end
+  -- A change without its event is found by the next check.
+  bagItems = 7; now = now + 120; s.clear(); beat(); drain()
+  assert(count("bags") == 1 and ForeverLinkDB.last.bags.body:find("2589,7", 1, true), ForeverLinkDB.last.bags.body)
+  assert(checked():find('"bags"', 1, true))
+  -- In combat nothing is read and nothing is confirmed. The check follows the fight.
+  combat, bagItems = true, 9; now = now + 120; s.clear(); beat(); drain()
+  assert(count("beat") == 1 and count("bags") == 0 and not checked(), "read in combat")
+  now = now + 30; combat = false; fire("PLAYER_REGEN_ENABLED"); drain()
+  assert(count("bags") == 1 and checked():find('"readAt":' .. now, 1, true))
+  s.clear(); fire("PLAYER_REGEN_ENABLED"); drain(); assert(not checked(), "one check is enough")
+  -- Combat that begins during the check ends it without a claim.
+  now = now + 120; s.clear(); beat(); combat = true; drain()
+  assert(not checked() and count("beat") == 1)
+  combat = false; fire("PLAYER_REGEN_ENABLED"); drain(); assert(checked())
+  -- A read that fails is not confirmed, and the others are.
+  broken, bagItems = true, 11; now = now + 120; s.clear(); beat(); drain()
+  assert(not checked():find('"kinds":[^%]]*"bags"') and checked():find('"failed":["bags"]', 1, true) and checked():find('"player"', 1, true), checked())
+  broken = false; now = now + 120; s.clear(); beat(); drain()
+  assert(checked():find('"bags"', 1, true) and not checked():find("failed", 1, true) and count("bags") == 1, checked())
+  -- A zone change in combat reads what it may. Bags wait, so they are not confirmed by what was read before it.
+  combat = true; now = now + 120; s.clear(); fire("PLAYER_ENTERING_WORLD", false, false); drain()
+  assert(checked() and not checked():find('"bags"', 1, true) and checked():find('"player"', 1, true), tostring(checked()))
+  return
+end
+if scenario == "fight-sessions" then
+  -- The meter's list of combats. The newest one is not always the boss.
+  local secret, combat, list, current, fromList = {}, false, {}, nil, 0
+  function issecretvalue(v) return v == secret end
+  function InCombatLockdown() return combat end
+  function UnitGUID(unit) return unit == "player" and "Player-1-00000001" or nil end
+  function IsInInstance() return true, "party" end
+  function GetInstanceInfo() return "黑石塔", "party", 1, "5", 5, 0, false, 229 end
+  Enum = Enum or {}
+  Enum.DamageMeterSessionType = { Overall = 0, Current = 1, Expired = 2 }
+  Enum.DamageMeterType = { DamageDone = 0, HealingDone = 2, Interrupts = 5, Dispels = 6, DamageTaken = 7 }
+  local function everyone() error("this call lists every player") end
+  local function source(row, kind, guid)
+    assert(guid == "Player-1-00000001", "asked for someone else")
+    if combat then return { totalAmount = secret, combatSpells = secret } end
+    return { totalAmount = kind == 0 and row and row.done or 0, combatSpells = {} }
+  end
+  C_DamageMeter = { GetCombatSessionFromType = everyone, GetCombatSessionFromID = everyone, ResetAllCombatSessions = everyone,
+    IsDamageMeterAvailable = function() return true, "" end,
+    GetAvailableCombatSessions = function()
+      local out = {}
+      for i, row in ipairs(list) do out[i] = { sessionID = row.id, name = row.name, durationSeconds = row.secs } end
+      return out
+    end,
+    GetSessionDurationSeconds = function() return list[#list] and list[#list].secs end,
+    GetCombatSessionSourceFromType = function(_, kind, guid) return source(list[#list], kind, guid) end,
+    GetCombatSessionSourceFromID = function(id, kind, guid)
+      fromList = fromList + 1
+      for _, row in ipairs(list) do if row.id == id then return source(row, kind, guid) end end
+      error("no such session")
+    end }
+  local s = ledgerSession("ownfights")
+  ForeverLinkDB, ForeverLinkCharDB = {}, {}
+  s.login()
+  local boss, nextID = "维姆萨拉克", 1
+  local function session(name, secs, done) list[#list + 1] = { id = nextID, name = name, secs = secs, done = done }; nextID = nextID + 1 end
+  local function rows() return ForeverLinkCharDB.ownfights and ForeverLinkCharDB.ownfights.rows or {} end
+  local function last() return rows()[#rows()] end
+  local function start(id) combat = true; fire("PLAYER_REGEN_DISABLED"); fire("ENCOUNTER_START", id, boss, 1, 5); now = now + 60 end
+  local function stop(id) fire("ENCOUNTER_END", id, boss, 1, 5, 1) end
+  local function calm() combat = false; fire("PLAYER_REGEN_ENABLED") end
+  session("Trash", 20, 50)
+  -- The ordinary case still reads the newest combat.
+  start(1); session(boss, 59, 1000); stop(1); calm(); drain()
+  assert(last().done.total == 1000 and last().meterSecs == 59 and fromList == 0)
+  -- His guards outlive him, and the meter starts a new combat for them.
+  start(2); session(boss, 58, 2000); stop(2); session("Guard", 4, 0); drain(); calm(); drain()
+  assert(last().id == 2 and last().done and last().done.total == 2000 and last().meterSecs == 58, last().reason or last().done.total)
+  -- Without his name the length decides, and a combat that was over before the pull never counts.
+  start(3); session("?", 61, 3000); stop(3); session("?", 5, 7); calm(); drain()
+  assert(last().id == 3 and last().done.total == 3000)
+  -- The next pull begins before the numbers show. They are read after it.
+  start(4); session(boss, 60, 4000); stop(4); calm(); combat = true; fire("PLAYER_REGEN_DISABLED"); drain()
+  assert(last().id == 3, "saved before it could be read")
+  session("Trash", 30, 9); calm(); drain()
+  assert(last().id == 4 and last().done.total == 4000 and last().name == boss)
+  -- Two bosses without a pause keep their own numbers.
+  start(5); session(boss, 60, 5000); stop(5); fire("ENCOUNTER_START", 6, "Second", 1, 5); now = now + 40
+  session("Second", 40, 6000); fire("ENCOUNTER_END", 6, "Second", 1, 5, 1); calm(); drain()
+  assert(rows()[#rows() - 1].id == 5 and rows()[#rows() - 1].done.total == 5000 and last().id == 6 and last().done.total == 6000)
+  -- No trace of the fight: a tail of nothing is not a fight without damage, and another combat is not his.
+  start(7); stop(7); session("Guard", 4, 0); calm(); drain()
+  assert(last().id == 7 and last().status == "unavailable" and last().reason == "no data" and not last().done)
+  start(8); stop(8); calm(); combat = true; fire("PLAYER_REGEN_DISABLED"); drain(); session("Trash", 20, 9); calm(); drain()
+  assert(last().id == 8 and last().reason == "next combat" and not last().done)
+  -- Logging out before the pause reads what it can.
+  start(9); session(boss, 60, 9000); stop(9); calm(); fire("PLAYER_LOGOUT")
+  assert(last().id == 9 and last().done.total == 9000)
+  return
+end
 if scenario == "own-fights" then
   -- arg[4] is the region. The meter must never be asked for anyone else.
   function GetCurrentRegion() return arg[4] == "cn" and 5 or 1 end

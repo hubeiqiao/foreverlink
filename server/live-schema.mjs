@@ -244,6 +244,7 @@ const label = value => typeof value === 'string' ? playerName(value.replace(/\p{
 const within = (min, max) => value => Number.isInteger(value) && value >= min && value <= max ? value : undefined
 const partialBuffs = every(strict({name: playerName},
   {spellID: within(1, 2147483647), remainingSeconds: within(0, 2147483647)}), 64, 1)
+const checkedKinds = ['player', 'equip', 'bags', 'quests', 'skills', 'rep', 'talents', 'stats', 'auras']
 function hiddenNow(value) {
   const kinds = every(oneOf('auras', 'stats'), 2)(value?.kinds)
   if (!kinds || new Set(kinds).size !== kinds.length) return
@@ -321,6 +322,9 @@ const sections = {
   prices, pricesNeutral: prices, pricesSaved: prices,
   // Kinds the game hid from the addon at the last read. Their own record keeps the last readable values.
   hiddenNow,
+  // When the addon last compared these kinds with the game, which of them arrived, and which reads failed. No values.
+  checked: strict({readAt: within(1, 1e11 - 1), kinds: every(oneOf(...checkedKinds), checkedKinds.length)},
+    {failed: list(value => typeof value === 'string' && /^[A-Za-z]{1,24}$/.test(value) ? value : undefined)}),
   // The last recipe list or full scan the addon read and did not keep. Counts and a reason code only.
   readFailures: strict({rows: every(strict({kind: oneOf('recipes', 'scan'), at: positive,
     reason: oneOf('combat', 'closed', 'switched', 'timeout', 'changed', 'unreadable')}, {listed: whole, read: whole, id: positive, house: oneOf('faction', 'neutral')}), 16, 1)}),
@@ -675,7 +679,7 @@ const supplements = {
   statsSheet: ['dodge', 'parry', 'block', 'blockValue', 'defense', 'spellPower', 'spellHealing', 'spellCrit', 'hit', 'haste', 'expertise',
     'armorPenetration', 'spellPenetration', 'mainDamage', 'offDamage', 'itemLevel', 'attributeBuffs'],
   rep: ['flags'], currencies: ['currencyDetails', 'currencyCollapsed'], spellbook: ['passive', 'lowRanks', 'future', 'futureTotal'],
-  barExtras: ['other', 'stances'], hiddenNow: ['kinds', 'partialBuffs', 'readAt'], readFailures: ['rows'],
+  barExtras: ['other', 'stances'], hiddenNow: ['kinds', 'partialBuffs', 'readAt'], readFailures: ['rows'], checked: ['readAt', 'kinds', 'failed'],
   beastTraining: ['readAt', 'pet', 'hidden', 'names', 'rows', 'earlier'],
   stable: ['readAt', 'slots', 'maxSlots', 'nextCost', 'pets'], gearSets: ['usable', 'sets'], titles: ['current', 'known'],
   legacyTrack: ['level', 'levels'], weaponEnchants: ['readAt', 'rows'], petCare: ['name', 'level', 'xp', 'xpNeeded', 'foods', 'changed'],
@@ -686,13 +690,13 @@ const supplements = {
   gearReading: ['at', 'state', 'reason', 'part', 'kept'],
   flightMap: ['total', 'rows'], lockoutDetail: ['rows', 'world'], auctionBids: ['own', 'bids', 'partialHouses'],
 }
-const standalone = new Set(['travel', 'exploration', 'legacyChallenges', 'auctionPending', 'gearAdvice', 'guildbank', 'deaths', 'ledgerDays', 'guideStep', 'statistics', 'hiddenNow', 'readFailures',
+const standalone = new Set(['travel', 'exploration', 'legacyChallenges', 'auctionPending', 'gearAdvice', 'guildbank', 'deaths', 'ledgerDays', 'guideStep', 'statistics', 'hiddenNow', 'readFailures', 'checked',
   'beastTraining', 'stable', 'gearSets', 'titles', 'legacyTrack', 'weaponEnchants', 'petCare', ...Object.keys(journals), 'bossHealth', 'timeLedger', 'lootLedger', 'vendors'])
 const header = shape(capture)
 // No released helper keeps gear advice or key bindings natively, so 0.4.35+ must not strip them.
 const secondCarrier = new Set(['gearAdvice', 'actionbars', 'pet', 'pvp', 'group', 'bank', 'guildbank', 'hello', 'deaths',
   'bagSlots', 'bankSlots', 'bankNames', 'equipQuality', 'ledgerDays', 'guideStep', 'statistics',
-  'skills', 'talents', 'statsSheet', 'rep', 'currencies', 'spellbook', 'barExtras', 'hiddenNow', 'readFailures',
+  'skills', 'talents', 'statsSheet', 'rep', 'currencies', 'spellbook', 'barExtras', 'hiddenNow', 'readFailures', 'checked',
   'beastTraining', 'stable', 'gearSets', 'titles', 'legacyTrack', 'weaponEnchants', 'petCare', ...Object.keys(journals), 'bossHealth', 'timeLedger', 'lootLedger', 'vendors'])
 // A carrier that extends another kind's native record.
 const carrierSection = {group: 'player', bagSlots: 'bags', bankSlots: 'bank', bankNames: 'bank', equipQuality: 'equip',

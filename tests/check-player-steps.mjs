@@ -130,6 +130,7 @@ const noStep = [
   [/^Recheck .* before posting\.$/, 'a check at the moment of posting'],
   [/^No bind-on-equip items with a lowest|^No owner data for auction upgrades/, 'an extra of the farm report. Equipment value gives the steps'],
   [/^The capture is .* Uploads are on demand/, 'conditional advice. The connection decides, not the age'],
+  [/just changed is missing, \/reload outside combat|Later changes may be missing/, 'only for a player who just changed something. The step is in the sentence'],
   [/^The game was closed at the helper’s last report/, 'a closed game is not a fault'],
   [/^The companion has never reported live data/, 'status adds the steps in mcp-core'],
 ]

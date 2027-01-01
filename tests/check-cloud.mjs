@@ -5365,6 +5365,8 @@ await test('only live views pull and section timestamps survive a new capture', 
       recentDamageTaken: {source: 'combatlog', eventTime: bagsAt - 1, data: {rows: [
         {npc: 'Fixture Whelp', spell: 'Fixture Fire', total: 90, hits: 2, lastAt: bagsAt - 1},
       ]}},
+      // What the addon compared with the game, and when. The upload itself confirms nothing.
+      checked: observation(bagsAt, {readAt: Math.floor(bagsAt), kinds: ['bags', 'stats']}),
     }}}})
   const ask = async (name, args = {}) => {
     const response = await f.mcp(token, 'tools/call', {name, arguments: args})
@@ -5413,7 +5415,7 @@ await test('only live views pull and section timestamps survive a new capture', 
     assert.ok(status.feed.sectionObservations.bags.ageSeconds < 5)
     assert.equal(status.feed.sectionObservations.as_of, status.feed.sectionObservations.bags.as_of)
     const changedAt = new Date((captured - 240) * 1000).toISOString()
-    const confirmedAt = new Date(freshAt * 1000).toISOString()
+    const confirmedAt = new Date(Math.floor(freshAt - 2) * 1000).toISOString()
     const explain = `unchanged since ${changedAt}, confirmed current at ${confirmedAt}`
     assert.equal(status.feed.status, 'live')
     assert.ok(status.feed.explain.includes(explain))

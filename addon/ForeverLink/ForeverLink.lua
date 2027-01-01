@@ -254,7 +254,7 @@ local supplementFields = {
   statsSheet = {"dodge", "parry", "block", "blockValue", "defense", "spellPower", "spellHealing", "spellCrit", "hit", "haste", "expertise",
     "armorPenetration", "spellPenetration", "mainDamage", "offDamage", "itemLevel", "attributeBuffs"},
   rep = {"flags"}, currencies = {"currencyDetails", "currencyCollapsed"}, spellbook = {"passive", "lowRanks", "future", "futureTotal"},
-  barExtras = {"other", "stances"}, hiddenNow = {"kinds", "partialBuffs", "readAt"}, readFailures = {"rows"},
+  barExtras = {"other", "stances"}, hiddenNow = {"kinds", "partialBuffs", "readAt"}, readFailures = {"rows"}, checked = {"readAt", "kinds", "failed"},
   beastTraining = {"readAt", "pet", "hidden", "names", "rows", "earlier"},
   stable = {"readAt", "slots", "maxSlots", "nextCost", "pets"}, gearSets = {"usable", "sets"}, titles = {"current", "known"},
   legacyTrack = {"level", "levels"}, weaponEnchants = {"readAt", "rows"}, petCare = {"name", "level", "xp", "xpNeeded", "foods", "changed"},
@@ -364,7 +364,7 @@ local function supplement(kind, payload, now, targets)
     or key == "bagSlots" or key == "bankSlots" or key == "owner"
     or key == "bankNames" or key == "equipQuality" or key == "ledgerDays" or key == "guideStep" or key == "statistics"
     or key == "bossHealth" or key == "ownfights" or key == "mobfights" or key == "bagLayout" or key == "bankLayout" or key == "timeLedger" or key == "lootLedger" or key == "vendors" or key == "gearListings" or key == "gearReading"
-    or key == "skills" or key == "talents" or key == "statsSheet" or key == "rep" or key == "currencies" or key == "spellbook" or key == "barExtras" or key == "hiddenNow" or key == "readFailures"
+    or key == "skills" or key == "talents" or key == "statsSheet" or key == "rep" or key == "currencies" or key == "spellbook" or key == "barExtras" or key == "hiddenNow" or key == "readFailures" or key == "checked"
     or key == "beastTraining" or key == "stable" or key == "gearSets" or key == "titles" or key == "legacyTrack" or key == "weaponEnchants" or key == "petCare"
     or key == "completedQuests" or key == "completedQuestsNew" or key == "questDetail" or key == "mountList" or key == "petList"
     or key == "toyList" or key == "appearances" or key == "flightMap" or key == "lockoutDetail" or key == "auctionBids" or key == "hintUse"
@@ -481,6 +481,15 @@ function frame.fetch(names, ...)
   local function open(value) if not (issecretvalue and issecretvalue(value)) then return value end end
   local a, b, c, d, e = api(fn, ...)
   return open(a), open(b), open(c), open(d), open(e)
+end
+
+-- The same values with the hidden ones as nil. Code may neither compare, add nor test a hidden value.
+function frame.open(...)
+  local values, count = { ... }, select("#", ...)
+  for i = 1, count do
+    if issecretvalue and issecretvalue(values[i]) then values[i], frame.unread = nil, frame.unread + 1 end
+  end
+  return unpack(values, 1, count)
 end
 
 -- An empty list says that there is nothing. When a read has failed since the mark, nobody knows that, so it is nil.
@@ -2070,8 +2079,21 @@ end
 local equipLevelsMissing, equipRetrying
 
 -- Equipped items by inventory slot (1 head .. 19 tabard); empty slots are left out.
+-- What is worn and how worn out it is, without a tooltip. Nil when a link is hidden.
+function frame.wornNow()
+  local out = {}
+  for slot = 1, 19 do
+    local link = api(GetInventoryItemLink, "player", slot)
+    if type(link) ~= "nil" and not isPlainString(link) then return end
+    local cur, max = api(GetInventoryItemDurability, slot)
+    out[slot] = (link or "") .. " " .. (itemNumber(cur, -1, 2^31) or "") .. "/" .. (itemNumber(max, -1, 2^31) or "")
+  end
+  return table.concat(out, "|")
+end
+
 local function collectEquip(durabilityOnly)
   if not (GetInventoryItemID or GetInventoryItemLink) then return nil, "no inventory API" end
+  if not durabilityOnly then frame.worn = frame.wornNow() end
   local out, missing = {}, false
   for slot = 1, 19 do
     local link = api(GetInventoryItemLink, "player", slot)
@@ -4230,29 +4252,31 @@ local function petAbilities()
   local modern = bank ~= nil and has("C_SpellBook.HasPetSpells") and has("C_SpellBook.GetSpellBookItemInfo")
   if not modern and not (has("HasPetSpells") and has("GetSpellBookItemName")) then return nil end
   local out, mark = {}, frame.unread
-  local count = api(modern and book.HasPetSpells or HasPetSpells)
+  local open = frame.open
+  local count = open(api(modern and book.HasPetSpells or HasPetSpells))
   if type(count) ~= "number" then return frame.listed(out, mark) end -- no value: this pet has no spells
   for i = 1, math.min(count, 64) do
     local id, name, subtext, passive
     if modern then
-      local row = api(book.GetSpellBookItemInfo, i, bank)
+      local row = open(api(book.GetSpellBookItemInfo, i, bank))
       if type(row) == "table" then
+        row = frame.readable({ spellID = row.spellID, actionID = row.actionID, name = row.name, subName = row.subName, isPassive = row.isPassive })
         local decoded, flag = petAction(row.actionID)
         id, name, subtext = row.spellID or decoded, row.name, row.subName
         if row.spellID == nil and flag == "command" then id = nil end
-        passive = row.isPassive or flag == true or api(C_Spell and C_Spell.IsSpellPassive, id)
+        passive = row.isPassive or flag == true or open(api(C_Spell and C_Spell.IsSpellPassive, id))
       end
     else
-      local kind, raw = api(GetSpellBookItemInfo, i, BOOKTYPE_PET or "pet")
+      local kind, raw = open(api(GetSpellBookItemInfo, i, BOOKTYPE_PET or "pet"))
       local fallback
-      name, subtext, fallback = api(GetSpellBookItemName, i, BOOKTYPE_PET or "pet")
+      name, subtext, fallback = open(api(GetSpellBookItemName, i, BOOKTYPE_PET or "pet"))
       local decoded, flag = petAction(raw)
       id = (flag ~= "command") and (type(fallback) == "number" and fallback or decoded) or nil
-      passive = flag == true or (kind ~= nil and api(IsPassiveSpell, i, BOOKTYPE_PET or "pet"))
+      passive = flag == true or (kind ~= nil and open(api(IsPassiveSpell, i, BOOKTYPE_PET or "pet")))
     end
     if type(id) == "number" and id > 0 and not isToken(name) then
-      subtext = subtext or api((C_Spell and C_Spell.GetSpellSubtext) or GetSpellSubtext, id)
-      out[#out + 1] = { spell = id, name = name or readSpellName(id), rank = rankOf(subtext), passive = passive and true or nil }
+      subtext = subtext or open(api((C_Spell and C_Spell.GetSpellSubtext) or GetSpellSubtext, id))
+      out[#out + 1] = { spell = id, name = name or open(readSpellName(id)), rank = rankOf(subtext), passive = passive and true or nil }
     end
   end
   return frame.listed(out, mark)
@@ -4260,23 +4284,27 @@ end
 
 local function petBar()
   if not has("GetPetActionInfo") then return nil end
-  local out, mark = {}, frame.unread
+  local out, mark, open = {}, frame.unread, frame.open
   for slot = 1, math.min(tonumber(NUM_PET_ACTION_SLOTS) or 10, 12) do
-    local name, b, c, d, e, f, g = api(GetPetActionInfo, slot)
-    if name then
+    local raw = { api(GetPetActionInfo, slot) }
+    local name, b, c, d, e, f, g = open(unpack(raw, 1, 7))
+    -- A hidden name does not hide the rest of the slot.
+    if name or type(raw[1]) ~= "nil" and type(g) == "number" then
       -- Older clients return a subtext before the texture; newer ones start the flags at the third value
       -- and add the spell ID.
       local subtext, token, allowed, enabled, spell
+      local function flag(value, i) if value then return true elseif type(raw[i]) == "nil" or not (issecretvalue and issecretvalue(raw[i])) then return false end end
+      local first = 6
       if type(c) == "string" or type(c) == "number" then
         subtext, token, allowed, enabled = b, d, f, g
       else
-        token, allowed, enabled, spell = c, e, f, g
+        token, allowed, enabled, spell, first = c, e, f, g, 5
       end
-      local row = { slot = slot, autocastAllowed = allowed and true or false, autocastEnabled = enabled and true or false }
+      local row = { slot = slot, autocastAllowed = flag(allowed, first), autocastEnabled = flag(enabled, first + 1) }
       if token or isToken(name) then
         row.command = name
       else
-        row.name, row.spell, row.rank = name, type(spell) == "number" and spell or nil, rankOf(subtext)
+        row.name, row.spell, row.rank = name or open(readSpellName(spell)), type(spell) == "number" and spell or nil, rankOf(subtext)
       end
       out[#out + 1] = row
     end
@@ -4319,21 +4347,22 @@ end
 
 -- Pet talents: Forever's API is unknown, so try the WotLK-style pet tree (isPet argument), then a pet trait config.
 local function petTalents()
-  local unspent = api(GetPetTalentPoints) or api(GetUnspentTalentPoints, false, true)
+  local open = frame.open
+  local unspent = open(api(GetPetTalentPoints)) or open(api(GetUnspentTalentPoints, false, true))
   if type(unspent) ~= "number" then unspent = nil end
   if GetNumTalentTabs and GetNumTalents and GetTalentInfo then
-    local tabs = api(GetNumTalentTabs, false, true)
+    local tabs = open(api(GetNumTalentTabs, false, true))
     if type(tabs) == "number" and tabs > 0 then
       -- A client that ignores the pet argument returns the player's own trees: compare the first talent.
-      local petFirst = api(GetTalentInfo, 1, 1, false, true)
-      local playerFirst = api(GetTalentInfo, 1, 1, false, false)
+      local petFirst = open(api(GetTalentInfo, 1, 1, false, true))
+      local playerFirst = open(api(GetTalentInfo, 1, 1, false, false))
       if petFirst ~= nil and petFirst ~= playerFirst then
         local list, mark = {}, frame.unread
         for tab = 1, math.min(tabs, 3) do
-          local a, b = api(GetTalentTabInfo, tab, false, true)
+          local a, b = open(api(GetTalentTabInfo, tab, false, true))
           local tree = type(a) == "string" and a or (type(b) == "string" and b or nil)
-          for i = 1, math.min(api(GetNumTalents, tab, false, true) or 0, 40) do
-            local name, _, tier, col, rank, max = api(GetTalentInfo, tab, i, false, true)
+          for i = 1, math.min(open(api(GetNumTalents, tab, false, true)) or 0, 40) do
+            local name, _, tier, col, rank, max = open(api(GetTalentInfo, tab, i, false, true))
             if name and (rank or 0) > 0 then list[#list + 1] = { name = name, tree = tree, tier = tier, col = col, rank = rank, max = max } end
           end
         end
@@ -4361,7 +4390,11 @@ local function collectPet()
   local class = select(2, api(UnitClass, "player"))
   local warlock = class == "WARLOCK"
   if class ~= "HUNTER" and not warlock then return nil, "hunter or warlock only" end
-  local present = api(UnitExists, "pet")
+  -- Each value is opened on its own: one that the game hides costs its own field, never the whole pet.
+  local open = frame.open
+  local found = api(UnitExists, "pet")
+  local present = open(found)
+  if present == nil and type(found) ~= "nil" then return nil, "unsure" end -- hidden: neither a pet nor none
   if not present or present == 0 then
     if present == nil and not has("UnitExists") then return nil, "no pet presence API" end
     -- Keep the last summoned pet's details so a dismissed pet can still be described.
@@ -4369,17 +4402,18 @@ local function collectPet()
   end
   if not warlock then pcall(frame.withdrawPetCare) end
   local pet = C_PetInfo or {}
-  local happiness, damagePercent, loyaltyRate = api(pet.GetPetHappiness or GetPetHappiness)
-  local total, spent = api(pet.GetPetTrainingPoints or GetPetTrainingPoints)
-  local loyalty = api(pet.GetPetLoyalty or GetPetLoyalty)
+  local happiness, damagePercent, loyaltyRate = open(api(pet.GetPetHappiness or GetPetHappiness))
+  local total, spent = open(api(pet.GetPetTrainingPoints or GetPetTrainingPoints))
+  local loyalty = open(api(pet.GetPetLoyalty or GetPetLoyalty))
   if type(loyalty) ~= "string" and type(loyalty) ~= "number" then loyalty = nil end
   local function safe(fn) local ok, v = pcall(fn) if ok then return v end end
-  local data = { present = true, name = api(UnitName, "pet"), family = api(UnitCreatureFamily, "pet"),
-    level = api(UnitLevel, "pet"), healthMax = api(UnitHealthMax, "pet"), happiness = happiness,
+  local data = { present = true, name = (open(api(UnitName, "pet"))), family = (open(api(UnitCreatureFamily, "pet"))),
+    level = (open(api(UnitLevel, "pet"))), healthMax = (open(api(UnitHealthMax, "pet"))), happiness = happiness,
     damagePercent = damagePercent, loyaltyRate = loyaltyRate, loyalty = loyalty,
     trainingPoints = type(total) == "number" and type(spent) == "number" and total - spent or nil,
-    trainingPointsTotal = total, talentPoints = api(GetPetTalentPoints),
+    trainingPointsTotal = total, talentPoints = (open(api(GetPetTalentPoints))),
     abilities = safe(petAbilities), actionBar = safe(petBar), talents = safe(petTalents) }
+  frame.readable(data)
   -- Older pet bars give no spell ID: take it from the pet book by name.
   for _, row in ipairs(data.actionBar or {}) do
     for _, ability in ipairs(data.abilities or {}) do
@@ -4738,6 +4772,7 @@ if type(addon) == "table" then
 end
 
 local schedule
+frame.good, frame.raised = {}, {} -- kinds whose last read arrived, and kinds whose last read failed
 local achievementCombat = false
 local function achievementLocked() return achievementCombat or api(InCombatLockdown) end
 -- Kinds whose last read was refused or hidden. Sent when that changes. rereadHidden tries them again.
@@ -4760,6 +4795,7 @@ end
 local function run(kind)
   if kind == "mail" and not mailboxOpen then return end -- read only while the mailbox is open
   if kind == "bank" and not bankOpen then return end
+  frame.good[kind] = nil -- until this read arrives
   if kind == "legacyChallenges" and achievementLocked() then
     pending[kind] = true
     return
@@ -4781,6 +4817,7 @@ local function run(kind)
   if kind == "skills" then crafting.ready = false end
   if kind == "bags" then crafting.dirtyBags = true end
   local ok, data, reason = pcall(collectors[kind])
+  frame.raised[kind] = not ok or nil
   if kind == "recipes" then
     if not ok and api(InCombatLockdown) then ok, data, reason, pending.recipes = true, nil, "combat", true end
     crafting.result(data, reason)
@@ -4849,7 +4886,7 @@ local function run(kind)
     return
   end
   if kind == "rep" then frame.rememberFactions(data) end
-  if (kind == "meta" or kind == "travel" or kind == "auras") and frame.sameTimers(kind, data) then return end
+  if (kind == "meta" or kind == "travel" or kind == "auras") and frame.sameTimers(kind, data) then frame.good[kind] = true return end
   if kind == "auras" and data.partial then
     -- Older servers infer absence even from a stale native list. Withdraw it before
     -- sending the readable rows and their warning together through released helpers.
@@ -4858,7 +4895,11 @@ local function run(kind)
     return
   end
   -- Timers only collect. emit compares the serialized content before writing.
+  local due = pending[kind]
+  pending[kind] = nil
   emit(kind, data, kind == "repair" or kind == "pvp")
+  frame.good[kind] = not pending[kind] or nil -- emit asks for another read when a hidden value stopped it
+  pending[kind] = pending[kind] or due
   if kind == "auras" or kind == "stats" then frame.setHidden(kind, false) end
   -- Item info loads on demand: read the equipment once more after the client has cached it.
   if kind == "equip" and equipLevelsMissing and not equipRetrying and C_Timer and C_Timer.After then
@@ -5164,7 +5205,51 @@ local function probe(announce)
   if announce then print("|cff88ccffForeverLink|r probe sent: " .. token) end
 end
 
+-- A record is written when its values change. That alone does not prove that an old record is still true: an event can be
+-- missed, and a read can fail or wait for the end of a fight. So every two minutes, outside combat, these are read again,
+-- one per frame. "checked" says when, and for which the record in the log is what the game shows. It has no values.
+frame.checkKinds = { "player", "equip", "bags", "quests", "skills", "rep", "talents", "stats", "auras" }
+function frame.sendChecked(at)
+  local kinds, failed = {}, {}
+  for _, kind in ipairs(frame.checkKinds) do if frame.good[kind] then kinds[#kinds + 1] = kind end end
+  for kind in pairs(frame.raised) do failed[#failed + 1] = kind end
+  table.sort(failed)
+  supplement("checked", { readAt = at, kinds = kinds, failed = failed[1] and failed or nil }, time(), activeSinks())
+end
+function frame.checkNow(done)
+  -- A sync reads everything and reports it itself.
+  if frame.syncStep or frame.checking then return done() end
+  frame.checkDue = api(InCombatLockdown) and true or nil
+  if frame.checkDue then return done() end
+  frame.checking = true
+  local at, i = time(), 0
+  local function look(kind)
+    -- The values of the last record need no second look from everything that run() sets off.
+    local ok, same = pcall(function()
+      -- The same links and durability as at the last read, so no tooltip has to be opened again.
+      if kind == "equip" and frame.good.equip and frame.worn and frame.worn == frame.wornNow() then return true end
+      local data = kind ~= "auras" and collectors[kind]()
+      return data and (kind ~= "skills" or data.skills) and lastHash[kind] == json(data)
+    end)
+    if ok and same then frame.good[kind], frame.raised[kind] = true, nil else run(kind) end
+  end
+  local function step()
+    i = i + 1
+    frame.checkDue = (api(InCombatLockdown) or frame.syncStep) and true or nil
+    if frame.checkKinds[i] and not frame.checkDue then
+      C_Timer.After(0, step)
+      pcall(frame.timed, "check", look, frame.checkKinds[i])
+      return
+    end
+    frame.checking = nil
+    if not frame.checkDue then pcall(frame.sendChecked, at) end
+    done()
+  end
+  step()
+end
+
 local function fullSync()
+  local began = time()
   if not frame.ownerSent and isPlainString(api(UnitGUID, "player")) then lastHash.player = nil end
   local kinds = { "player", "pos", "equip", "rep", "talents", "legacy", "quests", "skills", "bags", "lockouts", "prices",
     "stats", "pet", "auras", "meta", "actionbars", "macros", "spellbook", "pvp", "collections" }
@@ -5180,6 +5265,8 @@ local function fullSync()
     end
     frame.syncStep = nil
     schedule("travel")
+    frame.checkDue = nil
+    pcall(frame.sendChecked, began)
     crafting.synced = true
     schedule("exploration", 2)
     frame.repriceAuctions()
@@ -5541,8 +5628,9 @@ end
 
 -- The player's own boss fights, from the game's damage meter. It is asked for the player alone: the calls that list
 -- every source are never made, and a source of damage is named only when the game says it is a creature. The numbers
--- are hidden in combat, so they are read after it, before the next combat replaces them. The meter is never switched on.
-do
+-- are hidden in combat, so they are read after it. The meter is never switched on.
+-- A function, not a block: the file is at Lua's limit of 200 locals.
+;(function()
   local TOP, KEEP, TRIES, HIDDEN = 12, 10, 6, {}
   local function seen(value)
     if issecretvalue and issecretvalue(value) then error(HIDDEN) end
@@ -5559,10 +5647,12 @@ do
   end
 
   -- The player's total, with the top spells when extra adds their third and fourth value. Nil without a row of the player.
-  local function meter(kind, extra)
+  -- The running or last combat, or an earlier one by its number.
+  local function meter(kind, extra, session)
     local guid = seen(UnitGUID("player"))
     if type(guid) ~= "string" then return end
-    local source = seen(C_DamageMeter.GetCombatSessionSourceFromType(Enum.DamageMeterSessionType.Current, Enum.DamageMeterType[kind], guid))
+    local source = seen(session and C_DamageMeter.GetCombatSessionSourceFromID(session, Enum.DamageMeterType[kind], guid)
+      or not session and C_DamageMeter.GetCombatSessionSourceFromType(Enum.DamageMeterSessionType.Current, Enum.DamageMeterType[kind], guid))
     if type(source) ~= "table" then return end
     local owner = seen(source.sourceGUID)
     if owner ~= nil and owner ~= guid or seen(source.isLocalPlayer) == false then return end
@@ -5585,13 +5675,49 @@ do
       type(from) == "table" and seen(from.isMob) == true and boundedText(seen(from.unitName), 40) or nil
   end
 
-  local function readMeter()
-    local data = { done = meter("DamageDone", overkill), heal = meter("HealingDone", overkill), taken = meter("DamageTaken", avoidable),
-      interrupts = meter("Interrupts"), dispels = meter("Dispels") }
-    data.meterSecs = whole(C_DamageMeter.GetSessionDurationSeconds(Enum.DamageMeterSessionType.Current))
-    -- A meter that measured nothing also answers 0 for everything. Only a measured fight makes a zero a fact.
-    local measured = (data.meterSecs or 0) > 0 and (data.done or data.heal or data.taken)
+  -- The combats that the meter still holds: number, name and length. The list names fights, never a player.
+  local function sessions()
+    local out = {}
+    for _, row in ipairs(frame.open(api(C_DamageMeter and C_DamageMeter.GetAvailableCombatSessions)) or {}) do
+      local id = itemNumber(row.sessionID, -1, 2^53)
+      if id then out[#out + 1] = { id = id, name = isPlainString(row.name) and row.name or "", secs = itemNumber(row.durationSeconds, -1, 2^31) } end
+    end
+    return out
+  end
+
+  -- "Current" is the newest combat. After a boss it can be what his guards or the next pull began, with nothing of the
+  -- boss in it. Then the fight is the combat that was not over at the pull and has his name, or else nearly his length.
+  local function sessionOf(fight)
+    local best, far
+    for _, row in ipairs(sessions()) do
+      local before = fight.known[row.id]
+      if not fight.taken[row.id] and (before == nil or before == false or row.secs and row.secs > before) then
+        local off = row.secs and math.abs(row.secs - fight.secs) or math.huge
+        if fight.name and row.name:find(fight.name, 1, true) then off = off - 2^32
+        elseif not row.secs or row.secs < fight.secs / 2 or row.secs > fight.secs * 2 + 10 then off = nil end
+        if off and (not far or off < far) then best, far = row, off end
+      end
+    end
+    return best
+  end
+
+  local used = {}
+  local function readMeter(fight)
+    local secs, session = whole(C_DamageMeter.GetSessionDurationSeconds(Enum.DamageMeterSessionType.Current)), nil
+    local short = (secs or 0) < fight.secs / 2
+    if fight.later or short then
+      session = sessionOf(fight)
+      if fight.later and not session then return nil, "next combat" end
+      if session then secs, short = session.secs and whole(session.secs), false end
+    end
+    local id = session and session.id
+    local data = { done = meter("DamageDone", overkill, id), heal = meter("HealingDone", overkill, id), taken = meter("DamageTaken", avoidable, id),
+      interrupts = meter("Interrupts", nil, id), dispels = meter("Dispels", nil, id), meterSecs = secs }
+    -- A meter that measured nothing also answers 0 for everything. Only a fight that was measured for most of its length
+    -- makes a zero a fact.
+    local measured = not short and (secs or 0) > 0 and (data.done or data.heal or data.taken)
     for _, key in ipairs({ "done", "heal", "taken" }) do measured = measured or data[key] and data[key].total > 0 end
+    if measured and id then used[id] = true end
     return measured and data or nil
   end
 
@@ -5619,8 +5745,10 @@ do
     frame.sendFights()
   end
 
+  local waiting = {} -- fights that are over and not read yet, oldest first
   local function finish(fight, data, reason)
-    frame.fight = nil
+    for i = #waiting, 1, -1 do if waiting[i] == fight then table.remove(waiting, i) end end
+    fight.finished = true
     local row, casts = data or { status = "unavailable", reason = reason }, {}
     for id, count in pairs(fight.casts or {}) do casts[#casts + 1] = { id, count } end
     row.id, row.name, row.diff, row.ok, row.start, row.secs = fight.id, fight.name, fight.diff, fight.ok, fight.start, fight.secs
@@ -5631,20 +5759,29 @@ do
     frame.sendFights()
   end
 
-  local function poll(fight)
-    if frame.fight ~= fight then return end
+  -- The numbers are hidden in combat. turn ends the timers of an earlier pause.
+  local function poll(fight, turn)
+    if fight.finished or fight.turn ~= turn then return end
     local usable, why = api(C_DamageMeter and C_DamageMeter.IsDamageMeterAvailable)
     if usable ~= true then return finish(fight, nil, boundedText(why, 80) or "no damage meter") end
-    local ok, data = pcall(readMeter)
-    if ok then return finish(fight, data, "no data") end
+    local ok, data, reason = pcall(readMeter, fight)
+    if ok then return finish(fight, data, reason or "no data") end
     fight.tries = fight.tries + 1
     if fight.tries >= TRIES then return finish(fight, nil, data == HIDDEN and "hidden" or "unreadable") end
-    C_Timer.After(1.5, function() poll(fight) end)
+    C_Timer.After(1.5, function() poll(fight, turn) end)
   end
   local function calm(fight)
     if fight.calm then return end
-    fight.calm = true
-    C_Timer.After(1, function() poll(fight) end)
+    fight.calm, fight.tries, fight.turn = true, 0, (fight.turn or 0) + 1
+    local turn = fight.turn
+    C_Timer.After(1, function() poll(fight, turn) end)
+  end
+  -- The next combat hides the numbers again. With the list of combats they can still be read after it.
+  local function interrupted(fight)
+    if not (C_DamageMeter and C_DamageMeter.GetAvailableCombatSessions and C_DamageMeter.GetCombatSessionSourceFromID) then
+      return finish(fight, nil, "next combat")
+    end
+    fight.calm, fight.later, fight.turn = nil, true, (fight.turn or 0) + 1
   end
 
   -- Every other fight, so that two ways to level can be compared. It holds the same numbers of the player alone, the
@@ -5722,25 +5859,35 @@ do
     pcall(frame.mobEvent, event, id)
     local fight = frame.fight
     if event == "ENCOUNTER_START" then
-      if fight and fight.secs then finish(fight, nil, "next combat") end
+      for i = #waiting, 1, -1 do if not waiting[i].later then interrupted(waiting[i]) end end
       id, difficulty = itemNumber(id, 0, 2^31), itemNumber(difficulty, -1, 1000)
-      frame.fight = id and { id = id, name = boundedText(name, 80), diff = difficulty, start = time(), casts = {}, deaths = 0, tries = 0 } or nil
-    elseif not fight then return
+      local known = {}
+      for _, row in ipairs(sessions()) do known[row.id] = row.secs or false end
+      frame.fight = id and { id = id, name = boundedText(name, 80), diff = difficulty, start = time(), casts = {}, deaths = 0, tries = 0,
+        known = known, taken = used } or nil
     elseif event == "PLAYER_LOGOUT" then
-      if fight.secs then finish(fight, nil, "logout") end
-    elseif not fight.secs then
-      if event == "ENCOUNTER_END" and id == fight.id then
-        fight.ok, fight.secs = success == 1, time() - fight.start
-        if not api(InCombatLockdown) then calm(fight) end -- the player died before the end
-      elseif event == "PLAYER_DEAD" then fight.deaths = fight.deaths + 1
-      elseif event == "UNIT_SPELLCAST_SUCCEEDED" and fight.casts then
-        -- One hidden cast would make the counts look complete.
-        if itemNumber(id, 0, 2^31) then fight.casts[id] = (fight.casts[id] or 0) + 1 else fight.casts = nil end
+      while waiting[1] do
+        local ok, data = pcall(readMeter, waiting[1])
+        finish(waiting[1], ok and data or nil, "logout")
       end
-    elseif event == "PLAYER_REGEN_ENABLED" then calm(fight)
-    elseif event == "PLAYER_REGEN_DISABLED" and fight.calm then finish(fight, nil, "next combat") end
+    elseif event == "PLAYER_REGEN_ENABLED" then
+      for _, over in ipairs(waiting) do calm(over) end
+    elseif event == "PLAYER_REGEN_DISABLED" then
+      for i = #waiting, 1, -1 do if waiting[i].calm then interrupted(waiting[i]) end end
+    elseif not fight then return
+    elseif event == "ENCOUNTER_END" then
+      if id ~= fight.id then return end
+      fight.ok, fight.secs, frame.fight = success == 1, time() - fight.start, nil
+      waiting[#waiting + 1] = fight
+      if #waiting > 5 then finish(waiting[1], nil, "next combat") end
+      if not api(InCombatLockdown) then calm(fight) end -- the player died before the end
+    elseif event == "PLAYER_DEAD" then fight.deaths = fight.deaths + 1
+    elseif event == "UNIT_SPELLCAST_SUCCEEDED" and fight.casts then
+      -- One hidden cast would make the counts look complete.
+      if itemNumber(id, 0, 2^31) then fight.casts[id] = (fight.casts[id] or 0) + 1 else fight.casts = nil end
+    end
   end
-end
+end)()
 
 -- Time ledger: online time, experience and gold per hour, zone and level, from the 15-second ticker. The tick only adds up
 -- numbers. Text is built outside combat, at most every ten minutes. What the client does not tell stays nil, never 0.
@@ -7809,7 +7956,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     if not beating and C_Timer.NewTicker then
       -- Lets the companion tell "nothing changed" from "the log channel stopped".
       beating = true
-      C_Timer.NewTicker(120, function() emit("beat", { t = time() }, true) end)
+      C_Timer.NewTicker(120, function() frame.checkNow(function() emit("beat", { t = time() }, true) end) end)
       C_Timer.NewTicker(10, function() frame.timed("pos", posTick) end)
       C_Timer.After(8, function() frame.readJournalator() end)
       C_Timer.NewTicker(300, function() frame.timed("journalator", frame.readJournalator) end)
@@ -7861,6 +8008,8 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
     schedule("stats", 0.5)
     schedule("auras", 0.5)
     schedule("pet", 0.5)
+    -- A check that fell into the fight follows it.
+    if frame.checkDue then C_Timer.After(2, function() if frame.checkDue then frame.checkNow(function() end) end end) end
   elseif event == "CRAFT_CLOSE" then
     if crafting.craftOpen then scheduled.recipes, pending.recipes = nil, nil end
     crafting.craftOpen = nil
