@@ -2,6 +2,7 @@
 import base64
 import os
 from pathlib import Path
+import plistlib
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -16,6 +17,7 @@ class Updates(unittest.TestCase):
         self.addCleanup(scratch.cleanup)
         self.root = Path(scratch.name)
         self.enterContext(patch.object(Path, 'home', return_value=self.root))
+        self.enterContext(patch.object(setup.launch_agent, 'SHARED_APPS', self.root / 'Shared'))
 
     def test_source_and_missing_keys_never_start(self):
         import updater
@@ -93,9 +95,25 @@ class Updates(unittest.TestCase):
         with patch.object(setup, 'permanent_home', return_value=home), patch.object(setup, 'install_task') as task, \
                 patch.object(setup, 'install_addon') as addon, patch.object(setup, 'copy_payload') as payload:
             setup.finish_app_update()
-            task.assert_called_once_with(home / setup.CONFIG)
+            task.assert_called_once_with(home / setup.CONFIG, None)
             payload.assert_called_once()
             addon.assert_not_called()
+
+    @unittest.skipIf(setup.os.name == 'nt', 'Mac app bundle')
+    def test_mac_updates_work_from_both_places_and_nowhere_else(self):
+        import updater
+        for folder, expected in (('Shared', True), ('Applications', True), ('Volume', False)):
+            app = self.root / folder / 'ForeverLink.app'
+            driver = app / 'Contents/MacOS/ForeverLinkUpdate'
+            driver.parent.mkdir(parents=True)
+            driver.touch()
+            (app / 'Contents/Info.plist').write_bytes(plistlib.dumps({'SUPublicEDKey': base64.b64encode(bytes(32)).decode()}))
+            with self.subTest(folder), patch.object(updater.sys, 'frozen', True, create=True), \
+                    patch.object(updater.sys, 'platform', 'darwin'), patch.object(updater.platform, 'mac_ver', return_value=('15.0', (), '')), \
+                    patch.object(updater.sys, 'executable', str(driver.with_name('ForeverLink'))), \
+                    patch.object(updater.processes, 'run') as run:
+                self.assertEqual(updater.available(), expected)
+                self.assertEqual(run.called, expected)
 
     def test_running_game_blocks_click_before_any_install(self):
         with patch.object(setup, 'FROZEN', True), patch.object(setup.sys, 'platform', 'win32'), \

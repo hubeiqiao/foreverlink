@@ -17,6 +17,7 @@ import cloud_client
 from cloud_client import home_summary
 from forever_config import (GameNotFound, _character_candidates, approval_candidates, client_region,
                             load_config)
+import launch_agent
 from live import COMPANION_VERSION, game_running
 from setup_step import STEPS, missing_step
 from state_files import file_lock, read_json, write_json
@@ -108,13 +109,9 @@ addEventListener('pageshow', check)
 </script>"""
 
 
-def mac_app():
-    return Path.home() / 'Applications/ForeverLink.app'
-
-
 def uninstaller():
     """How an installed helper is removed: the Mac app's own window, Windows Settings, or by hand."""
-    if sys.platform == 'darwin' and (mac_app() / 'Contents/MacOS/ForeverLink').is_file():
+    if sys.platform == 'darwin' and (launch_agent.mac_app() / 'Contents/MacOS/ForeverLink').is_file():
         return 'app'
     return 'settings' if sys.platform == 'win32' and getattr(sys, 'frozen', False) else None
 

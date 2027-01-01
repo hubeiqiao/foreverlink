@@ -29,7 +29,7 @@ def _settings():
         key = (folder / 'public.key').read_bytes()
         driver = folder / 'WinSparkle.dll'
     else:
-        app = Path.home() / 'Applications/ForeverLink.app'
+        app = launch_agent.mac_app()
         if program != app / 'Contents/MacOS/ForeverLink' or int(platform.mac_ver()[0].split('.')[0]) < 12:
             return None
         info = plistlib.loads((app / 'Contents/Info.plist').read_bytes())

@@ -231,7 +231,7 @@ class PairingPageTests(Settings):
         self.authorize()
         origin = {'Origin': f'http://127.0.0.1:{self.port}'}
         app = self.root / 'ForeverLink.app'
-        with patch.object(pair_page.home_page, 'mac_app', return_value=app), \
+        with patch.object(pair_page.launch_agent, 'mac_app', return_value=app), \
                 patch.object(pair_page.home_page.sys, 'platform', 'darwin'), patch.object(pair_page.processes, 'run') as run:
             session = list(self.server.sessions.values())[-1]
             self.assertEqual(self.call('POST', '/uninstall', origin, body=b'csrf=' + session['csrf'].encode())[0].status, 403)

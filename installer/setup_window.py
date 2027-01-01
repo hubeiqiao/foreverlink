@@ -115,9 +115,7 @@ class Window:
         self.remove, self.deleted, self.busy = remove, False, False
         self.status = 2 if remove else 0  # The Windows removal launcher deletes the executable only on success.
         self.game = setup.configured_game()
-        self.installed = setup.installed_program().exists()
-        if sys.platform == 'darwin':
-            self.installed |= setup.installed_app().is_dir() or setup.launch_agent.launchd_location()[0].is_file()
+        self.installed = setup.already_installed()
         if not self.game and not remove:
             self.game = next(iter(setup.discover_game()), None)
         self.root.title('ForeverLink')
