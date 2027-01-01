@@ -63,7 +63,9 @@ function learned(c, db) {
     ...(blocked.length ? {notAvailable: blocked.slice(0, MOST_BLOCKED), ...(blocked.length > MOST_BLOCKED ? {moreNotAvailable: blocked.length - MOST_BLOCKED} : {})} : {}),
     ...(data.hidden ? {partial: `The window’s filter hid these rows: ${data.hidden.map(kind => kind === 'used' ? 'already known' : kind).join(', ')}.` + steps('beast_training')} : {}),
     note: 'As of that read. canTeach: the game offered it, so the hunter has learned it. alreadyKnown: the pet that was out had it, which does not prove that another pet can be taught it. ' +
-      'notAvailable: listed but blocked, no proof either way. Without requires, the game gave no reason. An ability that is not listed is unconfirmed, not unlearned: the list can depend on the pet.'}
+      'notAvailable: listed but blocked, no proof either way. Without requires, the game gave no reason. An ability that is not listed is unconfirmed, not unlearned: the list can depend on the pet. ' +
+      'trainingPoints are the pet’s points, not gold. ForeverLink does not read the pet trainer’s window, so what the trainer still sells and its gold price are unknown here. ' +
+      'Look them up in a WoW Forever source and name it, or the player opens the pet trainer in a city to see the list. Never add up a total from Classic prices as if it were certain.'}
 }
 
 function stabled(c, db) {

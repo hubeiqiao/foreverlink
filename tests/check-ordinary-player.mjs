@@ -133,6 +133,11 @@ function sequence(seed) {
 // The last release did not confirm level, XP and zone. The times and values themselves must still match.
 const newer = 'level, XP and zone unchanged since '
 const unconfirmed = entry => {
+  // The overview now also gives each character's level and rested experience (withProgress).
+  if (entry?.progressAsOf) {
+    const {level, levelPercent, restedXp, restedPercent, progressAsOf, ...rest} = entry
+    return rest
+  }
   if (typeof entry === 'string') return entry.replace(/ player: level, XP and zone unchanged since \S+ confirmed current at \S+Z\./, '')
   if (!entry?.explain?.startsWith?.(newer)) return entry
   const {state, lastChangedAt, confirmedAt, explain, ...rest} = entry
@@ -140,7 +145,7 @@ const unconfirmed = entry => {
 }
 const clean = value => JSON.parse(JSON.stringify(value, (key, entry) =>
   // Advice to the assistant may be reworded between releases. The observations may not change.
-  key.startsWith('!FLK2:owner') || ['why', 'addonHint', 'guide', 'how', 'playerSteps', 'refreshPrice', 'say'].includes(key) ||
+  key.startsWith('!FLK2:owner') || ['why', 'addonHint', 'guide', 'how', 'playerSteps', 'refreshPrice', 'say', 'knownCharactersNote'].includes(key) ||
     (key === 'explain' && /The companion has never reported live data\./.test(entry)) ||
     (key === 'message' && /^(Waiting for your first save|Your AI is connected)\./.test(entry)) ? undefined : unconfirmed(entry)))
 // The last release let a proven login of another character wait three minutes for a save. Now it switches at once. Where
@@ -192,7 +197,9 @@ test('random play of one character is stored, answered and accepted exactly as i
       const why = 'seed ' + seed + ' op ' + i + ' ' + (op.path ?? op.ask ?? 'read')
       if (op.path) {
         if (!refused(theirs[i])) assert.ok(!refused(mine[i]), why + ' refused: ' + JSON.stringify(mine[i]))
-        assert.deepEqual(mine[i], theirs[i], why)
+        // What keeps a switch waiting is only counted. The refusal itself must be the same.
+        const {why: cause, ...answer} = mine[i]?.rejected === 'different_character' ? mine[i] : {}
+        assert.deepEqual(mine[i]?.rejected === 'different_character' ? answer : mine[i], theirs[i], why)
         refused(mine[i]) ? rejected++ : accepted++
       } else {
         assert.deepEqual(clean(mine[i]), clean(theirs[i]), why)

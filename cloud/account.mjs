@@ -1578,7 +1578,7 @@ export class CloudAccount extends DurableObject {
       // Released helpers recognize this code and retain their pending history.
       const reason = saved?.rejected ?? 'conflicting_generation'
       this.#noteUploadFailure(409, 'outdated_upload', undefined, path, reason)
-      if (pull) pull.refused = reason
+      if (pull) pull.refused = saved?.why ? reason + '/' + saved.why : reason
       // A socket reply answers one question and a final capture is sent once. Only polling repeats.
       if (path === '/live' && !pull && !final) {
         const usage = this.#usage()

@@ -44,6 +44,20 @@ test('a hunter loadout audit keeps its specialization and training advice', () =
   assert.equal(audit.classNote, undefined)
 })
 
+test('the loadout audit names every spell slot with its rank and says what it could not check', () => {
+  const live = liveFor('WARRIOR'), own = live.characters[id].sections
+  own.actionbars.data.slots.push({slot: 13, type: 'spell', id: 6673, name: 'Battle Shout'}, {slot: 3, type: 'spell', id: 5242, name: 'Battle Shout'},
+    {slot: 4, type: 'spell', id: 999999, name: 'Fixture Unknown'})
+  own.macros.data.items = [{id: 1, spells: [{id: 5242, rank: 2}], unresolved: 1}, {id: 2, spells: [{id: 5242}]}]
+  const audit = companionQuery(snapshot('WARRIOR'), live, 'loadout_audit', {}, now)
+  assert.deepEqual(audit.barSpells, [
+    {spell: 'Battle Shout', id: 6673, slots: [1, 13], rank: 1, state: 'lower_rank', highestRank: 2},
+    {spell: 'Battle Shout', id: 5242, slots: [3], rank: 2, state: 'highest_learned'},
+    {spell: 'Fixture Unknown', id: 999999, slots: [4], state: 'not_in_spellbook'}])
+  assert.deepEqual(audit.barMacros, [{macro: 1, spells: [{spell: 'Battle Shout', id: 5242, rank: 2}], unresolved: 1}])
+  assert.match(audit.barNote, /never leaves the computer/)
+})
+
 const read = args => {
   const live = projectLive(liveFor('WARRIOR'))
   return callTool(resolveTool('character', args), args, assembleState(null, live), now).structuredContent

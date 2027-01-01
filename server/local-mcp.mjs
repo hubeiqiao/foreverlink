@@ -14,7 +14,7 @@ import {assembleState, callTool, cleanLive, instructions, keepRecipes, needsMark
 import {mergeSavedBank, readableBank, savedBank} from './bank.mjs'
 import {restoreCraftCooldowns} from './live-schema.mjs'
 import {mergeHistories} from './history-schema.mjs'
-import {capturedIdentity, describeCharacter, observeChanges, withMarketCapture} from './character-records.mjs'
+import {capturedIdentity, describeCharacter, withProgress, observeChanges, withMarketCapture} from './character-records.mjs'
 import {withForeverRecipe} from './forever-recipe-result.mjs'
 import {preRaidRequest} from './pre-raid.mjs'
 import {levelingRequest} from './leveling.mjs'
@@ -149,8 +149,9 @@ async function localSelection(name, args, saved, live, market, cache, renderCard
   const alt = args.id !== current && localScope(args.id) === scope ? await load(args.id) : null
   const armory = alt ? undefined : await profile()
   if (alt && (needsMarket.has(name) || preRaidRequest(name, args))) alt.market = await readMarket(args.id)
+  const progress = (record, live) => name === 'summary' ? withProgress(record, live?.characters?.[record?.id]) : record
   const knownCharacters = name === 'summary' || name === 'live_status'
-    ? [describeCharacter(selected.snapshot, selected.live, selected.identity)] : undefined
+    ? [progress(describeCharacter(selected.snapshot, selected.live, selected.identity), selected.live)] : undefined
   const otherNames = (args.id && args.id !== current && !alt) || armory?.status === 'known' ? [] : undefined
   const altStock = levelingRequest(name, args) ? [] : null
   if (altStock && alt) altStock.push(archiveStock(current, selected.snapshot, selected.live, selected.identity))
@@ -166,7 +167,7 @@ async function localSelection(name, args, saved, live, market, cache, renderCard
       if (!row) continue
       if (altStock && id !== alt?.id) altStock.push(archiveStock(id, row.snapshot, row.live, row.identity))
       if (scanRows && id !== alt?.id) scanRows.push(await scansOf(id, row, await readMarket(id)))
-      knownCharacters?.push(describeCharacter(row.snapshot, row.live, row.identity))
+      knownCharacters?.push(progress(describeCharacter(row.snapshot, row.live, row.identity), row.live))
       otherNames?.push(observedCharacterName(row.live?.characters?.[id], row.snapshot?.characters?.[0]))
     }
   }

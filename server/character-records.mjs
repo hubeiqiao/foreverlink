@@ -231,6 +231,16 @@ export function describeCharacter(snapshot, live, identity) {
     as_of: time > 0 && time < 1e14 ? new Date(time).toISOString() : null}
 }
 
+// What the overview says about each character, so comparing them needs no question per character.
+export function withProgress(record, character) {
+  const sec = character?.sections?.player, {level, xp, xpMax, rested} = sec?.data ?? {}
+  if (!record || !(level > 0)) return record
+  const leveling = level < 60 && Number.isSafeInteger(xp) && Number.isSafeInteger(xpMax) && xp >= 0 && xpMax > 0 && xp <= xpMax
+  return {...record, level, ...(leveling ? {levelPercent: Math.floor(xp / xpMax * 1000) / 10,
+    ...(Number.isSafeInteger(rested) && rested >= 0 ? {restedXp: rested, restedPercent: Math.floor(rested / xpMax * 1000) / 10} : {})} : {}),
+    ...(sec.eventTime > 0 && sec.eventTime < 1e11 ? {progressAsOf: new Date(sec.eventTime * 1000).toISOString()} : {})}
+}
+
 export function characterObservation(record, current, now) {
   const at = Date.parse(record.as_of) / 1000
   return {...record, current: record.id === current, ageSeconds: at <= now ? Math.round(now - at) : null}

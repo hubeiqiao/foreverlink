@@ -236,7 +236,8 @@ function audit({snapshot, live, char, c, id, now, args, base, names, db, gear, e
   const order = trees.map((t, i) => [t.points || 0, ['bm', 'mm', 'surv'][i]]).sort((a, b) => b[0] - a[0])
   const spec = hunter ? args.spec ?? (order[0]?.[0] > (order[1]?.[0] ?? 0) ? order[0][1] : null) : null
   const recommended = new Set(hunter ? [75, 5384, 136, 883, ...((spec ? rotations[spec] : null) ?? Object.values(rotations).flat())] : [])
-  const using = new Set(), lowerRank = [], unknownMacroSpells = []
+  const using = new Set(), lowerRank = [], unknownMacroSpells = [], onBars = new Map()
+  const rankOf = new Map(tabs.flatMap(tab => tab.spells || []).map(spell => [spell.id, spell.rank]))
   const name = (id, fallback) => localName(families.get(id), args) ??
     (args.lang === 'en' ? spellName(db, id, fallback) : fallback) ?? null
   for (const row of bars) {
@@ -244,6 +245,10 @@ function audit({snapshot, live, char, c, id, now, args, base, names, db, gear, e
     const family = families.get(row.id)?.ids[0] ?? observed.get(row.id) ?? knownNames.get(normalized(row.name)) ?? row.id
     using.add(family)
     const highest = known.get(family)
+    const entry = onBars.get(row.id) ?? {spell: name(row.id, row.name ?? highest?.name), id: row.id, slots: [], ...(rankOf.get(row.id) > 0 ? {rank: rankOf.get(row.id)} : {}),
+      state: !highest ? 'not_in_spellbook' : row.id === highest.id ? 'highest_learned' : 'lower_rank', ...(highest && row.id !== highest.id && highest.rank > 0 ? {highestRank: highest.rank} : {})}
+    entry.slots.push(row.slot)
+    onBars.set(row.id, entry)
     if (highest && row.id !== highest.id) {
       lowerRank.push({slot: row.slot, used: row.id, highest: highest.id, name: name(row.id, highest.name)})
     }
@@ -303,6 +308,13 @@ function audit({snapshot, live, char, c, id, now, args, base, names, db, gear, e
     unlearned: hunter && !catalog.length ? null : [...recommended].filter(id => families.has(id) && !known.has(id) && !casts.has(id))
       .map(id => ({id, ...classicOrigin, name: name(id), trainingLevel: families.get(id).level || null})).slice(0, 12),
     lowerRank: lowerRank.slice(0, 20), unknownMacroSpells: unknownMacroSpells.slice(0, 20),
+    barSpells: [...onBars.values()],
+    barMacros: (macros || []).filter(macro => boundMacros.has(macro.id)).map(macro => ({macro: macro.id,
+      spells: (macro.spells || []).map(spell => ({spell: name(spell.id, known.get(key(spell.id))?.name), id: spell.id, ...(spell.rank > 0 ? {rank: spell.rank} : {})})),
+      ...(macro.unresolved > 0 ? {unresolved: macro.unresolved} : {})})),
+    barNote: 'barSpells covers every spell slot that was read. highest_learned: compared with the spellbook, not with what a trainer still sells. ' +
+      'not_in_spellbook: its rank could not be checked. A macro spell without a rank casts the highest one. unresolved: lines in that macro whose spell was not recognised. ' +
+      'The text of a macro never leaves the computer, so only the player can read it in game with /macro.',
   }
 }
 
