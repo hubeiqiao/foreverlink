@@ -272,9 +272,9 @@ nav{position:relative;display:flex;flex-wrap:wrap;justify-content:center;gap:4px
 .cast{width:min(420px,90%);height:26px;margin:34px 0 28px;border-radius:4px;overflow:hidden;background:#0b0704;box-shadow:0 0 0 2px #0a0603,0 0 0 5px #b98a45,0 0 0 6px #160c04}
 .cast i{display:block;width:45%;height:100%;background:linear-gradient(#ffe08a,#e09a12 45%,#a86604);box-shadow:0 0 18px #ffc33a;animation:cast 1.5s ease-in-out infinite alternate}
 @keyframes cast{from{transform:translateX(-10%)}to{transform:translateX(135%)}}
-#view:has(.main .err) .top{height:200px}
 @media(max-width:560px){.top{height:200px}.top h1,:lang(zh) .top h1{font-size:1.45rem}.top .port{width:76px;height:76px}.chain{width:80px;height:80px}.in{padding-inline:6px}.in .letter{padding:14px}.big{min-width:230px}}
 @media(max-height:810px){main#setup{padding-top:34px;padding-bottom:8px}.top{height:176px}.ends{top:22px}.top .port{width:72px;height:72px;padding:9px}.top .port:after{inset:9px}.top .port svg{padding:10px}.chain{width:78px;height:78px}.top h1{bottom:8px}.in{gap:11px;padding-top:12px}.in .letter{padding:12px 18px}nav{padding-bottom:4px}}
+@media(max-height:850px){#view:has(.main .err) .top{height:150px}#view:has(.main .err) .ends{top:18px}#view:has(.main .err) .port{width:72px;height:72px;padding:9px}#view:has(.main .err) .port:after{inset:9px}#view:has(.main .err) .port svg{padding:10px}#view:has(.main .err) .chain{width:78px;height:78px}#view:has(.main .err) h1{bottom:6px}.main:has(.err){gap:7px}.main:has(.err) .big{margin:2px}}
 """
 
 SCRIPT = r"""
