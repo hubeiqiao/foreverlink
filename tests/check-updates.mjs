@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {generateKeyPairSync, createHash, verify} from 'node:crypto'
 import {handle} from '../site/router.mjs'
+import {withheldTags} from '../server/helper-offer.mjs'
 import * as build from '../tools/helper-release.mjs'
 import {readFileSync} from 'node:fs'
 
@@ -77,4 +78,28 @@ test('release inputs include the home assets and signing is scoped to releases',
   assert.ok(workflow.includes('test ! -e dist/ForeverLink-macos-unsigned.dmg'))
   assert.match(workflow, /secrets.FOREVERLINK_UPDATE_PRIVATE_KEY/)
   assert.match(workflow, /needs.build-macos.outputs.image == 'true'/)
+})
+
+test('a withheld release is not offered to Windows, and a download takes the one before it', async () => {
+  const docs = ['v1.4.1', 'v1.4.0'].map(tag => build.releaseManifest(tag, '1.4.0', bytes, secret, key))
+  const listing = docs.map(doc => ({tag_name: doc.tag, immutable: true, draft: false, prerelease: false, assets: [
+    ...Object.entries(doc.assets).map(([name, a]) => ({name, state: 'uploaded', size: a.size, digest: 'sha256:' + a.sha256})),
+    {name: 'helper-manifest.json', size: Buffer.byteLength(JSON.stringify(doc)), state: 'uploaded', digest: 'sha256:' + digest(JSON.stringify(doc))}]}))
+  const asked = []
+  const upstream = async url => {
+    const path = new URL(url).pathname
+    if (path.endsWith('/releases')) return Response.json(listing)
+    const [tag, name] = path.split('/').slice(-2)
+    if (name === 'helper-manifest.json') return new Response(JSON.stringify(docs.find(doc => doc.tag === tag)))
+    asked.push(tag + ' ' + name)
+    return new Response(bytes[name], {headers: {'Content-Length': String(bytes[name].length)}})
+  }
+  withheldTags.windows.push('v1.4.1')
+  try {
+    assert.doesNotMatch(await feed(upstream), /<item>/)
+    assert.match(await feed(upstream, 'mac'), /<item>/)
+    await page('/download/windows', upstream)
+    await page('/download/mac', upstream)
+    assert.deepEqual(asked, ['v1.4.0 ' + exe, 'v1.4.1 ForeverLinkSetup-macos'])
+  } finally { withheldTags.windows.pop() }
 })

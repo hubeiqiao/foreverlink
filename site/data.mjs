@@ -1,5 +1,5 @@
 import catalog from '../data/data-catalog.json' with {type: 'json'}
-import helper from '../data/helper-release.json' with {type: 'json'}
+import {offeredHelper} from '../server/helper-offer.mjs'
 import {latestAddon} from '../server/player-steps.mjs'
 
 // Where the addon is listed.
@@ -15,7 +15,7 @@ export const dataDescription = [
 ]
 
 export function versions(zh) {
-  return zh ? `最新版 · 客户端 ${helper.version} · 插件 ${latestAddon}` : `Latest · Desktop app ${helper.version} · Addon ${latestAddon}`
+  return zh ? `最新版 · 客户端 ${offeredHelper} · 插件 ${latestAddon}` : `Latest · Desktop app ${offeredHelper} · Addon ${latestAddon}`
 }
 
 export function dataBody(zh) {

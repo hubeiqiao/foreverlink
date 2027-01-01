@@ -4,6 +4,7 @@
 import {pages, llms, llmsFull, SITE, CLOUD, ICON_CDN, REPO, DOWNLOAD_START, scriptsFor} from './pages.mjs'
 import {answerPages} from './answers.mjs'
 import {appcast, newer, numeric, signedXml, updateFiles} from './appcast.mjs'
+import {withheldTags} from '../server/helper-offer.mjs'
 import {privacyZh} from './privacy-zh.mjs'
 
 const html = {...pages, '/zh/privacy': privacyZh}
@@ -209,6 +210,7 @@ async function updateFeed(request, upstream, platform, current) {
   if (!Array.isArray(entries)) return refuse()
   const release = entries.find(r => r && !r.draft && !r.prerelease)
   const tag = release?.tag_name, assets = release?.assets
+  if (withheldTags[platform]?.includes(tag)) return refuse()
   if (!release?.immutable || typeof tag !== 'string' || !tag.startsWith('v') || !numeric.test(tag.slice(1)) || !Array.isArray(assets)) return refuse()
   const meta = assets.find(a => a?.name === manifestName && a.state === 'uploaded')
   if (!meta || !Number.isSafeInteger(meta.size) || meta.size < 1 || meta.size > 4096) return refuse()
@@ -254,6 +256,7 @@ async function download(request, upstream, path, requestedTag, known) {
   }
   const name = assetRoutes[path]
   for (const {tag, assets} of candidates) {
+    if (name === updateFiles.windows && !requestedTag && withheldTags.windows.includes(tag)) continue
     if (!Object.hasOwn(assets, name)) continue
     const {size, sha256} = assets[name]
     const file = await upstreamFile(upstream, tagAsset(tag, name), 31536000, undefined, request.method)

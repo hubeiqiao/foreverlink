@@ -17,6 +17,7 @@ import {join, resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {Miniflare, convertV4MiniflareOptions} from 'miniflare'
 import demo from '../demo/character.json' with {type: 'json'}
+import {offeredHelper} from '../server/helper-offer.mjs'
 import helperRelease from '../data/helper-release.json' with {type: 'json'}
 import explorationCatalog from '../data/exploration.json' with {type: 'json'}
 import {checkFormReturn, continuation} from './oauth-redirect.mjs'
@@ -688,7 +689,7 @@ await test('owner home summary is bounded, read-only and separate from app acces
   assert.deepEqual(empty.readers, [])
   const versions = await f.request(path + '?versions=1', {headers: auth(owner.upload_token)})
   assert.deepEqual(await versions.json(), {latest_helper: empty.latest_helper, latest_addon: empty.latest_addon})
-  assert.equal(empty.latest_helper, helperRelease.version)
+  assert.equal(empty.latest_helper, offeredHelper)
   assert.equal(empty.latest_addon, (await readFile(join(project, 'addon/ForeverLink/ForeverLink.toc'), 'utf8')).match(/^## Version: (\S+)/m)[1])
   const link = async callback => f.link(owner, await (await f.register(callback)).json())
   const tokens = await link(callbacks[0])

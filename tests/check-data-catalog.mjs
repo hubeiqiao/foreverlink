@@ -8,7 +8,7 @@ import {projectLive} from '../server/live-schema.mjs'
 import {addons as hints} from '../server/addon-hints.mjs'
 import {feedStatus} from '../server/live-tools.mjs'
 import {latestAddon, procedure} from '../server/player-steps.mjs'
-import helper from '../data/helper-release.json' with {type: 'json'}
+import {offeredHelper} from '../server/helper-offer.mjs'
 
 const read = path => readFileSync(new URL('../' + path, import.meta.url), 'utf8')
 const addon = read('addon/ForeverLink/ForeverLink.toc').match(/^## Version: (\S+)/m)[1]
@@ -96,15 +96,15 @@ const ask = (view, live, lang = 'en') => {
 test('status and sources give one localized manual update, with independent release numbers', () => {
   assert.equal(latestAddon, addon)
   for (const view of ['status', 'sources']) for (const lang of ['en', 'zh']) {
-    for (const [h, a] of [[helper.version, addon], ['0.4.999', '0.4.999'], [undefined, undefined], ['bad', 'bad']])
+    for (const [h, a] of [[offeredHelper, addon], ['0.4.999', '0.4.999'], [undefined, undefined], ['bad', 'bad']])
       assert.equal(ask(view, state(h, a), lang).feed.say, undefined)
     for (const [h, a] of [['0.4.9', addon], ['0.4.72', undefined], ['0.4.70', '0.4.70']]) {
       const {feed} = ask(view, state(h, a), lang)
-      assert.ok(feed.say?.includes(helper.version))
+      assert.ok(feed.say?.includes(offeredHelper))
       assert.match(feed.say, /Windows.*ForeverLinkSetup.exe.*Mac.*download\/mac\/start/)
       assert.match(feed.say, lang === 'zh' ? /客户端.*更新/ : /helper.*Update/)
     }
-    const {feed} = ask(view, state(helper.version, '0.4.73'), lang)
+    const {feed} = ask(view, state(offeredHelper, '0.4.73'), lang)
     assert.ok(feed.say.includes(addon))
     assert.match(feed.say, lang === 'zh' ? /插件.*CurseForge.*更新/ : /addon.*CurseForge.*Update/)
     assert.doesNotMatch(feed.say, /helper|客户端|download\/mac/)
@@ -113,7 +113,7 @@ test('status and sources give one localized manual update, with independent rele
 test('freshness keeps its timestamp and routine updates stay out of gameplay', () => {
   const live = state('0.4.72', addon)
   const feed = feedStatus(live, live.characters.fixture, now)
-  assert.ok(feed.say?.includes(helper.version))
+  assert.ok(feed.say?.includes(offeredHelper))
   assert.equal(feed.confirmedAt, new Date(now * 1000).toISOString())
   for (const view of ['detail', 'overview', 'talents', 'pvp'])
     assert.doesNotMatch(JSON.stringify(ask(view, live)), /download\/mac\/start|helper_update/)
