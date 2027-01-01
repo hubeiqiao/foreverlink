@@ -87,7 +87,7 @@ QUESTION_ALLOWLIST = {
 USES = {'en': ('sell', 'flip', 'fight', 'improve', 'wipe'), 'zh': ('sell', 'flip', 'fight', 'improve')}
 SCENARIO_HEADING = {'en': 'Try these questions', 'zh': '试试这些问题'}
 WHY = {
-    'en': 'Addons can’t go online, so the ForeverLink client passes your data to the AI. It’s open source, and you '
+    'en': 'Addons can’t go online, so the ForeverLink desktop app passes your data to the AI. It’s open source, and you '
           'can host everything yourself: see “Self-host” on wowforeverlink.com.',
     'zh': '插件不能联网，所以要靠 ForeverLink 客户端把数据交给 AI。它是开源的，你也可以全部自己部署，'
           '见 wowforeverlink.com 的「自部署」。',
@@ -239,7 +239,7 @@ class GuideTest(unittest.TestCase):
     def test_first_page_saves_the_character_or_leads_to_the_download(self):
         for locale, state, client, following in (
             ('zhCN', 'unsaved', '客户端已装好，保存角色', '还没装客户端'),
-            ('enUS', 'unsaved', 'Client installed: save character', 'Not installed'),
+            ('enUS', 'unsaved', 'App installed: save character', 'Not installed'),
             ('zhCN', 'new', '客户端已装好', '还没装客户端'),
             ('zhCN', 'unsavedhelper', '客户端已装好，保存角色', '下一步'),
         ):
@@ -474,7 +474,7 @@ class GuideTest(unittest.TestCase):
     def test_settings_registration_commands_and_localized_contents(self):
         url = 'https://mcp.wowforeverlink.com/mcp'
         for api, locale, lang, state, recording, helper in (
-            ('modern', 'enUS', 'en', 'helper', 'Addon installed and recording', 'ForeverLink client installed'),
+            ('modern', 'enUS', 'en', 'helper', 'Addon installed and recording', 'ForeverLink desktop app installed'),
             ('legacy', 'zhCN', 'zh', 'new', '插件已装好，正在记录', '继续设置：安装 ForeverLink 客户端'),
             ('modern', 'zhTW', 'zh', 'helper', '插件已装好，正在记录', 'ForeverLink 客户端已装好'),
         ):

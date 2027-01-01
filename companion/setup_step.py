@@ -13,7 +13,7 @@ STEPS = {
                     'The game hasn’t loaded ForeverLink yet. On the character screen, open AddOns and make sure ForeverLink is on.'),
         'save': ('Log in and save your character',
                  'If WoW was open during setup, quit it completely and reopen it first. '
-                 'Then click “Client installed: save character” in the ForeverLink guide, or type /reload.'),
+                 'Then click “App installed: save character” in the ForeverLink guide, or type /reload.'),
         'allow': ('Allow the connection in your AI app', ''),
         'auto': 'This page continues by itself.',
     },

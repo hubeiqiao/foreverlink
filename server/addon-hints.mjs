@@ -126,7 +126,7 @@ const visitBank = 'Open the bank on this character.' + steps('bank')
 
 const helperSetup = 'On the Mac or Windows PC where you play, install the ForeverLink helper from https://wowforeverlink.com. It also installs the addon. ' +
   'Then click Connect in your AI app and choose Approve on this computer. Log in to WoW and type /reload.' + steps('helper_install')
-const needsHelper = 'Needs the ForeverLink addon and desktop helper'
+const needsHelper = 'Needs the ForeverLink addon and desktop app'
 const armoryData = 'This connection has only public Armory data.'
 // Reads the public Armory answers in full, or that have nothing to do with the player's own game data.
 const armoryAnswers = new Set(['armory', 'official_news'])

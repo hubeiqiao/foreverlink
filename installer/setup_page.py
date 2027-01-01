@@ -178,7 +178,8 @@ class Page:
             return '<div class="letter">' + ''.join(parts) + '</div>'
 
         def line(key):
-            return f'<p>{escape(t[key])}</p>'
+            kind = ' class="why"' if key == 'why' else ''
+            return f'<p{kind}>{escape(t[key])}</p>'
 
         error = f'<p class="err" role="alert">{escape(t[self.error])}</p>' if self.error else ''
         title, body, foot = 'title', '', ''
@@ -188,7 +189,7 @@ class Page:
         elif self.screen == 'main':
             title = 'update_title' if self.installed else title
             game = escape(str(self.game)) if self.game else escape(t['choose'])
-            body = (paper(line('update_what' if self.installed else 'startup'), line('disclosure'), line('keep' if self.installed else 'offline'),
+            body = (paper(*map(line, ['update_what'] if self.installed else ['why', 'startup']), line('disclosure'), line('keep' if self.installed else 'offline'),
                           '<p class="lks">', link('data', 'data'), link('privacy', 'privacy'), '</p>')
                     + f'<div class="dir"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M3 8h10l3 4h13v15H3z"/></svg>'
                       f'<span><b>{escape(t["game_folder"])}</b><bdi>{game}</bdi></span>{button("change", cls="red s grey")}</div>'
@@ -251,7 +252,7 @@ main#setup{max-width:47rem;min-height:100%;margin:auto;padding:40px 16px 22px;di
 :lang(zh) .top h1,:lang(zh) .red{font-weight:500}:lang(zh) .top h1{font-size:2rem;letter-spacing:.04em}
 .in{padding:18px 22px 6px;display:grid;gap:16px;justify-items:center}
 .in .letter{display:block;width:100%;padding:16px 22px;font-size:1.08rem;line-height:1.35}:lang(zh) .in .letter{font-size:1.16rem;line-height:1.42}
-.in .letter p{margin:0;font-size:inherit}.in .letter p+p,.in .letter label+p,.in .letter p+label{margin-top:9px}
+.in .letter p{margin:0;font-size:inherit}.in .letter .why{font-size:1.13em}.in .letter p+p,.in .letter label+p,.in .letter p+label{margin-top:9px}
 .lks{display:flex;gap:26px}.letter .ln{color:#6b1d08;font-size:inherit}
 .ln{color:var(--gold);text-decoration:underline;text-underline-offset:4px;text-decoration-thickness:1px;font-size:1.05rem;min-height:32px}
 .ln:hover{color:#fff}.letter .ln:hover{color:#b02a08}

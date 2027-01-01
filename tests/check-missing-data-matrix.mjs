@@ -142,7 +142,7 @@ test('each state names its own cause where the assistant looks first', () => {
     ['never', 'journal', {view: 'quests'}, /No character data has arrived/],
     ['never', 'economy', {view: 'price', item: 'Silverleaf'}, /No character data has arrived/],
     ['helperNoAddon', 'economy', {view: 'wealth'}, /No character data has arrived/],
-    ['armory', 'character', {view: 'talents'}, /ForeverLink addon and desktop helper/],
+    ['armory', 'character', {view: 'talents'}, /ForeverLink addon and desktop app/],
   ]
   const wrong = rows.flatMap(([state, tool, args, cause]) => {
     const out = read(state, tool, args), text = said(out) + ' ' + JSON.stringify([out.recipes?.reason, out.damageMeterNote, out.legacy?.reason, out.ledger])

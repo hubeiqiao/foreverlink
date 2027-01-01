@@ -652,7 +652,7 @@ def catalog_panels(facts, zh, names):
             grouped[slot].append(f'<details class="record" data-row="{escape(key)}" title="{group_label}">'
                                  f'<summary class="row">{icon(image, slot)}<span><b>{name}</b>{detail}</span></summary>'
                                  f'<p>{description}</p></details>')
-    unavailable = t('The data list is unavailable in this helper.', '此客户端暂时无法显示数据清单。')
+    unavailable = t('The data list is unavailable in this version.', '此客户端暂时无法显示数据清单。')
     bar, sheets = [], []
     for key, rows in grouped.items():
         if key == 'private':
@@ -795,7 +795,7 @@ def render(facts, zh, nonce, csrf, expires, error=False):
     unknown = t('Unknown', '未知')
     versions, notices = [], []
     update = ''
-    for kind, label in [('helper', t('Helper', '客户端')), ('addon', t('Addon', '插件'))]:
+    for kind, label in [('helper', t('Desktop app', '客户端')), ('addon', t('Addon', '插件'))]:
         installed = facts.get(kind)
         latest = summary.get('latest_' + kind)
         version = f'{label} {escape(installed or unknown)}'
@@ -844,6 +844,9 @@ def render(facts, zh, nonce, csrf, expires, error=False):
         action = opener('trouble', t('Fix it', '修复'), 'red')
     elif code == 'unknown':
         action = f'<a class="red" href="/?refresh">{t("Refresh", "刷新")}</a>'
+    # A new player has not seen yet what this app is for.
+    intro = '<p>' + t('ForeverLink passes your character’s data to ChatGPT, so its answers fit your gear, bags and quests.',
+                      'ForeverLink 把你的角色数据传给 ChatGPT，它就能按你的装备、背包和任务来回答。') + '</p>' if code in ('no_ai', 'no_character') else ''
     portraits, buttons = [], []
     for index, row in enumerate(characters):
         key = str(row.get('job') or '').upper().replace(' ', '')
@@ -896,13 +899,13 @@ def render(facts, zh, nonce, csrf, expires, error=False):
                      '登录 Windows 时，「Forever MCP Companion」任务会启动 ForeverLink.exe。'),
         'macOS': t('At sign-in, macOS starts ForeverLink in the background.',
                    '登录 Mac 时，系统会在后台启动 ForeverLink。'),
-    }.get(os, t('With startup enabled, the helper starts at sign-in.', '启用自动启动后，客户端会在登录时启动。'))
+    }.get(os, t('With startup enabled, the desktop app starts at sign-in.', '启用自动启动后，客户端会在登录时启动。'))
     remove = {
         'Windows': t('Quit WoW. In Task Scheduler Library, end and delete “Forever MCP Companion”. Restart Windows, then remove the ForeverLink folder in Local AppData and the desktop shortcut.',
                      '退出游戏。在「任务计划程序库」中结束并删除「Forever MCP Companion」。重启 Windows 后，删除本地 AppData 中的 ForeverLink 文件夹和桌面快捷方式。'),
         'macOS': t('Quit WoW. In Finder, hold Option and choose Go → Library. Move LaunchAgents/local.forever-mcp.companion.plist to the Trash. Sign out and back in, then remove ForeverLink from Application Support and the desktop shortcut.',
                    '退出游戏。在访达中按住 Option，选择「前往」→「资源库」。将 LaunchAgents 中的 local.forever-mcp.companion.plist 移到废纸篓。注销并重新登录后，删除 Application Support 中的 ForeverLink 和桌面快捷方式。'),
-    }.get(os, t('Turn off ForeverLink in your startup settings and remove the helper.', '在启动设置中关闭 ForeverLink，然后移除客户端。'))
+    }.get(os, t('Turn off ForeverLink in your startup settings and remove the desktop app.', '在启动设置中关闭 ForeverLink，然后移除客户端。'))
 
     if facts.get('uninstall'):
         remove = {
@@ -916,7 +919,7 @@ def render(facts, zh, nonce, csrf, expires, error=False):
                        f'<button class="red s">{t("Remove", "卸载")}</button></form><p>')
     by_hand = '' if facts.get('uninstall') else '<p>' + t('To remove the addon, delete ForeverLink from the game’s Interface → AddOns folder.', '如需移除插件，请删除游戏目录下 Interface → AddOns 中的 ForeverLink 文件夹。') + '</p>'
     removal = f"""<details open><summary>{t('What starts at sign-in', '登录时会启动什么')}</summary>
-<p>{startup} {t('The helper stays open to sync game files and serve this page on this computer.', '客户端在后台运行，同步游戏文件，并在这台电脑上提供此页面。')}</p></details>
+<p>{startup} {t('The desktop app keeps running to sync game files and serve this page on this computer.', '客户端在后台运行，同步游戏文件，并在这台电脑上提供此页面。')}</p></details>
 <details><summary>{t('How to remove ForeverLink', '如何卸载 ForeverLink')}</summary>
 <p>{t('Removing ForeverLink keeps your cloud data and AI connections. To end them too, click the AI logo on the home page and choose Disconnect all first.', '卸载后，云端数据和 AI 连接仍会保留。想一起断开，请先在主页点 AI 图标，选择「断开全部连接」。')}</p>
 <p>{remove}</p>{by_hand}</details>"""
@@ -987,7 +990,7 @@ placeholder="{t('What went wrong, or what would you like?', '遇到了什么问�
 <div class="{' '.join(stage)}">{''.join(portraits)}
 <div class="beam"><svg viewBox="0 0 500 160" preserveAspectRatio="none" aria-hidden="true">{beam}</svg>
 <span class="pc"><svg viewBox="0 0 156 132" aria-hidden="true"><defs><linearGradient id="bz" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#f3cf86"/><stop offset=".45" stop-color="#8a6230"/><stop offset=".6" stop-color="#4a3113"/><stop offset="1" stop-color="#c99a50"/></linearGradient><radialGradient id="sc"><stop stop-color="#17444a"/><stop offset="1" stop-color="#050d10"/></radialGradient></defs><path d="M62 100h32l6 20H56zM40 118h76l8 12H32z" fill="url(#bz)" stroke="#0a0603" stroke-width="2.500"/><rect x="3" y="3" width="150" height="98" rx="8" fill="url(#bz)" stroke="#0a0603" stroke-width="3"/><rect x="13" y="12" width="130" height="80" rx="4" fill="url(#sc)" stroke="#0a0603" stroke-width="2.500"/><path d="M8 3l5 5-5 5-5-5zM148 3l5 5-5 5-5-5z" fill="#48cfc4" stroke="#f3d08a"/></svg>{chain}</span></div>{gate}
-<div class="say"><span class="from">{t('This computer', '这台电脑')}</span><h1 role="status">{title}</h1>{action}</div>
+<div class="say"><span class="from">{t('This computer', '这台电脑')}</span><h1 role="status">{title}</h1>{intro}{action}</div>
 {roster}</div><div class="barx{'' if characters else ' off'}">{bar}</div></div>
 <nav class="tabs"><a class="on" href="/?refresh" aria-current="page" title="{refresh}">{t('Home', '主页')}</a>
 {opener('addons', t('Addons', '插件'), 'tab')}{opener('help', t('Help', '帮助'), 'tab')}{'' if facts.get('deleted') else language_menu(zh)}</nav>
@@ -1204,6 +1207,7 @@ CSS = THEME + r"""/* bronze window */
 .r{stroke:#fff;stroke-width:6;stroke-dasharray:30 470;animation:r 2.6s linear infinite;filter:drop-shadow(0 0 5px #fff)}@keyframes r{from{stroke-dashoffset:500}to{stroke-dashoffset:0}}
 .say{position:absolute;z-index:2;left:34%;width:28%;top:232px;display:grid;justify-items:center;gap:4px;text-align:center}
 .say .red{margin-top:16px}
+.say p{margin:4px 0 0;font-size:1rem;line-height:1.4;color:#e6dcc4;text-shadow:0 1px 3px #000,0 0 10px #000;text-wrap:balance}
 .say h1{margin:0;font:800 1.6rem/1.15 var(--h);color:#fff1c9;text-shadow:0 2px 3px #000,0 0 16px #000;text-wrap:balance}
 .pc{position:absolute;left:43.500%;top:50%;width:156px;margin:-66px -78px;filter:drop-shadow(0 10px 14px #000)}
 .pc svg{display:block;width:100%;height:auto;overflow:visible}
@@ -1270,7 +1274,7 @@ dialog{outline:0!important;color:var(--ink);width:min(47rem,calc(100vw - 20px));
 .roster button+button:before{content:"";position:absolute;left:10px;right:10px;top:0;height:1px;background:linear-gradient(90deg,transparent,rgba(199,154,85,.32),transparent)}
 .roster .avatar{width:46px;height:46px;border-radius:5px;box-shadow:0 0 0 2px #0a0603,0 0 0 3px #8a6230;flex:none}
 .roster b{display:block;font:700 1.08rem/1.25 var(--h);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:190px;text-shadow:0 1px 2px #000}
-.roster b.full{font-size:.93rem;line-height:1.45}
+.roster b.full{font-size:.93rem;line-height:1.15;white-space:normal;overflow-wrap:anywhere}
 .roster small{display:block;font-size:1rem;line-height:1.2;color:#cfc4ab}
 .roster button:hover{background:rgba(255,210,74,.07)}
 .roster.long button{height:61px}

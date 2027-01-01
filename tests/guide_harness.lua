@@ -202,11 +202,11 @@ if api == "status" then
   assert(home.character.text == character and home.addon.text:find("0.9.99", 1, true))
   assert(state == "addonupdated" or home.detail.text:find("ForeverLink Pairing", 1, true))
   if state == "legacy" then
-    assert(home.client.text == (zh and "客户端已安装" or "Helper installed"))
+    assert(home.client.text == (zh and "客户端已安装" or "Desktop app installed"))
   elseif state == "addonupdated" then
     -- The update emptied Helper.lua. Two logins say how to check, the third says that it is gone.
     assert(ForeverLinkGuideText().installed)
-    assert(home.head.text:find("/reload", 1, true) and not home.client.text:find(zh and "未检测到" or "Not detected"))
+    assert(home.head.text:find("/reload", 1, true) and not home.client.text:find(zh and "未检测到" or "not found"))
     login()
     assert(ForeverLinkGuideText().installed)
     login()
@@ -216,7 +216,7 @@ if api == "status" then
     ForeverLinkHelper = nil
     assert(ForeverLinkGuideText().installed)
   elseif state == "missing" then
-    assert(home.client.text:find(zh and "未检测到" or "Not detected"))
+    assert(home.client.text:find(zh and "未检测到" or "not found"))
   else
     assert(home.client.text:find("1.9.2", 1, true))
   end
