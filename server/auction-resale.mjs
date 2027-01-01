@@ -143,6 +143,7 @@ export function sameHouseResale({items, own, reserved = new Set(), quotes, asses
     if (changedOn(item)) return reject('official_change')
     const {quote, liquidity} = assess(item, q)
     const {salesPerDay, salesBasis, marketSalesPerDay, pace} = liquidity
+    const houseWarning = q.warnings?.includes('house_unknown') && 'house_unknown'
     if (!(salesPerDay > 0) || !EVIDENCE_WEIGHT[salesBasis]) return reject('no_sales_evidence')
     if (Math.max(marketSalesPerDay ?? 0, salesBasis === 'own_sales' ? salesPerDay : 0) < MIN_SALES_PER_DAY) {
       // Buying one cheap unit only creates a trade if it clears that entire level.
@@ -172,7 +173,7 @@ export function sameHouseResale({items, own, reserved = new Set(), quotes, asses
       const supported = earlier.map(r => r[1]).sort((a, b) => b - a)[2]
       const candidate = {item, house, low, levels, demand, deposit, salesPerDay, window: view.window, itemBudget: itemLimit(cash), vendorBuy,
         normal: Math.min(normal, supported), lowWeek: weekLow(view, now),
-        check: [pace === 'region_best_case' && pace, 'recheck_price'].filter(Boolean).join(', ')}
+        check: [houseWarning, pace === 'region_best_case' && pace, 'recheck_price'].filter(Boolean).join(', ')}
       const {best, code} = sizeBulk(candidate, cash)
       if (!best) {
         if (code === 'over_budget') batch?.limit('budget')
@@ -187,7 +188,7 @@ export function sameHouseResale({items, own, reserved = new Set(), quotes, asses
       active: liquidity.shareBasis === 'active_seller',
       watchFloor: Math.max(dailyLows && falling ? recent[2] : 1,
         levels[0][1] <= 2 && levels.length > 1 ? Math.floor(levels[1][0] / 2) + 1 : 1),
-      vendor: facts[item]?.sellObserved ? facts[item].sell : 0, check: [pace === 'region_best_case' && pace, recheck && 'recheck_price'].filter(Boolean).join(', ') || 'passes'}
+      vendor: facts[item]?.sellObserved ? facts[item].sell : 0, check: [houseWarning, pace === 'region_best_case' && pace, recheck && 'recheck_price'].filter(Boolean).join(', ') || 'passes'}
     const {best, watchAt} = sizeLot(candidate, cash)
     if (!best) {
       const loss = lotTiming(1, salesPerDay, deposit).lostDeposits

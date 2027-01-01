@@ -116,8 +116,10 @@ export function crossHouseFlips({items, quotes, assess, facts, cash, regionPerDa
     const warnings = [quote.depositCopper == null && 'unknown_deposit', stats.medianCopper == null && 'no_week_of_prices',
       thin && stats.previousCopper == null && 'thin_selling_house', vendorCheaper && 'vendor_may_be_cheaper',
       liquidity.pace === 'region_best_case' && 'region_best_case', stats.volatile && 'volatile', cash == null && 'gold_unknown'].filter(Boolean).map(code => ({code, item, house: sellHouse}))
+    for (const q of [buy, sell]) if (q.warnings?.includes('house_unknown'))
+      warnings.push({code: 'house_unknown', item, house: q.house})
     const saleCutCopper = Math.floor(sellPrice * cut / 100)
-    const view = q => ({copper: q.copper, lowest: q.low, house: q.house, kind: 'lowest', totalUnits: q.totalUnits, source: q.source, seen: q.seen, ageSeconds: q.ageSeconds})
+    const view = q => ({copper: q.copper, lowest: q.low, house: q.house, kind: 'lowest', totalUnits: q.totalUnits, source: q.source, seen: q.seen, ...(q.depthAsOf && {depthAsOf: q.depthAsOf}), ageSeconds: q.ageSeconds})
     passed.push({row: {...(demand ? {batchDemand: demand, ...(trial.gap && {recheck: true})} : {}), item, name: name(item), direction: buyHouse + '_to_' + sellHouse, buyHouse, sellHouse, buyPrice: buy.copper, sellPrice,
       saleCutPercent: cut, saleCutCopper, profitEach: sellPrice - saleCutCopper - buy.copper, ...order,
       depositCopper: quote.depositCopper, deposit: auctionDeposit(facts[item]?.sell, sellHouse, 1, buy.copper),

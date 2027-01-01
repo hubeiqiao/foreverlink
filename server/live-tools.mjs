@@ -31,7 +31,7 @@ import {currencyVendors} from './vendors.mjs'
 import {auctionBids, completedSummary, lockoutDetails, newerCounts, questDetails} from './journals.mjs'
 import {legacyChallengeProgress} from './legacy-challenges.mjs'
 import {auctionDeposit, depositNote, saleCutPercent} from './auction-deposits.mjs'
-import {DELIVERY_DELAY, outcomeAt, attributeResults, atRecentPrice, dailyDrops, expectedSales, listingUnitPrice, openListings, ownOutcomes, recentChange, round2, salesPace, UNCOUNTED_DAILY_CAP, weekStats} from './auction-economics.mjs'
+import {HAND_SCAN_SECONDS, DELIVERY_DELAY, outcomeAt, attributeResults, atRecentPrice, dailyDrops, expectedSales, listingUnitPrice, openListings, ownOutcomes, recentChange, round2, salesPace, UNCOUNTED_DAILY_CAP, weekStats} from './auction-economics.mjs'
 import {dailySeries, depthPrice, market as houseMarket, masterChef, newestQuotes, ownObservation, priceSources, publicPrice, sellRecommendations, weeklyOutcomes} from './sell-recommendations.mjs'
 import {canTrade, cooldownKey, craftLimit} from './feasibility.mjs'
 import {spellEstimates} from './spell-damage.mjs'
@@ -894,6 +894,32 @@ function houseUnknownPrices(c, snapshot, snapChar, now, wanted = null) {
   return book
 }
 
+// A later minimum can confirm the last hand scan, but cannot renew its quantities.
+// Compare to the actual low before bait filtering or the purchase percentile.
+const MINIMUM_TOLERANCE_PERCENT = 10
+function depthForMinimum(scan, read) {
+  if (!scan || scan.kind !== 'lowest' || scan.estimate || scan.ageSeconds == null ||
+      scan.ageSeconds > HAND_SCAN_SECONDS || !(scan.totalUnits > 0) ||
+      Math.abs(read.copper - scan.lowest) * 100 > scan.lowest * MINIMUM_TOLERANCE_PERCENT) return minimumDepth
+  const levels = scan.depth?.length ? scan.depth : [[scan.lowest, scan.unitsAtLowest]]
+  if (levels[0][0] !== scan.lowest) return minimumDepth
+  // An increase can cross several price levels. Combine them at the new
+  // floor so the cart never pays less than the low or counts a unit twice.
+  const depth = []
+  let counted = 0
+  for (const [price, units] of levels) {
+    if (!(price > 0 && Number.isSafeInteger(units) && units > 0)) return minimumDepth
+    counted += units
+    if (counted > scan.totalUnits) return minimumDepth
+    const cost = price === scan.lowest ? read.copper : Math.max(price, read.copper)
+    if (depth.length && cost < depth.at(-1)[0]) return minimumDepth
+    if (depth.at(-1)?.[0] === cost) depth.at(-1)[1] += units
+    else depth.push([cost, units])
+  }
+  return {depth, lowest: read.copper, unitsAtLowest: depth[0][1], totalUnits: scan.totalUnits,
+    depthAsOf: scan.seen, depthHouse: scan.house, ageSeconds: scan.ageSeconds}
+}
+
 // One quote per item. The newest observation wins: addon reads carry only a UTC day, so they beat
 // the newest full scan only from a later day. An item the newest full scan did not list keeps its older
 // price as kind 'last_seen' (stale, not current): it was not on sale when that scan ran.
@@ -902,7 +928,7 @@ export function priceBook(c, snapshot, snapChar, now, house = 'faction', wanted 
   const scanAt = newest?.at > 0 ? newest.at : null
   const book = scanPrices(newest, house, now)
   // Historical analysis needs the actual scan. Keep winning dated minima
-  // separately so ranking cannot inherit old quantities or change the scan time.
+  // separately so current pricing never changes the historical book.
   if (scans) {
     scans.books[house] = {...book}
     scans.reads ??= {}
@@ -914,7 +940,10 @@ export function priceBook(c, snapshot, snapChar, now, house = 'faction', wanted 
   const tagged = sec?.data?.market === house ? auctionatorBook(sec, house, now) : {}
   const unknown = house === 'faction' ? houseUnknownPrices(c, snapshot, snapChar, now, wanted) : {}
   const dayNumber = p => p?.day ? dayOf(Date.parse(p.day) / 1000) : null
-  for (const id of new Set(wanted ?? [...Object.keys(book), ...Object.keys(tagged), ...Object.keys(unknown)])) {
+  // Recipe IDs are numbers and object keys are strings. Reconcile each item
+  // once so the merged quote can never become its own source of depth.
+  const ids = wanted ? wanted.map(String) : [...Object.keys(book), ...Object.keys(tagged), ...Object.keys(unknown)]
+  for (const id of new Set(ids)) {
     const scan = book[id], local = tagged[id], fallback = house === 'faction' ? unknown[id] : undefined
     let pick = scan
     for (const read of [local, fallback]) {
@@ -934,7 +963,7 @@ export function priceBook(c, snapshot, snapChar, now, house = 'faction', wanted 
     const minimum = !missing && pick !== scan && !!pick.day
     const stale = missing || pick.ageDays == null || pick.ageDays > STALE_PRICE_DAYS
     const date = seen ? seen.slice(0, 10) : 'an unknown date'
-    book[id] = {...pick, ...(minimum && minimumDepth),
+    book[id] = {...pick, ...(minimum && depthForMinimum(scan, pick)),
       ...(missing ? {kind: 'last_seen', lastSeenKind: pick.kind} : {}), ...(absent ? {notInNewestScan: iso(scanAt)} : {}),
       seen, comparison: disagreement ? 'source_disagreement' : undefined,
       reference: scan?.reference ?? null, current: !missing, stale,
@@ -976,7 +1005,9 @@ function warnings(item, p, need = 1, resale = true) {
   if (p.kind === 'reference') codes.push('reference_only')
   if (p.notInNewestScan && !p.missingDepth) codes.push('not_in_newest_scan')
   if (p.house === unknownHouse) codes.push('house_unknown')
-  if (p.missingDepth ? p.stale : p.kind === 'last_seen' || (resale && (p.ageSeconds == null || p.ageSeconds > 3600))) codes.push('stale_price')
+  const recheck = resale && (p.ageSeconds == null || p.ageSeconds > 3600)
+  if (p.missingDepth ? p.stale : p.kind === 'last_seen' || recheck)
+    codes.push(p.depthAsOf ? 'stale_depth' : 'stale_price')
   if (p.unitsAtLowest != null && p.unitsAtLowest < need) codes.push('insufficient_at_lowest')
   if (p.missingDepth || (p.kind === 'lowest' && p.unitsAtLowest == null && need > 1)) codes.push('unknown_depth')
   return codes.filter(Boolean).map(code => ({code, item, house: p.house}))
@@ -2140,7 +2171,7 @@ function vendorFlips(live, snapshot, args, now, db, reference, news, context) {
         sellPrice: vendorSellEach, ...(sellObserved ? {vendorObserved:true} : {}), ...(sellStamp ? {vendorSource:sellStamp} : {}), saleCutPercent: 0, saleCutCopper: 0, depositCopper: 0,
         auctionEach: p.copper, kind: p.kind, house: p.house, vendorSellEach,
         profitEach: vendorSellEach - p.copper, unitsAtLowest: p.unitsAtLowest ?? null, source: p.source,
-        seen: p.seen ?? p.day, warnings: flags, recommendBuy: flags.length === 0})
+        seen: p.seen ?? p.day, ...(p.depthAsOf && {depthAsOf: p.depthAsOf}), warnings: flags, recommendBuy: flags.length === 0})
     }
     return {fullScanAt: iso(fullScan(c, snapshot, snapChar, house)?.at), itemsCompared: keys.size, found: items.length,
       ...(gone ? {goneSinceScan: gone} : {}), items: rank(items)}
@@ -2165,7 +2196,7 @@ function vendorFlips(live, snapshot, args, now, db, reference, news, context) {
     const prior = (scan && (!older || older.estimate)) && priorBooks[house]?.[item]
     const publicLevels = trusted && market.depth?.[item]
     const publicBook = publicLevels?.length && quote?.estimate && publicPrice(market, item, nowMs)
-    const listing = prior?.unitsAtLowest > 0 ? prior : scan
+    const listing = quote?.depthAsOf ? books[house][item] : prior?.unitsAtLowest > 0 ? prior : scan
     const levels = listing?.depth?.length ? listing.depth : listing?.unitsAtLowest > 0 ? [[listing.copper, listing.unitsAtLowest]] : []
     const view = {quote, older, assumed, levels, ...(prior && {prior: depthPrice(prior, house)}),
       scanKind: scan?.estimate ? 'quick_scan' : scan?.kind, gear: !!db?.gear?.items?.[item],
@@ -2181,7 +2212,7 @@ function vendorFlips(live, snapshot, args, now, db, reference, news, context) {
   }
   const assessed = new Map()
   const assess = (item, quote) => {
-    const key = quote.house + item
+    const key = (quote.depthHouse ?? quote.house) + item
     if (!assessed.has(key)) assessed.set(key, houseMarket(item, quote, own, facts[item]?.sell, c?.sections?.auctionResults, reference?.soldPerDay(item, true)))
     return assessed.get(key)
   }
@@ -2527,7 +2558,7 @@ const boundPlace = (x, ...namers) => LOCATION_BOUND.find(b => b.ids.includes(x.i
   b.names.includes(x.name) || namers.some(name => b.names.includes(name(x))))
 
 // Every hourly price and first sale carries these. They ask for a second look and do not make a craft unprofitable.
-const ordinaryWarnings = new Set(['stale_price', 'sell_through_unknown', 'sell_through_low', 'insufficient_at_lowest', 'unknown_depth'])
+const ordinaryWarnings = new Set(['stale_price', 'stale_depth', 'sell_through_unknown', 'sell_through_low', 'insufficient_at_lowest', 'unknown_depth'])
 const RANKS = {
   turnover: p => p.profitPerDayCopper == null ? null : p.profitPerDayCopper * (p.orderWeight ?? 1),
   profit: p => p.copper?.bestProfitBuyingAll,
@@ -2626,6 +2657,7 @@ function compactCraftCost({x, r, recipe, zh, qty, limit, makes, onlyAt, mats, in
   const observePrice = (item, price, count) => {
     if (price.newerPrice) newerPrices.set(item, {item, ...price.newerPrice})
     observe(price.source, price.seen ?? price.day ?? null)
+    if (price.depthAsOf) observe(fullSource, price.depthAsOf)
     for (const {code} of warnings(item, price, count, false)) flags.add(code)
     if (price.stale) flags.add('stale_price')
   }
@@ -2797,8 +2829,10 @@ function craftPlan(live, snapshot, args, now, db, reference, news, context) {
   const profTerm = profOf(c, String(args.profession || '').trim()).toLowerCase()
   const recommend = craftReportRequested(args)
   const scans = leveling ? null : {books: {}, scanAt: {}}
-  const book = priceBook(c, snapshot, snapChar, now, 'faction', wanted, scans)
-  const nbook = leveling ? null : priceBook(c, snapshot, snapChar, now, 'neutral', wanted, scans)
+  const quoteItems = [...wanted]
+  if (!leveling) for (const capture of [bags, bank, mail]) if (capture) quoteItems.push(...capture.counts.keys())
+  const book = priceBook(c, snapshot, snapChar, now, 'faction', quoteItems, scans)
+  const nbook = leveling ? null : priceBook(c, snapshot, snapChar, now, 'neutral', quoteItems, scans)
   const facts = vendorFacts(c, snapChar, snapshot)
   const names = itemNames(c, snapChar, args, null, {...snapshot?.auctionItems?.itemNames, ...(zh(args) ? snapshot?.auctionItems?.itemNamesZh : {})})
   const itemName = item => zh(args) ? names[item] : englishItem(db, item, names[item], snapshot?.auctionItems?.itemNamesZh?.[item])

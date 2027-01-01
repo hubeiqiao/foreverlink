@@ -701,10 +701,12 @@ function priceNow(d, live, args, now, db, reference, scanRecord) {
   }
   const quotes = h => Object.fromEntries(['faction', 'neutral'].map(house => {
     const latest = h.series?.[house]?.latest, newer = h.series?.[house]?.quote
-    // An addon read of a later day carries no quantities, but it is the newer price of this house.
-    if (newer?.missingDepth) return [house,
-      {copper: newer.copper, kind: newer.kind, house: newer.house, missingDepth: true, stale: newer.stale, unitsAtLowest: null, totalUnits: null, src: newer.source, as_of: newer.day,
-        why: (args.lang === 'zh' ? '各档数量未知，请先核对拍卖行和在售数量。' :
+    if (newer?.day && (newer.missingDepth || newer.depthAsOf)) return [house,
+      {copper: newer.copper, kind: newer.kind, house: newer.house, stale: newer.stale,
+        ...(newer.depthAsOf ? {depthAsOf: newer.depthAsOf} : {missingDepth: true}),
+        unitsAtLowest: newer.unitsAtLowest, totalUnits: newer.totalUnits, src: newer.source, as_of: newer.day,
+        why: newer.depthAsOf ? (args.lang === 'zh' ? '最低价已更新，各档数量来自上次扫描。' :
+          'The low was updated. Quantities come from the last full scan.') : (args.lang === 'zh' ? '各档数量未知，请先核对拍卖行和在售数量。' :
           'Quantities at each price are unknown. Verify the house and supply first.') + steps('auction_scan:' + house),
         ...(latest ? {lastFullScan: {copper: latest.copper, kind: latest.kind, totalUnits: latest.totalUnits ?? null, src: latest.source, as_of: latest.seen ?? null}} : {})}]
     return [house, latest ? {copper: latest.copper, kind: latest.kind, unitsAtLowest: latest.unitsAtLowest ?? null,

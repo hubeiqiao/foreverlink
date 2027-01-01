@@ -4,6 +4,8 @@
 import {saleCutPercent} from './auction-deposits.mjs'
 
 const DAY = 86_400
+// Hand scans need a recheck after twelve hours, even if the low was read again.
+export const HAND_SCAN_SECONDS = 12 * 3600
 export const DELIVERY_DELAY = 3600
 const BURST_SECONDS = 5 * 60
 
