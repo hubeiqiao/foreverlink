@@ -103,7 +103,7 @@ h1 { margin: 0; font: 700 clamp(2rem, 4.2vw, 3.75rem)/1.08 var(--display); lette
 .download-links a:hover, .download-retry:hover { color: var(--gold-hi); text-decoration: underline; text-underline-offset: .2em; }
 .download-links a:active, .download-retry:active { scale: .96; }
 .addon-link { display: inline-flex; align-items: center; gap: 8px; min-height: var(--hit); margin-top: 4px; color: var(--gold-hi); font-weight: 600; font-size: .9375rem; text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: .24em; transition-property: color, scale; transition-duration: .15s; }
-.hero-links { display: flex; flex-wrap: wrap; gap: 0 24px; }
+.hero-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 24px; margin-top: 20px; }
 .addon-link:hover { color: #fff4d9; text-decoration-color: currentColor; }
 .addon-link:active { scale: .96; }
 .addon-link svg { width: 18px; height: 18px; }
@@ -165,6 +165,7 @@ h1 { margin: 0; font: 700 clamp(2rem, 4.2vw, 3.75rem)/1.08 var(--display); lette
 .smartscreen-art img { display: block; width: 154%; height: auto; }
 .download-page .copy-value { align-items: center; padding: 8px 12px; }
 .download-page .copy-value > pre { white-space: pre; overflow-x: auto; overflow-wrap: normal; word-break: normal; scrollbar-width: thin; scrollbar-color: var(--frame) transparent; }
+.download-more { display: grid; gap: 12px; padding-top: 16px; border-top: 1px solid var(--hair); font-size: 1rem; color: var(--soft); }
 .download-finish { display: grid; justify-items: start; gap: 12px; padding-top: 16px; border-top: 1px solid var(--hair); }
 
 /* Buttons */
@@ -235,7 +236,7 @@ h1 { margin: 0; font: 700 clamp(2rem, 4.2vw, 3.75rem)/1.08 var(--display); lette
 .hero-video { justify-self: end; width: 100%; aspect-ratio: 4 / 5; }
 
 /* Quest strip */
-.journey { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(16px, 2vw, 32px); position: relative; margin-top: -40px; }
+.journey { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: clamp(16px, 2vw, 32px); position: relative; margin-top: -40px; }
 .journey li { position: relative; }
 .journey a { display: flex; flex-direction: column; padding: 7px; height: 100%; text-decoration: none; transition: filter .2s; }
 .journey a:hover { filter: brightness(1.1); }
@@ -247,6 +248,8 @@ h1 { margin: 0; font: 700 clamp(2rem, 4.2vw, 3.75rem)/1.08 var(--display); lette
 .scene-download:has(img[src*="/download-"]) { background: white; }
 .scene-download img[src*="/download-"] { width: 179%; top: 67%; clip-path: inset(15% 0 36%); }
 .scene-chatgpt img { width: 100%; }
+.scene-login { display: grid; place-items: center; padding: 0 4%; background: radial-gradient(ellipse at 50% 0%, #2a2017, #0d0b09 80%); }
+.game-button { justify-self: center; padding: 9px 14px; border-radius: 4px; color: #ffd76a; font: 700 .9375rem/1.25 var(--display); text-align: center; text-wrap: balance; background: linear-gradient(#8f1d12, #5a0d07); box-shadow: inset 0 0 0 1px #c98a3a, 0 2px 6px #000a; }
 .scene-ask { display: grid; align-content: center; gap: 14px; padding: 0 6%; }
 .scene-ask .question { justify-self: end; margin: 0; padding: 10px 15px; text-wrap: pretty; background: var(--paper); color: #2b1a0c; border-radius: 16px 16px 3px 16px; font-weight: 500; font-size: 1.125rem; line-height: 1.4; }
 .linked { justify-self: start; padding: 3px 12px; border: 1px solid var(--edge); border-radius: 99px; background: var(--gold-dim); color: var(--gold-hi); font-size: .9375rem; font-weight: 600; }
@@ -352,8 +355,7 @@ ${tabRules('os', ['windows', 'mac'])}
 .screen { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; align-items: center; }
 .screen + .screen { border-top: 1px solid var(--edge); padding-top: 14px; }
 .screen strong { grid-area: 1 / 1; font-weight: 500; }
-.addr, .char { font-size: .8125rem; color: var(--mute); grid-column: 1; }
-.addr { font-family: var(--mono); }
+.char { font-size: .8125rem; color: var(--mute); grid-column: 1; }
 .action-name { grid-area: 1 / 2 / 3; color: var(--gold-hi); font-weight: 600; }
 .approval img { display: block; width: 100%; height: auto; margin-top: 12px; }
 /* Small disclosures: fallback, Armory, trouble */
@@ -474,6 +476,14 @@ footer p { color: var(--mute); font-size: .8125rem; }
 .guide-intro h1 { display: block; font: 700 clamp(2rem, 4.4vw, 3rem)/1.1 var(--display); letter-spacing: -.03em; color: #fbf6ec; }
 .quiet-links a { color: var(--soft); }
 .quiet-links { display: flex; flex-wrap: wrap; gap: 0 20px; }
+.guide-why { max-width: 42rem; font-size: 1.125rem; line-height: 1.6; text-wrap: pretty; color: #f1e6cf; }
+.guide-intro .guide-why { text-align: center; }
+.download-page .guide-why { margin-top: 14px; }
+.phone-note { display: none; margin-top: 12px; padding: 12px 16px; border-radius: 8px; text-align: center; color: var(--ink); background: var(--gold-dim); box-shadow: inset 0 0 0 1px var(--edge); }
+@media (hover: none) and (pointer: coarse) { .phone-note { display: block; } }
+.step-done::before { content: "✓ "; color: var(--gold-hi); font-weight: 700; }
+#guide-others { display: grid; gap: 8px; }
+#guide-others .quiet-links { justify-content: start; }
 .guide-step { padding-top: 32px; }
 .guide-step + .guide-step { box-shadow: 0 -1px 0 var(--edge); margin-top: 24px; }
 .guide-step .ask { border-top: 0; padding-top: 0; }
@@ -514,7 +524,14 @@ footer p { color: var(--mute); font-size: .8125rem; }
 .addon-voice { width: min(100%, 15rem); margin-inline: auto; }
 
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } *, *::before, *::after { transition: none !important; animation: none !important; } }
-/* Give each screenshot at least a full phone column before switching to three across. */
+/* Four steps across leave each scene about 240 px wide. */
+@media (min-width: 1080px) {
+  .journey .save-window { gap: 4px; padding: 6px 10px 10px; }
+  .journey .game-button { padding: 7px 10px; font-size: .875rem; }
+  .scene-ask { gap: 8px; }
+  .scene-ask .question { padding: 7px 12px; font-size: 1rem; line-height: 1.3; }
+}
+/* Give each screenshot at least a full phone column before switching to four across. */
 @media (max-width: 1079px) {
   .journey { max-width: 46rem; grid-template-columns: minmax(0, 1fr); gap: 18px; }
   .journey li:not(:last-child)::after { width: 16px; left: 50%; top: 100%; transform: translate(-50%, 1px) rotate(90deg); }
@@ -554,7 +571,6 @@ footer p { color: var(--mute); font-size: .8125rem; }
   .hero-actions { margin-top: 18px; justify-items: center; }
   .hero-actions .download-primary { width: 100%; }
   .hero-video { justify-self: center; max-width: 26rem; }
-  .hero-links { justify-content: center; }
   .journey { margin-top: 0; max-width: 26rem; }
   .objective { justify-content: center; }
   .guide-map { font-size: 1rem; gap: 8px; }

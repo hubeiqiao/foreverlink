@@ -41,13 +41,13 @@ https://github.com/user-attachments/assets/9fe9014c-0eaf-4876-add5-532d7f06450b
 
 ## 试一试
 
-**为什么要单独装客户端？** 魔兽插件不能联网。插件记录的内容会由游戏写进你电脑上的文件，开源的 ForeverLink 客户端读取这些文件，把 AI 需要的部分交过去。从桌面打开它，就能看到你的角色、每类数据上次传到云端的时间、连接了哪些 AI、推荐插件和帮助。不一定要用 ForeverLink Cloud：可以全部部署在[你自己的 Cloudflare 账号](#自托管-cloudflare-设置)里（免费版就够），或者[只在自己电脑上运行](#本地客户端设置)。
+**为什么要装客户端？** 魔兽插件自己不能上网。ForeverLink 客户端负责把你的角色数据传给 ChatGPT，它才能按你的装备、背包和任务来回答。随时可以打开它，看看你的角色、数据上次更新的时间，还有连接了哪些 AI。
 
 ### ForeverLink Cloud 设置
 
 1. 下载适合这台电脑的 ForeverLink 客户端（[Windows](https://wowforeverlink.com/zh/download/windows/start) 或 [Mac](https://wowforeverlink.com/zh/download/mac/start)）。
 2. Windows 双击 **ForeverLinkSetup.exe**。Mac 打开 **ForeverLink-macos.dmg**，把 **ForeverLink** 拖进 **应用程序**，再从那里打开。安装窗口会写清楚装什么、发送什么。点 **同意并安装**，完成后点 **打开 ForeverLink**。
-3. 如果安装时魔兽世界开着，请完全退出并重开。登录要连接的角色后输入 `/reload` 保存角色。
+3. 如果安装时魔兽世界开着，请完全退出并重开。登录你想问的角色，在游戏里弹出的 ForeverLink 教程中点 **客户端已装好，保存角色**。没弹出教程？按回车，输入 `/reload`，再按回车。客户端随后会显示 **连上 AI，就可以开始问了**。
 4. 在 ChatGPT 打开 [ForeverLink 插件页](https://chatgpt.com/plugins/plugin_asdk_app_6b19c25d84688191a7457cb7cdf257aa)，点 **Connect**。ChatGPT 插件能否使用取决于你的套餐和地区。之前手动添加过 ForeverLink 的，可以继续用。
 
    在 Claude 下载 [ForeverLink-plugin.zip](https://wowforeverlink.com/download/plugin)，打开 **Customize → Plugins → Add → Upload plugin**，选中 ZIP，再打开 **ForeverLink → Connectors → Connect**。其他支持远程 MCP 的应用可添加同一服务器地址，认证选 OAuth，再点「连接」（Connect）。
@@ -56,6 +56,8 @@ https://github.com/user-attachments/assets/9fe9014c-0eaf-4876-add5-532d7f06450b
 如果批准没成功，或 AI 在另一台设备上，请在玩魔兽的电脑上双击桌面上的 **ForeverLink**（旧版叫 **ForeverLink Pairing**）。如果看到**连接其他 AI**，先点它，再点 **获取配对码**。复制配对码，然后返回授权页粘贴，点 **继续**，核对角色后点 **允许读取**。
 
 查看[网页图文教程](https://wowforeverlink.com/zh/guide)或 [ChatGPT 设置详解](docs/CHATGPT.zh-CN.md)。完成设置后，输入 `/flk` 查看角色和版本。在游戏聊天框输入 `/flk guide` 可以重看游戏内的图文教程。
+
+**工作原理和自己部署。** 插件记录的内容会由游戏写进你电脑上的文件，开源的客户端读取这些文件，把 AI 需要的部分交过去。不一定要用 ForeverLink Cloud：可以全部部署在[你自己的 Cloudflare 账号](#自托管-cloudflare-设置)里（免费版就够），或者[只在自己电脑上运行](#本地客户端设置)。
 
 ### 其他体验方式
 
@@ -328,7 +330,7 @@ ForeverLink 读的是你自己电脑上的游戏数据，国服和美服、欧�
 
 暴雪的[最终用户许可协议](https://www.blizzard.com/en-us/legal/08b946df-660a-40e4-a072-1fbde65173b1/blizzard-end-user-license-agreement)限制读取或收集平台数据的未授权软件。使用 ForeverLink 前，请先了解你所玩服务的规则。暴雪可能修改或移除本项目依赖的插件 API。
 
-暴雪没有明确批准这类读取游戏文件的客户端。它的[服务终止协议](https://www.blizzard.com/en-gb/legal/b8a1574a-8137-44ad-acf0-11c92e90b26f/null)禁止“拦截、‘挖掘’或以其他方式从游戏中或通过游戏收集信息”的第三方软件。我们的理解是，这一条针对的是读取内存或网络流量的工具，ForeverLink 两样都不读。它没有点名日志读取工具，具体如何适用由暴雪决定。使用 ForeverLink 的风险由你自己承担。如果暴雪要求这类工具停止，本项目会照办。
+暴雪没有明确批准读取游戏文件的配套应用。它的[服务终止协议](https://www.blizzard.com/en-gb/legal/b8a1574a-8137-44ad-acf0-11c92e90b26f/null)禁止“拦截、‘挖掘’或以其他方式从游戏中或通过游戏收集信息”的第三方软件。我们的理解是，这一条针对的是读取内存或网络流量的工具，ForeverLink 两样都不读。它没有点名日志读取工具，具体如何适用由暴雪决定。使用 ForeverLink 的风险由你自己承担。如果暴雪要求这类工具停止，本项目会照办。
 
 国服运营方在 [2026 年 12 月 23 日的公告](https://ds.163.com/feed/6b2b7f2587dbcb2cef22f10a/)中说明，有账号因游戏时运行第三方传输、储存数据的 App，或上传含其他玩家数据的日志而被封停。公告没有点名任何 App。ForeverLink 会传输游戏数据，没有获得运营方授权。对国服角色，它不保存其他玩家的战斗数据。
 

@@ -18,7 +18,7 @@ You can eject the disk image. Open **ForeverLink** (formerly **ForeverLink Pairi
 
 Quit WoW Forever. Open **ForeverLink**, click **Update**, review the version and notes, then approve installation and relaunch.
 
-If there is no button or it opens the [Mac download page](https://wowforeverlink.com/download/mac/start), download the newest disk image, drag **ForeverLink** to **Applications** and choose **Replace** if macOS asks. Open it from there and click **Update** if it asks. Your settings and matching AI connections stay. For just the addon, open **CurseForge → World of Warcraft → Forever → ForeverLink → Update**. Nothing updates without your click. The app and addon versions can differ.
+If there is no button or it opens the [Mac download page](https://wowforeverlink.com/download/mac/start), download the newest disk image and close the ForeverLink window. Then drag **ForeverLink** to **Applications** and choose **Replace** if macOS asks. Open it from there and click **Update** if it asks. Your settings and matching AI connections stay. For just the addon, open **CurseForge → World of Warcraft → Forever → ForeverLink → Update**. Nothing updates without your click. The app and addon versions can differ.
 
 ## Play on two computers
 
@@ -48,7 +48,7 @@ Quit WoW. Open **ForeverLink** and choose **Help → Startup and removal → How
 
 完全退出《魔兽世界：无限》。打开 **ForeverLink**，点击 **更新**，查看版本和更新说明，确认安装并重新打开客户端。
 
-如果没有这个按钮，或点击后打开了 [Mac 下载页](https://wowforeverlink.com/zh/download/mac/start)，请下载新版磁盘映像，把 **ForeverLink** 拖进 **应用程序**，系统询问时选 **替换**。再从那里打开，如果出现 **更新** 就点一下。设置和匹配的 AI 连接会保留。单独更新插件可打开 **CurseForge → World of Warcraft → Forever → ForeverLink → Update**。不点就不会更新。客户端和插件的版本可能不同。
+如果没有这个按钮，或点击后打开了 [Mac 下载页](https://wowforeverlink.com/zh/download/mac/start)，请下载新版磁盘映像，先关掉 ForeverLink 窗口，再把 **ForeverLink** 拖进 **应用程序**，系统询问时选 **替换**。再从那里打开，如果出现 **更新** 就点一下。设置和匹配的 AI 连接会保留。单独更新插件可打开 **CurseForge → World of Warcraft → Forever → ForeverLink → Update**。不点就不会更新。客户端和插件的版本可能不同。
 
 在 **系统设置 → 通用 → 登录项与扩展** 查看 ForeverLink。后台任务在登录时启动，退出后会重新启动。应用位于“应用程序”文件夹；如果你的账号不能修改它，则位于个人目录的“应用程序”文件夹。设置位于 `~/Library/Application Support/ForeverLink`，日志位于 `~/Library/Logs/forever-mcp`。插件位于 `_forever_/Interface/AddOns/ForeverLink`。如果使用共享插件目录，更改会同步到其他副本。
 

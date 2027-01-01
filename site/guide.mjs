@@ -60,7 +60,7 @@ export const chatgptSetup = {
   },
 }
 
-// The plugin film with its chapters, at the top of the guide. Times are seconds in the film.
+// The plugin film with its chapters, after the last setup step of the guide. Times are seconds in the film.
 const film = {
   en: {
     title: 'See how to <em>connect and ask</em>',
@@ -203,10 +203,10 @@ const flowCopy = {
     add: name => `${name}: <em>add ForeverLink</em>`,
     helper: (windows, mac) => `Need the desktop app? <a href="${windows}">Windows</a> · <a href="${mac}">Mac</a>`,
     approve: 'Allow <em>read access</em>',
-    approveLine: 'Check the character on your gaming computer before you approve.',
-    consent: 'In your browser',
+    approveLine: 'Two pages open, one after the other. The second one is on your own computer: check that it shows your character. You then return to your AI app automatically.',
+    consent: 'First page',
     approveButton: 'Approve on this computer',
-    helperTitle: 'In the ForeverLink desktop app',
+    helperTitle: 'Second page',
     character: 'Level 60 Hunter',
     allow: 'Allow and connect',
     stuck: 'Approval didn’t work?',
@@ -214,6 +214,7 @@ const flowCopy = {
       'Paste it on the consent page, click <strong>Continue</strong>, then <strong>Allow read access</strong>.'],
     ask: 'Ask about <em>your character</em>',
     askLine: 'Start a new chat. In ChatGPT, type <code>@</code> and pick ForeverLink.',
+    works: 'It works when the answer uses your own gear, gold or quests. ForeverLink isn’t in the list? Go back to <a href="#guide-assistant">Connect</a>.',
     pick: 'Start with one of <a href="#uses">these five questions</a>.',
   },
   zh: {
@@ -223,10 +224,10 @@ const flowCopy = {
     add: name => `${name}：<em>添加 ForeverLink</em>`,
     helper: (windows, mac) => `安装 ForeverLink 客户端：<a href="${windows}">Windows</a> · <a href="${mac}">Mac</a>`,
     approve: '允许读取<em>角色数据</em>',
-    approveLine: '在玩游戏的电脑上核对角色，确认无误再批准。',
-    consent: '浏览器授权页',
+    approveLine: '会先后打开两个页面。第二个就在你自己的电脑上，看看是不是你的角色再允许。之后会自动回到 AI 应用。',
+    consent: '第一个页面',
     approveButton: '在这台电脑上批准',
-    helperTitle: 'ForeverLink 客户端',
+    helperTitle: '第二个页面',
     character: '60 级猎人',
     allow: '允许并连接',
     stuck: '批准没成功？',
@@ -234,6 +235,7 @@ const flowCopy = {
       '把配对码填到授权页，点<strong>「继续」</strong>，再点<strong>「允许读取」</strong>。'],
     ask: '试着问问<em>你的角色</em>',
     askLine: '新开对话。用 ChatGPT 时，输入 <code>@</code> 选择 ForeverLink。豆包选「工作」模式。',
+    works: '回答里用到你自己的装备、金币或任务，就是成功了。列表里没有 ForeverLink？回到<a href="#guide-assistant">「连接」</a>这一步。',
     pick: '先从<a href="#uses">这五个问题</a>里挑一个。',
   },
 }
@@ -241,8 +243,8 @@ const flowCopy = {
 function approvalScreens(c) {
   const character = `<span class="char"><b>Demohunter</b> · ${c.character}</span>`
   return `<ol class="screens">
-    <li class="screen"><strong>${c.consent}</strong><span class="addr">mcp.wowforeverlink.com</span><span class="action-name">${c.approveButton}</span></li>
-    <li class="screen local"><strong>${c.helperTitle}</strong><span class="addr">127.0.0.1:47615</span>${character}<span class="action-name">${c.allow}</span></li>
+    <li class="screen"><strong>${c.consent}</strong><span class="action-name">${c.approveButton}</span></li>
+    <li class="screen local"><strong>${c.helperTitle}</strong>${character}<span class="action-name">${c.allow}</span></li>
   </ol>`
 }
 
@@ -264,7 +266,7 @@ const guideShot = (id, lang, alt) => {
 // The last step. The guide lists the questions right here; the home page has them near its top.
 export function askBlock(lang, {tag = 'h3', list = ''} = {}) {
   const c = flowCopy[lang]
-  return `<div class="ask"><div class="block-text"><${tag} class="block-title">${c.ask}</${tag}><p class="block-line">${c.askLine}${list ? '' : `<br>${c.pick}`}</p></div>${list}</div>`
+  return `<div class="ask"><div class="block-text"><${tag} class="block-title">${c.ask}</${tag}><p class="block-line">${c.askLine}<br>${list ? c.works : c.pick}</p></div>${list}</div>`
 }
 
 function chatShortcuts(lang) {
@@ -328,8 +330,8 @@ export function connectFlow(t, {ids, logos, appHref, mcpUrl, tag = 'h3', guide =
 const addonCopy = {
   en: {
     link: 'Get the addon',
-    title: 'The ForeverLink <em>addon</em>',
-    line: 'Works with WoW Forever only, for now.',
+    title: 'Only want <em>the addon?</em>',
+    line: 'If you installed the desktop app, you already have it and can skip this part. Works with WoW Forever only, for now.',
     get: 'Download <em>the addon</em>',
     getLine: 'Easiest: the ForeverLink desktop app installs the addon too.',
     sites: 'Or get it from an addon site. Choose the <strong>Forever</strong> game version.',
@@ -355,8 +357,8 @@ const addonCopy = {
   },
   zh: {
     link: '下载插件',
-    title: 'ForeverLink <em>插件</em>',
-    line: '目前只支持《魔兽世界：无限》。',
+    title: '只想装<em>插件？</em>',
+    line: '装过客户端的话，插件已经一起装好了，这部分可以跳过。目前只支持《魔兽世界：无限》。',
     get: '下载<em>插件</em>',
     getLine: '推荐用 ForeverLink 客户端安装，插件会一起装好。',
     sites: '也可以从插件网站下载，游戏版本选 <strong>Forever</strong>。',
@@ -426,18 +428,25 @@ export const guideCopy = {
     description: 'Install the ForeverLink desktop app, add ForeverLink to ChatGPT or Claude, and approve on the computer where you play. Your AI gets read-only access to your WoW Forever character.',
     armory: 'No install? Try the Armory',
     hosting: 'Self-host or run locally',
-    links: ['Install', 'Connect', 'Ask'],
+    links: ['Install', 'Log in', 'Connect', 'Ask'],
     os: 'Operating system',
     install: 'Install the <em>ForeverLink desktop app</em>',
-    why: 'Addons can’t go online, so the desktop app passes your character data to your AI.',
-    windows: 'Open <strong>ForeverLinkSetup.exe</strong>. If SmartScreen appears, click <strong>More info</strong> → <strong>Run anyway</strong>.',
+    why: 'WoW addons can’t go online. The ForeverLink desktop app passes your character’s data to ChatGPT, so its answers fit your gear, bags and quests.',
+    phone: 'On your phone? Open <strong>wowforeverlink.com/guide</strong> on the computer you play on.',
+    windows: 'Open <strong>ForeverLinkSetup.exe</strong> from your downloads. If Windows shows a blue warning, click <strong>More info</strong> → <strong>Run anyway</strong>.',
+    setup: ['Click <strong>Agree and install</strong>.', 'When you see <strong>ForeverLink is ready</strong>, click <strong>Open ForeverLink</strong> and leave it open.'],
+    login: 'Log in and <em>save your character</em>',
+    loginSteps: ['If WoW was open during setup, quit it completely and reopen it.', 'Log in to the character you want to ask about.', 'The ForeverLink guide opens in the game. Click <strong>App installed: save character</strong>. The screen loads once more.'],
+    loginNote: 'No guide? Press <strong>Enter</strong> to open the chat box, type <code>/reload</code> and press <strong>Enter</strong> again.',
+    loginDone: 'The ForeverLink app now says <strong>Connect your AI and start asking</strong>.',
+    save: 'App installed: save character',
+    others: 'Other ways',
     windowsButton: 'Download ForeverLinkSetup.exe',
     windowsArt: 'Windows SmartScreen highlights More info and Run anyway',
     script: 'Press <strong>⌘ Space</strong> to find Terminal. Open it, paste this command and press <strong>Return</strong>.',
     mac: 'Open <strong>ForeverLink-macos.dmg</strong>, drag ForeverLink to <strong>Applications</strong>, then open it from there.',
-    restart: 'If WoW was open during setup, quit it completely and reopen it. Then log in to the character you want to connect and type <code>/reload</code>.',
     stuck: 'Stuck?',
-    trouble: ['Character missing? Log in to the character you want to connect and type <code>/reload</code>.',
+    trouble: ['Character missing? Log in to the character you want to connect. Press <strong>Enter</strong>, type <code>/reload</code> and press <strong>Enter</strong> again.',
       'No character data? Turn on the ForeverLink connector in the chat, or type <code>/flk guide</code> in WoW.'],
     pictures: {chatgpt: 'The ForeverLink page in ChatGPT Plugins, with Connect highlighted'},
   },
@@ -447,18 +456,25 @@ export const guideCopy = {
     description: '先安装 ForeverLink 客户端，再把 ForeverLink 加到 ChatGPT、豆包等 AI 应用，最后在玩游戏的电脑上批准。AI 只能读取你的《魔兽世界：无限》角色数据。',
     armory: '暂时不想装？先用英雄榜',
     hosting: '自部署或纯本地',
-    links: ['安装', '连接', '提问'],
+    links: ['安装', '登录游戏', '连接', '提问'],
     os: '操作系统',
     install: '安装 <em>ForeverLink 客户端</em>',
-    why: '插件不能联网，要靠客户端把角色数据交给 AI。',
-    windows: '打开 <strong>ForeverLinkSetup.exe</strong>。如果弹出安全提示，点<strong>「更多信息」</strong>→<strong>「仍要运行」</strong>。',
+    why: '魔兽插件自己不能上网。ForeverLink 客户端负责把你的角色数据传给 ChatGPT，它才能按你的装备、背包和任务来回答。',
+    phone: '正在用手机看？请在玩游戏的电脑上打开 <strong>wowforeverlink.com/zh/guide</strong>。',
+    windows: '在下载文件夹里打开 <strong>ForeverLinkSetup.exe</strong>。如果出现蓝色提示，点<strong>「更多信息」</strong>→<strong>「仍要运行」</strong>。',
+    setup: ['点<strong>「同意并安装」</strong>。', '看到<strong>「装好了」</strong>，点<strong>「打开 ForeverLink」</strong>，先别关。'],
+    login: '登录游戏，<em>保存角色</em>',
+    loginSteps: ['如果安装时游戏开着，先完全退出再重开。', '登录你想问的那个角色。', '游戏里会弹出 ForeverLink 教程，点<strong>「客户端已装好，保存角色」</strong>，画面会重新加载一次。'],
+    loginNote: '没弹出教程？按<strong>回车</strong>打开聊天框，输入 <code>/reload</code>，再按<strong>回车</strong>。',
+    loginDone: 'ForeverLink 客户端会显示<strong>「连上 AI，就可以开始问了」</strong>。',
+    save: '客户端已装好，保存角色',
+    others: '其他方式',
     windowsButton: '下载 ForeverLinkSetup.exe',
     windowsArt: 'Windows 安全提示中的「更多信息」和「仍要运行」按钮',
     script: '按 <strong>⌘ 空格</strong> 搜索并打开「终端」，粘贴命令后按<strong>回车</strong>。',
     mac: '打开 <strong>ForeverLink-macos.dmg</strong>，把 ForeverLink 拖进<strong>「应用程序」</strong>，再从那里打开。',
-    restart: '如果安装时游戏开着，请完全退出再重开。然后登录要连接的角色，输入 <code>/reload</code>。',
     stuck: '卡住了？',
-    trouble: ['没找到角色？登录要连接的角色，输入 <code>/reload</code>。',
+    trouble: ['没找到角色？登录要连接的角色，按<strong>回车</strong>，输入 <code>/reload</code>，再按<strong>回车</strong>。',
       '回答里没有角色数据？在对话里启用 ForeverLink，或在游戏里输入 <code>/flk guide</code>。'],
     pictures: {
       chatgpt: 'ChatGPT 插件目录里的 ForeverLink 页面，标出 Connect（连接）按钮',
@@ -468,30 +484,42 @@ export const guideCopy = {
   },
 }
 
+// The button a new player clicks in the addon's own guide, in the game.
+export const saveScene = lang => `<span class="addon-window save-window"><strong>ForeverLink</strong><span class="game-button">${guideCopy[lang].save}</span></span>`
+
 export function guideBody(t, {ids, mcpUrl, appHref, logos, feedback, os = 'windows', addon, tile}) {
   const lang = t.lang === 'en' ? 'en' : 'zh'
   const g = guideCopy[lang]
-  const restart = `<p class="block-note">${g.restart}</p>`
+  const zh = lang === 'zh'
+  const list = steps => `<ol class="steps">${steps.map(step => `<li>${step}</li>`).join('')}</ol>`
   return `<main class="wrap guide">
   <div class="guide-intro"><h1>${g.heading}</h1>
-    <nav class="guide-map">${['install', 'guide-assistant', 'guide-ask'].map((id, i) => `<a href="#${id}">${g.links[i]}</a>`).join('')}</nav>
-    <p class="quiet-links"><a href="${lang === 'en' ? '/data' : '/zh/data'}">${lang === 'en' ? 'What ForeverLink reads' : 'ForeverLink 会读取什么'}</a><a href="#addon">${addonCopy[lang].link}</a><a href="${t.path}?source=armory#start">${g.armory}</a><a href="${t.path}#hosting">${g.hosting}</a></p></div>
-  <section class="guide-film" id="film">${filmBlock(lang)}</section>
+    <p class="guide-why">${g.why}</p>
+    <nav class="guide-map">${['install', 'guide-login', 'guide-assistant', 'guide-ask'].map((id, i) => `<a href="#${id}">${g.links[i]}</a>`).join('')}</nav></div>
+  <p class="phone-note">${g.phone}</p>
   <section class="guide-step tabs" id="install" role="group" aria-label="${g.os}">
     ${['windows', 'mac'].map(id => `<input class="sr" type="radio" name="os" id="os-${id}"${id === os ? ' checked' : ''}>`).join('')}
     <div class="tablist os"><label for="os-windows">Windows</label><label for="os-mac">Mac</label></div>
     <div class="panels">
-      <div class="panel p-windows">${block({tag: 'h2', title: g.install, line: `${g.why}<br>${g.windows}`, aside: `<a class="btn gold" href="/download/windows">${g.windowsButton}</a>${restart}`, visual: `<div class="smartscreen-art"><img src="/guide/install-${lang}.webp" width="1024" height="512" alt="${g.windowsArt}"></div>`})}</div>
-      <div class="panel p-mac">${block({tag: 'h2', title: g.install, line: `${g.why}<br>${addon.app ? g.mac : g.script}`, aside: addon.app ? `<a class="btn gold" href="${addon.downloads.mac}">${addon.labels.mac}</a>${restart}` : copyValue(lang, 'mac', macCommand, 'guide-code') + restart, visual: `<a class="release-line" href="${lang === 'en' ? '/data' : '/zh/data'}#updates">${addon.versions} · ${lang === 'en' ? 'How to update' : '如何更新'} →</a>`})}</div>
+      <div class="panel p-windows">${block({tag: 'h2', title: g.install, aside: `<a class="btn gold" href="/download/windows">${g.windowsButton}</a>${list([g.windows, ...g.setup])}`, visual: `<div class="smartscreen-art"><img src="/guide/install-${lang}.webp" width="1024" height="512" alt="${g.windowsArt}"></div>`})}</div>
+      <div class="panel p-mac">${block({tag: 'h2', title: g.install, aside: addon.app ? `<a class="btn gold" href="${addon.downloads.mac}">${addon.labels.mac}</a>${list([g.mac, ...g.setup])}` : list([g.script, ...g.setup]) + copyValue(lang, 'mac', macCommand, 'guide-code'), visual: `<a class="release-line" href="${lang === 'en' ? '/data' : '/zh/data'}#updates">${addon.versions} · ${lang === 'en' ? 'How to update' : '如何更新'} →</a>`})}</div>
     </div>
+  </section>
+  <section class="guide-step" id="guide-login">
+    ${block({tag: 'h2', title: g.login, aside: `${list(g.loginSteps)}<p class="block-note">${g.loginNote}</p><p class="step-done">${g.loginDone}</p>`, visual: `<div class="addon-art" aria-hidden="true">${saveScene(lang)}</div>`})}
   </section>
   <section class="guide-step" id="guide-assistant">
     ${connectFlow(t, {ids, logos, appHref, mcpUrl, tag: 'h2', guide: true})}
-    ${disclosure(lang === 'en' ? 'Using a different app?' : '用的是其他应用？', [otherAssistants[lang]])}
   </section>
   <section class="guide-step" id="guide-ask">
     ${askBlock(lang, {tag: 'h2', list: usesList(lang, tile)})}
     ${chatShortcuts(lang)}
+  </section>
+  <section class="guide-film" id="film">${filmBlock(lang)}</section>
+  <section class="guide-step" id="guide-others">
+    <h2 class="block-title">${g.others}</h2>
+    <p class="quiet-links"><a href="${lang === 'en' ? '/data' : '/zh/data'}">${lang === 'en' ? 'What ForeverLink reads' : 'ForeverLink 会读取什么'}</a><a href="#addon">${addonCopy[lang].link}</a><a href="${t.path}?source=armory#start">${g.armory}</a><a href="${t.path}#hosting">${g.hosting}</a></p>
+    ${disclosure(zh ? '用的是其他应用？' : 'Using a different app?', [otherAssistants[lang]])}
   </section>
   ${addonFlow(lang, {home: t.path, ...addon})}
   <section class="guide-step" id="guide-trouble">

@@ -6,7 +6,7 @@ ForeverLink 插件在你游戏时记录你自己角色的状态，ForeverLink �
 
 ## 安装
 
-**为什么要单独装客户端？** 魔兽插件不能联网。插件记录的内容会由游戏写进你电脑上的文件，开源的 ForeverLink 客户端读取这些文件，把 AI 需要的部分交过去。从桌面打开它，就能看到你的角色、每类数据上次传到云端的时间、连接了哪些 AI、推荐插件和帮助。不一定要用 ForeverLink Cloud：可以全部部署在[你自己的 Cloudflare 账号](../README.zh-CN.md#自托管-cloudflare-设置)里（免费版就够），或者[只在自己电脑上运行](../README.zh-CN.md#本地客户端设置)。
+**为什么要装客户端？** 魔兽插件自己不能上网。ForeverLink 客户端负责把你的角色数据传给 ChatGPT，它才能按你的装备、背包和任务来回答。随时可以打开它，看看你的角色、数据上次更新的时间，还有连接了哪些 AI。
 
 到 [wowforeverlink.com/zh](https://wowforeverlink.com/zh) 安装 ForeverLink 客户端，插件也会一起装好。Windows 下载并双击 [ForeverLinkSetup.exe](https://wowforeverlink.com/download/windows)。Mac 从 [Mac 下载页](https://wowforeverlink.com/zh/download/mac/start)下载，把 **ForeverLink** 拖进 **应用程序**，再从那里打开。按[图文教程](https://wowforeverlink.com/zh/guide)在 AI 应用里添加 ForeverLink 并批准连接。
 
@@ -70,6 +70,8 @@ ForeverLink 插件在你游戏时记录你自己角色的状态，ForeverLink �
 插件还会把每种记录的最新一条保存在它的 SavedVariables 里（`WTF/Account/<账号>/SavedVariables/ForeverLink.lua`，拍卖、配方和 NPC 任务另存在角色自己的文件里）。游戏只在 `/reload`、登出或退出时写 SavedVariables。ForeverLink 客户端每 5 分钟检查一次这些文件以及其他插件的保存数据。游戏关闭时，AI 助手看到的就是这些最后保存的记录。
 
 使用 ForeverLink Cloud 时，ForeverLink 客户端在你玩游戏时保持一条连接，AI 提问时才发送最新的实时数据。实时连接不可用时，服务先用上次上传的数据，ForeverLink 客户端按服务设定的间隔补传有变化的记录。保存的快照有变化时才上传。自托管模式下，ForeverLink 客户端最多每 2 秒上传一次实时状态。
+
+**工作原理和自己部署。** 插件记录的内容会由游戏写进你电脑上的文件，开源的客户端读取这些文件，把 AI 需要的部分交过去。不一定要用 ForeverLink Cloud：可以全部部署在[你自己的 Cloudflare 账号](../README.zh-CN.md#自托管-cloudflare-设置)里（免费版就够），或者[只在自己电脑上运行](../README.zh-CN.md#本地客户端设置)。
 
 ## 什么时候刷新
 

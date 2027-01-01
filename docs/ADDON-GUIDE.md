@@ -6,7 +6,7 @@ The ForeverLink addon records your own character's state while you play, so the 
 
 ## Install
 
-**Why a desktop app?** WoW addons can’t go online. The game writes what the addon records to files on your computer, and the open-source ForeverLink desktop app reads them and passes on what your AI needs. Open it from your desktop to see your characters, when each kind of data last reached ForeverLink Cloud, which AI apps are connected, useful addons and help. You don’t have to use ForeverLink Cloud: host everything yourself in [your own Cloudflare account](../README.md#self-hosted-cloudflare-setup), where the free plan is enough, or keep it [on your computer](../README.md#local-client-setup).
+**Why a desktop app?** WoW addons can’t go online. The ForeverLink desktop app passes your character’s data to ChatGPT, so its answers fit your gear, bags and quests. Open it any time to see your characters, when their data was last updated and which AI apps are connected.
 
 Get the desktop app from [wowforeverlink.com](https://wowforeverlink.com). On Windows, download and double-click [ForeverLinkSetup.exe](https://wowforeverlink.com/download/windows). On Mac, use the [Mac download page](https://wowforeverlink.com/download/mac/start), drag **ForeverLink** to **Applications** and open it from there. Setup installs both the desktop app and addon. Follow the [picture guide](https://wowforeverlink.com/guide) to add ForeverLink in your AI app and approve the connection.
 
@@ -70,6 +70,8 @@ The addon writes each record as a line in `Logs/General.log` through the game's 
 The addon also keeps the newest record of each kind in its saved variables (`WTF/Account/<account>/SavedVariables/ForeverLink.lua`, plus a per-character file for auctions, recipes and NPC quest offers). The game writes saved variables only at `/reload`, logout or exit. The desktop app checks them, and other addons' saved data, every 5 minutes. When the game is closed, assistants see these last saved records.
 
 With ForeverLink Cloud, the desktop app keeps one connection open while you play and sends the latest live data when your assistant asks. If the live connection is unavailable, the service uses the last upload while the desktop app sends changed data at the interval the service sets. Saved snapshots upload when they change. With a self-hosted Worker, the desktop app uploads live state at most once every 2 seconds.
+
+**How it works, and hosting it yourself.** The game writes what the addon records to files on your computer. The open-source desktop app reads those files and passes on what your AI needs. You don’t have to use ForeverLink Cloud: host everything in [your own Cloudflare account](../README.md#self-hosted-cloudflare-setup), where the free plan is enough, or keep it [on your computer](../README.md#local-client-setup).
 
 ## When data refreshes
 
