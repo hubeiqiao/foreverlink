@@ -7,6 +7,9 @@
 // https://maxdps.com/forever/auction-house#the-deposit-5-of-the-vendor-price-per-2-hours
 export const saleCutPercent = {faction: 5, neutral: 15}
 export const afterCut = (price, house) => price - Math.floor(price * saleCutPercent[house] / 100)
+// An untagged reagent can only be estimated on the faction route. Its
+// lower cut keeps the alternative value of selling owned materials high.
+export const reagentAfterCut = (price, house) => afterCut(price, house === 'neutral' ? 'neutral' : 'faction')
 const depositPercent = {faction: 5, neutral: 25}
 const hours = [2, 8, 24]
 export const depositNote = 'Forever rates (wowfah.com, maxdps.com). Classic assumptions unverified for Forever include the 2/8/24h schedule and deposits returned when the auction sells or lost on expiry. Estimates in copper.'

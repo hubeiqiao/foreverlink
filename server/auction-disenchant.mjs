@@ -36,7 +36,7 @@ export function disenchantScreen({enchanter, items, quotes, assess, facts, db, c
     reject(code)
     return {...screen, why: why + steps('auction_scan:faction')}
   }
-  if (!q || q.stale || view.disagreement || !(view.marketAge < AUCTION_STALE && view.summary?.[1] > 0))
+  if (!q || q.missingDepth || q.stale || view.disagreement || !(view.marketAge < AUCTION_STALE && view.summary?.[1] > 0))
     return unavailable('no_shard_quote', zh ? '请重扫阵营拍卖行，确认碎片价格。' : 'Refresh the faction scan to confirm the current shard p25.')
   const {medianCopper} = weekHistory(view.history?.daily ?? [], {now})
   const earlier = ([d, p]) => p > 0 && d >= dayOf(now) - 7 && d < dayOf(now)
@@ -61,7 +61,7 @@ export function disenchantScreen({enchanter, items, quotes, assess, facts, db, c
     for (const house of ['faction', 'neutral']) {
       const v = quotes(item, house), buy = v.quote
       if (!buy) continue
-      if (v.assumed || v.disagreement || buy.stale || buy.bait || !(buy.ageSeconds * 1000 < AUCTION_STALE && buy.low > 0)) { reject('unconfirmed_listing'); continue }
+      if (buy.missingDepth || v.assumed || v.disagreement || buy.stale || buy.bait || !(buy.ageSeconds * 1000 < AUCTION_STALE && buy.low > 0)) { reject('unconfirmed_listing'); continue }
       const levels = buy.source === PUBLIC_AUCTION_SOURCE ? v.publicLevels : !buy.estimate && v.levels
       // A minimum buyout proves one unit, never a quarter of the supply.
       const observed = levels?.[0]?.[0] === buy.low ? levels : [[buy.low, 1]]

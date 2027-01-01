@@ -172,7 +172,7 @@ test('a craft without counted sales is offered as a test, and an empty list alwa
     assert.equal(makeList.notListed?.no_turnover, undefined)
     assert.match(makeList.why, /No sales were counted/)
   }
-  const auctionator = capture({market: 'faction', prices: [101, 102, 201].map(id => ({id, min: 3000, ageDays: 0}))})
+  const auctionator = capture({market: 'faction', prices: [101, 102, 201].map(id => ({id, min: 3000}))})
   const cases = [[player({sections: {prices: auctionator}}), 'no_sell_quote'],
     [player({profession: 'Enchanting', recipes: [{id: 900, name: 'Enchant', mats: [[201, 1]]}]}), 'no_product'],
     [player({faction: [lot(101, 50, 20), lot(102, 50, 20)], sections: {auctionResults: capture({items: [{item: 101, status: 'sold', quantity: 3, house: 'faction', at: now - 86400}]})}}), 'nonpositive_margin']]
@@ -277,13 +277,18 @@ test('an addon price from a later day is never hidden behind an older full scan'
   const price = (await ask(state, 'price', {item: '101'})).houses.faction
   assert.deepEqual([price.copper, price.as_of, price.totalUnits, price.lastFullScan.copper], [20000, '2026-12-14', null, 9000])
   const out = await ask(state, 'craft_plan'), [plan] = out.plans
-  // Quantities still come from the scan, and the newer price stands beside it.
-  assert.deepEqual([plan.product.auction.copper, plan.product.auction.newerPrice.copper], [9000, 20000])
-  assert.equal(plan.reagents[0].auction.newerPrice.copper, 40)
-  const signal = out.sellRecommendations.risks[0].signals.find(s => s.reason === 'stale_scan')
-  assert.deepEqual([signal.input, signal.newerPrice.copper, signal.newerPrice.as_of], [201, 40, '2026-12-14'])
-  const [cost] = [await ask(state, 'craft_plan', {focus: 'cost', item: 101})]
-  assert.deepEqual(cost.newerPrices.map(row => [row.item, row.copper]), [[201, 40]])
+  assert.deepEqual([plan.product.auction.copper, plan.reagents[0].auction.copper, plan.reagentCostCopper], [20000, 40, 40])
+  assert.deepEqual(plan.stalePrices, [])
+  assert.ok(plan.warnings.some(w => w.code === 'unknown_depth'))
+  const [ranked] = out.sellRecommendations.items
+  assert.deepEqual([ranked.houses.faction.unitPriceCopper, ranked.unitCostCopper, ranked.as_of], [20000, 40, '2026-12-14'])
+  assert.equal(ranked.houses.faction.totalUnits, null)
+  assert.ok(ranked.warnings.includes('unknown_depth'))
+  assert.ok(!ranked.warnings.includes('stale_scan'))
+  assert.equal(makes(out)[0].make, 1)
+  assert.match(makes(out)[0].note, /unknown_depth/)
+  const cost = await ask(state, 'craft_plan', {focus: 'cost', item: 101})
+  assert.deepEqual([cost.reagentCostCopper, cost.missingDepth], [40, true])
   // A read of the scan's own day cannot be ordered, and an older one is no news.
   for (const age of [2 * HOUR, 60]) {
     const same = player({...old, age, sections: {prices: read([[101, 20000], [201, 40]])}})
@@ -293,4 +298,174 @@ test('an addon price from a later day is never hidden behind an older full scan'
   // A price without any scan of that house still answers.
   const only = player({recipes: [], sections: {pricesNeutral: read([[101, 7000]], 'neutral')}})
   assert.equal((await ask(only, 'price', {item: '101'})).houses.neutral.copper, 7000)
+})
+
+test('dated saved minima replace older prices without acquiring a house or its depth', async () => {
+  const state = player({recipes: [{...recipe(101), mats: [[201, 3]]}], age: 48 * HOUR,
+    faction: [lot(101, 9000, 40), lot(201, 90, 400)], neutral: [lot(101, 8000, 50)]})
+  state.snapshot.characters[0].market = 'fixture'
+  state.snapshot.markets = {fixture: {101: {copper: 20000, scanDay: '2026-12-14'}, 201: {copper: 40, scanDay: '2026-12-14'}}}
+  for (const lang of ['en', 'zh']) {
+    const h = await ask(state, 'price_history', {item: '101', lang})
+    const p = await ask(state, 'price', {item: '101', lang})
+    assert.equal(p.houses.faction.copper, h.series.faction.quote.copper)
+    assert.deepEqual([p.houses.faction.house, p.houses.faction.totalUnits, p.houses.neutral.copper], ['house-unknown', null, 8000])
+    assert.match(p.houses.faction.why, lang === 'zh' ? /数量/ : /quantities/i)
+    const out = await ask(state, 'craft_plan', {lang})
+    const [plan] = out.plans
+    assert.deepEqual([plan.product.auction.copper, plan.product.auction.house, plan.product.neutralAuction.copper,
+      plan.reagentCostCopper], [20000, 'house-unknown', 8000, 120])
+    const [r] = makes(out)
+    assert.deepEqual([r.item, r.house, r.make], [101, 'faction', 1])
+    assert.match(r.note, /house_unknown/)
+    assert.equal(out.sellRecommendations.capitalPlan.rows[0].crafts, 1)
+    assert.match(out.sellRecommendations.capitalPlan.rows[0].depthNote, lang === 'zh' ? /数量/ : /quantities/i)
+    const flips = await ask(state, 'vendor_flips', {lang})
+    assert.ok(!flips.crossHouse?.some(r => r.item === 101 && r.recommendBuy))
+  }
+})
+
+test('a newer dated quote can follow an absent item and never crosses to the other house', async () => {
+  const state = player({age: 48 * HOUR, faction: [], neutral: [lot(101, 7000, 40)],
+    sections: {prices: capture({market: 'faction', source: 'Auctionator', prices: [{id: 101, min: 11000, ageDays: 0}]})}})
+  const p = await ask(state, 'price', {item: '101'})
+  assert.deepEqual([p.houses.faction?.copper, p.houses.neutral.copper], [11000, 7000])
+  assert.ok(!p.warnings.some(w => w.house === 'faction' && w.code === 'stale_price'))
+})
+
+test('older public snapshots cannot replace newer reads, and newer trusted snapshots still win', async () => {
+  const state = player({age: 48 * HOUR, faction: [lot(101, 9000, 40)], recipes: [recipe(101)],
+    sections: {prices: capture({market: 'faction', source: 'Auctionator', prices: [{id: 101, min: 11000, ageDays: 0}]})}})
+  const latest = house('faction', {101: quote(15000, 40, 4, 8)})
+  const previous = {...latest, observedAt: (now - 14 * HOUR) * 1000}
+  for (const [market, expected] of [[previous, 11000], [latest, 15000]]) {
+    const out = await ask(state, 'craft_plan', {}, {markets: [market]})
+    assert.equal(out.plans[0].product.auction.copper, expected)
+    assert.equal(out.sellRecommendations.items[0].houses.faction.unitPriceCopper, expected)
+  }
+})
+
+test('invalid, undated and future minima never outrank dated observations', async () => {
+  const state = player({age: 48 * HOUR, faction: [lot(101, 9000, 40)], recipes: [recipe(101)],
+    sections: {prices: capture({market: 'faction', source: 'Auctionator', prices: [{id: 101, min: 11000, ageDays: -1}]})}})
+  state.snapshot.characters[0].market = 'fixture'
+  state.snapshot.markets = {fixture: {101: {copper: 40000, scanDay: '2026-12-32'}}}
+  assert.equal((await ask(state, 'price_history', {item: '101'})).series.faction.quote.copper, 9000)
+})
+
+test('price by ID and name do not lead with an older saved minimum', async () => {
+  const state = player({age: 48 * HOUR, faction: [lot(101, 9000, 20)],
+    sections: {prices: capture({market: 'faction', source: 'Auctionator', prices: [{id: 101, min: 13000, ageDays: 0}]})}})
+  state.snapshot.characters[0].market = 'fixture'
+  state.snapshot.markets = {fixture: {101: {copper: 10000, scanDay: '2026-12-13'}}}
+  for (const item of ['101', names[101]]) {
+    const p = await ask(state, 'price', {item})
+    assert.deepEqual([p.copper, p.house, p.scanDay], [13000, 'faction', '2026-12-14'])
+  }
+})
+
+test('day-only costs support one trial even when repeat sales would fund a larger order', async () => {
+  const state = player({recipes: [{...recipe(101), mats: [[201, 3]]}], faction: [lot(101, 9000, 100), lot(201, 90, 200)],
+    age: 48 * HOUR, series: {faction: {101: days(9000, Array(15).fill(100))}},
+    sections: {prices: capture({market: 'faction', source: 'Auctionator', prices: [{id: 201, min: 40, ageDays: 0}]}),
+      auctionResults: capture({items: [1, 2, 3].map(d => ({item: 101, status: 'sold', quantity: 40, house: 'faction', at: now - d * 86400}))})}})
+  state.live.characters.fixture.sections.prices.data.prices.push({id: 101, min: 9000, ageDays: 0})
+  const out = await ask(state, 'craft_plan')
+  assert.equal(out.sellRecommendations.capitalPlan.rows[0].crafts, 1)
+  assert.equal(out.sellRecommendations.priceSources[0].as_of, '2026-12-14')
+  assert.equal(out.sellRecommendations.priceSources[0].missingDepth, true)
+  const more = await ask(state, 'craft_plan', {item: 101, quantity: 5})
+  assert.notEqual(more.plans[0].reagentCostCopper, 600)
+  const recipes = await ask(state, 'professions')
+  assert.equal(recipes.recipes.Tailoring.recipes[0].reagentCostCopper, 120)
+})
+
+test('a scan explicitly marked for the other house cannot supply price or depth', async () => {
+  const state = player({faction: [lot(101, 99000, 500)], neutral: [lot(101, 7000, 6)],
+    sections: {prices: capture({market: 'faction', source: 'Auctionator', prices: [{id: 101, min: 11000, ageDays: 0}]})}})
+  state.live.characters.fixture.sections.ahScan.data.market = 'neutral'
+  const p = await ask(state, 'price', {item: '101'})
+  assert.deepEqual([p.houses.faction.copper, p.houses.faction.totalUnits, p.houses.neutral.copper], [11000, null, 7000])
+  const out = await ask(state, 'craft_plan')
+  assert.equal(out.plans.find(p => p.product.item === 101).product.auction.copper, 11000)
+})
+
+test('untagged minima with local history stay estimates without causing a house lookup failure', async () => {
+  const state = player({recipes: [recipe(101)], series: {faction: {101: days(20000, [300, 250, 220, 150, 130, 80, 50])}},
+    faction: [lot(101, 20000, 40)]})
+  state.snapshot.characters[0].market = 'fixture'
+  state.snapshot.markets = {fixture: {201: {copper: 40, scanDay: '2026-12-14'}}}
+  const out = await ask(state, 'craft_plan')
+  assert.equal(out.sellRecommendations.items[0].reagents[0].house, 'house-unknown')
+  assert.equal(out.sellRecommendations.items[0].reagents[0].missingDepth, true)
+  assert.equal(out.sellRecommendations.capitalPlan.rows[0].crafts, 1)
+  assert.ok(out.plans[0].profitPerDayCopper <= out.plans[0].profitPerUnitCopper)
+})
+
+test('fresh saved prices carry a depth warning without a stale warning on either series', async () => {
+  const state = player({age: 48 * HOUR, faction: [lot(101, 9000, 50)]})
+  state.snapshot.characters[0].market = 'fixture'
+  state.snapshot.markets = {fixture: {101: {copper: 10000, scanDay: '2026-12-14'}}}
+  for (const tool of ['price_history', 'price']) {
+    const out = await ask(state, tool, {item: '101'})
+    assert.ok(out.warnings.some(w => w.code === 'unknown_depth'))
+    assert.ok(!out.warnings.some(w => w.code === 'stale_price'))
+  }
+})
+
+test('the more recent of both saved full scans wins even with shared auction storage', async () => {
+  const state = player({recipes: [recipe(101)]})
+  const [char] = state.snapshot.characters
+  char.auctionMarket = 'fixture'
+  char.savedRecipes = {ahScan: {at: now - 60, items: [lot(101, 12000, 10)]}}
+  state.snapshot.auctionScans = {fixture: {faction: {at: now - 2 * 86400, items: [lot(101, 8000, 100)]}}}
+  const p = await ask(state, 'price', {item: '101'})
+  assert.deepEqual([p.houses.faction.copper, p.houses.faction.totalUnits], [12000, 10])
+})
+
+test('flip screening never revives old quantities behind a later unlabelled minimum', async () => {
+  const state = player({recipes: [], age: 48 * HOUR, faction: [lot(101, 9000, 40)], neutral: [lot(101, 6000, 50)]})
+  state.snapshot.characters[0].market = 'fixture'
+  state.snapshot.markets = {fixture: {101: {copper: 11000, scanDay: '2026-12-14'}}}
+  const out = await ask(state, 'vendor_flips')
+  assert.equal(out.rejected[0].sellPrice, 11000)
+  assert.equal(out.rejected[0].code, 'unknown_depth')
+  assert.equal(out.resale.noDepthByCause.unknown_depth, 1)
+  assert.equal(out.crossHouse.length, 0)
+})
+
+test('a fresh quick summary ranks one trial without turning its total supply into price levels', async () => {
+  const state = player({recipes: [recipe(101)], faction: [[101, 20000, 0, 400, 20000, []], [201, 40, 0, 100, 40, []]]})
+  const out = await ask(state, 'craft_plan')
+  assert.deepEqual(out.plans[0].product.auction.depth, [])
+  assert.equal(out.plans[0].product.auction.totalUnits, 400)
+  assert.match(makes(out)[0].note, /unknown_depth/)
+  assert.equal(out.sellRecommendations.capitalPlan.rows[0].crafts, 1)
+})
+
+test('saved and legacy untagged reads compete by observation day', async () => {
+  const state = player({age: 72 * HOUR, faction: [lot(101, 9000, 20)], sections: {
+    pricesSaved: capture({market: 'saved', prices: [{id: 101, min: 10000, ageDays: 1}]}),
+    prices: capture({prices: [{id: 101, min: 13000, ageDays: 0}]})}})
+  const p = await ask(state, 'price', {item: '101'})
+  assert.deepEqual([p.houses.faction.copper, p.houses.faction.house], [13000, 'house-unknown'])
+})
+
+test('the source date follows the winning public observation regardless of input order', async () => {
+  const latest = house('faction', {101: quote(15000, 40, 4, 8)})
+  const older = {...latest, observedAt: latest.observedAt - 3600000}
+  const out = await ask(player({age: 48 * HOUR, faction: [lot(101, 9000, 20)]}), 'craft_plan', {}, {markets: [older, latest]})
+  assert.equal(out.sellRecommendations.priceSources[0].as_of, new Date(latest.observedAt).toISOString())
+})
+
+test('an untagged reagent minimum keeps owned stock and purchased units in the same trial valuation', async () => {
+  for (const quantity of [1, 3]) {
+    const state = player({recipes: [{...recipe(101), mats: [[201, 3]]}], age: 48 * HOUR,
+      sections: {bags: capture({items: [[201, quantity]]})}, faction: [lot(101, 9000, 40), lot(201, 90, 400)]})
+    state.snapshot.characters[0].market = 'fixture'
+    state.snapshot.markets = {fixture: {101: {copper: 20000, scanDay: '2026-12-14'}, 201: {copper: 40, scanDay: '2026-12-14'}}}
+    const out = await ask(state, 'craft_plan')
+    const [row] = out.sellRecommendations.capitalPlan.rows
+    assert.deepEqual([row.crafts, row.cashNeededCopper, row.expectedProfitCopper], [1, (3 - quantity) * 40, 18880])
+  }
 })

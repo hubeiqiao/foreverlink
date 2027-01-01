@@ -3,7 +3,7 @@
 import boosts from '../data/leveling-boosts.json' with {type: 'json'}
 import {lotTiming, outcomes, repeatDemand} from './auction-batch.mjs'
 import {money, netSoldUnits, ownOutcomes, round2} from './auction-economics.mjs'
-import {afterCut, auctionDeposit, saleCutPercent} from './auction-deposits.mjs'
+import {afterCut, auctionDeposit, reagentAfterCut, saleCutPercent} from './auction-deposits.mjs'
 import {cooldownKey} from './feasibility.mjs'
 
 export const effectSource = boosts.source
@@ -175,7 +175,9 @@ export function capitalPlan(ctx, current, makes, cartFor) {
       for (const line of purchases) if (line.source === 'auction') {
         const price = current.inputs[line.item]
         const count = (needed.get(line.item) ?? bought.get(line.item) ?? 0) + line.quantity
-        if (!price || price.stale || price.house !== line.house || count > price.accessible) return null
+        if (!price || price.stale || price.house !== line.house) return null
+        // An unmeasured input supports a single trial cart, never repeated purchases.
+        if (price.missingDepth ? crafts > 1 || bought.has(line.item) : count > price.accessible) return null
         needed.set(line.item, count)
       }
       const cashNeededCopper = list.totalCopper + stations.reduce((sum, s) => sum + s.costCopper, 0)
@@ -191,7 +193,7 @@ export function capitalPlan(ctx, current, makes, cartFor) {
         const owned = cart.stockUsed.reduce((sum, {item, quantity}) => {
           const p = current.inputs[item]
           const resale = p && !p.stale && ctx.facts[item]?.bop !== true ? p.listCopper : null
-          return sum + quantity * Math.max(ctx.facts[item]?.sell ?? 0, resale ? resale - Math.floor(resale * saleCutPercent[p.house] / 100) : 0)
+          return sum + quantity * Math.max(ctx.facts[item]?.sell ?? 0, resale ? reagentAfterCut(resale, p.house) : 0)
         }, 0)
         cost = fixed + Math.max(replacement.totalCopper, list.totalCopper + owned)
       }
@@ -298,6 +300,10 @@ export function capitalPlan(ctx, current, makes, cartFor) {
       limit: limit !== 'demand' ? limit : clock ? 'cooldown' : trial ? 'trial' : failures ? 'returns' : 'demand',
       ...(row.stations?.length && !newStations.length ? {sharesStation: row.stations.map(s => s.name).join('+')} : {}),
       sold: liquidity.sold, failures, ...(liquidity.unassignedFailures ? {confidence: 'low'} : {}), ...(trial ? {trial: true} : {})}
+    if (row.warnings.includes('unknown_depth')) {
+      entry.missingDepth = true
+      entry.depthNote = say('Verify the house and quantities at each price before trying one craft.', '各档数量未知，先核对拍卖行和数量，最多试做一次。')
+    }
     if (entry.limit === 'demand' || (entry.limit === 'returns' && target)) {
       if (row.availableUnits != null && m.make === row.availableUnits) ctx.batch?.limit('supply')
       else ctx.batch?.demandLimit(target, liquidity)
@@ -309,7 +315,7 @@ export function capitalPlan(ctx, current, makes, cartFor) {
       materials: materialsToBuy.map(({name, ...line}) => {
         const p = line.source === 'auction' && current.inputs[line.item]
         return p ? {...line, src: p.source, as_of: p.seen} : line
-      }), ...(fromStock.length && {fromStock: fromStock.map(({item, quantity}) => ({item, quantity}))})}, entry.daysToSell, liquidity.shareBasis)
+      }), ...(fromStock.length && {fromStock: fromStock.map(({item, quantity}) => ({item, quantity}))})}, entry.daysToSell, liquidity.shareBasis, expectedProfitCopper)
     allocated.add(route)
     inventoryApplied.add(item)
     claimed.add(group)

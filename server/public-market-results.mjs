@@ -9,7 +9,7 @@ import {enchantPriceRequest} from './enchant-options.mjs'
 import {preRaidQuery} from './pre-raid.mjs'
 import {normalFlow} from './auction-batch.mjs'
 import {removalSales} from './auction-economics.mjs'
-import {removalRate, sellQuery} from './sell-recommendations.mjs'
+import {ownObservation, removalRate, sellQuery} from './sell-recommendations.mjs'
 import {possibleCrafts} from './possible-crafts.mjs'
 import {REFERENCE_CREDIT, REFERENCE_LINK, REFERENCE_SOURCE, referenceLookup, referenceScope} from './reference-prices.mjs'
 import {
@@ -124,15 +124,6 @@ function publicRecipeCosts(recipe, houses) {
     return [{house: house.house, label: house.label, basis: 'public median listing estimate',
       reagentCostCopper: total('costForNeed'), missingReagentCostCopper: total('costForMissing'), reagents: lines.filter(Boolean)}]
   })
-}
-
-// An assumed public house may not be the player's house at all, so the player's own price for the
-// item outranks it however old; a detected house only yields to a newer own observation.
-function ownObservation(scanAt, quote, house, observed, now, assumed = false) {
-  const priced = quote?.house === house && quote.kind !== 'last_seen'
-  const own = Math.max(scanAt, priced ? Date.parse(quote.seen ?? quote.day) || 0 : 0)
-  return {preferred: (assumed ? priced && quote.copper > 0 && own > 0 : own >= observed) && own <= now ? 'ownScan' : 'publicMarket',
-    ...(own > 0 && own <= now ? {ownObservedAt: new Date(own).toISOString()} : {})}
 }
 
 function cnFreshness({observedAt, fetchedAt, snapshot}, now) {

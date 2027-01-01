@@ -138,6 +138,25 @@ export function outcomes(window, house, units, cost, lostDeposits) {
   return {...window, lostDeposits, profitLow: net(window.low), profitUsual: net(window.usual), profitCurrent: net(window.current)}
 }
 
+// Count a funded lot at most once per day. Keep omitted whole-lot profit
+// separate from daily rates, including when every sale time is unknown.
+export function dailyProfit(rows, field) {
+  let total = 0, timed = 0, omitted = 0
+  for (const row of rows) {
+    const profit = row[field], days = row.daysToSell
+    if (Number.isFinite(days) && days > 0 && Number.isFinite(profit)) {
+      total += profit / Math.max(1, days)
+      timed++
+    } else if (Number.isFinite(profit)) omitted += profit
+    else omitted = NaN
+  }
+  return {timed, perDay: timed || !rows.length ? Math.round(total) : null,
+    ...(timed < rows.length && {excluded: {rows: rows.length - timed, profitCopper: Number.isFinite(omitted) ? round2(omitted) : null}})}
+}
+
+export const exclusionNote = zh => zh ? '日净利不含未能估算售出时间的订单，excluded 列出单数和整批利润（铜）。' :
+  'Daily net excludes untimed lots. See excluded for counts and whole-lot profit in copper.'
+
 export function auctionBatch({quotes, zh, name, own}) {
   const rows = [], bets = []
   const limits = {}
@@ -166,7 +185,7 @@ export function auctionBatch({quotes, zh, name, own}) {
     if (repeatDemand(liquidity)) limit('twoDays')
     else limit('ownShare')
   }
-  let unchecked = 0
+  let unchecked = 0, uncheckedProfit = 0
   function trade({item, buyHouse, sellHouse, units, buyPrice, lostDeposits, kind, deposit = 0, spendCopper = units * buyPrice}) {
     const window = quotes(item, sellHouse).window
     if (!window || !Number.isFinite(lostDeposits)) return null
@@ -179,16 +198,18 @@ export function auctionBatch({quotes, zh, name, own}) {
     if (!row || row.profitLow >= 0 || Math.max(row.profitCurrent, row.profitUsual) <= 0 || row.units !== 1 || bets.some(b => b.item === row.item && b.sellHouse === row.sellHouse)) return
     bets.push({...row, kind: 'bet', recheck: true})
   }
-  function fund(row, daysToSell, shareBasis) {
+  function fund(row, daysToSell, shareBasis, expectedProfit) {
     if (shareBasis || row?.lostDeposits > 0) limit('saleTime')
-    if (!row) unchecked++
-    else rows.push({...row, daysToSell, ...(daysToSell == null ? {why: zh ? '没有可估算售出时间的销量。' :
+    if (!row) {
+      unchecked++
+      uncheckedProfit += Number.isFinite(expectedProfit) ? expectedProfit : NaN
+    } else rows.push({...row, daysToSell, ...(daysToSell == null ? {why: zh ? '没有可估算售出时间的销量。' :
       'No measured sales rate for this lot.'} : {})})
   }
   function summary(budget, remainingCopper, scan, offset = 0) {
     const sum = field => rows.reduce((n, r) => n + r[field], 0)
-    const timed = !unchecked && budget.onHandCopper != null && rows.every(r => r.daysToSell > 0)
-    const netPerDay = timed && Math.round(rows.reduce((sum, r) => sum + r.profitUsual / Math.max(1, r.daysToSell), 0))
+    const {perDay, excluded} = dailyProfit(rows, 'profitUsual')
+    const netPerDay = budget.onHandCopper == null || (!rows.length && unchecked) ? null : perDay
     const spendCopper = sum('spendCopper')
     const depositCopper = sum('depositCopper')
     const reserveCopper = (budget.repairCopper ?? 0) + (budget.trialReserveCopper ?? 0)
@@ -234,16 +255,21 @@ export function auctionBatch({quotes, zh, name, own}) {
       return shown
     }
     const shown = paged ? [] : details(rows), warnings = details(bets)
-    return {rows: shown, bets: warnings, funded: rows.length, ...(timed && {netPerDay}), spendCopper, depositCopper, reserveCopper,
+    return {rows: shown, bets: warnings, funded: rows.length, netPerDay, ...(excluded && {excluded}), spendCopper, depositCopper, reserveCopper,
       profitLow: sum('profitLow'), profitUsual: sum('profitUsual'), profitCurrent: sum('profitCurrent'),
-      ...(other && {otherReservedCopper: other}), ...(unchecked && {unchecked}),
+      ...(other && {otherReservedCopper: other}), ...(unchecked && {unchecked, uncheckedExpectedProfitCopper: Number.isFinite(uncheckedProfit) ? round2(uncheckedProfit) : null}),
       ...(rows.length > shown.length && {ordersOmitted: rows.length - shown.length}),
       ...(compact.size && {otherColumns: ['item', 'sellHouse', 'units', 'daysToSell'], otherLots: [...compact.values()].map(r => r.lot)}),
       ...(next < rows.length && {nextLotsOffset: next, moreLots: zh ? '用 nextLotsOffset 作为 offset 查更多售出天数。合计已含所有订单。' :
         'Use nextLotsOffset as offset for more sale times. Totals already include every priced lot.'}),
       ...(bets.length > warnings.length && {betsOmitted: bets.length - warnings.length}),
-      ...(unchecked || cash == null ? {why: (zh ? '合计只含有历史低价的已出资订单。请核对余额，并补扫两行。' :
-        'Totals cover funded orders with observed lows only. Check cash and refresh both scans.') + scan} : {}),
+      ...(excluded || unchecked || cash == null ? {why: [
+        excluded && exclusionNote(zh),
+        unchecked && (zh ? '缺历史价的订单另列整批预期利润，不计入通常价收益。' :
+          'Unchecked lots show expected whole-lot profit separately. Their usual price is unknown.'),
+        (unchecked || cash == null) && (zh ? '合计只含有历史低价的已出资订单。请核对余额，并补扫两行。' :
+          'Totals cover funded orders with observed lows only. Check cash and refresh both scans.') + scan
+      ].filter(Boolean).join(' ')} : {}),
       rules: zh ? '整批利润（铜）。日净利按通常价和每单预计售出天数折算，每单至少算一天。按过去14天有记录的每日最低价、通常价（中位数）和当前价计算，已扣手续费和预计损失的押金。priceDays 为有记录的天数。下架含撤单，短时库存骤减可能是重置价格。买前复核两行价格。赌单最多一件，不计入计划或日收益。' :
         'Whole-lot profits in copper. Daily net uses usual prices and estimated sale times, at least one day per lot. Low and usual use the minimum and median of observed daily lows over 14 days (priceDays sampled), then current, after cut and lost deposits. Removals include cancellations. A sudden drop may be a reset. Verify both prices immediately before buying. One-unit bets excluded from totals and daily profit.'}
   }

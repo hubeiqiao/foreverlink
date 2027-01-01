@@ -37,6 +37,7 @@ export function crossHouseFlips({items, quotes, assess, facts, cash, regionPerDa
     const buy = from.quote, sell = to.quote
     if (!buy) return reject('no_units')
     if (!sell) return reject('no_sell_price')
+    if (buy.missingDepth || sell.missingDepth) return reject('unknown_depth')
     if (buy.stale || sell.stale) return reject('stale_price')
     if (from.disagreement || to.disagreement || sell.copper > MAX_GAP * buy.copper) return reject('source_disagreement')
     const stats = weekStats(to.days, {price: to.dailyLows ? sell.low : sell.copper, units: sell.totalUnits, observedDay: to.day, now})
@@ -115,8 +116,10 @@ export function crossHouseFlips({items, quotes, assess, facts, cash, regionPerDa
     const warnings = [quote.depositCopper == null && 'unknown_deposit', stats.medianCopper == null && 'no_week_of_prices',
       thin && stats.previousCopper == null && 'thin_selling_house', vendorCheaper && 'vendor_may_be_cheaper',
       liquidity.pace === 'region_best_case' && 'region_best_case', stats.volatile && 'volatile', cash == null && 'gold_unknown'].filter(Boolean).map(code => ({code, item, house: sellHouse}))
+    for (const q of [buy, sell]) if (q.warnings?.includes('house_unknown'))
+      warnings.push({code: 'house_unknown', item, house: q.house})
     const saleCutCopper = Math.floor(sellPrice * cut / 100)
-    const view = q => ({copper: q.copper, lowest: q.low, house: q.house, kind: 'lowest', totalUnits: q.totalUnits, source: q.source, seen: q.seen, ageSeconds: q.ageSeconds})
+    const view = q => ({copper: q.copper, lowest: q.low, house: q.house, kind: 'lowest', totalUnits: q.totalUnits, source: q.source, seen: q.seen, ...(q.depthAsOf && {depthAsOf: q.depthAsOf}), ageSeconds: q.ageSeconds})
     passed.push({row: {...(demand ? {batchDemand: demand, ...(trial.gap && {recheck: true})} : {}), item, name: name(item), direction: buyHouse + '_to_' + sellHouse, buyHouse, sellHouse, buyPrice: buy.copper, sellPrice,
       saleCutPercent: cut, saleCutCopper, profitEach: sellPrice - saleCutCopper - buy.copper, ...order,
       depositCopper: quote.depositCopper, deposit: auctionDeposit(facts[item]?.sell, sellHouse, 1, buy.copper),
@@ -146,7 +149,7 @@ export function crossHouseFlips({items, quotes, assess, facts, cash, regionPerDa
         continue
       }
       if (units < row.unitsToBuy) Object.assign(row, candidate.size(units))
-      batch?.fund(batch.trade({...row, units: row.unitsToBuy, deposit: row.depositCopper, kind: 'flip'}), row.daysToSell, row.shareBasis)
+      batch?.fund(batch.trade({...row, units: row.unitsToBuy, deposit: row.depositCopper, kind: 'flip'}), row.daysToSell, row.shareBasis, row.profitTotal)
       remaining -= row.unitsToBuy * each
       if (grouped) consumableGold -= row.unitsToBuy * row.buyPrice
     }

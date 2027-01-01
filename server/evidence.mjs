@@ -311,6 +311,8 @@ export function buildToolResult(out, evidence, offset = 0, card = null, replacer
       }
       // The board is a small printable table of plain values. Its lists and tuples stay whole.
       // The resale tables cover the whole market, so every page and vendor offset keeps them.
+      // The two house dates apply to every page, including abbreviated flips.
+      if (v === out.priceSources && v.some(p => p.depthAsOf)) return v.map(x => visit(x, inherited, Infinity, depth + 1))
       if (v === out.resale?.nearest) return v.map(x => visit(x, inherited, Infinity, depth + 1))
       if (v === out.board?.rows || v === out.board?.columns || v === out.slowLots?.rows || v === out.slowLots?.columns || v === out.resale?.rows || v === out.resale?.columns || Object.values(out.byDirection ?? {}).includes(v)) return v
       // The event selector limits these stamped rows. Preserve each link and relation together.
