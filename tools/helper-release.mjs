@@ -3,7 +3,8 @@
 //   node tools/helper-release.mjs plan                 writes reuse, tag and version to GITHUB_OUTPUT
 //   node tools/helper-release.mjs fetch <file> <tag>   puts the verified published file into dist/
 import {execFileSync, spawnSync} from 'node:child_process'
-import {appcast, updateFiles, numeric, newer} from '../site/appcast.mjs'
+import {appcast, updateFiles, numeric, newer, validNotes} from '../site/appcast.mjs'
+import {complete, releaseNotes} from '../site/changes.mjs'
 import {createPrivateKey, createPublicKey, sign, createHash} from 'node:crypto'
 import {appendFileSync, copyFileSync, mkdirSync, mkdtempSync, writeFileSync, readFileSync, rmSync} from 'node:fs'
 import {dirname, join} from 'node:path'
@@ -65,7 +66,7 @@ function signingKey(secret, expected) {
   return key
 }
 
-export function releaseManifest(tag, helper, files, secret, expected) {
+export function releaseManifest(tag, helper, files, secret, expected, markdown = readFileSync(new URL('../docs/RELEASE-NOTES.md', import.meta.url), 'utf8')) {
   if (!tag.startsWith('v') || !numeric.test(tag.slice(1)) || !numeric.test(helper) || newer(helper, tag.slice(1)))
     throw new Error('Invalid release versions')
   const assets = Object.fromEntries(Object.entries(files).map(([name, bytes]) =>
@@ -74,14 +75,17 @@ export function releaseManifest(tag, helper, files, secret, expected) {
   if (!secret) return doc
   const key = signingKey(secret, expected)
   const signature = bytes => sign(null, bytes, key).toString('base64')
-  // Store the bilingual text with the release. Subsequent copy edits must not invalidate signed feeds.
-  const notes = 'See sync status and connected AI apps on your ForeverLink home page. Your connections stay linked. 在 ForeverLink 主页查看同步状态和已连接的 AI 应用。更新后保留现有连接。'
+  // The manifest keeps its own copy, so a later edit of the document cannot invalidate a signed feed.
+  const section = releaseNotes(markdown).find(({version}) => version === helper)
+  const notes = section && {en: section.en, zh: section.zh}
+  if (!notes || !complete(section) || !validNotes(notes)) throw new Error(`docs/RELEASE-NOTES.md needs "## ${helper}" in English and Chinese`)
   doc.updates = {helper, publicKey: expected, notes, feeds: {}}
   for (const [platform, name] of Object.entries(updateFiles)) {
     if (!files[name]) continue
     assets[name].edSignature = signature(files[name])
     doc.updates.feeds[platform] = signature(Buffer.from(appcast(doc, platform)))
   }
+  if (Buffer.byteLength(JSON.stringify(doc)) > 4000) throw new Error(`The notes of ${helper} are too long for the update window`)
   return doc
 }
 

@@ -10,6 +10,7 @@ routes = [
 ]
 rules = [
   {type = "Data", globs = ["**/*.jpg", "**/*.woff2"], fallthrough = false},
+  {type = "Text", globs = ["**/*.md"], fallthrough = false},
 ]
 
 # The launch film and its posters (site/public/media). /media/* runs the Worker first so it can answer

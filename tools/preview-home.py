@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Serve the real desktop renderer with synthetic records. Run python3 tools/preview-home.py."""
+"""Serve the real desktop renderer with synthetic records. Run python3 tools/preview-home.py.
+
+--store shows the words of the Microsoft Store build and names that suit a public picture."""
 import argparse
 from pathlib import Path
 import secrets
@@ -10,6 +12,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'companion'))
 import home_page
 import pair_page
+import processes
 
 STATES = ('healthy', 'closed', 'no_character', 'no_ai', 'helper_update', 'addon_update', 'stopped', 'offline', 'unknown',
           'single', 'two', 'ten', 'game', 'addon', 'restart', 'reader', 'legacy', 'both_updates')
@@ -86,7 +89,7 @@ class Preview(pair_page.Handler):
             return self.send(303, headers={'Location': '/'})
         if self.path == '/pair':
             return self.pair(session)
-        if self.path in ('/', '/kai.ttf', '/?lang=en', '/?lang=zh', '/pair?lang=en', '/pair?lang=zh'):
+        if self.path.startswith('/icons/') or self.path in ('/', '/kai.ttf', '/?lang=en', '/?lang=zh', '/pair?lang=en', '/pair?lang=zh'):
             return super().do_GET()
         return self.send(404)
 
@@ -122,6 +125,17 @@ class Preview(pair_page.Handler):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--port', type=int, default=47616)
+    parser.add_argument('--store', action='store_true')
+    if parser.parse_args().store:
+        processes.package_family = lambda: 'PREVIEW'
+        plain = fixture
+
+        def fixture(state):
+            facts = plain(state)
+            for row in facts['summary'].get('characters', ()):
+                row['name'] = 'Demo' + row['job'].lower() if row['job'] != 'HUNTER' else 'Demohunter'
+            facts['data_owner'] = 'Demohunter'
+            return facts
     with tempfile.TemporaryDirectory() as folder, pair_page.PairingServer(
             Path(folder) / 'synthetic-settings.json', parser.parse_args().port) as server:
         server.RequestHandlerClass = Preview

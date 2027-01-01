@@ -17,6 +17,15 @@ $state = "HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\Curre
 $code = Start-App '--companion' 60
 Check 'the startup command does nothing before setup' (($code -eq 0) -and !(Test-Path "$data\forever.config.json") -and (Get-Old).Count) "exit $code"
 
+# A helper that ends while it starts a worker leaves the worker alone. An error box would keep it, and hold up an update.
+$alone = '--multiprocessing-fork parent_pid=4294967292 pipe_handle=8'
+$worker = Start-Process $oldProgram -ArgumentList $alone -PassThru
+$null = $worker.Handle
+if ($worker.WaitForExit(20000)) { Say "A worker alone, released app: exit $($worker.ExitCode)" }
+else { $worker.Refresh(); Say "A worker alone, released app: stays open, window '$($worker.MainWindowTitle)'"; Stop-Process -Id $worker.Id -Force }
+$code = Start-App $alone 20
+Check 'a worker alone ends by itself' ($code -eq 1) "exit $code"
+
 # 4. What Windows redirects. A copy of these rules in our code would only be a guess without this.
 $probe = "$env:LOCALAPPDATA\ForeverLinkProbe"
 New-Item -ItemType Directory $probe | Out-Null
@@ -117,6 +126,7 @@ Show-App 'stopped'
 # As at the next sign-in. A start within milliseconds of the end is different: Windows is still clearing up, fails with
 # 0x80073D0F, repairs the old version and forgets the update until something adds it again.
 Start-Sleep 5
+Check 'no worker stays behind' (Wait-For 30 { !(Get-New).Count })
 Show-App 'before the next start'
 $null = [Packaged]::Start($id, '--companion')
 $back = Wait-For 90 { Ping }

@@ -65,3 +65,7 @@ build/
 
 # Local full-resolution art, prompts and review screenshots
 /icon-drafts/
+!/tests/fixtures/helper-manifest-v0.4.86.json
+
+# Made by tools/store-screenshots.mjs
+/docs/store/screenshots/
