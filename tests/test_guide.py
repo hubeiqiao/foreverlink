@@ -488,7 +488,7 @@ class GuideTest(unittest.TestCase):
         self.assertEqual(run('enUS', 'new', 'none'), '')
 
 
-HINT_ONLY = ('reward', 'quests', 'stuck', 'bags', 'level', 'craft', 'week')
+HINT_ONLY = ('quests', 'stuck', 'level', 'craft', 'week')
 
 
 def play(locale, scenario):
@@ -503,7 +503,7 @@ def play(locale, scenario):
 class HintTest(unittest.TestCase):
     def test_moments_limits_and_links(self):
         for scenario in ('combat', 'leader', 'assistant', 'party', 'kill', 'reset', 'release', 'limits', 'ignored',
-                         'clicked', 'wipes', 'scan', 'told', 'use', 'reward', 'quests', 'stuck', 'bags', 'level', 'craft', 'week', 'links', 'no-client', 'no-registry', 'off', 'auction', 'improve', 'log-off',
+                         'clicked', 'wipes', 'scan', 'told', 'use', 'names', 'inside', 'encounter', 'arrival', 'retired', 'quiet', 'quests', 'stuck', 'level', 'craft', 'week', 'links', 'no-client', 'no-registry', 'off', 'auction', 'improve', 'log-off',
                          'china', 'relog', 'ask'):
             for locale in ('enUS', 'zhCN'):
                 with self.subTest(scenario=scenario, locale=locale):
@@ -514,7 +514,7 @@ class HintTest(unittest.TestCase):
             for scenario, key in (('box', 'Ctrl+C'), ('mac', 'Command+C'), ('priest', 'Ctrl+C')):
                 with self.subTest(locale=locale, scenario=scenario):
                     boxes = [row[1:] for row in play(locale, scenario) if row[0] == 'box']
-                    self.assertEqual([row[0] for row in boxes], ['wipe'] * (lang == 'en') + ['lost', 'fight', 'sell', 'improve', *HINT_ONLY[:4], 'level', 'cap', 'craft', 'week'])
+                    self.assertEqual([row[0] for row in boxes], ['wipe'] * (lang == 'en') + ['lost', 'fight', 'sell', 'improve', 'quests', 'stuck', 'level', 'cap', 'craft', 'week'])
                     for kind, width, height, hint, question in boxes:
                         if kind in HINT_ONLY:
                             self.assertTrue(question)
@@ -526,18 +526,38 @@ class HintTest(unittest.TestCase):
                         self.assertLessEqual(body_lines(question, int(width)) * LINE_HEIGHT, int(height) - 76, question)
 
     def test_every_hint_is_one_short_line_with_one_link(self):
-        for locale, limit in (('enUS', 110), ('zhCN', 50)):
+        for locale, limit in (('enUS', 125), ('zhCN', 60)):
             seen = set()
-            for scenario in ('leader', 'combat', 'kill', 'auction', 'improve', 'log-off', 'reward', 'quests', 'stuck', 'bags', 'level', 'craft', 'week'):
+            for scenario in ('leader', 'combat', 'kill', 'auction', 'improve', 'log-off', 'wipes', 'scan', 'quests', 'stuck', 'level', 'craft', 'week'):
                 for row in play(locale, scenario):
-                    kinds = re.findall(r'\|Haddon:ForeverLink:(\w+)\|h', row[1]) if row[0] == 'chat' else []
+                    kinds = re.findall(r'\|Haddon:ForeverLink:(\w+?)(?::\d+)?\|h', row[1]) if row[0] == 'chat' else []
                     if kinds:
                         self.assertEqual(len(kinds), 1)
                         seen.update(kinds)
                         plain = re.sub(r'\|H.*?\|h|\|h|\|c\w{8}|\|r', '', row[1])
                         self.assertNotIn('|', plain)
+                        if locale == 'zhCN':  # the length of names in the Chinese client
+                            plain = re.sub(r'Fixture Craft \d+', '工程学', plain)
+                            plain = re.sub(r'Fixture [A-Z][a-z]+(?: \d+)?', '拉格纳罗斯', plain)
                         self.assertLessEqual(len(plain), limit, plain)
+                        if kinds != ['log']:
+                            self.assertRegex(plain, 'for ChatGPT or another AI|问 ChatGPT 等 AI')
             self.assertEqual(seen, {'lost', 'fight', 'sell', 'improve', 'log', 'cap', *HINT_ONLY} | ({'wipe'} if locale == 'enUS' else set()))
+
+    def test_the_question_about_one_profession_fits_too(self):
+        lines = re.findall(r'craftOf = "(.*)"', (ADDON / 'Guide.lua').read_text())
+        self.assertEqual(len(lines), 2)
+        for line, name in zip(lines, ('工程学', 'Leatherworking')):
+            self.assertLessEqual(body_lines(line % name, 396) * LINE_HEIGHT, 74)
+
+    def test_the_cloud_still_knows_every_kind_old_and_new(self):
+        schema = (ROOT / 'server/live-schema.mjs').read_text()
+        known = set(re.findall(r"'(\w+)'", re.search(r'hintKinds = \[(.*?)\]', schema, re.S)[1]))
+        lua = (ADDON / 'Hints.lua').read_text()
+        order = set(re.findall(r'"(\w+)"', re.search(r'local ORDER = \{(.*?)\}', lua)[1]))
+        retired = {'reward', 'bags'}
+        self.assertFalse(order & retired)
+        self.assertEqual(known, order | retired | {'off'})
 
     def test_settings_name_both_switches_and_fit(self):
         for locale in ('enUS', 'zhCN'):

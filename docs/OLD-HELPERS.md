@@ -543,7 +543,7 @@ server uses it only while no newer list or scan exists.
 ## How often suggestions are used
 
 `!FLK2:hintUse` is a standalone record from addon 0.4.75 with one field, `rows`: `[UTC day, kind, shown, opened]` for the last three days.
-The kinds are those in `hintKinds` (`server/live-schema.mjs`). `off` counts how often the player switched suggestions off. Each record has the whole totals, so a
+The kinds are those in `hintKinds` (`server/live-schema.mjs`). `off` counts how often the player switched suggestions off. Addons after 0.4.86 no longer show `reward` and `bags`, but the list keeps them: one unknown kind drops the whole record, and older addons still send them. Each record has the whole totals, so a
 repeat changes nothing. Cloud takes the record out of the capture on arrival and keeps the highest totals per day in `daily_hints`,
 apart from the character. A self-hosted Worker and local mode drop it. `npm run usage` prints the totals.
 

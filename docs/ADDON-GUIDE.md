@@ -105,17 +105,15 @@ Once the ForeverLink desktop app is installed, the addon also suggests one of th
 | The raid is over and killed a boss: you are back in a city or an inn, or have left the group | Your own fight |
 | A full auction scan is done, or you close the auction house after posting or looking at your auctions | What to sell today |
 | You are in a raid group in a city or an inn, before the raid, with an unenchanted chest, boots, bracers, gloves, cloak or main weapon | What to improve next |
-| A quest offers a choice of rewards | Which one to pick |
 | You accept three or more quests in one place | Which to do first, and the route |
 | You die twice within 15 minutes out in the world | What killed you, and how to fight it |
-| Your bags are full | What to sell, throw away or keep |
-| You level up, from level 10 | Talents, new skills and where to go next. At 60, what to improve first |
+| You reach level 10, 20, 30, 40 or 50 | Talents, new skills and where to go next. At 60, what to improve first |
 | A profession skill went up while its window was open | The cheapest way to 300 |
 | First login after the weekly reset, at level 60 | What to do first this week |
 
 Click the link and a small box opens with the question selected. Copy it and paste it into your AI. Your question is never sent. From 0.4.75 the addon counts how often each kind of hint is shown and opened, and the ForeverLink desktop app sends those counts with your data, so that we can keep the useful ones. Turning hints off ends the count.
 
-Hints never appear in combat. You get at most three a day about wipes, and three about everything else, at least ten minutes apart. A kind stops after five days in a row without a click. Hints are on by default. To turn them off, untick the box under Options → AddOns → ForeverLink.
+Hints never appear in combat, during a boss fight or in the first half minute inside an instance. Inside a dungeon or raid you only get the ones about a wipe; the rest wait until you are out. You get at most two a day about wipes, and two about everything else, at least twenty minutes apart. A kind stops after three days in a row without a click, or five for wipes. Hints are on by default. To turn them off, untick the box under Options → AddOns → ForeverLink.
 
 ## Commands
 

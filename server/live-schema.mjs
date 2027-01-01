@@ -977,6 +977,7 @@ export function restoreCraftCooldowns(character, previous, raw, local = false) {
 
 // How often the addon's chat suggestions were shown and opened: [UTC day, kind, shown, opened]. Not character data. Only the
 // upload boundary reads it, so it never reaches storage of the character or a tool answer.
+// Addons up to 0.4.86 also send `reward` and `bags`. Keep every kind here: one unknown kind drops the whole record.
 export const hintKinds = ['off', 'log', 'wipe', 'lost', 'reward', 'bags', 'stuck', 'fight', 'improve', 'sell', 'cap', 'level', 'quests',
   'craft', 'week']
 const hintKey = '!FLK2:hintUse'.padEnd(121, '_')
