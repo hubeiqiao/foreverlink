@@ -19,8 +19,8 @@ import {reserveFeedback, UsageStore} from './usage-store.mjs'
 import {accountHash, background, utcDay} from './usage-metrics.mjs'
 import {canonicalClass, capturedIdentity, classConflict, collisionGuard, describeCharacter, hideMixedStorage, identityWarning, isolateReturn,
   observeChanges, withMarketCapture} from './character-records.mjs'
-import {dateByEquipment, baseId, claimRecord, derivedId, heldId, isolateLogin, isolateMarket, isolateSave, lastLogin, newFamily, noteSave, noteUnproven, ownerAt, proven,
-  renameLive, sameGear, saveOwner, separated, splitHistory, uncertainAfter, waits, withdrawBagRows, withoutUncertain} from './namesakes.mjs'
+import {dateByEquipment, baseId, claimRecord, derivedId, heldId, isolateLogin, isolateMarket, isolateSave, joinSaves, lastLogin, newFamily, noteSave, noteUnproven, ownerAt, proven,
+  renameLive, sameGear, saveOwner, separated, splitFromItself, splitHistory, uncertainAfter, waits, withdrawBagRows, withoutUncertain} from './namesakes.mjs'
 import {preRaidRequest} from './pre-raid.mjs'
 import {levelingRequest} from './leveling.mjs'
 import {enchanterOf} from './auction-disenchant.mjs'
@@ -427,6 +427,58 @@ export class LiveState extends DurableObject {
     return row ? JSON.parse(row.v) : undefined
   }
 
+  // Whether this account knows the character under another helper ID than base.
+  #elsewhere(base) {
+    const tokens = new Set()
+    for (const {k, v} of this.ctx.storage.sql.exec("SELECT k, v FROM live_meta WHERE k GLOB 'names:*'").toArray()) {
+      if (k !== 'names:' + base) for (const record of JSON.parse(v).records) for (const token of record.tokens) tokens.add(token)
+    }
+    return token => tokens.has(token)
+  }
+
+  // Joins what an earlier version split (server/namesakes.mjs splitFromItself). True when something changed.
+  #joinSplit(claim, snapshot, live, owner) {
+    const {sql} = this.ctx.storage
+    let joined = false
+    for (const {k, v} of sql.exec("SELECT k, v FROM live_meta WHERE k GLOB 'names:*'").toArray()) {
+      const base = k.slice(6), family = JSON.parse(v)
+      if (!separated(family) || base === owner || !this.hasAlt(base)) continue
+      const own = splitFromItself(family, claim, this.#elsewhere(base), id => this.#evidence(id, snapshot, live, owner))
+      if (!own) continue
+      this.ctx.storage.transactionSync(() => this.#rename(own, base, {...family, records: [{...own, id: base}]}, own.id === owner))
+      joined = true
+    }
+    if (joined) {
+      this.documents.delete('snapshot')
+      this.capture = this.checkpointContent = this.lastCheckpoint = this.marketDocument = this.growthKnown = this.altScanTimes = undefined
+      this.liveCache.clear()
+    }
+    return joined
+  }
+
+  // Gives a record its helper ID. The ID occurs in keys and inside documents, and nothing else can contain its suffix.
+  #rename({id}, base, family, active) {
+    const {sql} = this.ctx.storage, old = 'z' + base + ':', from = active ? '' : 'z' + id + ':', to = active ? '' : old
+    const saved = joinSaves(JSON.parse(this.read(old + 'p*')), JSON.parse(this.read(from + 'p*')))
+    const kept = {m: this.read(from + 'm*') || this.read(old + 'm*'), s: this.read(from + 's*'), p: saved && JSON.stringify(saved), ...(active ? {d: this.read('d*')} : {})}
+    sql.exec('DELETE FROM live WHERE k GLOB ?', old + '*')
+    if (!active) sql.exec('DELETE FROM live WHERE k GLOB ?', from + '*')
+    for (const [part, text] of Object.entries(kept)) this.replace(to + part, text ? text.replaceAll(id, base) : '')
+    sql.exec('DELETE FROM live_meta WHERE k = ?', 'alt:' + base)
+    for (const {k, v} of sql.exec('SELECT k, v FROM live_meta WHERE instr(k, ?) OR instr(v, ?)', id, id).toArray()) {
+      sql.exec('DELETE FROM live_meta WHERE k = ?', k)
+      sql.exec('INSERT OR REPLACE INTO live_meta VALUES (?, ?)', k.replaceAll(id, base), v.replaceAll(id, base))
+    }
+    this.#saveFamily(base, family)
+    for (const {table} of histories) {
+      // A copy and a deletion keep the daily counts right. An update would not.
+      sql.exec(`INSERT OR IGNORE INTO ${table} SELECT ?, key, at, json FROM ${table} WHERE owner = ?`, base, id)
+      sql.exec(`DELETE FROM ${table} WHERE owner = ?`, id)
+    }
+    sql.exec('UPDATE OR IGNORE scan_history SET owner = ? WHERE owner = ?', base, id)
+    sql.exec('DELETE FROM scan_history WHERE owner = ?', id)
+  }
+
   #separated(id) { return typeof id === 'string' && separated(this.#family(id)) }
 
   #saveFamily(base, family) {
@@ -510,7 +562,7 @@ export class LiveState extends DurableObject {
     }
     family ??= newFamily(id)
     const before = JSON.stringify(family)
-    const {record, ends} = claimRecord(family, claim, doc, id, evidence)
+    const {record, ends} = claimRecord(family, claim, doc, id, evidence, this.#elsewhere(id))
     if (JSON.stringify(family) !== before) this.#saveFamily(id, family)
     const active = current(), split = separated(family)
     for (const other of family.records) {
@@ -1180,6 +1232,8 @@ export class LiveState extends DurableObject {
       (this.env.hosted && existing.length === 1 ? existing[0] : undefined)
     const ids = market ? [...Object.keys(doc.scans), ...Object.keys(doc.priceHistory)] : Object.keys(doc.characters)
     if (this.env.hosted && !routed) {
+      const claim = !market && !combatOnly && ids.length === 1 && doc.characters[ids[0]]?.claim
+      if (claim && this.#joinSplit(claim, snapshot, previous, owner)) return this.put(doc, market, {checkpoint, combatOnly, receivedAt})
       routed = this.#route(doc, snapshot, previous ?? this.get(false), owner, {market, combatOnly})
       if (routed?.rejected) return routed
       if (market && routed?.held && !routed.record) return this.ctx.storage.transactionSync(() => this.#holdMarket(routed.held))
