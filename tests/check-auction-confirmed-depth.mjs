@@ -170,3 +170,28 @@ test('a newer minimum cannot bypass the one-hour vendor purchase check', () => {
   assert.ok(row.warnings.some(w => w.code === 'stale_depth'))
   assert.deepEqual([row.seen, row.depthAsOf], [date, scanDate])
 })
+
+test('crowded confirmed books keep both dates and the wire budget in both languages', () => {
+  const f = fixture({now, age: 7200, goods: [], publicData: false})
+  const {sections} = f.live.characters.fixture
+  const prices = []
+  for (let i = 0; i < 100; i++) {
+    const id = 700001 + i
+    f.snapshot.auctionItems.vendor[id] = [i < 30 ? 1 : 2000, null, 0]
+    sections.ahScan.data.items.push(lot(id, 500, 30))
+    sections.ahScanNeutral.data.items.push(lot(id, 1000, 40))
+    prices.push({id, min: 525, ageDays: 0})
+    f.live.priceHistory.fixture.neutral[id] = Array.from({length: 7}, (_, n) => [Math.floor(now / day) - 7 + n, 1000, 1000, 500])
+  }
+  sections.prices = {eventTime: now - 60, source: 'fixture', data: {market: 'faction', source: 'Auctionator', prices}}
+  for (const lang of ['en', 'zh']) {
+    const result = callTool('vendor_flips', {lang}, assembleState(f.snapshot, f.live), now)
+    const bytes = Buffer.byteLength(JSON.stringify(result))
+    console.log(lang, 'confirmed answer bytes', bytes)
+    assert.ok(bytes <= 48 * 1024)
+    const {crossHouse, priceSources} = expandResult(result).structuredContent
+    assert.ok(crossHouse.length > 0)
+    assert.deepEqual([priceSources[0].as_of, priceSources[0].depthAsOf], [date, scanDate])
+    assert.match(priceSources[0].why, lang === 'zh' ? /数量/ : /Quantities/)
+  }
+})
