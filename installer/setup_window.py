@@ -61,6 +61,7 @@ COPY = {
     'open_error': ('Sign out of your computer and sign back in to restart ForeverLink.', '请退出电脑账号并重新登录，以重启 ForeverLink。'),
     'delete_error': ('Keep your local data and contact support@wowforeverlink.com for help with cloud deletion.',
                      '请保留本地数据，联系 support@wowforeverlink.com 协助删除云端账号。'),
+    'trash_app': ('Drag ForeverLink from Applications to the Trash to finish.', '请把 ForeverLink 从「应用程序」拖到废纸篓，即可完成卸载。'),
     'remove_error': ('Close ForeverLink and retry removal.', '请关闭 ForeverLink 后重新卸载。'),
 }
 
@@ -115,9 +116,7 @@ class Window:
         self.remove, self.deleted, self.busy = remove, False, False
         self.status = 2 if remove else 0  # The Windows removal launcher deletes the executable only on success.
         self.game = setup.configured_game()
-        self.installed = setup.installed_program().exists()
-        if sys.platform == 'darwin':
-            self.installed |= setup.installed_app().is_dir() or setup.launch_agent.launchd_location()[0].is_file()
+        self.installed = setup.already_installed()
         if not self.game and not remove:
             self.game = next(iter(setup.discover_game()), None)
         self.root.title('ForeverLink')

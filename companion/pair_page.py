@@ -34,6 +34,7 @@ from urllib.parse import parse_qs
 
 import cloud_route
 import home_page
+import launch_agent
 import processes
 from wow_paths import UnsafeLink
 from cloud_client import (
@@ -1063,7 +1064,7 @@ class Handler(BaseHTTPRequestHandler):
             if home_page.uninstaller() != 'app':
                 return self.send(403)
             try:  # Opens the removal window. Nothing is removed until the player confirms there.
-                processes.run(['/usr/bin/open', '-n', str(home_page.mac_app()), '--args', '--remove'], check=True,
+                processes.run(['/usr/bin/open', '-n', str(launch_agent.mac_app()), '--args', '--remove'], check=True,
                               capture_output=True, timeout=15, env=processes.fresh_env())
             except (OSError, subprocess.SubprocessError):
                 session['home_error'] = self.path
@@ -1516,6 +1517,9 @@ def create_shortcut(config, platform=sys.platform, folder=None, *, executable=No
         if target.is_dir() and not target.is_symlink():
             remove_legacy_shortcut(folder, platform, receipts=(previous, legacy))
         if executable and Path(executable).suffix == '.app':
+            if (target.is_symlink() and target.readlink() != Path(executable) and target.readlink() in launch_agent.mac_apps()
+                    and receipt.is_file() and not receipt.is_symlink() and receipt.read_bytes() == b'app'):
+                target.unlink()  # The app moved between its two places.
             if not target.is_symlink() and not target.exists():
                 target.symlink_to(executable, target_is_directory=True)
             elif not target.is_symlink() or target.readlink() != Path(executable):
@@ -1524,7 +1528,7 @@ def create_shortcut(config, platform=sys.platform, folder=None, *, executable=No
         else:
             import tempfile
             app_link = (target.is_symlink() and receipt.is_file() and not receipt.is_symlink()
-                        and receipt.read_bytes() == b'app' and target.readlink() == Path.home() / 'Applications/ForeverLink.app')
+                        and receipt.read_bytes() == b'app' and target.readlink() in launch_agent.mac_apps())
             if not app_link and (target.exists() or target.is_symlink()):
                 return None
             launcher = ('#!/bin/sh\nexec ' + shlex.join(args) + '\n').encode()
@@ -1594,7 +1598,7 @@ def remove_shortcut(config, platform):
         digest = receipt.read_text(encoding='ascii')
         app = folder / 'ForeverLink.app'
         if platform == 'darwin' and digest == 'app' and app.is_symlink() and \
-                app.readlink() == Path.home() / 'Applications/ForeverLink.app':
+                app.readlink() in launch_agent.mac_apps():
             app.unlink()
             receipt.unlink()
         elif platform == 'darwin' and target.is_dir() and not target.is_symlink():

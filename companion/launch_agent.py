@@ -48,6 +48,26 @@ def log_file(platform, home):
     return directory / 'forever-mcp/companion.log'
 
 
+SHARED_APPS = Path('/Applications')  # Tests replace it, so that they never touch the real folder.
+
+
+def mac_apps():
+    """Where the Mac app may live: dragged to /Applications, or the player's own folder when that one is read-only."""
+    return SHARED_APPS / 'ForeverLink.app', Path.home() / 'Applications/ForeverLink.app'
+
+
+def mac_app():
+    """The installed app: the copy that runs now, else the one on disk, else the place for a new one."""
+    shared, own = mac_apps()
+    for app in (shared, own):
+        if Path(sys.executable).is_relative_to(app):
+            return app
+    for app in (shared, own):
+        if app.is_dir():
+            return app
+    return shared if os.access(shared.parent, os.W_OK) else own
+
+
 def stack_log(log):
     return log.with_name('companion-stacks.log')
 
@@ -227,8 +247,12 @@ def install_launchd(plist, rendered, domain, *, run=processes.run, sleep=time.sl
         restore_job(failure, restore, message)
 
 
+def launchd_file():
+    return Path.home() / 'Library/LaunchAgents' / (LABEL + '.plist')
+
+
 def launchd_location():
-    return Path.home() / 'Library/LaunchAgents' / (LABEL + '.plist'), f'gui/{os.getuid()}'
+    return launchd_file(), f'gui/{os.getuid()}'
 
 
 def remove_launchd(plist, domain):

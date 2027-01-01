@@ -48,9 +48,7 @@ class Page:
         self.config = setup.permanent_home() / setup.CONFIG
         self.zh = t['title'] == setup.TEXT['zh-CN']['title']
         self.status = 2 if remove else 0  # The Windows removal launcher deletes the executable only on success.
-        self.installed = setup.installed_program().exists()
-        if sys.platform == 'darwin':
-            self.installed |= setup.installed_app().is_dir() or setup.launch_agent.launchd_location()[0].is_file()
+        self.installed = setup.already_installed()
         self.game = setup.configured_game()
         if not self.game and not remove:
             self.game = next(iter(setup.discover_game()), None)

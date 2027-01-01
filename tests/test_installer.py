@@ -43,6 +43,16 @@ class InstallerTest(unittest.TestCase):
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         self.root = Path(scratch.name).resolve()
+        # Missing, so read-only: the app goes to the player's own folder unless a test creates it.
+        self.shared = self.root / 'Shared'
+        self.enterContext(patch.object(launch_agent, 'SHARED_APPS', self.shared))
+
+    def make_app(self, parent, version='1', identifier=launch_agent.APP_ID):
+        app = parent / 'ForeverLink.app'
+        (app / 'Contents/MacOS').mkdir(parents=True)
+        (app / 'Contents/MacOS/ForeverLink').write_text(version)
+        (app / 'Contents/Info.plist').write_bytes(plistlib.dumps({'CFBundleIdentifier': identifier}))
+        return app
 
     def make_game(self, parent):
         game = parent / '_forever_'
@@ -369,7 +379,7 @@ class InstallerTest(unittest.TestCase):
                 ownership, redirect_stdout(output), redirect_stderr(errors):
             self.assertEqual(setup.run_setup(str(game), False, False, t, choose=choose), 0)
 
-        install.assert_called_once_with(config)
+        install.assert_called_once_with(config, None)
         remote.assert_not_called()
         if source == 'installed':
             location.assert_not_called()
@@ -518,7 +528,7 @@ class InstallerTest(unittest.TestCase):
         self.assertIsNone(settings['account'])
         self.assertEqual(settings['account_pending'], 'first')
         self.assertNotIn('cloud_token', settings)
-        task.assert_called_once_with(config)
+        task.assert_called_once_with(config, None)
         expected = 'https://wowforeverlink.com/zh#connect' if language == 'zh-CN' else 'https://wowforeverlink.com/#connect'
         browser.assert_called_once_with(expected)
         t = setup.TEXT[language]
@@ -629,8 +639,7 @@ class InstallerTest(unittest.TestCase):
         calls = SimpleNamespace(
             TEXT=setup.TEXT, PAYLOAD=setup.PAYLOAD, SetupFailure=setup.SetupFailure, game_folder=setup.game_folder,
             permanent_home=lambda: home, CONFIG=setup.CONFIG,
-            configured_game=lambda: game, discover_game=lambda: [], installed_program=lambda: self.root / ('.' if installed else 'none'),
-            installed_app=lambda: self.root / 'none', launch_agent=SimpleNamespace(launchd_location=lambda: (self.root / 'none', '')),
+            configured_game=lambda: game, discover_game=lambda: [], already_installed=lambda: installed,
             run_setup=Mock(return_value=0), remove_install=Mock(), delete_account=Mock(), home_url=Mock(return_value='http://127.0.0.1:1/?ticket=x'))
         calls.__dict__.update(api)
         page = setup_page.Page(calls, setup.TEXT['zh-CN'], remove=remove)
@@ -772,6 +781,177 @@ class InstallerTest(unittest.TestCase):
                     setup.installed_app().rmdir()
                 self.assertEqual(setup.main([]), 0)
                 self.assertEqual((page.called, window.called), (expected, not expected))
+
+    def mac_home(self, app, version):
+        """A Mac with our helper installed from app, all in the scratch folder."""
+        home = self.root / 'Library/Application Support/ForeverLink'
+        (home / 'data').mkdir(parents=True)
+        (home / 'data/helper-release.json').write_text(json.dumps({'version': version}))
+        (home / setup.CONFIG).write_text('{"fixture": 1}')
+        desktop = self.root / 'Desktop'
+        desktop.mkdir()
+        plist = self.root / 'Library/LaunchAgents' / (launch_agent.LABEL + '.plist')
+        plist.parent.mkdir(parents=True)
+        program = app / 'Contents/MacOS/ForeverLink' if app.suffix == '.app' else app
+        plist.write_bytes(launch_agent.launchd_plist([str(program), '--companion', '--config', str(home / setup.CONFIG)], self.root / 'log'))
+        setup.pair_page.create_shortcut(home / setup.CONFIG, 'darwin', desktop, executable=app)
+        return home, plist, desktop / 'ForeverLink.app'
+
+    def on_mac(self, program):
+        for item in (patch.object(setup.sys, 'platform', 'darwin'), patch.object(setup, 'FROZEN', True),
+                     patch.object(Path, 'home', return_value=self.root), patch.object(setup.sys, 'executable', str(program))):
+            self.enterContext(item)
+
+    @unittest.skipIf(os.name == 'nt', 'Mac app bundle')
+    def test_dragging_the_app_to_applications_takes_over_an_older_install(self):
+        release = json.loads((setup.PAYLOAD / 'data/helper-release.json').read_text())['version']
+        for name, version in (('app', '0.0.1'), ('same', release), ('standalone', '0.0.1')):
+            with self.subTest(name):
+                self.root = self.root / name
+                shared = self.make_app(self.root / 'Shared', 'new')
+                self.enterContext(patch.object(launch_agent, 'SHARED_APPS', shared.parent))
+                self.on_mac(shared / 'Contents/MacOS/ForeverLink')
+                old = setup.installed_program() if name == 'standalone' else self.make_app(self.root / 'Applications', 'old')
+                home, plist, link = self.mac_home(old, version)
+                if name == 'standalone':
+                    old.write_text('old')
+                with patch.object(launch_agent, 'install_launchd') as start, patch.object(setup, 'open_home', return_value=0) as page, \
+                        patch.object(setup, 'run_window') as window:
+                    self.assertEqual(setup.main([]), 0)
+                    job = plistlib.loads(start.call_args.args[1])
+                    self.assertEqual(job['ProgramArguments'][0], str(shared / 'Contents/MacOS/ForeverLink'))
+                    page.assert_called_once()
+                    window.assert_not_called()
+                    plist.write_bytes(start.call_args.args[1])
+                    self.assertEqual(setup.main([]), 0)
+                    start.assert_called_once()  # Opening it again changes nothing.
+                self.assertFalse(old.exists())
+                self.assertEqual(link.readlink(), shared)
+                self.assertEqual((home / setup.CONFIG).read_text(), '{"fixture": 1}')
+                setup.pair_page.remove_shortcut(home / setup.CONFIG, 'darwin')
+                self.assertFalse(link.is_symlink())
+
+    @unittest.skipIf(os.name == 'nt', 'Mac app bundle')
+    def test_an_older_or_unrelated_install_is_never_taken_over(self):
+        shared = self.make_app(self.shared, 'dragged')
+        self.on_mac(shared / 'Contents/MacOS/ForeverLink')
+        own = self.make_app(self.root / 'Applications', 'installed')
+        home, plist, _ = self.mac_home(own, '99.0.0')
+        with patch.object(launch_agent, 'install_launchd') as start:
+            setup.finish_app_update()  # The installed copy is newer.
+            (home / 'data/helper-release.json').write_bytes((setup.PAYLOAD / 'data/helper-release.json').read_bytes())
+            plist.write_bytes(launch_agent.launchd_plist(['python3', 'companion.py', '--config', str(self.root / 'checkout')], self.root / 'log'))
+            setup.finish_app_update()  # A source checkout runs its own helper.
+            start.assert_not_called()
+        self.assertTrue(own.is_dir())
+
+    @unittest.skipIf(os.name == 'nt' or getattr(os, 'geteuid', lambda: 1)() == 0, 'folder permissions')
+    def test_the_app_goes_to_applications_or_to_the_players_own_folder(self):
+        source = self.make_app(self.root / 'AppTranslocation/0/d', 'new')
+        self.on_mac(source / 'Contents/MacOS/ForeverLink')
+        own = self.root / 'Applications/ForeverLink.app'
+
+        def install():
+            with setup.ExitStack() as cleanup, setup.ExitStack() as recovery:
+                app = setup.install_app(source, recovery, cleanup)
+                recovery.pop_all()
+            with patch.object(launch_agent, 'install_launchd') as start:
+                setup.install_task(self.root / 'settings', app)
+            self.assertEqual(plistlib.loads(start.call_args.args[1])['ProgramArguments'][0], str(app / 'Contents/MacOS/ForeverLink'))
+            setup.retire_copies(app)
+            return app
+
+        self.assertEqual(install(), own)  # /Applications cannot be written.
+        self.shared.mkdir()
+        self.assertEqual(install(), self.shared / own.name)
+        self.assertFalse(own.exists())
+        self.assertEqual(install(), self.shared / own.name)  # Replaces the copy that is there.
+        for blocked in (self.shared / own.name, self.shared):  # Another account installed it, or this one is not an administrator.
+            blocked.chmod(0o555)
+            self.addCleanup(blocked.chmod, 0o755)
+            self.assertEqual(install(), own)
+            self.assertTrue((self.shared / own.name).is_dir())
+            blocked.chmod(0o755)
+
+    @unittest.skipIf(os.name == 'nt', 'Mac app bundle')
+    def test_only_our_own_app_is_replaced_or_removed(self):
+        source, other = self.make_app(self.root / 'Volume'), self.make_app(self.shared, 'theirs', 'com.example.other')
+        self.on_mac(source / 'Contents/MacOS/ForeverLink')
+        with setup.ExitStack() as cleanup, setup.ExitStack() as recovery:
+            self.assertEqual(setup.install_app(source, recovery, cleanup).parent, self.root / 'Applications')
+            recovery.pop_all()
+        own = self.root / 'Applications/ForeverLink.app'
+        with patch.object(setup.sys, 'executable', str(own / 'Contents/MacOS/ForeverLink')), patch.object(setup, 'unlink_startup'):
+            setup.remove_install(None, remove_addon=False, remove_data=False)
+        self.assertFalse(own.exists())
+        self.assertTrue(other.is_dir())
+
+    @unittest.skipIf(os.name == 'nt', 'Mac app bundle')
+    def test_removal_clears_both_places(self):
+        shared, own = self.make_app(self.shared), self.make_app(self.root / 'Applications')
+        self.on_mac(shared / 'Contents/MacOS/ForeverLink')
+        with patch.object(setup, 'unlink_startup'):
+            setup.remove_install(None, remove_addon=False, remove_data=False)
+        self.assertFalse(shared.exists() or own.exists())
+
+    @unittest.skipIf(os.name == 'nt' or getattr(os, 'geteuid', lambda: 1)() == 0, 'folder permissions')
+    def test_removal_without_permission_cleans_up_and_points_to_the_trash(self):
+        from installer.setup_window import words
+        shared = self.make_app(self.shared)
+        self.on_mac(shared / 'Contents/MacOS/ForeverLink')
+        home, _, _ = self.mac_home(shared, '0.0.1')
+        self.shared.chmod(0o555)
+        self.addCleanup(self.shared.chmod, 0o755)
+        with patch.object(setup, 'unlink_startup') as unlink, self.assertRaises(setup.SetupFailure) as failure:
+            setup.remove_install(None, remove_addon=False, remove_data=False)
+        unlink.assert_called_once()
+        self.assertTrue((shared / 'Contents/Info.plist').is_file())  # Whole, not half removed.
+        self.assertFalse((home / 'data').exists())
+        for zh, place in ((False, 'Trash'), (True, '废纸篓')):
+            self.assertIn(place, words(zh)[str(failure.exception)])
+
+    @unittest.skipIf(os.name == 'nt', 'Mac app bundle')
+    def test_a_dragged_app_is_new_until_it_is_set_up(self):
+        shared = self.make_app(self.shared)
+        self.on_mac(shared / 'Contents/MacOS/ForeverLink')
+        self.assertFalse(setup.already_installed())
+        self.mac_home(shared, '0.0.1')
+        self.assertTrue(setup.already_installed())
+
+    @unittest.skipIf(os.name == 'nt', 'Mac app bundle')
+    def test_the_sign_in_job_goes_with_an_app_dragged_to_the_trash(self):
+        app = self.make_app(self.shared)
+        self.on_mac(app / 'Contents/MacOS/ForeverLink')
+        home, plist, link = self.mac_home(app, '0.0.1')
+        away, waits = self.root / 'Trash', []
+
+        def sleep(_seconds):
+            waits.append(app.exists())
+            if len(waits) == 2:
+                app.rename(away)
+            elif len(waits) == 4:
+                away.rename(app)  # An update swaps the app within moments.
+            elif len(waits) == 6:
+                app.rename(away)
+
+        with patch.object(launch_agent, 'launchd_loaded', side_effect=[True, False]), \
+                patch.object(launch_agent, 'scheduler', return_value=SimpleNamespace(returncode=0)) as run:
+            setup.leave_with_app(app, sleep=sleep)
+            self.assertEqual(run.call_args.args[1:3], ('launchctl', 'bootout'))
+        self.assertEqual(len(waits), 8)
+        self.assertFalse(plist.exists() or link.is_symlink())
+        self.assertTrue((home / setup.CONFIG).is_file())
+
+    @unittest.skipIf(os.name == 'nt', 'Mac app bundle')
+    def test_the_old_helper_leaves_a_job_that_already_starts_the_new_copy(self):
+        app, own = self.make_app(self.shared), self.make_app(self.root / 'Applications')
+        self.on_mac(own / 'Contents/MacOS/ForeverLink')
+        _, plist, link = self.mac_home(app, '0.0.1')
+        setup.shutil.rmtree(own)
+        with patch.object(launch_agent, 'remove_launchd') as remove:
+            setup.leave_with_app(own, sleep=lambda _: None)
+            remove.assert_not_called()
+        self.assertTrue(plist.is_file() and link.is_symlink())
 
     def test_configured_game_wins_over_automatic_detection(self):
         game = self.make_game(self.root / 'Custom')

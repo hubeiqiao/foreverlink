@@ -20,6 +20,7 @@ hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$image"
 trap 'hdiutil detach "$mount"' EXIT
 app="$mount/ForeverLink.app"
 [[ -d "$app" && ! -L "$app" ]]
+[[ $(readlink "$mount/Applications") == /Applications && -s "$mount/.DS_Store" && -s "$mount/.background.tiff" ]]
 verify_signature "$app"
 spctl -a -t execute "$app"
 for name in ForeverLink ForeverLinkWindow; do

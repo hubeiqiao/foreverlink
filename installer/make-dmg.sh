@@ -1,5 +1,6 @@
 #!/bin/bash
 set -euo pipefail
-stage=$(mktemp -d "${RUNNER_TEMP:?}/image.XXXXXXXX")
-ditto dist/ForeverLink.app "$stage/ForeverLink.app"
-hdiutil create -ov -format UDZO -volname ForeverLink -srcfolder "$stage" "$1"
+python3 -m venv "${RUNNER_TEMP:?}/dmg-python"
+python="$RUNNER_TEMP/dmg-python/bin/python"
+"$python" -m pip install --require-hashes -r installer/requirements-dmg.txt
+"$python" -m dmgbuild -s installer/dmg/settings.py ForeverLink "$1"

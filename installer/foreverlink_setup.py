@@ -19,6 +19,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import xml.etree.ElementTree as ET
 
@@ -724,13 +725,14 @@ def copy_payload(home, cleanup=None, recovery=None):
             retry_sharing(staged.replace, target)
 
 
-def install_task(config):
+def install_task(config, app=None):
     log = launch_agent.log_file(sys.platform, Path.home())
     args = launch_agent.companion_command(config)
     if sys.platform == 'darwin':
         # The bundle signature seals Info.plist. Its executable cannot be moved out on its own.
+        # Never register a disk image or the temporary place where macOS runs a downloaded app.
         if current_app():
-            args[0] = str(installed_app() / 'Contents/MacOS/ForeverLink')
+            args[0] = str((app or installed_app()) / 'Contents/MacOS/ForeverLink')
         log.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         plist, domain = launch_agent.launchd_location()
         launch_agent.install_launchd(plist, launch_agent.launchd_plist(args, log), domain)
@@ -759,6 +761,8 @@ def run_companion(argv):
     sys.argv[1:] = ['--config', str(config), *extra]
     if options.autostart_log:
         sys.argv.extend(('--autostart-log', str(options.autostart_log)))
+    if FROZEN and sys.platform == 'darwin' and current_app() in launch_agent.mac_apps():
+        threading.Thread(target=leave_with_app, args=(current_app(),), daemon=True).start()
     return companion.main()
 
 
@@ -789,7 +793,13 @@ def register_uninstall(home):
 
 
 def installed_app():
-    return Path.home() / 'Applications/ForeverLink.app'
+    return launch_agent.mac_app()
+
+
+def already_installed():
+    """A copy that was only dragged into place has not been set up yet."""
+    return installed_program().is_file() or sys.platform == 'darwin' and (
+        launch_agent.launchd_file().is_file() or installed_app().is_dir() and installed_app() != current_app())
 
 
 def current_app():
@@ -816,8 +826,28 @@ def check_app(path):
             raise PermissionError
 
 
+def writable_app(app):
+    """False when replacing this copy needs an administrator, or when something else has its name."""
+    if app.is_symlink() or app.exists():
+        try:
+            check_app(app)
+        except (OSError, ValueError, plistlib.InvalidFileException):
+            return False
+        return os.access(app, os.W_OK) and os.access(app.parent, os.W_OK)
+    return os.access(app.parent, os.W_OK)
+
+
+def retire_copies(app):
+    """Leave one icon: remove our app from its other place. Another account's copy is read-only and stays."""
+    for other in launch_agent.mac_apps():
+        if other != app and other.is_dir() and writable_app(other):
+            with suppress(OSError):
+                shutil.rmtree(other)
+
+
 def install_app(source, recovery, cleanup):
-    target = installed_app()
+    shared, own = launch_agent.mac_apps()
+    target = source if source in (shared, own) else shared if writable_app(shared) else own
     check_app(source)
     target.parent.mkdir(parents=True, exist_ok=True)
     # Keep the old signed bundle until the new startup job has been registered.
@@ -883,7 +913,7 @@ def remove_updater_data():
 
 
 def remove_install(game, *, remove_addon, remove_data):
-    home = permanent_home()
+    home, by_hand = permanent_home(), False
     with ExitStack() as stack:
         home.mkdir(mode=0o700, parents=True, exist_ok=True)
         root = Directory(stack, home)
@@ -929,15 +959,20 @@ def remove_install(game, *, remove_addon, remove_data):
         if sys.platform == 'darwin':
             installed_program().unlink(missing_ok=True)
             app = installed_app()
+            retire_copies(app)
             if app.exists():
                 check_app(app)
-                shutil.rmtree(app)
+                # macOS asks for an administrator when the player drags it. This window cannot.
+                if not (by_hand := not writable_app(app)):
+                    shutil.rmtree(app)
     for name in ('addon', 'examples', 'data', 'native-update'):
         with suppress(OSError):
             (home / name).rmdir()
     with suppress(OSError):
         (home / 'setup.lock').unlink()
         home.rmdir()
+    if by_hand:
+        raise SetupFailure('trash_app')
 
 
 class SetupFailure(Exception):
@@ -1079,7 +1114,7 @@ def run_setup(game_option, dry_run, uninstall, t, *, choose=False, addon_only=Fa
                 unlink_startup()
                 print(t['removed'], flush=True)
                 return 0
-            upgrading = installed_program().is_file() or (sys.platform == 'darwin' and installed_app().is_dir())
+            upgrading = already_installed()
             if upgrading and (helper_version(home) or ()) > (helper_version(PAYLOAD) or ()):
                 return fail(t['setup_again'])
             app = install_app(current_app(), recovery, cleanup) if current_app() else None
@@ -1119,7 +1154,7 @@ def run_setup(game_option, dry_run, uninstall, t, *, choose=False, addon_only=Fa
                 for name in ('ForeverLink-start.js', 'ForeverLink-remove.js'):
                     save_replacement(home / name, cleanup, recovery)
                 register_uninstall(home)
-            install_task(config)
+            install_task(config, app)
             recovery.pop_all()
             try:
                 shortcut = pair_page.create_shortcut(config, sys.platform, executable=app or installed_program(),
@@ -1127,6 +1162,7 @@ def run_setup(game_option, dry_run, uninstall, t, *, choose=False, addon_only=Fa
             except (OSError, subprocess.SubprocessError):
                 shortcut = None
             if app:
+                retire_copies(app)
                 with suppress(OSError):
                     installed_program().unlink(missing_ok=True)
             show('start')
@@ -1173,16 +1209,56 @@ def run_setup(game_option, dry_run, uninstall, t, *, choose=False, addon_only=Fa
         return fail(failure)
 
 
+def moved_job(app, config):
+    """True when our own helper still starts from another place. A source checkout keeps its own settings and job."""
+    with suppress(OSError, ValueError, plistlib.InvalidFileException):
+        if config.is_file() and previous_job_config() == config:
+            job = plistlib.loads(launch_agent.launchd_file().read_bytes())
+            return job['ProgramArguments'][0] != str(app / 'Contents/MacOS/ForeverLink')
+    return False
+
+
+def leave_with_app(app, *, sleep=time.sleep):
+    """Dragging the app to the Trash is how Mac players remove apps. Remove the sign-in job too, because macOS would
+    start the missing program again every 30 seconds. An update or a new copy is missing for a moment only."""
+    missing = 0
+    while missing < 3:
+        sleep(10)
+        missing = 0 if (app / 'Contents/Info.plist').is_file() else missing + 1
+    plist, domain = launch_agent.launchd_location()
+    config = permanent_home() / CONFIG
+    if moved_job(app, config) or not plist.is_file():
+        return
+    with suppress(OSError):
+        pair_page.remove_shortcut(config, sys.platform)
+    plist.unlink(missing_ok=True)  # First, because unloading the job ends this process.
+    with suppress(launch_agent.InstallError, OSError, subprocess.SubprocessError):
+        launch_agent.remove_launchd(plist, domain)
+
+
 def finish_app_update():
-    """Sparkle has atomically replaced the app. Refresh the bundled data and restart the job, never WoW."""
+    """The app was replaced in place, by Sparkle or by dragging a new one over it, or dragged to /Applications beside
+    an older install. Refresh the bundled data, point the job at this copy and restart it, never WoW."""
     home = permanent_home()
     if not home.is_dir():
         return
     with file_lock(home / 'setup.lock', wait=False) as acquired, ExitStack() as cleanup, ExitStack() as recovery:
-        if acquired and (old := helper_version(home)) and old < (helper_version(PAYLOAD) or ()):
-            copy_payload(home, cleanup, recovery)
-            install_task(home / CONFIG)
-            recovery.pop_all()
+        old, own = helper_version(home), helper_version(PAYLOAD) or ()
+        if not acquired or not old or old > own:
+            return
+        app, config = current_app(), home / CONFIG
+        moved = app in launch_agent.mac_apps() and moved_job(app, config)
+        if old == own and not moved:
+            return
+        copy_payload(home, cleanup, recovery)
+        install_task(config, app)
+        recovery.pop_all()
+        if moved:
+            with suppress(OSError, subprocess.SubprocessError):
+                pair_page.create_shortcut(config, sys.platform, executable=app)
+            retire_copies(app)
+            with suppress(OSError):
+                installed_program().unlink(missing_ok=True)
 
 
 def main(argv=None):
