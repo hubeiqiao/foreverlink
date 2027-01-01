@@ -66,3 +66,14 @@ jobs:
       - name: Scan the package with Microsoft Defender
         shell: pwsh
         run: ./tools/scan-with-defender.ps1 -Path scan/ForeverLink.msix -Name 'Store package'
+
+  restart:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: See which programs come back after an update
+        shell: powershell
+        run: ./tests/restart-probe.ps1
