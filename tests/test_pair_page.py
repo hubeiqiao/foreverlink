@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta, timezone
 import hashlib
+from html import unescape
 import http.client
 import io
 import json
@@ -225,6 +226,64 @@ class PairingPageTests(Settings):
         session['until'] = time.monotonic() - 1
         self.assertNotEqual(self.call('POST', '/alive', origin)[0].status, 200)
         self.assertLess(session['until'], time.monotonic())
+
+    def windows_home(self):
+        """The home page as the Windows app serves it, and the addresses it links to."""
+        summary = self.home_fixture()
+        self.authorize()
+        collect = pair_page.home_page.collect
+        with patch.object(pair_page.home_page, 'collect', lambda path: {**collect(path), 'os': 'Windows'}), \
+                patch('cloud_client.cloud_request', return_value=summary):
+            return self.call('GET', '/')[1]
+
+    def open_link(self, url, headers=None, csrf=None):
+        session = list(self.server.sessions.values())[-1]
+        body = urlencode({'csrf': session['csrf'] if csrf is None else csrf, 'url': url}).encode()
+        return self.call('POST', '/open', {'Origin': f'http://127.0.0.1:{self.port}', **(headers or {})}, body=body)[0].status
+
+    def test_windows_home_opens_its_own_links_in_the_default_browser(self):
+        page = self.windows_home()
+        self.assertIn('display-mode: standalone', page)
+        links = {unescape(url) for url in re.findall(r'href="(https:[^"]*)"', page)}
+        self.assertIn('https://github.com/hubeiqiao/foreverlink', links)
+        self.assertTrue(any('/guide#app-' in url for url in links))
+        for url in links:
+            with patch.object(pair_page.webbrowser, 'open', return_value=True) as browser:
+                self.assertEqual(self.open_link(url), 204, url)
+            browser.assert_called_once_with(url)
+        with patch.object(pair_page.webbrowser, 'open', return_value=False):
+            self.assertEqual(self.open_link(url), 502)  # The page then opens the link itself.
+
+    def test_windows_home_opens_nothing_it_does_not_link_to(self):
+        self.windows_home()
+        known = 'https://github.com/hubeiqiao/foreverlink'
+        with patch.object(pair_page.webbrowser, 'open') as browser:
+            for url in ('https://evil.example/', known + '/', known + '?x', known.upper(), 'http' + known[5:], ' ' + known, '',
+                        'file:///C:/Windows/System32/calc.exe', 'mailto:support@wowforeverlink.com', '/pair'):
+                self.assertEqual(self.open_link(url), 403, url)
+            own = f'http://127.0.0.1:{self.port}'
+            for headers in ({'Origin': 'https://evil.example'}, {'Origin': 'null'}, {'Sec-Fetch-Site': 'cross-site'}):
+                self.assertEqual(self.open_link(known, headers), 403, headers)
+            self.assertEqual(self.open_link(known, csrf='wrong'), 403)
+            session = list(self.server.sessions.values())[-1]
+            twice = urlencode([('csrf', session['csrf']), ('url', known), ('url', known)]).encode()
+            self.assertEqual(self.call('POST', '/open', {'Origin': own}, body=twice)[0].status, 403)
+            self.assertEqual(self.call('POST', '/open', body=twice)[0].status, 403)
+            self.assertEqual(self.call('POST', '/open', {'Origin': own}, host='evil.example', body=twice)[0].status, 403)
+            self.assertEqual(self.call('GET', '/open')[0].status, 404)
+            self.cookie = ''
+            self.assertEqual(self.open_link(known), 403)
+        browser.assert_not_called()
+
+    def test_other_systems_leave_links_to_the_browser(self):
+        summary = self.home_fixture()
+        self.authorize()
+        collect = pair_page.home_page.collect
+        with patch.object(pair_page.home_page, 'collect', lambda path: {**collect(path), 'os': 'macOS'}), \
+                patch('cloud_client.cloud_request', return_value=summary), patch.object(pair_page.webbrowser, 'open') as browser:
+            self.assertNotIn('display-mode', self.call('GET', '/')[1])
+            self.assertEqual(self.open_link('https://github.com/hubeiqiao/foreverlink'), 403)
+        browser.assert_not_called()
 
     def test_open_home_page_follows_the_game(self):
         summary = self.home_fixture()
@@ -1692,6 +1751,46 @@ class LinkCommandTests(Settings):
         browser.assert_called_once_with(url)
         self.assertNotIn('synthetic-one-time-link', output.getvalue())
         self.assertIn('Allow read access', output.getvalue())
+
+
+class AppWindowTests(Settings):
+    """On Windows the local page gets a window of its own. Everything else stays with the default browser."""
+    url = 'http://127.0.0.1:1/?ticket=synthetic'
+
+    def open_page(self, platform='win32', edge=True, error=None, **options):
+        program = self.root / 'msedge.exe'
+        program.touch()
+        registry = SimpleNamespace(HKEY_CURRENT_USER=1, HKEY_LOCAL_MACHINE=2)
+
+        def query(root, key):
+            self.assertTrue(key.endswith('msedge.exe'))
+            if not edge or root == 1:
+                raise FileNotFoundError
+            return f'"{program}"'
+        registry.QueryValue = query
+        with patch.dict('sys.modules', winreg=registry), patch.object(pair_page.sys, 'platform', platform), \
+                patch.object(pair_page, 'launch_url', return_value=self.url), \
+                patch.object(pair_page.subprocess, 'Popen', side_effect=error) as start, \
+                patch.object(pair_page.webbrowser, 'open', return_value=True) as browser:
+            self.assertEqual(pair_page.open_page(self.settings, serve=False, **options), 0)
+        return [call.args[0] for call in start.call_args_list], [call.args[0] for call in browser.call_args_list]
+
+    def test_windows_shows_the_page_in_its_own_window(self):
+        started, browser = self.open_page()
+        self.assertEqual(started, [[str(self.root / 'msedge.exe'), '--app=' + self.url, '--window-size=' + pair_page.HOME_SIZE]])
+        self.assertEqual(browser, [])
+
+    def test_the_browser_takes_over_without_edge(self):
+        self.assertEqual(self.open_page(edge=False), ([], [self.url]))
+        started, browser = self.open_page(error=OSError)
+        self.assertEqual((len(started), browser), (1, [self.url]))
+
+    def test_a_website_opens_in_the_default_browser(self):
+        guide = 'https://wowforeverlink.com/guide'
+        self.assertEqual(self.open_page(destination=guide), ([], [guide]))
+
+    def test_other_systems_keep_the_browser(self):
+        self.assertEqual(self.open_page('darwin'), ([], [self.url]))
 
 
 class ShortcutTests(Settings):
