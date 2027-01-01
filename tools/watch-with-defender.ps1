@@ -14,6 +14,7 @@ function Say([string]$text) {
   if ($env:GITHUB_STEP_SUMMARY) { "- $text" | Add-Content -Encoding utf8 $env:GITHUB_STEP_SUMMARY }
 }
 
+$agent = Join-Path (Get-Item $env:TEMP).FullName 'provjobd.exe*'
 # The service restarts while it updates itself, and its commands fail until it is back.
 function Retry([scriptblock]$action, [int]$times = 18) {
   for ($try = 1; ; $try++) {
@@ -29,6 +30,8 @@ Retry {
     if ($old.$kind) { $set = @{ $kind = $old.$kind }; Remove-MpPreference @set -ErrorAction Stop }
   }
   # Cloud lookups on, as on a player's computer. Never submit samples.
+  # Defender also removes a part of GitHub's own runner, and then the job never ends. Only that file is left out.
+  Add-MpPreference -ExclusionPath $agent -ErrorAction Stop
   Set-MpPreference -DisableRealtimeMonitoring $false -DisableBehaviorMonitoring $false -DisableIOAVProtection $false `
     -DisableScriptScanning $false -DisableBlockAtFirstSeen $false -MAPSReporting Advanced -SubmitSamplesConsent NeverSend -ErrorAction Stop
 }
@@ -39,7 +42,7 @@ $status = Retry {
 }
 $prefs = Get-MpPreference
 Say "$Name`: real-time $($status.RealTimeProtectionEnabled), behaviour $($status.BehaviorMonitorEnabled), engine $($status.AMEngineVersion), definitions $($status.AntivirusSignatureVersion), cloud $($prefs.MAPSReporting), exclusions '$($prefs.ExclusionPath -join ',')'"
-if (!$status.RealTimeProtectionEnabled -or !$status.BehaviorMonitorEnabled -or $prefs.ExclusionPath) { throw 'Protection is not fully on, so a pass would mean nothing.' }
+if (!$status.RealTimeProtectionEnabled -or !$status.BehaviorMonitorEnabled -or @($prefs.ExclusionPath | Where-Object { $_ -ne $agent })) { throw 'Protection is not fully on, so a pass would mean nothing.' }
 # The harmless EICAR test file must be stopped without a scan, or real-time protection does not work here. The filter
 # can need a while after it was switched on, so write and read a new file each time.
 $text = 'X5O!P%@AP[4\PZX54(P^)7CC)7}$' + 'EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*'
@@ -75,7 +78,7 @@ function Watch([string]$setup, [string]$what) {
   $end = (Get-Date).AddSeconds($Seconds)
   do {
     Start-Sleep 5
-    $found = @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Windows Defender/Operational'; Id = 1116, 1117; StartTime = $since } -ErrorAction SilentlyContinue | Where-Object Message -NotMatch 'EICAR')
+    $found = @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Windows Defender/Operational'; Id = 1116, 1117; StartTime = $since } -ErrorAction SilentlyContinue | Where-Object Message -NotMatch 'EICAR|provjobd')
   } while (!$found -and (Get-Date) -lt $end)
   Start-Sleep 20
   $exe = Test-Path (Join-Path $app 'ForeverLink.exe')
@@ -96,4 +99,7 @@ if ($Upgrade) {
   Copy-Item $Upgrade (Join-Path $folder 'ForeverLinkSetup.exe')
   $bad = (Watch (Join-Path $folder 'ForeverLinkSetup.exe') "$Name, then upgraded from a temporary folder") -or $bad
 }
+# The result is in the log. Stop the app and give the runner back as it was, so that the job can end.
+Get-Process ForeverLink, wscript -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+Set-MpPreference -DisableRealtimeMonitoring $true -ErrorAction SilentlyContinue
 exit [int][bool]$bad
