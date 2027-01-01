@@ -315,7 +315,10 @@ def run(args):
     def busy():
         print('Companion is already running for this state directory.', file=sys.stderr)
 
-    with file_lock(config.state_dir / 'companion.lock', wait=background, on_wait=busy, interval=10) as acquired, ExitStack() as stack:
+    other = ExitStack()
+    if sys.platform == 'win32' and getattr(sys, 'frozen', False) and not args.once and not processes.package_family():
+        other.enter_context(store_app.store_helper_excluded(on_wait=busy))
+    with other, file_lock(config.state_dir / 'companion.lock', wait=background, on_wait=busy, interval=10) as acquired, ExitStack() as stack:
         if not acquired:
             busy()
             return 0

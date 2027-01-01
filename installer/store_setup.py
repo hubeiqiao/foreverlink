@@ -12,15 +12,19 @@ import processes
 import store_app
 from cloud_client import write_private_config
 from forever_config import validate_save_folders
+from setup_step import missing_step
 from state_files import file_lock
 
 STATE = '.forever-state'
 
 
 def configured(setup):
-    """Set up completely. A setup that was cut off leaves its pause mark and has to run again."""
+    """Set up completely. A setup that was cut off leaves its pause mark and has to run again, as does a lost addon."""
     home = setup.permanent_home()
-    return (home / setup.CONFIG).is_file() and not (home / launch_agent.TASK_PAUSED).is_file() and bool(setup.configured_game())
+    if not (home / setup.CONFIG).is_file() or (home / launch_agent.TASK_PAUSED).is_file():
+        return False
+    game = setup.configured_game()
+    return bool(game) and missing_step(game) != 'addon'  # Only the setup window can put the addon back.
 
 
 def open_home(setup):
@@ -42,7 +46,7 @@ def pause_own(home, recovery, *, wait=20):
     (home / processes.STOP_REQUEST).write_text('ForeverLink Setup asks the running helper to stop.\n', encoding='ascii')
     with file_lock(lock, timeout=wait) as stopped:
         if not stopped:
-            raise launch_agent.HelperRunning
+            raise launch_agent.InstallError('The helper of this app did not stop')
 
 
 def pause_downloaded(setup, home, recovery):

@@ -93,6 +93,7 @@ exe = EXE(
     entitlements_file=str(root / 'installer' / 'macos.entitlements') if mac and os.environ.get('FOREVERLINK_IDENTITY') else None,
     debug=False,
     upx=False,
+    manifest=str(root / 'installer/store/program.manifest') if store else None,
     **windows_resources,
 )
 if store:

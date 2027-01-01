@@ -1217,6 +1217,11 @@ def run_setup(game_option, dry_run, uninstall, t, *, choose=False, addon_only=Fa
             else:
                 print(t['done_linked' if kept else 'done'].format(restart=f"{t['restart_wow']} " if restart else ''), flush=True)
             return 0
+        if sys.platform == 'win32' and not uninstall and store_app.configured_elsewhere():
+            if progress:
+                raise SetupFailure('store_app')
+            from installer.setup_window import words
+            return fail(words(t is TEXT['zh-CN'])['store_app'])
         show('uninstall' if uninstall else 'home')
         if player:
             for folder in (home, launch_agent.log_file(sys.platform, Path.home()).parent):

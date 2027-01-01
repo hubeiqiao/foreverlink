@@ -126,6 +126,13 @@ class ProgramRunning(Exception):
 STOP_REQUEST = 'stop-request'
 
 
+def leave():
+    """End this helper and its workers now."""
+    for worker in multiprocessing.active_children():
+        worker.terminate()
+    os._exit(0)
+
+
 def end_with(parent):
     """End this helper when the process that watches over it is gone, so that ending the app ends all of it."""
     kernel = ctypes.WinDLL('kernel32', use_last_error=True)
@@ -136,9 +143,7 @@ def end_with(parent):
     def watch():
         if handle:
             kernel.WaitForSingleObject(handle, 0xffffffff)
-        for worker in multiprocessing.active_children():
-            worker.terminate()
-        os._exit(0)
+        leave()
 
     threading.Thread(target=watch, daemon=True).start()
 

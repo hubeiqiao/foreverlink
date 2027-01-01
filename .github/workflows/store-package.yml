@@ -26,14 +26,15 @@ jobs:
         run: |
           ./installer/build-store.ps1
           ./installer/build-store.ps1 -SkipProgram -Build 9999 -Out dist/ForeverLink-next.msix
+          $env:FOREVERLINK_STORE = ''
+          ./installer/build-windows.ps1
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ForeverLink-msix-unsigned
-          path: dist/ForeverLink.msix
+          path: |
+            dist/*.msix
+            dist/ForeverLinkSetup.exe
           if-no-files-found: error
-      - name: Install, take over, update and uninstall
-        shell: powershell
-        run: ./tests/store-package.ps1
       - name: Windows App Certification Kit
         if: always()
         continue-on-error: true
@@ -49,6 +50,38 @@ jobs:
           $report.SelectNodes('//TEST') | ForEach-Object {
             "- $($_.RESULT.InnerText) $($_.NAME) $(@($_.MESSAGES.MESSAGE.TEXT) -join ' | ')"
           } | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
+      - name: List the files of the package
+        shell: pwsh
+        run: Get-ChildItem -Recurse -File dist/ForeverLink | ForEach-Object { "$($_.Length) $([IO.Path]::GetRelativePath((Resolve-Path dist/ForeverLink), $_.FullName))" }
+
+  test:
+    needs: package
+    runs-on: windows-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        script: [store-package, store-second, store-screens]
+    name: ${{ matrix.script }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version-file: installer/python-version
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ForeverLink-msix-unsigned
+          path: dist
+      - name: Try the package on this runner
+        shell: powershell
+        run: ./tests/${{ matrix.script }}.ps1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always() && matrix.script == 'store-screens'
+        with:
+          name: screens
+          path: ${{ runner.temp }}/store/screens
 
   scan:
     needs: package
@@ -66,14 +99,3 @@ jobs:
       - name: Scan the package with Microsoft Defender
         shell: pwsh
         run: ./tools/scan-with-defender.ps1 -Path scan/ForeverLink.msix -Name 'Store package'
-
-  restart:
-    runs-on: windows-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - name: See which programs come back after an update
-        shell: powershell
-        run: ./tests/restart-probe.ps1

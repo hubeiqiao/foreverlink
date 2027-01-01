@@ -48,6 +48,7 @@ from forever_config import (
 )
 from setup_step import STEPS, missing_step
 from state_files import NoRedirect, file_lock, read_json
+import store_words
 from sync import UPLOAD_ERRORS, cloud_target, refresh
 
 HOST = '127.0.0.1'
@@ -144,6 +145,7 @@ TEXT = {
         'port_busy': '另一个 ForeverLink 实例或程序正在使用配对端口 {port}。请退出该程序或重启 Mac，再双击桌面上的 ForeverLink（旧版叫 ForeverLink Pairing）。',
     },
 }
+store_words.adapt(TEXT, 'page')
 
 CONNECT_TEXT = {
     'en': {

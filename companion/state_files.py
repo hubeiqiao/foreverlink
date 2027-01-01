@@ -76,11 +76,27 @@ def read_json(path, *, compressed=False):
         return None
 
 
+def open_removable(path, flags):
+    """An opener for a file of another install, whose uninstaller must still be able to delete it."""
+    import ctypes
+    from ctypes import wintypes
+    import msvcrt
+    create = ctypes.WinDLL('kernel32', use_last_error=True).CreateFileW
+    create.restype = wintypes.HANDLE
+    create.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD,
+                       wintypes.HANDLE]
+    # Read and write, shared for reading, writing and deleting. Only an existing file.
+    handle = create(str(path), 0xC0000000, 7, None, 3, 0x80, None)
+    if handle == wintypes.HANDLE(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    return msvcrt.open_osfhandle(handle, flags)
+
+
 @contextmanager
-def file_lock(path, *, wait=True, timeout=None, on_wait=None, interval=0.1):
+def file_lock(path, *, wait=True, timeout=None, on_wait=None, interval=0.1, removable=False):
     """Yield whether this process owns the lock. The OS releases it on exit."""
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with path.open('a+b') as stream:
+    with open(path, 'a+b', opener=open_removable) if removable and os.name == 'nt' else path.open('a+b') as stream:
         if os.name == 'nt':
             import msvcrt
 

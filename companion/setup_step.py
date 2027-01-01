@@ -2,6 +2,7 @@
 from contextlib import ExitStack
 
 from forever_config import GameNotFound, account_folders, load_config
+import store_words
 from wow_paths import UnsafeLink, addon_folders, save_folder
 
 # Each step names one thing to do. The pairing page shows it, and the helper log records its title.
@@ -28,6 +29,7 @@ STEPS = {
         'auto': '完成后，这里会自动继续。',
     },
 }
+store_words.adapt(STEPS, 'steps')
 
 
 def missing_step(game):

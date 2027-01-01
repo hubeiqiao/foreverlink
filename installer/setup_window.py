@@ -4,6 +4,8 @@ import sys
 import threading
 import webbrowser
 
+import store_words
+
 
 COPY = {
     'install': ('Agree and install', '同意并安装'), 'update': ('Update', '更新'), 'remove': ('Remove', '卸载'),
@@ -66,6 +68,8 @@ COPY = {
     'repair': ('For this repair, right-click ForeverLinkSetup.exe and choose Run as administrator.',
                '此次修复请右键点击 ForeverLinkSetup.exe，选择“以管理员身份运行”。'),
     'running': ('End ForeverLink in Task Manager and try again.', '请在任务管理器中结束 ForeverLink 后重试。'),
+    'store_app': ('ForeverLink from the Microsoft Store is already set up here. Open it from the Start menu.',
+                  '这台电脑已经设置好微软商店版 ForeverLink，请从「开始」菜单打开。'),
     'open_error': ('Sign out of your computer and sign back in to restart ForeverLink.', '请退出电脑账号并重新登录，以重启 ForeverLink。'),
     'disappeared': ('ForeverLink is no longer on this computer. Your security software may have removed it, so nothing is syncing. Look for ForeverLink in Windows Security → Virus & threat protection → Protection history, or in your antivirus program. Then send the name of the warning to support@wowforeverlink.com. Your settings and cloud data are still there.',
                     'ForeverLink 已经不在这台电脑上了，可能是被安全软件删除的，所以现在不会同步。请打开「Windows 安全中心 → 病毒和威胁防护 → 保护历史记录」，或你的杀毒软件，查看有没有 ForeverLink 的记录，再把警告名称发到 support@wowforeverlink.com。你的设置和云端数据都还在。'),
@@ -77,7 +81,8 @@ COPY = {
 
 
 def words(zh):
-    text = {key: pair[int(zh)] for key, pair in COPY.items()}
+    language = 'zh' if zh else 'en'
+    text = store_words.adapt({key: {k: pair[i] for k, pair in COPY.items()} for i, key in enumerate(('en', 'zh'))}, 'window')[language]
     if sys.platform == 'darwin':
         text['where'] = text['where_mac']
     return text

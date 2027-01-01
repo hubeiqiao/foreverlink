@@ -22,6 +22,7 @@ from live import COMPANION_VERSION, game_running
 import processes
 from setup_step import STEPS, missing_step
 from state_files import file_lock, read_json, write_json
+import store_words
 from sync import UPLOAD_ERRORS, UploadFailure, cloud_files, cloud_target, paused_for
 from wow_paths import addon_folders
 
@@ -823,7 +824,8 @@ def render(facts, zh, nonce, csrf, expires, error=False):
     def t(en, cn):
         return cn if zh else en
     lang = t('en', 'zh-CN')
-    expired = t('Open ForeverLink from your desktop again.', '请从桌面重新打开 ForeverLink。')
+    packaged = processes.package_family()
+    expired = t(*store_words.OPEN) if packaged else t('Open ForeverLink from your desktop again.', '请从桌面重新打开 ForeverLink。')
     end = expiry_notice(expired, nonce, expires, (t('Open ForeverLink', '打开 ForeverLink'), t('Opening…', '正在打开…')), keep=not facts.get('deleted'),
                         moment=facts.get('moment', ''), waiting=facts.get('retrying') or status(facts) in ('no_character', 'no_ai', 'offline') or
                         status(facts) == 'unknown' and facts.get('running') is True)
@@ -877,7 +879,10 @@ def render(facts, zh, nonce, csrf, expires, error=False):
                     f'Quit WoW. Open {listing} → World of Warcraft → Forever → ForeverLink → Update, then reopen WoW.',
                     f'退出游戏，在 {listing} 中选择「魔兽世界」→「无限」→ ForeverLink →「更新」，然后重新打开游戏。'))
         versions.append(version)
-    if not notices:
+    if packaged:
+        notices.insert(0, '<p>' + t('The Microsoft Store updates the desktop app. If sync stops after an update, open ForeverLink from the Start menu.',
+                                    '客户端由微软商店更新。如果更新后没有继续同步，请从「开始」菜单打开 ForeverLink。') + '</p>')
+    elif not notices:
         notices.append(external(site + '/data#updates', t('How to update', '如何更新')))
     step = facts.get('step', 'save')
     steps = STEPS['zh' if zh else 'en']
@@ -964,7 +969,7 @@ def render(facts, zh, nonce, csrf, expires, error=False):
         'macOS': t('At sign-in, macOS starts ForeverLink in the background.',
                    '登录 Mac 时，系统会在后台启动 ForeverLink。'),
     }.get(os, t('With startup enabled, the desktop app starts at sign-in.', '启用自动启动后，客户端会在登录时启动。'))
-    if processes.package_family():
+    if packaged:
         startup = t('ForeverLink starts at sign-in. To change that, open Windows Settings → Apps → Startup.',
                     '登录 Windows 时会启动 ForeverLink。想关闭的话，打开 Windows「设置」→「应用」→「启动」。')
     remove = {
@@ -984,7 +989,9 @@ def render(facts, zh, nonce, csrf, expires, error=False):
         if os == 'macOS':
             remove += (f'</p><form method="post" action="/uninstall"><input type="hidden" name="csrf" value="{csrf}">'
                        f'<button class="red s">{t("Remove", "卸载")}</button></form><p>')
-    by_hand = '' if facts.get('uninstall') else '<p>' + t('To remove the addon, delete ForeverLink from the game’s Interface → AddOns folder.', '如需移除插件，请删除游戏目录下 Interface → AddOns 中的 ForeverLink 文件夹。') + '</p>'
+    if packaged:
+        remove += ' ' + t('The addon stays in the game.', '插件会留在游戏里。')
+    by_hand = '' if facts.get('uninstall') and not packaged else '<p>' + t('To remove the addon, delete ForeverLink from the game’s Interface → AddOns folder.', '如需移除插件，请删除游戏目录下 Interface → AddOns 中的 ForeverLink 文件夹。') + '</p>'
     removal = f"""<details open><summary>{t('What starts at sign-in', '登录时会启动什么')}</summary>
 <p>{startup} {t('The desktop app keeps running to sync game files and serve this page on this computer.', '客户端在后台运行，同步游戏文件，并在这台电脑上提供此页面。')}</p></details>
 <details><summary>{t('How to remove ForeverLink', '如何卸载 ForeverLink')}</summary>

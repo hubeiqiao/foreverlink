@@ -2,11 +2,12 @@
 
 Windows starts it at sign-in through the startup task in the package manifest, and the player switches that off in
 Settings. Nothing in Task Scheduler is used, so a small watcher process brings the helper back when it ends."""
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager, ExitStack, suppress
 import ctypes
 import os
 import subprocess
 import sys
+import threading
 import time
 import uuid
 
@@ -21,9 +22,8 @@ RESTART_GAP, PAUSE_LIMIT = 30, 600
 
 
 def restart_after_update():
-    """Ask Windows to start the watcher again when an update had to close it. Sign-in has the startup task.
-
-    Windows accepted this but did not act on it in tests/store-package.ps1, which updates without the Store."""
+    """Before Windows 11 24H2 a Store update closes the app, and Microsoft documents this call as the way to come back.
+    Later versions put the update off instead: see UpdateWhileInUse in the package manifest."""
     with suppress(AttributeError, OSError):
         ctypes.windll.kernel32.RegisterApplicationRestart(ctypes.c_wchar_p('--companion'), 8)  # RESTART_NO_REBOOT
 
@@ -60,16 +60,70 @@ def start():
     processes.launch_window([sys.executable, '--companion'])
 
 
+def configured_elsewhere():
+    """Whether this player set up the Store app, seen from a downloaded copy. Windows deletes the folder with that app.
+    Only Partner Center knows the publisher part of the folder name."""
+    return any(store_files('forever.config.json'))
+
+
+def store_files(name):
+    return sorted((launch_agent.local_app_data() / 'Packages').glob('*ForeverLink_*/LocalState/ForeverLink/' + name))
+
+
 @contextmanager
-def downloaded_helper_excluded(own, *, on_wait=None):
-    """Hold the lock of the helper that ForeverLinkSetup.exe installed. It waits for this lock itself, so the two never
-    run together, whoever starts first. Only an existing file is sure to be the one that the other helper sees."""
+def store_helper_excluded(*, on_wait=None):
+    """For the downloaded helper: wait for a running Store helper. Both kinds take the Store lock first and the lock of
+    the downloaded helper second, so they cannot block each other."""
+    with ExitStack() as stack:
+        for lock in store_files('.forever-state/companion.lock'):
+            with suppress(FileNotFoundError):
+                stack.enter_context(file_lock(lock, on_wait=on_wait, interval=10, removable=True))
+        yield
+
+
+def file_id(path):
+    try:
+        info = path.stat()
+        return info.st_ino, info.st_ctime_ns
+    except OSError:
+        return None
+
+
+@contextmanager
+def downloaded_helper_excluded(own, *, on_wait=None, interval=3):
+    """For the Store helper: hold the lock of the helper that ForeverLinkSetup.exe installed. It waits for this lock
+    itself, so the two never run together, whoever starts first. Only an existing file is sure to be the one that the
+    other helper sees. An older ForeverLinkSetup.exe can come later, so keep looking."""
     lock = launch_agent.downloaded_home() / '.forever-state/companion.lock'
-    if own == lock.parent or not lock.is_file():
+    if own == lock.parent:
         yield
         return
-    with file_lock(lock, on_wait=on_wait, interval=10):
+    with ExitStack() as stack:
+        held = None
+        if lock.is_file():
+            stack.enter_context(file_lock(lock, on_wait=on_wait, interval=10, removable=True))
+            held = file_id(lock)
+        threading.Thread(target=give_way, args=(lock, held, interval), daemon=True, name='downloaded-helper').start()
         yield
+
+
+def give_way(lock, held, interval, *, leave=processes.leave):
+    """Take the lock when a downloaded helper left it. When one runs, end this helper. Its watcher starts it again, and
+    it waits for the other one then."""
+    with ExitStack() as stack:
+        while True:
+            time.sleep(interval)
+            found = file_id(lock)
+            if not found or found == held:
+                continue
+            try:
+                free = stack.enter_context(file_lock(lock, wait=False, removable=True))
+            except OSError:
+                continue  # Being created or deleted right now.
+            if not free:
+                print('ForeverLink was installed from a download too, and that one runs now.', file=sys.stderr)
+                return leave()
+            held = found
 
 
 def startup_state(task=STARTUP_TASK, *, wait=10):

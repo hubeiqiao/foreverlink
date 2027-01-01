@@ -3,6 +3,7 @@ from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
+import re
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -11,11 +12,13 @@ from unittest.mock import patch
 
 import home_page
 from installer import foreverlink_setup as setup
-from installer import store_setup
+from installer import setup_window, store_setup
 import launch_agent
 import pair_page
 import processes
+import setup_step
 import store_app
+import store_words
 from state_files import file_lock
 from tests.fake_windows import FakeWindows
 import updater
@@ -104,15 +107,105 @@ class WatchTest(StoreCase):
 
     def test_holds_the_lock_that_the_downloaded_helper_waits_for(self):
         lock = self.old / '.forever-state/companion.lock'
-        with store_app.downloaded_helper_excluded(self.home / '.forever-state'):
+        with patch.object(store_app, 'give_way'), store_app.downloaded_helper_excluded(self.home / '.forever-state'):
             self.assertFalse(lock.exists())  # A new file here could be a private copy that the other never sees.
         lock.parent.mkdir(parents=True)
         lock.touch()
-        with store_app.downloaded_helper_excluded(self.home / '.forever-state'):
+        with patch.object(store_app, 'give_way'), store_app.downloaded_helper_excluded(self.home / '.forever-state'):
             with file_lock(lock, wait=False) as free:
                 self.assertFalse(free)
         with file_lock(lock, wait=False) as free:
             self.assertTrue(free)
+
+
+class TwoInstallsTest(StoreCase):
+    """ForeverLinkSetup.exe runs after the Store app, also when it was never there before."""
+
+    def test_gives_way_to_a_downloaded_helper_that_came_later(self):
+        lock, left = self.old / '.forever-state/companion.lock', []
+
+        def appear(_):
+            if not running:
+                running.append(file_lock(lock))
+                self.assertTrue(running[0].__enter__())
+
+        running = []
+        with patch.object(store_app.time, 'sleep', appear):
+            store_app.give_way(lock, None, 1, leave=lambda: left.append(True))
+        running[0].__exit__(None, None, None)
+        self.assertEqual(left, [True])
+
+    def test_takes_the_lock_that_a_downloaded_helper_left(self):
+        lock = self.old / '.forever-state/companion.lock'
+        lock.parent.mkdir(parents=True)
+        lock.touch()
+        rounds = []
+
+        def sleep(_):
+            rounds.append(True)
+            if len(rounds) == 2:
+                with file_lock(lock, wait=False) as free:
+                    self.assertFalse(free)
+                raise InterruptedError
+
+        with patch.object(store_app.time, 'sleep', sleep), self.assertRaises(InterruptedError):
+            store_app.give_way(lock, None, 1, leave=self.fail)
+
+    def test_the_downloaded_helper_waits_for_the_store_helper(self):
+        with store_app.store_helper_excluded():
+            pass  # No Store app.
+        lock = self.home / '.forever-state/companion.lock'
+        lock.parent.mkdir(parents=True)
+        lock.touch()
+        self.assertEqual(store_app.store_files('.forever-state/companion.lock'), [lock])
+        with store_app.store_helper_excluded(), file_lock(lock, wait=False) as free:
+            self.assertFalse(free)
+
+    def test_setup_refuses_beside_a_store_app_that_is_set_up(self):
+        game = self.local / 'World of Warcraft/_forever_'
+        (game / 'Interface/AddOns').mkdir(parents=True)
+        self.home.mkdir(parents=True)
+        (self.home / setup.CONFIG).write_text('{}')
+        with patch.object(processes, 'package_family', return_value=None), patch.object(setup, 'FROZEN', True), \
+                patch.object(setup, 'permanent_home', return_value=self.old), patch.object(sys, 'platform', 'win32'), \
+                patch.object(setup, 'game_folder', return_value=game), patch.object(processes, 'elevated', return_value=False), \
+                self.assertRaises(setup.SetupFailure) as refused:
+            setup.run_setup(str(game), False, False, setup.TEXT['en'], progress=lambda _: None)
+        self.assertEqual(refused.exception.args, ('store_app',))
+        self.assertFalse(self.old.exists())
+
+
+class WordsTest(StoreCase):
+    WRONG = re.compile(r'ForeverLinkSetup|Task Manager|Task Scheduler|from your desktop|desktop shortcut|ForeverLink Setup'
+                       '|任务管理器|任务计划|从桌面|桌面上|桌面快捷方式|安装程序')
+    # Removal by our own window, its shortcut and the message about a deleted program never appear in the Store app.
+    UNUSED = {'shortcut', 'shortcut_error', 'remove_what', 'disappeared', 'store_app', 'trash_app'}
+
+    def test_no_step_that_does_not_exist_in_the_store_app(self):
+        for zh in (False, True):
+            for key, text in setup_window.words(zh).items():
+                if key not in self.UNUSED:
+                    self.assertNotRegex(text, self.WRONG, key)
+        pages, steps = ({language: dict(rows) for language, rows in texts.items()} for texts in (pair_page.TEXT, setup_step.STEPS))
+        for rows in (*store_words.adapt(pages, 'page').values(), *store_words.adapt(steps, 'steps').values()):
+            for key, text in rows.items():
+                if key != 'unsafe_link':
+                    self.assertNotRegex(str(text), self.WRONG, key)
+
+    def test_home_page_in_both_languages(self):
+        facts = {'catalog': home_page.load_catalog(), 'os': 'Windows', 'helper': '0.4.86', 'addon': '0.4.86', 'uninstall': 'settings', 'local': [],
+                 'installed': {}, 'reads': {}}
+        for zh, stays in ((False, 'The addon stays in the game.'), (True, '插件会留在游戏里。')):
+            page = home_page.render(facts, zh, 'n', 'c', 60)
+            self.assertNotRegex(page, self.WRONG)
+            self.assertEqual(page.count(stays), 1)
+            self.assertEqual(page.count('Interface → AddOns'), 1)
+
+    def test_other_builds_keep_their_words(self):
+        with patch.object(processes, 'package_family', return_value=None):
+            for index, zh in enumerate((False, True)):
+                self.assertEqual({key: value for key, value in setup_window.words(zh).items() if key != 'where'},
+                                 {key: pair[index] for key, pair in setup_window.COPY.items() if key != 'where'})
 
 
 class TakeOverTest(StoreCase):
@@ -138,7 +231,7 @@ class TakeOverTest(StoreCase):
         self.answers, self.started, self.state = 'http://127.0.0.1/', [], 2
         for target, name, value in (
                 (setup, 'task_call', self.windows.schtasks), (setup, 'install_addon', lambda *_: True),
-                (setup, 'windows_config_owned_by_user', lambda _: True), (setup, 'validate_save_folders', lambda _: None),
+                (store_setup, 'missing_step', lambda _: 'save'), (setup, 'windows_config_owned_by_user', lambda _: True), (setup, 'validate_save_folders', lambda _: None),
                 (store_setup, 'validate_save_folders', lambda _: None),
                 (setup, 'home_url', lambda wait=0: self.answers), (store_app, 'start', self.start),
                 (store_app, 'startup_state', lambda: self.state), (processes, 'windows_process_api',
@@ -195,7 +288,7 @@ class TakeOverTest(StoreCase):
             store_setup.pause_own(self.home, recovery)
             self.assertTrue(store_app.paused(self.home))
         self.assertFalse(store_app.paused(self.home))
-        with file_lock(lock, wait=False), self.assertRaises(launch_agent.HelperRunning), ExitStack() as recovery:
+        with file_lock(lock, wait=False), self.assertRaises(launch_agent.InstallError), ExitStack() as recovery:
             store_setup.pause_own(self.home, recovery, wait=0.2)
 
 
