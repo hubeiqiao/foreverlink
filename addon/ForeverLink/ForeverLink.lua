@@ -483,6 +483,15 @@ function frame.fetch(names, ...)
   return open(a), open(b), open(c), open(d), open(e)
 end
 
+-- The same values with the hidden ones as nil. Code may neither compare, add nor test a hidden value.
+function frame.open(...)
+  local values, count = { ... }, select("#", ...)
+  for i = 1, count do
+    if issecretvalue and issecretvalue(values[i]) then values[i], frame.unread = nil, frame.unread + 1 end
+  end
+  return unpack(values, 1, count)
+end
+
 -- An empty list says that there is nothing. When a read has failed since the mark, nobody knows that, so it is nil.
 function frame.listed(rows, mark)
   if next(rows) ~= nil or frame.unread == mark then return rows end
@@ -4230,29 +4239,31 @@ local function petAbilities()
   local modern = bank ~= nil and has("C_SpellBook.HasPetSpells") and has("C_SpellBook.GetSpellBookItemInfo")
   if not modern and not (has("HasPetSpells") and has("GetSpellBookItemName")) then return nil end
   local out, mark = {}, frame.unread
-  local count = api(modern and book.HasPetSpells or HasPetSpells)
+  local open = frame.open
+  local count = open(api(modern and book.HasPetSpells or HasPetSpells))
   if type(count) ~= "number" then return frame.listed(out, mark) end -- no value: this pet has no spells
   for i = 1, math.min(count, 64) do
     local id, name, subtext, passive
     if modern then
-      local row = api(book.GetSpellBookItemInfo, i, bank)
+      local row = open(api(book.GetSpellBookItemInfo, i, bank))
       if type(row) == "table" then
+        row = frame.readable({ spellID = row.spellID, actionID = row.actionID, name = row.name, subName = row.subName, isPassive = row.isPassive })
         local decoded, flag = petAction(row.actionID)
         id, name, subtext = row.spellID or decoded, row.name, row.subName
         if row.spellID == nil and flag == "command" then id = nil end
-        passive = row.isPassive or flag == true or api(C_Spell and C_Spell.IsSpellPassive, id)
+        passive = row.isPassive or flag == true or open(api(C_Spell and C_Spell.IsSpellPassive, id))
       end
     else
-      local kind, raw = api(GetSpellBookItemInfo, i, BOOKTYPE_PET or "pet")
+      local kind, raw = open(api(GetSpellBookItemInfo, i, BOOKTYPE_PET or "pet"))
       local fallback
-      name, subtext, fallback = api(GetSpellBookItemName, i, BOOKTYPE_PET or "pet")
+      name, subtext, fallback = open(api(GetSpellBookItemName, i, BOOKTYPE_PET or "pet"))
       local decoded, flag = petAction(raw)
       id = (flag ~= "command") and (type(fallback) == "number" and fallback or decoded) or nil
-      passive = flag == true or (kind ~= nil and api(IsPassiveSpell, i, BOOKTYPE_PET or "pet"))
+      passive = flag == true or (kind ~= nil and open(api(IsPassiveSpell, i, BOOKTYPE_PET or "pet")))
     end
     if type(id) == "number" and id > 0 and not isToken(name) then
-      subtext = subtext or api((C_Spell and C_Spell.GetSpellSubtext) or GetSpellSubtext, id)
-      out[#out + 1] = { spell = id, name = name or readSpellName(id), rank = rankOf(subtext), passive = passive and true or nil }
+      subtext = subtext or open(api((C_Spell and C_Spell.GetSpellSubtext) or GetSpellSubtext, id))
+      out[#out + 1] = { spell = id, name = name or open(readSpellName(id)), rank = rankOf(subtext), passive = passive and true or nil }
     end
   end
   return frame.listed(out, mark)
@@ -4260,23 +4271,27 @@ end
 
 local function petBar()
   if not has("GetPetActionInfo") then return nil end
-  local out, mark = {}, frame.unread
+  local out, mark, open = {}, frame.unread, frame.open
   for slot = 1, math.min(tonumber(NUM_PET_ACTION_SLOTS) or 10, 12) do
-    local name, b, c, d, e, f, g = api(GetPetActionInfo, slot)
-    if name then
+    local raw = { api(GetPetActionInfo, slot) }
+    local name, b, c, d, e, f, g = open(unpack(raw, 1, 7))
+    -- A hidden name does not hide the rest of the slot.
+    if name or type(raw[1]) ~= "nil" and type(g) == "number" then
       -- Older clients return a subtext before the texture; newer ones start the flags at the third value
       -- and add the spell ID.
       local subtext, token, allowed, enabled, spell
+      local function flag(value, i) if value then return true elseif type(raw[i]) == "nil" or not (issecretvalue and issecretvalue(raw[i])) then return false end end
+      local first = 6
       if type(c) == "string" or type(c) == "number" then
         subtext, token, allowed, enabled = b, d, f, g
       else
-        token, allowed, enabled, spell = c, e, f, g
+        token, allowed, enabled, spell, first = c, e, f, g, 5
       end
-      local row = { slot = slot, autocastAllowed = allowed and true or false, autocastEnabled = enabled and true or false }
+      local row = { slot = slot, autocastAllowed = flag(allowed, first), autocastEnabled = flag(enabled, first + 1) }
       if token or isToken(name) then
         row.command = name
       else
-        row.name, row.spell, row.rank = name, type(spell) == "number" and spell or nil, rankOf(subtext)
+        row.name, row.spell, row.rank = name or open(readSpellName(spell)), type(spell) == "number" and spell or nil, rankOf(subtext)
       end
       out[#out + 1] = row
     end
@@ -4319,21 +4334,22 @@ end
 
 -- Pet talents: Forever's API is unknown, so try the WotLK-style pet tree (isPet argument), then a pet trait config.
 local function petTalents()
-  local unspent = api(GetPetTalentPoints) or api(GetUnspentTalentPoints, false, true)
+  local open = frame.open
+  local unspent = open(api(GetPetTalentPoints)) or open(api(GetUnspentTalentPoints, false, true))
   if type(unspent) ~= "number" then unspent = nil end
   if GetNumTalentTabs and GetNumTalents and GetTalentInfo then
-    local tabs = api(GetNumTalentTabs, false, true)
+    local tabs = open(api(GetNumTalentTabs, false, true))
     if type(tabs) == "number" and tabs > 0 then
       -- A client that ignores the pet argument returns the player's own trees: compare the first talent.
-      local petFirst = api(GetTalentInfo, 1, 1, false, true)
-      local playerFirst = api(GetTalentInfo, 1, 1, false, false)
+      local petFirst = open(api(GetTalentInfo, 1, 1, false, true))
+      local playerFirst = open(api(GetTalentInfo, 1, 1, false, false))
       if petFirst ~= nil and petFirst ~= playerFirst then
         local list, mark = {}, frame.unread
         for tab = 1, math.min(tabs, 3) do
-          local a, b = api(GetTalentTabInfo, tab, false, true)
+          local a, b = open(api(GetTalentTabInfo, tab, false, true))
           local tree = type(a) == "string" and a or (type(b) == "string" and b or nil)
-          for i = 1, math.min(api(GetNumTalents, tab, false, true) or 0, 40) do
-            local name, _, tier, col, rank, max = api(GetTalentInfo, tab, i, false, true)
+          for i = 1, math.min(open(api(GetNumTalents, tab, false, true)) or 0, 40) do
+            local name, _, tier, col, rank, max = open(api(GetTalentInfo, tab, i, false, true))
             if name and (rank or 0) > 0 then list[#list + 1] = { name = name, tree = tree, tier = tier, col = col, rank = rank, max = max } end
           end
         end
@@ -4361,7 +4377,11 @@ local function collectPet()
   local class = select(2, api(UnitClass, "player"))
   local warlock = class == "WARLOCK"
   if class ~= "HUNTER" and not warlock then return nil, "hunter or warlock only" end
-  local present = api(UnitExists, "pet")
+  -- Each value is opened on its own: one that the game hides costs its own field, never the whole pet.
+  local open = frame.open
+  local found = api(UnitExists, "pet")
+  local present = open(found)
+  if present == nil and type(found) ~= "nil" then return nil, "unsure" end -- hidden: neither a pet nor none
   if not present or present == 0 then
     if present == nil and not has("UnitExists") then return nil, "no pet presence API" end
     -- Keep the last summoned pet's details so a dismissed pet can still be described.
@@ -4369,17 +4389,18 @@ local function collectPet()
   end
   if not warlock then pcall(frame.withdrawPetCare) end
   local pet = C_PetInfo or {}
-  local happiness, damagePercent, loyaltyRate = api(pet.GetPetHappiness or GetPetHappiness)
-  local total, spent = api(pet.GetPetTrainingPoints or GetPetTrainingPoints)
-  local loyalty = api(pet.GetPetLoyalty or GetPetLoyalty)
+  local happiness, damagePercent, loyaltyRate = open(api(pet.GetPetHappiness or GetPetHappiness))
+  local total, spent = open(api(pet.GetPetTrainingPoints or GetPetTrainingPoints))
+  local loyalty = open(api(pet.GetPetLoyalty or GetPetLoyalty))
   if type(loyalty) ~= "string" and type(loyalty) ~= "number" then loyalty = nil end
   local function safe(fn) local ok, v = pcall(fn) if ok then return v end end
-  local data = { present = true, name = api(UnitName, "pet"), family = api(UnitCreatureFamily, "pet"),
-    level = api(UnitLevel, "pet"), healthMax = api(UnitHealthMax, "pet"), happiness = happiness,
+  local data = { present = true, name = (open(api(UnitName, "pet"))), family = (open(api(UnitCreatureFamily, "pet"))),
+    level = (open(api(UnitLevel, "pet"))), healthMax = (open(api(UnitHealthMax, "pet"))), happiness = happiness,
     damagePercent = damagePercent, loyaltyRate = loyaltyRate, loyalty = loyalty,
     trainingPoints = type(total) == "number" and type(spent) == "number" and total - spent or nil,
-    trainingPointsTotal = total, talentPoints = api(GetPetTalentPoints),
+    trainingPointsTotal = total, talentPoints = (open(api(GetPetTalentPoints))),
     abilities = safe(petAbilities), actionBar = safe(petBar), talents = safe(petTalents) }
+  frame.readable(data)
   -- Older pet bars give no spell ID: take it from the pet book by name.
   for _, row in ipairs(data.actionBar or {}) do
     for _, ability in ipairs(data.abilities or {}) do

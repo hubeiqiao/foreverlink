@@ -2,6 +2,7 @@ import {execFileSync} from 'node:child_process'
 import {test} from 'node:test'
 
 for (const [scenario, modes] of Object.entries({
+  'pet-hidden': ['each'], // one hidden pet value costs its own field
   'aura-events': ['unit-event', 'absent', 'unit-fallback', 'throws'],
   'partial-auras': ['modern', 'legacy', 'hybrid'],
   'partial-owned': ['modern'],

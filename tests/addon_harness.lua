@@ -2864,6 +2864,72 @@ if scenario == "mob-fights" then
   C_DamageMeter = nil; kill(); assert(#saved() == 40)
   return
 end
+if scenario == "pet-hidden" then
+  -- Every pet value of the client, hidden one at a time. Like the real ones, a hidden value keeps its type and raises when it
+  -- is compared, added or searched. It may cost its own field, never the pet.
+  local nativeType, hide, asked, secret = type, nil, {}, nil
+  local function raise() error("attempt to use a secret value") end
+  secret = setmetatable({}, { __index = raise, __add = raise, __sub = raise, __mul = raise, __div = raise, __mod = raise,
+    __lt = raise, __le = raise, __concat = raise, __len = raise, __call = raise, __tostring = raise })
+  local function shown(name, value) asked[name] = value; if hide == name then return secret end return value end
+  function type(value) if rawequal(value, secret) then return nativeType(asked[hide]) end return nativeType(value) end
+  function issecretvalue(value) return rawequal(value, secret) end
+  function UnitClass() return "Hunter", "HUNTER", 3 end
+  function UnitExists(unit) return shown("exists", unit == "pet") end
+  local level = UnitLevel
+  function UnitLevel(unit) if unit == "pet" then return shown("level", 41) end return level(unit) end
+  function UnitHealthMax(unit) if unit == "pet" then return shown("healthMax", 2400) end return 3500 end
+  function UnitName(unit) if unit == "pet" then return shown("name", "Testcat") end return "Hunterx" end
+  function UnitCreatureFamily() return shown("family", "Cat") end
+  function GetPetHappiness() return shown("happiness", 3), shown("damagePercent", 125), shown("loyaltyRate", 100) end
+  function GetPetLoyalty() return shown("loyalty", "Best Friend") end
+  function GetPetTrainingPoints() return shown("trainingPointsTotal", 150), shown("trainingPoints", 20) end
+  function HasPetSpells() return shown("spells", 2), "HUNTER" end
+  function GetSpellInfo(id) return ({ [17253] = "Fixture Bite", [3009] = "Fixture Claw" })[id] end
+  function GetSpellBookItemInfo(i, book)
+    if book ~= "pet" then return end
+    return "PETACTION", i == 1 and shown("bookSpell", 0xC1000000 + 17253) or 0x81000000 + 3009
+  end
+  function GetSpellBookItemName(i, book)
+    if book ~= "pet" then return end
+    if i == 1 then return shown("bookName", "Fixture Bite"), shown("bookRank", "Rank 3") end
+    return "Fixture Claw", "Rank 4"
+  end
+  C_Spell, C_SpellBook, C_PetInfo = nil, nil, nil
+  function GetPetActionInfo(i)
+    if i == 1 then return shown("barName", "Fixture Bite"), 132140, false, false, shown("barAllowed", true), shown("barEnabled", true), shown("barSpell", 17253) end
+    if i == 2 then return "Fixture Claw", 132140, false, false, true, false, 3009 end
+  end
+  local s = ledgerSession("checked")
+  local function read(name)
+    hide = name
+    ForeverLinkDB, ForeverLinkCharDB = {}, {}
+    s.login()
+    for _, line in ipairs(lines) do assert(not line:find('collector_failed.*"kind":"pet"'), tostring(name) .. " stopped the whole pet") end
+    local row = ForeverLinkDB.last.pet
+    return row and row.body
+  end
+  local whole = read()
+  assert(whole and whole:find('"trainingPoints":130', 1, true) and whole:find('"healthMax":2400', 1, true), whole)
+  local names = {}
+  for name in pairs(asked) do names[#names + 1] = name end
+  assert(#names == 19, #names)
+  for _, name in ipairs(names) do
+    local body = read(name)
+    if name == "exists" then assert(not body, "a hidden presence is neither a pet nor none")
+    else
+      assert(body, name .. " lost the whole pet")
+      assert(body:find('"present":true', 1, true) and body:find("Fixture Claw", 1, true), name .. ": " .. body)
+      for _, other in ipairs({ "level", "healthMax", "name", "family", "happiness", "damagePercent", "loyaltyRate", "loyalty", "trainingPointsTotal" }) do
+        -- "name" alone also names spells, so it is looked for with its value.
+        local field = other == "name" and '"name":"Testcat"' or '"' .. other .. '":'
+        assert((body:find(field, 1, true) ~= nil) == (other ~= name), name .. " hidden, " .. other .. " in " .. body)
+      end
+      if name == "barEnabled" then assert(not body:find('"autocastAllowed":true,"autocastEnabled":false,"name":"Fixture Bite"', 1, true), "a hidden switch was called off") end
+    end
+  end
+  return
+end
 if scenario == "own-fights" then
   -- arg[4] is the region. The meter must never be asked for anyone else.
   function GetCurrentRegion() return arg[4] == "cn" and 5 or 1 end
