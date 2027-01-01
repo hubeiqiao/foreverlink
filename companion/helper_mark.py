@@ -76,6 +76,15 @@ def write_marker(directory=None, fd=None, content=MARK):
     return True
 
 
+def mark_stamp(game):
+    """Changes when anything else writes the marker, such as an addon update that brings its own empty copy."""
+    try:
+        info = (game / 'Interface/AddOns/ForeverLink' / FILENAME).lstat()
+        return info.st_size, info.st_mtime_ns
+    except OSError:
+        return None
+
+
 def mark_helper(game, state_dir=None):
     with ExitStack() as stack:
         try:

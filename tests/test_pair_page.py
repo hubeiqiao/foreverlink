@@ -226,6 +226,43 @@ class PairingPageTests(Settings):
         self.assertNotEqual(self.call('POST', '/alive', origin)[0].status, 200)
         self.assertLess(session['until'], time.monotonic())
 
+    def test_open_home_page_follows_the_game(self):
+        summary = self.home_fixture()
+        self.authorize()
+        origin = {'Origin': f'http://127.0.0.1:{self.port}'}
+        state = load_config(self.settings).state_dir / 'live-state.json'
+        live = json.loads(state.read_text())
+
+        def running(value):
+            live['heartbeat'] = {'at': time.time(), 'gameRunning': value}
+            state.write_text(json.dumps(live))
+        with patch('cloud_client.cloud_request', return_value=summary) as remote:
+            running(False)
+            page = self.call('GET', '/')[1]
+            moment = json.loads(re.search(r'const moment = ("[^"]*")', page)[1])
+            self.assertEqual(json.loads(self.call('POST', '/alive', origin)[1])['now'], moment)
+            self.assertIn('closed', page)
+            running(True)
+            self.assertNotEqual(json.loads(self.call('POST', '/alive', origin)[1])['now'], moment)
+            self.assertEqual(remote.call_count, 1, 'looking at the game asks nothing of the cloud')
+            # The browser's own refresh button reads again, not only the link of the page.
+            list(self.server.sessions.values())[-1]['looked'] -= 10
+            self.assertNotEqual(json.loads(re.search(r'const moment = ("[^"]*")', self.call('GET', '/')[1])[1]), moment)
+            self.assertEqual(remote.call_count, 2)
+
+    def test_namesakes_show_their_surnames_and_appear_once(self):
+        now = time.time() * 1000
+        facts = {**pair_page.home_page.collect(self.settings), 'os': 'Windows', 'reads': {}, 'installed': {}, 'local': [
+            {'name': 'Oak', 'surname': surname, 'level': level, 'job': job} for surname, level, job in (
+                ('Ash', 14, 'PALADIN'), ('Elm', 60, 'HUNTER'), ('Fir', 13, 'MAGE'), (None, None, None))]
+            + [{'name': 'Pine', 'surname': 'Yew', 'level': 5, 'job': 'MAGE'}],
+            'summary': {'apps': [], 'readers': [], 'characters': [{'name': 'Oak', 'level': level, 'job': job, 'synced_at': now}
+                                                                 for level, job in ((60, 'HUNTER'), (13, 'MAGE'), (14, 'PALADIN'))]}}
+        page = pair_page.home_page.render(facts, False, 'n', 'c', 60)
+        names = re.findall(r'<span><b class="[^"]*">([^<]*)</b><small>([^<]*)</small>', page)
+        self.assertEqual(names, [('Oak Elm', 'Level 60 Hunter'), ('Oak Fir', 'Level 13 Mage'), ('Oak Ash', 'Level 14 Paladin'),
+                                 ('Oak', ''), ('Pine', 'Level 5 Mage')])
+
     def test_mac_home_page_opens_the_removal_window(self):
         self.home_fixture()
         self.authorize()

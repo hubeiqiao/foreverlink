@@ -31,9 +31,13 @@ if [[ -n "${FOREVERLINK_UPDATE_PUBLIC_KEY:-}" ]]; then
 fi
 icons="$stage/ForeverLink.iconset"
 mkdir "$icons"
+# The smallest sizes are drawn on their own. Shrinking the large one would lose the frame.
+icon() {
+  if [[ "$1" -le 32 ]]; then cp "installer/icons/mac-$1.png" "$2"; else sips -z "$1" "$1" installer/icons/mac.png --out "$2" >/dev/null; fi
+}
 for size in 16 32 128 256 512; do
-  sips -z "$size" "$size" public/icon.png --out "$icons/icon_${size}x${size}.png" >/dev/null
-  sips -z "$((size * 2))" "$((size * 2))" public/icon.png --out "$icons/icon_${size}x${size}@2x.png" >/dev/null
+  icon "$size" "$icons/icon_${size}x${size}.png"
+  icon "$((size * 2))" "$icons/icon_${size}x${size}@2x.png"
 done
 iconutil -c icns "$icons" -o "$app/Contents/Resources/ForeverLink.icns"
 "$python" - "$app" "$(git rev-parse HEAD)" <<'PY'

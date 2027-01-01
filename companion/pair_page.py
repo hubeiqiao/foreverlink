@@ -269,7 +269,7 @@ def render_connect(t, title, body, head=''):
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 {head}
-<title>{escape(title)}</title>
+<title>{escape(title)}</title>{home_page.APP_ICON}
 <style>{CSS}{CHINESE_CSS if t['lang'] == 'zh-CN' else ''}{CONNECT_CSS}</style>
 <main>
 <h1>{escape(title)}</h1>
@@ -662,7 +662,7 @@ document.getElementById('copy').addEventListener('click', async event => {{
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 {refresh}
-<title>{escape(title)}</title>
+<title>{escape(title)}</title>{home_page.APP_ICON}
 <style>{CSS}{CHINESE_CSS if t['lang'] == 'zh-CN' else ''}</style>
 <main>
 <h1{'' if authorized else ' class="plate"'}>{escape(title)}</h1>
@@ -837,8 +837,11 @@ class Handler(BaseHTTPRequestHandler):
                     return self.expired()
             except (OSError, ValueError, AttributeError, TypeError):
                 return self.expired()
-        if 'home' not in session:
+        # The browser's own refresh button looks again too. Only a redirect or a change of language reuses the last look.
+        if 'home' not in session or (not session['home'].get('deleted') and
+                                     time.monotonic() - session.get('looked', 0) > 5):
             session['home'] = home_page.collect(self.server.config)
+            session['looked'] = time.monotonic()
         facts = session['home']
         remaining = session['until'] - time.monotonic()
         if remaining <= 0:
@@ -1047,7 +1050,7 @@ class Handler(BaseHTTPRequestHandler):
                 if session['until'] > now:  # Never bring an ended session back.
                     session['until'] = max(session['until'], min(now + SESSION_TTL, session['limit']))
                 left = max(0, int(session['until'] - now))
-            return self.send(200, json.dumps({'left': left}).encode(), {'Content-Type': 'application/json'})
+            return self.send(200, json.dumps({'left': left, 'now': home_page.moment(self.server.config)}).encode(), {'Content-Type': 'application/json'})
         if self.path not in ('/code', '/new', '/link', '/approve', '/disconnect', '/remove-reader', '/delete-account', '/update',
                              '/uninstall'):
             return self.send(404)

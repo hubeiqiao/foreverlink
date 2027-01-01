@@ -145,6 +145,7 @@ if api == "status" then
   ForeverLinkDB = saved
   if state == "legacy" then
     ForeverLinkHelper = {installed = true}
+  elseif state == "addonupdated" then saved.helperSeen = 3
   elseif state ~= "missing" then
     ForeverLinkHelper = {installed = true, helper = "1.9.2"}
     if state == "addononly" then ForeverLinkHelper.latestAddon = "0.10.1"
@@ -199,9 +200,21 @@ if api == "status" then
   assert(not home.scale and home.height <= UIParent:GetHeight() and home.width <= UIParent:GetWidth())
   assert(not home.character.size and home.character.font == "GameFontNormalLarge")
   assert(home.character.text == character and home.addon.text:find("0.9.99", 1, true))
-  assert(home.detail.text:find("ForeverLink Pairing", 1, true))
+  assert(state == "addonupdated" or home.detail.text:find("ForeverLink Pairing", 1, true))
   if state == "legacy" then
     assert(home.client.text == (zh and "客户端已安装" or "Helper installed"))
+  elseif state == "addonupdated" then
+    -- The update emptied Helper.lua. Two logins say how to check, the third says that it is gone.
+    assert(ForeverLinkGuideText().installed)
+    assert(home.head.text:find("/reload", 1, true) and not home.client.text:find(zh and "未检测到" or "Not detected"))
+    login()
+    assert(ForeverLinkGuideText().installed)
+    login()
+    assert(not ForeverLinkGuideText().installed)
+    ForeverLinkHelper = {installed = true, helper = "1.9.2"}
+    watcher.scripts.OnEvent(watcher, "PLAYER_ENTERING_WORLD", false)
+    ForeverLinkHelper = nil
+    assert(ForeverLinkGuideText().installed)
   elseif state == "missing" then
     assert(home.client.text:find(zh and "未检测到" or "Not detected"))
   else

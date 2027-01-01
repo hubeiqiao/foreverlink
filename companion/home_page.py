@@ -48,16 +48,17 @@ def language_menu(zh):
             f'<select data-act="language" aria-label="Language / 语言">{options}</select></label>')
 
 
-def expiry_notice(message, nonce, expires, reopen=('', ''), keep=False):
+def expiry_notice(message, nonce, expires, reopen=('', ''), keep=False, moment='', waiting=False):
     """The page ends with its session. An open home page keeps its session, notices when the helper is gone, and looks
-    again when the player returns to it."""
-    alive = """
-let failed = 0
+    again when the game starts or ends, or when the player returns to it."""
+    alive = f"""
+const moment = {json.dumps(moment)}, waiting = {json.dumps(waiting)}""" + """
+let failed = 0, seen = moment
 async function answers() {
   try {
     const answer = await fetch('/alive', { method: 'POST', signal: AbortSignal.timeout(5000) })
-    const left = answer.ok ? (await answer.json()).left : 0
-    if (left > 0) { failed = 0; end = Date.now() + left * 1000; return true }
+    const { left = 0, now } = answer.ok ? await answer.json() : {}
+    if (left > 0) { failed = 0; seen = now ?? seen; end = Date.now() + left * 1000; return true }
   } catch {}
   return false
 }
@@ -69,17 +70,20 @@ document.addEventListener('click', event => {
 })
 document.querySelector('.lang select').addEventListener('change', event => go('/?lang=' + event.target.value))
 async function alive() {
-  if (await answers()) return
+  if (await answers()) return look(60000)
   // An update restarts the helper, so one missed answer proves nothing.
   if (++failed > 1) expire()
   else setTimeout(alive, 2000)
 }
 setInterval(alive, 10000)
 const opened = Date.now()
-addEventListener('focus', () => {
+// A page that waits for the first sync looks for it. Every other page changes only with the game or on return.
+function look(after) {
   const typing = [...document.querySelectorAll('textarea')].some(field => field.value !== field.defaultValue)
-  if (Date.now() - opened > 300000 && Date.now() < end && !document.querySelector('dialog[open]') && !typing) location.replace('/?refresh')
-})""" if keep else ''
+  const old = seen !== moment || ((after < 60000 || waiting && !document.hidden) && Date.now() - opened > after)
+  if (old && Date.now() < end && !document.querySelector('dialog[open]') && !typing) location.replace('/?refresh')
+}
+addEventListener('focus', () => look(20000))""" if keep else ''
     return f"""<template id="expired"><main class="over"><div class="f"><h1 class="plate">ForeverLink</h1><p role="alert">{escape(message)}</p>
 <button type="button" class="red" id="reopen" data-busy="{escape(reopen[1])}" hidden>{escape(reopen[0])}</button></div></main></template>
 <script nonce="{nonce}">
@@ -165,6 +169,24 @@ def stamp(value):
     return value if type(value) in (float, int) and 0 < value < 1e14 else 0
 
 
+def game_state(config, live):
+    """Whether the game runs, by the helper's own last look."""
+    heartbeat = live.get('heartbeat') or {}
+    if abs(time.time() - stamp(heartbeat.get('at'))) < 125:
+        return heartbeat.get('gameRunning')
+    return game_running(config.game)
+
+
+def moment(path):
+    """What an open page compares with the moment it was made: the game and the character in it. Local files only."""
+    try:
+        config = load_config(path)
+        live = read_json(config.state_dir / 'live-state.json') or {}
+        return f"{game_state(config, live)} {live.get('currentCharacter')}"
+    except (OSError, ValueError, TypeError, AttributeError, RuntimeError):
+        return ''
+
+
 def local_facts(config, facts):
     # Keep the session bound to its owner even if an optional game folder is unreadable.
     if config.cloud and config.write_token and not config.account_pending:
@@ -197,16 +219,12 @@ def local_facts(config, facts):
         return
     player = saves[0][2]
     facts['region'] = facts['region'] or player.region
-    facts['local'] = [{'name': p.name, 'level': p.info.get('level'), 'job': p.info.get('class') or p.info.get('classFile')}
-                      for _, _, p in saves]
+    facts['local'] = [{'name': p.name, 'surname': p.realm if p.realm != p.bucket else None, 'level': p.info.get('level'),
+                       'job': p.info.get('class') or p.info.get('classFile')} for _, _, p in saves]
     live = read_json(config.state_dir / 'live-state.json') or {}
     if live.get('cloudTarget') != target:
         live = {}
-    heartbeat = live.get('heartbeat') or {}
-    if abs(time.time() - stamp(heartbeat.get('at'))) < 125:
-        facts['running'] = heartbeat.get('gameRunning')
-    else:
-        facts['running'] = game_running(config.game)
+    facts['running'] = game_state(config, live)
     if not live:
         return
     owner = live.get('currentCharacter')
@@ -282,7 +300,7 @@ def download_url(system, zh):
 
 def collect(path):
     facts = {'catalog': load_catalog(), 'helper': COMPANION_VERSION, 'reads': {}, 'installed': {},
-             'uninstall': uninstaller(), 'os': {'win32': 'Windows', 'darwin': 'macOS', 'linux': 'Linux'}.get(sys.platform, 'Other')}
+             'uninstall': uninstaller(), 'moment': moment(path), 'os': {'win32': 'Windows', 'darwin': 'macOS', 'linux': 'Linux'}.get(sys.platform, 'Other')}
     try:
         config = load_config(path)
     except GameNotFound:
@@ -540,6 +558,9 @@ def asset(path, mime):
         return ''
 
 
+APP_ICON = f'<link rel="icon" href="{asset("installer/icons/page.png", "image/png")}">'
+
+
 def logo(key):
     mark = INLINE.get(key)
     if key in LOGO_FILES:
@@ -742,7 +763,9 @@ def render(facts, zh, nonce, csrf, expires, error=False):
         return cn if zh else en
     lang = t('en', 'zh-CN')
     expired = t('Open ForeverLink from your desktop again.', '请从桌面重新打开 ForeverLink。')
-    end = expiry_notice(expired, nonce, expires, (t('Open ForeverLink', '打开 ForeverLink'), t('Opening…', '正在打开…')), keep=not facts.get('deleted'))
+    end = expiry_notice(expired, nonce, expires, (t('Open ForeverLink', '打开 ForeverLink'), t('Opening…', '正在打开…')), keep=not facts.get('deleted'),
+                        moment=facts.get('moment', ''), waiting=status(facts) in ('no_character', 'offline') or
+                        status(facts) == 'unknown' and facts.get('running') is True)
     if facts.get('deleted'):
         return (f'<!doctype html><html lang="{lang}"><meta charset="utf-8"><title>ForeverLink</title>'
                 f'<main role="status">{t("Cloud account deleted.", "已删除云端账号。")}</main>{end}</html>')
@@ -751,14 +774,22 @@ def render(facts, zh, nonce, csrf, expires, error=False):
     characters = list(summary.get('characters', []))
     synced = max((stamp(c.get('synced_at')) for c in characters), default=0)
     synced = max(synced, stamp(facts.get('snapshot_ack')))
-    # The owner summary excludes linked computers. Match local saves once per name, including namesakes.
-    unmatched = [c.get('name') for c in characters]
-    for local in facts.get('local', []):
-        if local['name'] in unmatched:
-            unmatched.remove(local['name'])
-        else:
-            characters.append(local)
+    # The owner summary excludes linked computers and has no surname. Among namesakes, its own save is the one with
+    # the same class, then the nearest level, not simply the newest.
+    saves = list(facts.get('local', []))
+    job_key = lambda row: str(row.get('job') or '').upper().replace(' ', '')
+    for index, row in enumerate(characters):
+        same = [save for save in saves if save['name'] == row.get('name')]
+        if same:
+            own = min(same, key=lambda save: (bool(job_key(save)) and job_key(save) != job_key(row), not job_key(save),
+                                              abs((save['level'] or 0) - (row.get('level') or 0))))
+            saves.remove(own)
+            characters[index] = {**row, 'surname': own.get('surname')}
+    characters += saves
     names = [row.get('name') if isinstance(row.get('name'), str) else None for row in characters]
+    # Forever allows the same first name with another surname. Show it only where it tells characters apart.
+    names = [name + ' ' + str(row['surname']) if name and names.count(name) > 1 and row.get('surname') else name
+             for name, row in zip(names, characters)]
     site = 'https://wowforeverlink.com' + ('/zh' if zh else '')
     os = facts['os']
     unknown = t('Unknown', '未知')
@@ -836,7 +867,7 @@ def render(facts, zh, nonce, csrf, expires, error=False):
                          f'<span><span class="nm">{name}</span><br><span class="cl {key if job else ""}">{job}</span></span></div>')
         buttons.append(f'<button aria-pressed="{"false" if index else "true"}" class="{"" if index else "now"}" '
                        f'data-index="{index}" title="{name} · {when}">{icon(image, frame="avatar")}'
-                       f'<span><b class="{key if job else ""}">{name}</b><small>{detail}</small></span></button>')
+                       f'<span><b class="{key if job else ""}{" full" if len(names[index] or "") > 15 else ""}">{name}</b><small>{detail}</small></span></button>')
     if not characters:
         portraits.append('<div class="who"><span class="port"><span class="q">?</span></span>'
                          f'<span class="nm">{t("Your character", "你的角色")}</span></div>')
@@ -951,7 +982,7 @@ placeholder="{t('What went wrong, or what would you like?', '遇到了什么问�
     return f"""<!doctype html><html lang="{lang}"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="img-src 'self' data: https://wow.zamimg.com">
-<title>ForeverLink</title><style nonce="{nonce}">{css}</style></head><body>
+<title>ForeverLink</title>{APP_ICON}<style nonce="{nonce}">{css}</style></head><body>
 <main id="home" data-status="{code}">{error_html}<div class="f"><div class="plate">ForeverLink</div>
 <div class="{' '.join(stage)}">{''.join(portraits)}
 <div class="beam"><svg viewBox="0 0 500 160" preserveAspectRatio="none" aria-hidden="true">{beam}</svg>
@@ -1238,7 +1269,8 @@ dialog{outline:0!important;color:var(--ink);width:min(47rem,calc(100vw - 20px));
 .roster button{position:relative;display:flex;align-items:center;gap:13px;width:100%;height:66px;padding:0 12px 0 9px;text-align:left;border-radius:5px;color:var(--ink)}
 .roster button+button:before{content:"";position:absolute;left:10px;right:10px;top:0;height:1px;background:linear-gradient(90deg,transparent,rgba(199,154,85,.32),transparent)}
 .roster .avatar{width:46px;height:46px;border-radius:5px;box-shadow:0 0 0 2px #0a0603,0 0 0 3px #8a6230;flex:none}
-.roster b{display:block;font:700 1.08rem/1.25 var(--h);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:180px;text-shadow:0 1px 2px #000}
+.roster b{display:block;font:700 1.08rem/1.25 var(--h);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:190px;text-shadow:0 1px 2px #000}
+.roster b.full{font-size:.93rem;line-height:1.45}
 .roster small{display:block;font-size:1rem;line-height:1.2;color:#cfc4ab}
 .roster button:hover{background:rgba(255,210,74,.07)}
 .roster.long button{height:61px}

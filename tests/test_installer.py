@@ -669,7 +669,7 @@ class InstallerTest(unittest.TestCase):
         self.assertEqual(answer.status, 200)
         self.assertIn("default-src 'none'", answer.headers['Content-Security-Policy'])
         self.assertIn('把你的角色连到 AI', body.decode())
-        for name in ('hero.jpg', 'cinzel.woff2', 'kai.ttf', 'icon.png'):
+        for name in ('hero.jpg', 'cinzel.woff2', 'kai.ttf', 'icon.png', 'app.png'):
             answer, body = self.request_page(server, name)
             self.assertEqual((answer.status, len(body) > 1000), (200, True), name)
         install = {'name': 'install'}
@@ -820,11 +820,12 @@ class InstallerTest(unittest.TestCase):
                     self.assertEqual(setup.main([]), 0)
                     job = plistlib.loads(start.call_args.args[1])
                     self.assertEqual(job['ProgramArguments'][0], str(shared / 'Contents/MacOS/ForeverLink'))
-                    page.assert_called_once()
+                    page.assert_called_once_with(60)  # A replaced app starts slowly the first time.
                     window.assert_not_called()
                     plist.write_bytes(start.call_args.args[1])
                     self.assertEqual(setup.main([]), 0)
                     start.assert_called_once()  # Opening it again changes nothing.
+                    page.assert_called_with(20)
                 self.assertFalse(old.exists())
                 self.assertEqual(link.readlink(), shared)
                 self.assertEqual((home / setup.CONFIG).read_text(), '{"fixture": 1}')

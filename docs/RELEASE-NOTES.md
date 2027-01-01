@@ -2,6 +2,21 @@
 
 You update the addon and the helper yourself. From helper 0.4.84, click **Update** on its home page. ForeverLink Cloud updates by itself, so what is listed under Cloud needs nothing from you.
 
+## 0.4.85
+
+- The home page lists each character once. Characters with the same first name also show their surname.
+- 主页上每个角色只列一次。名字相同的角色会带上姓氏，方便区分。
+- The home page follows the game by itself. Open it before or after you log in: it changes within seconds, and the browser's refresh button reads everything again.
+- 主页会自己跟上游戏状态。先开主页还是先进游戏都行，几秒内就会变；按浏览器的刷新也会重新读取。
+- After an addon update, `/flk` no longer says that the helper is missing. If it could not check yet, it asks you to type `/reload`.
+- 更新插件后，`/flk` 不会再误报“未检测到客户端”。还没确认到时，会提示你输入 `/reload`。
+- On a Mac, drag ForeverLink to Applications, then open it there.
+- Mac 版改成把 ForeverLink 拖进「应用程序」，再从那里打开。
+- The app has a new icon.
+- 客户端换了新图标。
+- The Windows helper removes temporary folders that older versions left behind.
+- Windows 客户端会清理旧版留下的临时文件夹。
+
 ## 0.4.84
 
 - The helper has a home page. Double-click ForeverLink on your desktop to see your characters, when each record last reached the Cloud, the connected AI apps, useful addons and help.

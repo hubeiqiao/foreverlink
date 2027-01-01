@@ -17,7 +17,7 @@ payload += [
 ]
 
 for name in ('site/assets/hero.jpg', 'site/assets/cinzel.woff2', 'site/assets/Cinzel-OFL.txt',
-             'site/assets/gkai00mp.ttf', 'site/assets/ARPHICPL.TXT', 'public/icon.png',
+             'site/assets/gkai00mp.ttf', 'site/assets/ARPHICPL.TXT', 'public/icon.png', 'installer/icons/page.png',
              'site/public/logos/doubao.png', 'site/public/logos/kimi.png', 'site/public/logos/qwenwork.png',
              'site/public/logos/workbuddy.svg'):
     asset = root / name
@@ -51,7 +51,7 @@ if sys.platform == 'win32':
         raise ValueError(f'Helper release version exceeds the Windows version resource range: {version}')
 
     windows_resources = {
-        'icon': str(root / 'public' / 'favicon.ico'),
+        'icon': str(root / 'installer' / 'icons' / 'windows.ico'),
         'version': VSVersionInfo(
             ffi=FixedFileInfo(filevers=file_version, prodvers=file_version),
             kids=[

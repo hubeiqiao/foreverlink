@@ -8,7 +8,7 @@ import tempfile
 import time
 import unittest
 
-from helper_mark import MARK, mark_helper
+from helper_mark import MARK, mark_helper, mark_stamp
 from live import COMPANION_VERSION
 from tests.test_guide import GUIDE, ROOT, run
 
@@ -62,10 +62,18 @@ class HomeTest(unittest.TestCase):
                 subprocess.run(['luajit', 'tests/guide_harness.lua', guide, locale, state, str(self.marker)],
                                cwd=ROOT, check=True)
 
+    def test_an_addon_update_changes_the_marker_stamp(self):
+        self.assertIsNone(mark_stamp(self.game))
+        mark_helper(self.game)
+        stamp = mark_stamp(self.game)
+        self.assertEqual(mark_stamp(self.game), stamp)
+        shutil.copy(ROOT / 'addon/ForeverLink/Helper.lua', self.marker)
+        self.assertNotEqual(mark_stamp(self.game), stamp)
+
     @unittest.skipUnless(shutil.which('luajit'), 'luajit not installed')
     def test_status_and_reminders(self):
         for locale in ('enUS', 'zhCN'):
-            for state in ('status', 'updates', 'addononly', 'helperonly', 'missing', 'legacy',
+            for state in ('status', 'updates', 'addononly', 'helperonly', 'missing', 'addonupdated', 'legacy',
                           'disabled', 'instance', 'combat', 'equal', 'delayed'):
                 with self.subTest(locale=locale, state=state):
                     self.assertIn('verified', run(locale, state, 'status'))

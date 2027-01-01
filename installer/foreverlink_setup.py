@@ -1009,10 +1009,10 @@ def home_url(wait=20):
     return url
 
 
-def open_home():
+def open_home(wait=20):
     from installer.setup_page import app_window
     if current_app():
-        url = home_url(0) or launch_agent.start_helper() and home_url()
+        url = home_url(0) or launch_agent.start_helper() and home_url(wait)
         if not url:
             return 1  # The setup window repairs the helper. More waiting would show the player nothing.
         if app_window(url):
@@ -1238,7 +1238,8 @@ def leave_with_app(app, *, sleep=time.sleep):
 
 def finish_app_update():
     """The app was replaced in place, by Sparkle or by dragging a new one over it, or dragged to /Applications beside
-    an older install. Refresh the bundled data, point the job at this copy and restart it, never WoW."""
+    an older install. Refresh the bundled data, point the job at this copy and restart it, never WoW.
+    Return True when it did."""
     home = permanent_home()
     if not home.is_dir():
         return
@@ -1259,6 +1260,7 @@ def finish_app_update():
             retire_copies(app)
             with suppress(OSError):
                 installed_program().unlink(missing_ok=True)
+        return True
 
 
 def main(argv=None):
@@ -1285,8 +1287,8 @@ def main(argv=None):
     if FROZEN and sys.platform in ('win32', 'darwin') and (not argv or argv == ['--remove']):
         if not argv and sys.platform == 'darwin' and opens_home():
             with suppress(OSError, ValueError, subprocess.SubprocessError, launch_agent.InstallError):
-                finish_app_update()
-                if open_home() == 0:
+                # The first start of a replaced app is slow: macOS checks it, and the helper unpacks.
+                if open_home(60 if finish_app_update() else 20) == 0:
                     return 0
         return run_window(messages(), remove=bool(argv))
     parser = argparse.ArgumentParser(description=__doc__)

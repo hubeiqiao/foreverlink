@@ -47,6 +47,9 @@ class Stamped:
             self.stream.flush()
 
 
+MARKER_CHECK = 5  # Seconds between looks at the addon marker.
+
+
 def waiting_status(error, path=None):
     """Name why no character is selected yet; a bare class name says nothing to the player."""
     if path and isinstance(error, (NoCharacterSave, GameNotFound)):
@@ -340,7 +343,17 @@ def run(args):
             return False
 
         def snapshot_loop(current, stop):
-            from helper_mark import mark_helper
+            from helper_mark import mark_helper, mark_stamp
+
+            marked = None
+
+            def mark():
+                nonlocal marked
+                try:
+                    mark_helper(config.game, config.state_dir)
+                except OSError as error:
+                    print(f'Could not update the addon marker ({upload_status(error)})', file=sys.stderr)
+                marked = mark_stamp(config.game)
 
             retry = StartupRetry(startup)
             while not stop.is_set():
@@ -351,13 +364,14 @@ def run(args):
                     bundle_lost.set()
                     return
                 if refresh_snapshot(config, current, retry=retry) and config.cloud:
-                    try:
-                        mark_helper(config.game, config.state_dir)
-                    except OSError as error:
-                        print(f'Could not update the addon marker ({upload_status(error)})', file=sys.stderr)
+                    mark()
                 if not retry.delay:
                     sync_feedback()
-                stop.wait(retry.delay or 300)
+                # The game reads the marker only at login, often seconds after an addon update replaced it.
+                again = time.monotonic() + (retry.delay or 300)
+                while (left := again - time.monotonic()) > 0 and not stop.wait(min(MARKER_CHECK, left)):
+                    if marked and mark_stamp(config.game) not in (marked, None):
+                        mark()
 
         def stop_capture():
             return bundle_lost.is_set() or bool(config.cloud and account_changed())

@@ -250,17 +250,29 @@ local function helperInstalled()
   return type(ForeverLinkHelper) == "table" and ForeverLinkHelper.installed == true
 end
 
+-- An addon update brings an empty Helper.lua, and the game reads it only at login or /reload. So an empty one proves
+-- nothing until three logins in a row find it.
+local function helperKnown()
+  return helperInstalled() or (ForeverLinkDB and (tonumber(ForeverLinkDB.helperSeen) or 0) > 0) or false
+end
+
+local function rememberHelper(isLogin)
+  if not ForeverLinkDB then return end
+  if helperInstalled() then ForeverLinkDB.helperSeen = 3
+  elseif isLogin and helperKnown() then ForeverLinkDB.helperSeen = ForeverLinkDB.helperSeen - 1 end
+end
+
 -- The player said the client is installed ("resume" until the guide reopens after the save).
 local function hasClient()
-  return helperInstalled() or (ForeverLinkDB and ForeverLinkDB.guideClient)
+  return helperKnown() or (ForeverLinkDB and ForeverLinkDB.guideClient)
 end
 
 function ForeverLinkGuideText()
   local t = text()
   return {
-    addon = CHECK .. t.addon, helper = helperInstalled() and (CHECK .. t.helper) or t.nudge,
+    addon = CHECK .. t.addon, helper = helperKnown() and (CHECK .. t.helper) or t.nudge,
     voice = VOICE[t.lang], feedback = FEEDBACK[t.lang], combat = COMBAT[t.lang], mcp = MCP, copy = t.copy, lang = t.lang,
-    questions = QUESTIONS[t.lang], installed = helperInstalled() and true or false,
+    questions = QUESTIONS[t.lang], installed = helperKnown(),
   }
 end
 
@@ -550,12 +562,17 @@ local function showHome()
   home.character:SetText((UnitName and UnitName("player")) or (zh and "当前角色" or "Character"))
   home.addon:SetText((zh and "插件 " or "Addon ") .. (current or "?"))
   home.client:SetText(helper and ((zh and "客户端 " or "Helper ") .. helper)
-    or (helperInstalled() and (zh and "客户端已安装" or "Helper installed") or (zh and "未检测到客户端" or "Helper: Not detected")))
+    or (helperInstalled() and (zh and "客户端已安装" or "Helper installed"))
+    or (helperKnown() and (zh and "客户端：待刷新" or "Helper: reload to check") or (zh and "未检测到客户端" or "Helper: Not detected")))
   home.reminders:SetText(home:ReminderText())
   local heading = zh and "上传状态和已连接的 AI" or "Uploads and connected AI apps"
   local detail = zh and "双击桌面上的 ForeverLink 查看详情。旧版叫 ForeverLink Pairing。"
     or "Double-click ForeverLink on your desktop. Look for ForeverLink Pairing if you have an older version."
-  if not helperInstalled() then
+  if not helperInstalled() and helperKnown() then
+    heading = zh and "输入 /reload 刷新客户端状态" or "Type /reload to check the helper"
+    detail = zh and "插件刚更新过。刷新后还是这样，就双击桌面上的 ForeverLink，等一分钟再输入 /reload。"
+      or "The addon was just updated. If this page stays the same, double-click ForeverLink on your desktop, wait a minute and type /reload again."
+  elseif not helperInstalled() then
     heading = zh and "查找客户端" or "Find the desktop helper"
     detail = zh and "在桌面找 ForeverLink（旧版叫 ForeverLink Pairing）。没找到就点下方的「设置教程」。"
       or "Look for ForeverLink or the older ForeverLink Pairing on your desktop. If neither is there, click Setup guide below."
@@ -681,7 +698,7 @@ local function build()
     local first = self.page == 1
     local unsaved = first and ForeverLinkUnsaved
     self.progress:SetText(self.page .. " / " .. #t.pages)
-    local status = first and t.addon or (self.page == CONNECT and helperInstalled() and t.helper)
+    local status = first and t.addon or (self.page == CONNECT and helperKnown() and t.helper)
     self.status:SetText(status and (CHECK .. status) or "")
     self.progress:ClearAllPoints()
     if status then self.progress:SetPoint("TOPRIGHT", -MARGIN, -35)
@@ -739,7 +756,7 @@ local function build()
       y = y + PAD + BUTTON
     end
     local canCopy = first and ForeverLinkCopyShow ~= nil
-    local canSave = first and (ForeverLinkUnsaved or not helperInstalled()) and true or false
+    local canSave = first and (ForeverLinkUnsaved or not helperKnown()) and true or false
     self.copyForAI:SetShown(canCopy)
     self.client:SetShown(canSave)
     self.client:SetText(ForeverLinkUnsaved and t.save or t.hasClient)
@@ -800,7 +817,7 @@ local function notify()
   elseif helper and not db.homeSeen then
     db.homeSeen = true
     line = zh and "输入 /flk 查看新的角色和客户端状态页。" or "Type /flk for the new character and helper view."
-  elseif not helperInstalled() and not db.nudged then
+  elseif not helperKnown() and not db.nudged then
     db.nudged = true
     line = text().nudge
   end
@@ -810,11 +827,12 @@ end
 local watcher = CreateFrame("Frame")
 watcher:RegisterEvent("PLAYER_ENTERING_WORLD")
 watcher:SetScript("OnEvent", function(_, _, isLogin)
+  rememberHelper(isLogin)
   -- A /reload stays quiet, except after the first save or right after the helper was installed: then the
   -- guide continues at step 3.
   local resume = ForeverLinkDB and ForeverLinkDB.guideClient == "resume"
   if resume then ForeverLinkDB.guideClient = true end
-  if isLogin == false and (done() or not (resume or helperInstalled())) then return end
+  if isLogin == false and (done() or not (resume or helperKnown())) then return end
   watcher:UnregisterEvent("PLAYER_ENTERING_WORLD")
   if done() then
     if isLogin then notify() end

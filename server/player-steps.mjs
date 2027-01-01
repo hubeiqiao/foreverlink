@@ -3,7 +3,7 @@
 // boundary (withPlayerSteps) takes it out again and adds each marked procedure once, near the top of the answer.
 // Labels: the game's own GlobalStrings for Forever (enUS, zhCN) and Auctionator's locale files.
 // Workers have no filesystem access to the game TOC. check-data-catalog checks this mirror against it.
-export const latestAddon = '0.4.84'
+export const latestAddon = '0.4.85'
 
 const OPEN = '\uE000', CLOSE = '\uE001', MARK = /\uE000([^\uE000\uE001]*)\uE001/g, REST = /\uE000[^\uE001]*$|[\uE000\uE001]/g
 

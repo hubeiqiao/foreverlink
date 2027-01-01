@@ -1,5 +1,5 @@
 """Background companion logs carry a time and name the step that timed out."""
-from contextlib import nullcontext, redirect_stderr
+from contextlib import nullcontext, redirect_stderr, suppress
 import io
 import json
 import os
@@ -159,7 +159,7 @@ class CompanionLogTests(unittest.TestCase):
         self.assertRegex(errors.getvalue(), r'\d{4}-\d\d-\d\d \d\d:\d\d:\d\d Snapshot refresh failed \(FileExistsError\)')
         self.assertIn('Snapshot refresh took 11.5s', errors.getvalue())
 
-    def run_with_bundle(self, folder, *, frozen=True, cloud=True, before_capture=lambda bundle: None):
+    def run_with_bundle(self, folder, *, frozen=True, cloud=True, before_capture=lambda bundle: None, during_capture=lambda: None):
         """Run the companion over a synthetic unpacked bundle. Every bundled file is four days old."""
         bundle, outside = folder / '_MEIfixture', folder / 'outside'
         for path in (bundle / 'base_library.zip', bundle / 'companion/live.py', bundle / 'data/content.json',
@@ -188,6 +188,7 @@ class CompanionLogTests(unittest.TestCase):
                 if stop_capture and stop_capture():
                     return None
                 time.sleep(0.01)
+            during_capture()
             raise ValueError('fixture finished')
 
         errors = io.StringIO()
@@ -197,7 +198,7 @@ class CompanionLogTests(unittest.TestCase):
                 patch.object(companion, 'first_player', side_effect=choose_player) as chosen, \
                 patch.object(companion, 'register_stack_dump'), patch('pair_page.serve_in_background'), \
                 patch.object(companion.processes, 'obey_stop_requests'), \
-                patch.object(companion, 'pull_feedback'), patch('helper_mark.mark_helper'), \
+                patch.object(companion, 'pull_feedback'), patch.object(companion, 'MARKER_CHECK', 0.01), \
                 patch.object(companion, 'refresh_snapshot', side_effect=lambda *a, **k: refreshed.append(1) or True), \
                 patch.object(companion.live, 'run', side_effect=capture), redirect_stderr(errors):
             result = companion.run(SimpleNamespace(config=folder / 'forever.config.json', local=False, once=False, autostart_log=None))
@@ -218,6 +219,26 @@ class CompanionLogTests(unittest.TestCase):
                     self.assertGreater(path.stat().st_atime, old + 86400, path.name)
             for path in (outside, outside / 'kept.txt'):
                 self.assertAlmostEqual(path.stat().st_mtime, old, delta=2)
+
+    def test_the_marker_returns_right_after_an_addon_update(self):
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / 'Interface/AddOns/ForeverLink/Helper.lua'
+            marker.parent.mkdir(parents=True)
+
+            def marked():
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline:
+                    with suppress(OSError):
+                        if 'installed = true' in marker.read_text():
+                            return True
+                    time.sleep(0.01)
+
+            def update():
+                self.assertTrue(marked())
+                time.sleep(0.05)
+                marker.write_text('-- The packaged copy is empty.\n')
+                self.assertTrue(marked())
+            self.run_with_bundle(Path(directory), frozen=False, during_capture=update)
 
     @unittest.skipUnless(os.name == 'posix', 'macOS and Linux clean the temporary folder by age')
     def test_a_bundle_that_lost_files_stops_the_helper_for_a_restart(self):

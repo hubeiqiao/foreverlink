@@ -25,7 +25,8 @@ from installer.setup_window import public_link, words
 
 HOST = '127.0.0.1'
 FILES = {'hero.jpg': ('site/assets/hero.jpg', 'image/jpeg'), 'cinzel.woff2': ('site/assets/cinzel.woff2', 'font/woff2'),
-         'kai.ttf': ('site/assets/gkai00mp.ttf', 'font/ttf'), 'icon.png': ('public/icon.png', 'image/png')}
+         'kai.ttf': ('site/assets/gkai00mp.ttf', 'font/ttf'), 'icon.png': ('public/icon.png', 'image/png'),
+         'app.png': ('installer/icons/page.png', 'image/png')}
 FIRST, GONE, LEFT = 25, 600, 4  # Seconds to appear, to stay silent (a sleeping tab), and to return after leaving.
 
 
@@ -229,7 +230,7 @@ def document(page, nonce):
     css = (home_page.CSS.replace('@HERO@', 'hero.jpg').replace('@FONT@', 'cinzel.woff2').replace('@ICON@', 'icon.png'))
     # The strict policy allows no other site; both public links open in the browser.
     return f"""<!doctype html><html lang="{'zh-CN' if page.zh else 'en'}"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>ForeverLink</title><link rel="icon" href="icon.png">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>ForeverLink</title><link rel="icon" href="app.png">
 <style nonce="{nonce}">{home_page.CHINESE_FONT.replace('/kai.ttf', 'kai.ttf')}{css}{CSS}</style></head><body>
 <main id="setup"><div class="f"><div class="plate">ForeverLink</div><div id="view">{page.html()}</div></div></main>
 <script nonce="{nonce}">{SCRIPT}</script></body></html>"""
