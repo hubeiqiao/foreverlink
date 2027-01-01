@@ -20,7 +20,7 @@ import {accountHash, background, utcDay} from './usage-metrics.mjs'
 import {canonicalClass, capturedIdentity, classConflict, collisionGuard, describeCharacter, hideMixedStorage, identityWarning, isolateReturn,
   observeChanges, withMarketCapture} from './character-records.mjs'
 import {dateByEquipment, baseId, claimRecord, derivedId, heldId, isolateLogin, isolateMarket, isolateSave, joinSaves, lastLogin, newFamily, noteSave, noteUnproven, ownerAt, proven,
-  renameLive, sameGear, saveOwner, separated, splitFromItself, splitHistory, uncertainAfter, waits, withdrawBagRows, withoutUncertain} from './namesakes.mjs'
+  renameLive, sameGear, saveOwner, separated, splitFromItself, splitHistory, takeNameProof, uncertainAfter, waits, withdrawBagRows, withoutUncertain} from './namesakes.mjs'
 import {preRaidRequest} from './pre-raid.mjs'
 import {levelingRequest} from './leveling.mjs'
 import {enchanterOf} from './auction-disenchant.mjs'
@@ -275,6 +275,7 @@ export class LiveState extends DurableObject {
     // Used once to file the save, never stored.
     const claim = kind === 'snapshot' ? doc.characters?.[0]?.claim : undefined
     if (claim) delete doc.characters[0].claim
+    const proof = kind === 'snapshot' ? takeNameProof(doc) : undefined
     await this.document(kind)
     const current = this.documents.get(kind)
     const version = generation(doc, kind)
@@ -287,7 +288,7 @@ export class LiveState extends DurableObject {
     } else if (current && version < prior) return false
     let previous
     if (kind === 'snapshot') {
-      const filed = this.env.hosted ? this.#routeSave(doc, current, claim) : undefined
+      const filed = this.env.hosted ? this.#routeSave(doc, current, claim, proof) : undefined
       if (filed?.archive) return this.#archiveSave(doc, filed)
       if (filed?.rejected) return filed
       const next = doc.characters[0]
@@ -663,7 +664,7 @@ export class LiveState extends DurableObject {
     return this.#activate(snapshot, record.id, active.id)
   }
 
-  #routeSave(doc, snapshot, claim) {
+  #routeSave(doc, snapshot, claim, proof) {
     const id = doc.characters[0].id
     if (derivedId(id)) return {rejected: 'identity_conflict'}
     const family = this.#family(id)
@@ -696,7 +697,7 @@ export class LiveState extends DurableObject {
       // A token or a proven login outranks the class and level, which a bag addon can take from the other character.
       if (!owned && this.#guard(id, prior.saved, prior.live?.sections?.player, doc.characters[0])?.blocked) return {rejected: 'identity_conflict'}
       if (owned) noteSave(record, doc)
-      isolateSave(doc, record, withdrawBagRows(prior.snapshot), prior.live?.sections?.player?.data)
+      isolateSave(doc, record, withdrawBagRows(prior.snapshot), prior.live?.sections?.player?.data, owned && proof)
       this.#saveFamily(id, family)
       return {record}
     }
@@ -710,7 +711,7 @@ export class LiveState extends DurableObject {
     const prior = this.#evidence(record.id, snapshot, live, owner)
     prior.snapshot = withdrawBagRows(prior.snapshot)
     noteSave(record, doc)
-    isolateSave(doc, record, prior.snapshot, prior.live?.sections?.player?.data)
+    isolateSave(doc, record, prior.snapshot, prior.live?.sections?.player?.data, proof)
     if (late) return {archive: record.id, family, prior}
     this.#saveFamily(id, family)
     return {record}

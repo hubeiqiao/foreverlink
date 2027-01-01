@@ -298,6 +298,47 @@ test('a save that arrives after the switch is filed with its own character, with
   assert.equal(status.identityConflict, undefined)
 })
 
+test('saved addon records that name the character in full stay with that character', async () => {
+  const f = account()
+  await split(f)
+  const files = at => Object.fromEntries(['ledger', 'bindings', 'attune', 'reputation', 'runs', 'nit'].map(key => [key, iso(at)]))
+  const context = (at, mark, full_name) => ({full_name, saved_at: files(at), money: mark, bindings: {[mark]: {bags: {bound: 1}}},
+    ledger: {entries: [{kind: 'sale', t: at - 50, gold_copper: mark}], daily: {}, observed_from: at - 90, unreadable_archives: 0, other_entries: 2},
+    attune: [{id: '20', name: 'Core ' + mark, percent: 50, next: []}], reputation: [{id: 529, name: 'Dawn', value: mark, standing: 5, min: 0, max: 9}],
+    runs: {entries: [{enter: at - 600, leave: at - 60, instance: 'Seen ' + mark, observed: true}, {enter: at - 1800, leave: at - 1200, instance: 'Named ' + mark}],
+      window: {entries: 2, minutes_until_next_slot: 0, complete: true}, unattributed_until: null, owner_observation_at: at - 70}})
+  const all = ['ledger', 'bindings', 'attune', 'reputation', 'runs']
+  const send = (at, mark, parts, extra = {}) => f.save(save({at, player: at - 10, extra: {...worn('B', T0 + 303), context: context(at, mark, parts), ...extra}}), at + 5)
+  assert.equal(await send(T0 + 910, 71, all), true)
+  let saved = (await f.read(T0 + 916)).rows[B].save.characters[0].context
+  assert.deepEqual([saved.money, saved.ledger.entries.length, saved.attune[0].name, saved.reputation[0].value], [71, 1, 'Core 71', 71])
+  assert.deepEqual(saved.saved_at, files(T0 + 910))
+  // ForeverLink's own events go by first name, so a visit that only they place here is left out and may still count.
+  assert.deepEqual(saved.runs, {entries: [{enter: T0 - 890, leave: T0 - 290, instance: 'Named 71'}],
+    window: {entries: 1, minutes_until_next_slot: null, complete: false}, unattributed_until: T0 + 3910})
+  assert.doesNotMatch(text(saved), /full_name|observed"|Seen/)
+  // A part that is not proven keeps the character's own earlier one, with its own date. Older helpers prove none.
+  assert.equal(await send(T0 + 1010, 72, ['runs']), true)
+  assert.equal(await send(T0 + 1110, 73), true)
+  saved = (await f.read(T0 + 1116)).rows[B].save.characters[0].context
+  assert.deepEqual([saved.money, saved.saved_at.bindings, saved.runs.entries[0].instance, saved.saved_at.nit], [71, iso(T0 + 910), 'Named 72', iso(T0 + 1010)])
+  const {rows} = await f.read(T0 + 1117)
+  assert.doesNotMatch(text(rows[X]), /Named|Core 7/)
+})
+
+test('a character without a namesake keeps every saved addon record, without the filing marks', async () => {
+  const f = account()
+  assert.ok((await f.live(capture({since: T0, at: T0 + 60}))).checkpoint)
+  const runs = {entries: [{enter: T0, leave: T0 + 60, instance: 'Seen', observed: true}], window: {entries: 1, minutes_until_next_slot: 0, complete: true},
+    unattributed_until: null, owner_observation_at: T0 + 30}
+  const doc = save({at: T0 + 90, player: T0 + 80, extra: {context: {full_name: [], saved_at: {runs: iso(T0 + 90)}, runs}}})
+  assert.equal(await f.save(doc, T0 + 95), true)
+  // The same save again, as after a lost answer, is still the same.
+  assert.equal(await f.save(doc, T0 + 96), true)
+  const {context} = (await f.read(T0 + 97)).rows[X].save.characters[0]
+  assert.deepEqual(context, {saved_at: {runs: iso(T0 + 90)}, runs: {...runs, entries: [{enter: T0, leave: T0 + 60, instance: 'Seen'}]}})
+})
+
 test('a save without proof of its character stays refused', async () => {
   const f = account()
   await split(f)
