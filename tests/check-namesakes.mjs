@@ -326,6 +326,34 @@ test('saved addon records that name the character in full stay with that charact
   assert.doesNotMatch(text(rows[X]), /Named|Core 7/)
 })
 
+test('bags and finished quests saved under the full name are kept, also by the next save without that proof', async () => {
+  const f = account()
+  await split(f)
+  // The bag addon's record is the newer one here, so the save is dated by its equipment.
+  const send = (at, full_name, more) => {
+    const doc = tokenSave(at, B1, T0 + 300, {bag: true, job: 'MAGE', level: 31, extra: {...more, context: {full_name, saved_at: {}}}})
+    doc.savedUTC['aaaaaaaa-Questie'] = iso(at + 2)
+    return f.save(doc, at + 10)
+  }
+  assert.equal(await send(T0 + 500, ['bags', 'questie']), true)
+  const check = async at => {
+    const {rows} = await f.read(at), {characters: [row], savedUTC} = rows[B].save
+    assert.deepEqual([row.level, row.copper, row.equipment[0].id, row.bags[0][0].id, row.bank[6][0].id, row.questieCompleted], [31, 123, 7003, 7001, 7002, [7004]])
+    assert.deepEqual([savedUTC['aaaaaaaa-BagBrother'], savedUTC['aaaaaaaa-Questie']], [iso(T0 + 501), iso(T0 + 502)])
+    assert.doesNotMatch(text(rows[X]), /700[1-4]/)
+  }
+  await check(T0 + 511)
+  // The other character plays in between and takes nothing along.
+  assert.ok((await f.live(capture({since: T0 + 700, at: T0 + 760, equip: items('A'), owner: {token: A1, siblings: [B1]}}))).checkpoint)
+  await check(T0 + 761)
+  assert.ok((await f.live(capture({since: T0 + 800, at: T0 + 860, level: 31, equip: items('B'), owner: {token: B1, siblings: [A1]}}))).checkpoint)
+  await check(T0 + 861)
+  // A first name alone proves nothing: rows that may be the other character's do not replace these.
+  assert.equal(await send(T0 + 900, [], {bags: {0: [{slot: 1, id: 7009, count: 1}]}, questieCompleted: [7008]}), true)
+  const {characters: [row]} = (await f.read(T0 + 911)).rows[B].save
+  assert.deepEqual([row.bags[0][0].id, row.questieCompleted], [7001, [7004]])
+})
+
 test('a character without a namesake keeps every saved addon record, without the filing marks', async () => {
   const f = account()
   assert.ok((await f.live(capture({since: T0, at: T0 + 60}))).checkpoint)
