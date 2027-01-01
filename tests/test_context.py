@@ -209,6 +209,23 @@ class ContextTest(unittest.TestCase):
         self.save('DungeonsForever', DungeonsForeverDB={'dungeon': {'instanceTrack': {'enter': enters}}})
         self.assertEqual(self.context()['runs']['window'], dict(entries=5, minutes_until_next_slot=10, complete=True))
 
+    def test_only_parts_that_name_the_surname_are_marked(self):
+        self.write('NovaInstanceTracker/NovaInstanceTracker.toc', '## Title: NovaInstanceTracker')
+        self.save('NovaInstanceTracker', NITdatabase={'global': {REALM: {'instances': [
+            {'playerName': name, 'instanceName': 'Depths', 'enteredTime': NOW-age, 'leftTime': NOW-age+60}
+            for name, age in (('Oak Elm', 5000), ('Oak Otherrealm', 4000), ('Oak', 3000))]}}})
+        self.save('Syndicator', SYNDICATOR_DATA={'Characters': {'Oak-' + REALM: {'details': {'character': 'Oak', 'realm': REALM}, 'money': 7}}})
+        self.save('Attune', Attune_DB={'toons': {'Oak Otherrealm': {'class': 'HUNTER'}}})
+
+        def context(realm_name):
+            return read_character_context(self.saved, self.addons, read, REALM, 'Alliance', NOW, name='Oak', realm_name=realm_name)
+        result = context('Elm')
+        self.assertEqual([row['enter'] for row in result['runs']['entries']], [NOW-5000])
+        self.assertEqual(result['full_name'], ['runs'])
+        self.assertNotIn('money', result)
+        # Without a surname the first name alone matches, which proves nothing between two same-name characters.
+        self.assertEqual(context(REALM)['full_name'], [])
+
     def test_companion_only_attributes_matching_owner_windows(self):
         self.save('DungeonsForever', DungeonsForeverDB={'dungeon': {'instanceTrack': {
             'enter': [{'t': NOW-1200, 'name': 'Depths'}, {'t': NOW-600, 'name': 'Depths'}],
@@ -221,7 +238,7 @@ class ContextTest(unittest.TestCase):
         path.write_text(json.dumps({'characters': {'owner': character(NOW-1000), 'alt': character(NOW-400)}}))
         observations = owner_instance_observations(path, 'owner')
         runs = self.context(observations)['runs']
-        self.assertEqual(runs['entries'], [{'instance': 'Depths', 'enter': NOW-1200, 'leave': NOW-900}])
+        self.assertEqual(runs['entries'], [{'instance': 'Depths', 'enter': NOW-1200, 'observed': True, 'leave': NOW-900}])
         self.assertEqual(runs['owner_observation_at'], NOW-1000)
         self.assertFalse(runs['window']['complete'])
 

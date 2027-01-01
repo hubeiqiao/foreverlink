@@ -601,7 +601,7 @@ def action_form(path, csrf, label, reader=None):
             f'<button class="red" name="confirm" value="yes">{label}</button></form>')
 
 
-def catalog_panels(facts, zh, names):
+def catalog_panels(facts, zh, names, shared=False):
     def t(en, cn):
         return cn if zh else en
     summary = facts.get('summary') or {}
@@ -638,6 +638,13 @@ def catalog_panels(facts, zh, names):
                         note = t('Time unknown · Record from ', '接收时间未知 · 数据来自 ') + age(observed, zh)
                     elif read:
                         note = t('Last read · ', '本机读取 · ') + age(read, zh)
+                    elif row.get('addon') and facts['installed'].get(row['addon']) is False:
+                        # Nothing the player does in game can fill this in without that addon.
+                        addon = escape(addons.get(row['addon'], row['addon']))
+                        note = t(f'Needs {addon}.', f'需要安装 {addon}。')
+                    elif shared and row.get('addon'):
+                        # Some addons keep their records by first name, so they cannot be told apart.
+                        note = t('Not received yet', '尚未收到')
                     elif row.get('how'):
                         note = escape(row['how'][zh])
                         if specific and not facts.get('incomplete'):
@@ -882,7 +889,8 @@ def render(facts, zh, nonce, csrf, expires, error=False):
         roster = (f'<svg class="fan" aria-hidden="true"></svg><div class="roster{" long" if len(buttons) > 6 else ""}" '
                   f'role="group" aria-label="{t("Characters on this computer", "这台电脑上的角色")}">{"".join(buttons)}</div>')
     gate, ai = ai_panel(facts, zh, csrf, site)
-    bar, sheets = catalog_panels(facts, zh, names)
+    first = [row.get('name') for row in characters]
+    bar, sheets = catalog_panels(facts, zh, names, shared=bool(first) and first.count(first[0]) > 1)
     stage = ['stage']
     if roster:
         stage.append('many')
@@ -993,7 +1001,7 @@ placeholder="{t('What went wrong, or what would you like?', '遇到了什么问�
 <div class="{' '.join(stage)}">{''.join(portraits)}
 <div class="beam"><svg viewBox="0 0 500 160" preserveAspectRatio="none" aria-hidden="true">{beam}</svg>
 <span class="pc"><svg viewBox="0 0 156 132" aria-hidden="true"><defs><linearGradient id="bz" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#f3cf86"/><stop offset=".45" stop-color="#8a6230"/><stop offset=".6" stop-color="#4a3113"/><stop offset="1" stop-color="#c99a50"/></linearGradient><radialGradient id="sc"><stop stop-color="#17444a"/><stop offset="1" stop-color="#050d10"/></radialGradient></defs><path d="M62 100h32l6 20H56zM40 118h76l8 12H32z" fill="url(#bz)" stroke="#0a0603" stroke-width="2.500"/><rect x="3" y="3" width="150" height="98" rx="8" fill="url(#bz)" stroke="#0a0603" stroke-width="3"/><rect x="13" y="12" width="130" height="80" rx="4" fill="url(#sc)" stroke="#0a0603" stroke-width="2.500"/><path d="M8 3l5 5-5 5-5-5zM148 3l5 5-5 5-5-5z" fill="#48cfc4" stroke="#f3d08a"/></svg>{chain}</span></div>{gate}
-<div class="say"><span class="from">{t('This computer', '这台电脑')}</span><h1 role="status">{title}</h1>{intro}{action}</div>
+<div class="say"><span class="from">{t('This computer', '这台电脑')}</span><h1 role="status">{title}</h1>{'<p class="when"></p>' if code == 'closed' and characters else ''}{intro}{action}</div>
 {roster}</div><div class="barx{'' if characters else ' off'}">{bar}</div></div>
 <nav class="tabs"><a class="on" href="/?refresh" aria-current="page" title="{refresh}">{t('Home', '主页')}</a>
 {opener('addons', t('Addons', '插件'), 'tab')}{opener('help', t('Help', '帮助'), 'tab')}{'' if facts.get('deleted') else language_menu(zh)}</nav>
@@ -1006,7 +1014,7 @@ SCRIPT = r"""
 const $ = selector => document.querySelector(selector)
 const all = selector => document.querySelectorAll(selector)
 const zh = document.documentElement.lang === 'zh-CN'
-const roster = $('.roster'), fan = $('.fan'), statusLine = $('.say h1')
+const roster = $('.roster'), fan = $('.fan'), statusLine = $('.say h1'), when = $('.say .when')
 const common = statusLine.textContent
 const tablet = matchMedia('(min-width:521px) and (max-width:820px)')
 function positionBeams() {
@@ -1061,6 +1069,7 @@ function choose(index) {
   const portrait = $('.who:not([hidden])')
   if (portrait.dataset.context) {
     statusLine.textContent = common || portrait.dataset.when
+    if (when) when.textContent = portrait.dataset.when
     for (const line of all('.selection')) {
       line.textContent = portrait.dataset.context + (index ? ' · ' + portrait.dataset.when : '')
     }

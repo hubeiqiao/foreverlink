@@ -358,7 +358,7 @@
         {
           "id": "runs", "name": ["Instance visits", "副本出入记录"],
           "what": ["Instance names, entry and exit times for up to 30 days, excluding PvP, and which visits count toward the hourly limit.", "最多 30 天的非 PvP 副本名称、进出时间及是否计入每小时次数限制。"],
-          "sections": ["runs"], "sent": "always", "how": ["Finish a dungeon run.", "完成一次副本。"], "addon": "NovaInstanceTracker"
+          "sections": ["runs", "nit"], "sent": "always", "how": ["Finish a dungeon run.", "完成一次副本。"], "addon": "NovaInstanceTracker"
         },
         {
           "id": "dungeons", "name": ["Dungeon history", "地下城历史"],

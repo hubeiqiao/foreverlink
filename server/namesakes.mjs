@@ -424,13 +424,58 @@ export function withdrawBagRows(snapshot) {
   for (const [key] of other) delete next.savedUTC[key]
   return next
 }
-export function isolateSave(doc, record, prior, player) {
+// What each part of the saved context holds: its fields, and the dates of the files it came from.
+const contextParts = {ledger: [['ledger'], ['ledger']], bindings: [['bindings', 'money'], ['bindings']], attune: [['attune'], ['attune']],
+  reputation: [['reputation'], ['reputation']], runs: [['runs'], ['runs', 'nit']]}
+// Current helpers list the parts whose every record names the character in full, and mark a visit that only
+// ForeverLink's own events place here. Those are kept by first name. Used once to file the save, never stored.
+export function takeNameProof(doc) {
+  const context = doc.characters?.[0]?.context
+  const proof = {parts: context?.full_name ?? [], unsure: new Set()}
+  if (!context) return proof
+  delete context.full_name
+  for (const row of context.runs?.entries ?? []) {
+    if (row.observed) proof.unsure.add(row)
+    delete row.observed
+  }
+  return proof
+}
+function namedContext(context, before, {parts, unsure}) {
+  if (!context || !parts.length) return before
+  const next = {...before, saved_at: {...before?.saved_at}}
+  for (const part of parts) {
+    const [fields, files] = contextParts[part]
+    for (const [to, from, keys] of [[next, context, fields], [next.saved_at, context.saved_at ?? {}, files]]) {
+      for (const key of keys) {
+        if (from[key] === undefined) delete to[key]
+        else to[key] = from[key]
+      }
+    }
+  }
+  if (!parts.includes('runs') || !context.runs) return next
+  const {owner_observation_at, ...runs} = context.runs
+  next.runs = {...runs, entries: (runs.entries ?? []).filter(row => !unsure.has(row))}
+  if (unsure.size) {
+    const until = Math.max(runs.unattributed_until ?? 0, ...[...unsure].map(row => row.enter + 3600))
+    const saved = Math.max(0, ...['runs', 'nit'].map(key => Date.parse(context.saved_at?.[key]) / 1000 || 0))
+    next.runs.unattributed_until = until
+    if (until > saved) next.runs.window = {entries: next.runs.entries.filter(row => row.enter > saved - 3600 && row.counts_toward_window !== false).length,
+      minutes_until_next_slot: null, complete: false}
+  }
+  return next
+}
+// proof is given only when the save itself showed whose it is. The full name that the helper matched is then this character's.
+export function isolateSave(doc, record, prior, player, proof) {
   const [saved] = doc.characters, own = at => proven(record, at)
   const before = prior?.characters?.[0]
   const next = {...saved, id: record.id, job: player?.class ?? null, race: player?.race ?? null}
   for (const key of personal) {
     if (before?.[key] === undefined) delete next[key]
     else next[key] = before[key]
+  }
+  if (proof) {
+    const context = namedContext(saved.context, before?.context, proof)
+    if (context) next.context = context
   }
   if (saved.cashSource !== addonRecord || !own(Date.parse(saved.cashAt) / 1000)) {
     next.copper = null

@@ -263,6 +263,31 @@ class PairingPageTests(Settings):
         self.assertEqual(names, [('Oak Elm', 'Level 60 Hunter'), ('Oak Fir', 'Level 13 Mage'), ('Oak Ash', 'Level 14 Paladin'),
                                  ('Oak', ''), ('Pine', 'Level 5 Mage')])
 
+    def test_closed_game_still_shows_the_last_sync(self):
+        synced = (time.time() - 3 * 3600) * 1000
+        facts = {**pair_page.home_page.collect(self.settings), 'os': 'Windows', 'reads': {}, 'installed': {}, 'local': [], 'running': False,
+                 'ready': False, 'disconnected': False, 'offline': False, 'summary': {'apps': [{'name': 'ChatGPT'}], 'characters': [
+                     {'name': 'Oak', 'level': 60, 'job': 'HUNTER', 'synced_at': synced}]}}
+        for key in ('step', 'ready', 'stopped'):
+            facts.pop(key, None)
+        for zh, when in ((False, 'Uploaded · 3 h'), (True, '已上传 · 3 ')):
+            page = pair_page.home_page.render(facts, zh, 'n', 'c', 60)
+            self.assertEqual(re.search(r'data-status="(\w+)"', page)[1], 'closed')
+            self.assertTrue('<p class="when"></p>' in page)
+            self.assertTrue(re.search(r'class="who" data-when="([^"]*)"', page)[1].startswith(when))
+
+    def test_a_dungeon_is_asked_for_only_where_it_would_help(self):
+        def combat(installed, names=('Oak',), received=None):
+            facts = {**pair_page.home_page.collect(self.settings), 'os': 'Windows', 'reads': {}, 'local': [], 'incomplete': False, 'installed': installed,
+                     'summary': {'apps': [], 'characters': [{'name': name, 'level': 60, 'job': 'HUNTER'} for name in names], 'received': received or {}}}
+            page = pair_page.home_page.render(facts, False, 'n', 'c', 60)
+            return re.search(r'data-row="runs".*?</small>', page, re.S)[0], re.search(r'data-row="dungeons".*?</small>', page, re.S)[0]
+        both = {'NovaInstanceTracker': True, 'DungeonsForever': True}
+        self.assertTrue(all('Finish a dungeon run.' in row for row in combat(both)))
+        self.assertIn('Needs', combat({**both, 'NovaInstanceTracker': False})[0])
+        self.assertTrue(all('Not received yet' in row for row in combat(both, ('Oak', 'Oak'))))
+        self.assertIn('Uploaded', combat(both, received={'nit': time.time() * 1000})[0])
+
     def test_mac_home_page_opens_the_removal_window(self):
         self.home_fixture()
         self.authorize()

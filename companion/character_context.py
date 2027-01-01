@@ -443,11 +443,14 @@ def instance_runs(track, nit, realm, now, observations=(), *, name, realm_name):
     owner_name = name
     entries = {}
 
-    def add(enter, leave, name, counts):
+    def add(enter, leave, name, counts, observed=False):
         if not now - 30 * DAY <= enter <= now:
             return
         name = text(name) if isinstance(name, str) and name else None
-        run = entries.setdefault(enter, {'instance': name, 'enter': enter})
+        # Only ForeverLink's own events name the owner of this visit, and they cannot tell two same-name characters apart.
+        run = entries.setdefault(enter, {'instance': name, 'enter': enter, **({'observed': True} if observed else {})})
+        if not observed:
+            run.pop('observed', None)
         if name and not run['instance']:
             run['instance'] = name
         if enter < leave <= now:
@@ -493,9 +496,10 @@ def instance_runs(track, nit, realm, now, observations=(), *, name, realm_name):
         matched = next((t for t, run in entries.items()
                         if abs(t - enter) <= 10 and run['instance'] == name and
                         (not leave or not run.get('leave') or abs(run['leave'] - leave) <= 10)), None)
-        if character_matches(recorded_owner, owner_name, realm_name) or matched is not None or observed is not None:
+        owned = character_matches(recorded_owner, owner_name, realm_name)
+        if owned or matched is not None or observed is not None:
             counts = None if matched is not None else enter in entry_rows
-            add(matched or enter, leave, name, counts)
+            add(matched or enter, leave, name, counts, observed=not owned and (matched is None or 'observed' in entries[matched]))
             if observed is not None:
                 evidence_at = max(evidence_at or 0, observed)
 
@@ -513,7 +517,9 @@ def instance_runs(track, nit, realm, now, observations=(), *, name, realm_name):
 
 def read_character_context(saved, addons, read, realm, faction, now, completed=None, observations=(), job=None,
                            level=None, *, name, realm_name, metadata=Path.stat):
-    result = {'saved_at': {}}
+    # Parts whose every record names this character in full. Cloud may keep them for one of several same-name characters.
+    full_name = []
+    result = {'saved_at': {}, 'full_name': full_name}
 
     def load(name, *sections):
         path = saved / f'{name}.lua'
@@ -528,15 +534,22 @@ def read_character_context(saved, addons, read, realm, faction, now, completed=N
     journal = load('Journalator', 'ledger')
     if journal:
         result['ledger'] = ledger_rows(journal, realm, now, name=name, realm_name=realm_name)
+        full_name.append('ledger')
     syndicator = load('Syndicator', 'bindings')
-    result.update(inventory(syndicator, realm, now, name=name, realm_name=realm_name) or {})
+    if stored := inventory(syndicator, realm, now, name=name, realm_name=realm_name):
+        result.update(stored)
+        full_name.append('bindings')
     attune = load('Attune', 'attune', 'reputation')
     owner = next((row for key, row in table(table(attune.get('Attune_DB')).get('toons')).items()
                   if character_matches(key, name, realm_name)), None)
     if isinstance(owner, dict):
-        result['attune'] = attune_data(addons / 'Attune/AttuneData.lua', owner, faction, completed,
-                                      result.get('bindings', {}), job, level)
+        path, bindings = addons / 'Attune/AttuneData.lua', result.get('bindings', {})
+        result['attune'] = attune_data(path, owner, faction, completed, bindings, job, level)
         result['reputation'] = saved_reputation(owner)
+        full_name.append('reputation')
+        # Other addons can key the finished quests, class and level by first name.
+        if result['attune'] == attune_data(path, owner, faction, None, bindings):
+            full_name.append('attune')
     df = load('DungeonsForever', 'runs')
     track = table(table(table(df.get('DungeonsForeverDB')).get('dungeon')).get('instanceTrack'))
     nit = {}
@@ -544,6 +557,9 @@ def read_character_context(saved, addons, read, realm, faction, now, completed=N
         nit = table(load('NovaInstanceTracker', 'nit').get('NITdatabase'))
     if track or nit:
         result['runs'] = instance_runs(track, nit, realm, now, observations, name=name, realm_name=realm_name)
+        full_name.append('runs')
+    if realm_key(realm) == realm_key(realm_name):
+        full_name.clear()  # No surname is known, so the first name alone has matched.
     return result
 
 
