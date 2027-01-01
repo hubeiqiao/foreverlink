@@ -2,6 +2,17 @@
 
 You update the addon and the helper yourself. From helper 0.4.84, click **Update** on its home page. ForeverLink Cloud updates by itself, so what is listed under Cloud needs nothing from you.
 
+## 0.4.87
+
+- On Windows, ForeverLink opens in its own window. Links to websites still open in your browser.
+- Windows 版 ForeverLink 会在自己的窗口里打开，网站链接仍在浏览器里打开。
+- If ForeverLink is not running, its desktop icon starts it again, even when you turned off its start at sign-in.
+- ForeverLink 没在运行时，双击桌面图标就能重新启动。关掉开机启动后也一样。
+- If security software removes ForeverLink right after setup or an update, the setup window says so and tells you where to look.
+- 刚安装或更新完，如果安全软件删掉了 ForeverLink，安装窗口会告诉你，并说明去哪里查看。
+- The home page has new icons of its own and no longer loads pictures from another website.
+- 主页换上了自己的新图标，不再从其他网站加载图片。
+
 ## 0.4.86
 
 - The home page stays calm about short hiccups. The desktop app tries again by itself, and "Sync has stopped" appears only after 15 minutes without success or when the account no longer works.

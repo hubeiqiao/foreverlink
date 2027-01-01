@@ -21,7 +21,8 @@ const font = await readFile(new URL('../site/assets/cinzel.woff2', import.meta.u
 // Exercise the app artwork with a verified deploy-time image. The start page and outage tests
 // use no saved release, so they also exercise the independent script fallback.
 const appPages = new Set(['/', '/index.html', '/zh', '/zh/', '/guide', '/zh/guide'])
-const get = (path, init = {}, host = 'wowforeverlink.com') => handle(new Request(`https://${host}${path}`, init), {hero, font,
+const notes = readFileSync(new URL('../docs/RELEASE-NOTES.md', import.meta.url), 'utf8')
+const get = (path, init = {}, host = 'wowforeverlink.com') => handle(new Request(`https://${host}${path}`, init), {hero, font, notes,
   releases: appPages.has(path.split('?')[0]) ? JSON.stringify([{tag: 'v1.2.3', assets: {'ForeverLink-macos.dmg': {size: 3}}}]) : undefined,
   upstream: async () => new Response(null, {status: 503})})
 const executableScripts = html => [...html.matchAll(/<script\b(?! type="application\/ld\+json")([^>]*)>([\s\S]*?)<\/script>/g)]
@@ -40,7 +41,7 @@ const page = async path => {
   const scriptDirectives = csp.split('; ').filter(directive => directive.startsWith('script-src '))
   const scripts = executableScripts(html)
   const pathname = new URL(path, 'https://wowforeverlink.com').pathname.replace(/\/$/, '') || '/'
-  if (['/zh/privacy', '/data', '/zh/data', macStart, '/zh' + macStart, windowsStart, '/zh' + windowsStart].includes(pathname)) {
+  if (['/zh/privacy', '/data', '/zh/data', '/changes', '/zh/changes', macStart, '/zh' + macStart, windowsStart, '/zh' + windowsStart].includes(pathname)) {
     assert.deepEqual(scripts, [], path)
     assert.deepEqual(scriptDirectives, [], path)
   } else {
@@ -65,10 +66,11 @@ const downloadWinZh = await page('/zh' + windowsStart)
 const downloadMacEn = await page(macStart)
 const downloadMacZh = await page('/zh' + macStart)
 const dataEn = await page('/data'), dataZh = await page('/zh/data')
+const changesEn = await page('/changes'), changesZh = await page('/zh/changes')
 
 // A player can click whatever a page sends them to. A file name in a step about a finished download is no link.
 const named = /(?:CurseForge|Wago|WoWInterface|官方英雄榜|official Armory)(?![\w.])/g, files = /ForeverLinkSetup\.exe|ForeverLink-macos\.dmg/g
-for (const [name, html] of Object.entries({en, zh, guideEn, guideZh, downloadWinEn, downloadWinZh, downloadMacEn, downloadMacZh, dataEn, dataZh})) {
+for (const [name, html] of Object.entries({en, zh, guideEn, guideZh, downloadWinEn, downloadWinZh, downloadMacEn, downloadMacZh, dataEn, dataZh, changesEn, changesZh})) {
   const text = html.replace(/<(script|style|head|template)\b[\s\S]*?<\/\1>/g, '').replace(/<a\b[\s\S]*?<\/a>/g, '').replace(/<[^>]+>/g, ' ')
   assert.deepEqual(text.match(named) ?? [], [], name + ' names a site without its link')
   if (name.startsWith('data')) assert.deepEqual(text.match(files) ?? [], [], name + ' names a download without its link')
@@ -92,6 +94,7 @@ for (const [i, path, home, guide, mac, win, html] of [[0, '/data', en, guideEn, 
   assert.match(home, i ? /会不会被封号？/ : /Can it get my account banned\?/)
   assert.match(home, /npm run deploy -- --self-host/)
   assert.doesNotMatch(html, /成就|achievement/i)
+  assert.ok(html.includes(`href="${i ? '/zh' : ''}/changes"`))
   for (const doc of [guide, mac, win]) assert.ok(doc.split('<footer>')[0].includes('href="' + path + '"'))
   for (const doc of [html, mac, win]) for (const version of versions) assert.ok(doc.includes(version))
   assert.ok(html.includes('mailto:support@wowforeverlink.com'))
@@ -1599,7 +1602,7 @@ eval "$(cat)"
 
 // Search and answer engines: canonical, hreflang, unique titles, sitemap, llms files, JSON-LD.
 {
-  const indexable = {'/data': dataEn, '/zh/data': dataZh, '/': en, '/zh': zh, '/guide': guideEn, '/zh/guide': guideZh, [macStart]: downloadMacEn, ['/zh' + macStart]: downloadMacZh, '/zh/privacy': privacy}
+  const indexable = {'/data': dataEn, '/zh/data': dataZh, '/changes': changesEn, '/zh/changes': changesZh, '/': en, '/zh': zh, '/guide': guideEn, '/zh/guide': guideZh, [macStart]: downloadMacEn, ['/zh' + macStart]: downloadMacZh, '/zh/privacy': privacy}
   const answers = {}
   for (const {slug} of answerPages) for (const path of [slug, '/zh' + slug]) {
     const response = await get(path)

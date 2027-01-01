@@ -872,8 +872,9 @@ def render(facts, zh, nonce, csrf, expires, error=False):
     if packaged:
         notices.insert(0, '<p>' + t('The Microsoft Store updates the desktop app. A new version starts after you restart your computer. If sync stops, open ForeverLink from the Start menu.',
                                     '客户端由微软商店更新，重启电脑后换成新版本。如果同步停了，请从「开始」菜单打开 ForeverLink。') + '</p>')
-    elif not notices:
-        notices.append(external(site + '/data#updates', t('How to update', '如何更新')))
+    changes = external(site + '/changes', t('What changed', '更新内容'))
+    notices.append('<div class="links">' + changes + (
+        '' if notices else external(site + '/data#updates', t('How to update', '如何更新'))) + '</div>')
     step = facts.get('step', 'save')
     steps = STEPS['zh' if zh else 'en']
     title = {
@@ -894,7 +895,7 @@ def render(facts, zh, nonce, csrf, expires, error=False):
     elif code == 'no_character':
         action = opener('instructions', t('Show me how', '怎么做'), 'red')
     elif code == 'helper_update':
-        action = update
+        action = update + f'<p>{changes}</p>'
     elif code == 'addon_update':
         action = opener('updates', t('Update', '更新'), 'red')
     elif code in ('stopped', 'offline'):

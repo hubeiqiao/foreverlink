@@ -821,6 +821,18 @@ class PairingPageTests(Settings):
             self.assertRegex(page, r'href="https://wowforeverlink.com/[^"]*#connect"')
             self.assertIn('href="/pair"', page)
 
+    def test_home_links_to_what_changed(self):
+        summary = self.home_fixture()
+        link = {'en': 'href="https://wowforeverlink.com/changes"', 'zh': 'href="https://wowforeverlink.com/zh/changes"'}
+        # Beside the offer and in the updates sheet. After the update only the sheet has it.
+        for latest, count in (({'latest_helper': '9.1.0'}, 2), ({'latest_addon': '9.1.0'}, 1), ({}, 1)):
+            with patch('cloud_client.cloud_request', return_value={**summary, **latest}):
+                for lang in ('en', 'zh'):
+                    self.authorize()
+                    page = self.call('GET', '/', {'Accept-Language': lang})[1]
+                    self.assertEqual(page.count(link[lang]), count, (latest, lang))
+                    self.assertEqual('/data#updates"' in page, not latest)
+
     def test_home_session_bound_and_no_automatic_requests(self):
         self.authorize()
         with patch('cloud_client.cloud_request', side_effect=AssertionError('no request')):

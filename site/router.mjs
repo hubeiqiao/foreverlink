@@ -1,9 +1,10 @@
 // Routes for wowforeverlink.com and www.wowforeverlink.com. A separate Worker from ForeverLink Cloud
 // (mcp.wowforeverlink.com), so the MCP endpoint and OAuth never route through it.
-// assets: {hero, font} as ArrayBuffers; worker.mjs supplies the bundled files, tests supply their own.
+// assets: {hero, font} as ArrayBuffers and {notes} as text; worker.mjs supplies the bundled files, tests supply their own.
 import {pages, llms, llmsFull, SITE, CLOUD, ICON_CDN, REPO, DOWNLOAD_START, scriptsFor} from './pages.mjs'
 import {answerPages} from './answers.mjs'
-import {appcast, newer, numeric, signedXml, updateFiles} from './appcast.mjs'
+import {appcast, newer, numeric, signedXml, updateFiles, validNotes} from './appcast.mjs'
+import {changesPage} from './changes.mjs'
 import {withheldTags} from '../server/helper-offer.mjs'
 import {privacyZh} from './privacy-zh.mjs'
 
@@ -232,7 +233,7 @@ async function updateFeed(request, upstream, platform, current) {
     if (!Number.isSafeInteger(item?.size) || item.size <= 0 || !/^[a-f0-9]{64}$/.test(item.sha256) ||
         asset?.size !== item.size || asset.digest !== 'sha256:' + item.sha256) return refuse()
   }
-  if (typeof doc.updates.notes !== 'string' || !/^[^<>&\x00-\x1f]{1,400}$/.test(doc.updates.notes)) return refuse()
+  if (!validNotes(doc.updates.notes)) return refuse()
   const signature = doc.updates.feeds?.[platform]
   if (![signature, doc.assets[updateFiles[platform]].edSignature].every(s => typeof s === 'string' && /^[\w+/]{86}==$/.test(s))) return refuse()
   const body = appcast(doc, platform)
@@ -364,6 +365,9 @@ export async function handle(request, assets = {}) {
   }
   const update = /^\/updates\/(windows|mac)\/([0-9.]+)\.xml$/.exec(path)
   if (update) return updateFeed(request, assets.upstream || fetch, update[1], update[2])
+  if (assets.notes && (path === '/changes' || path === '/zh/changes')) {
+    return respond(request, changesPage(assets.notes, path === '/zh/changes'), 200, 'text/html; charset=utf-8', {'Cache-Control': 'public, max-age=300'})
+  }
   if (path in html) {
     // Keep the home page independent of GitHub latency. A cold deployment defaults to the script.
     const guide = path === '/guide' || path === '/zh/guide'
@@ -410,7 +414,7 @@ export async function handle(request, assets = {}) {
   }
   if (path === '/sitemap.xml') {
     // The Windows start pages refresh into the installer download and are noindex, so they stay out.
-    const pairs = [['/', '/zh'], ['/guide', '/zh/guide'], ['/data', '/zh/data'], [DOWNLOAD_START.mac, '/zh' + DOWNLOAD_START.mac],
+    const pairs = [['/', '/zh'], ['/guide', '/zh/guide'], ['/data', '/zh/data'], ['/changes', '/zh/changes'], [DOWNLOAD_START.mac, '/zh' + DOWNLOAD_START.mac],
       ...answerPages.map(({slug}) => [slug, '/zh' + slug]), ['/donate', '/zh/donate']]
     const urls = [...pairs.flatMap(([en, zh]) => {
       const alternates = sitemapAlternates(en, zh)

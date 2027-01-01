@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {generateKeyPairSync, createHash, verify} from 'node:crypto'
+import {generateKeyPairSync, createHash, createPublicKey, verify} from 'node:crypto'
 import {handle} from '../site/router.mjs'
+import {appcast} from '../site/appcast.mjs'
 import {withheldTags} from '../server/helper-offer.mjs'
 import * as build from '../tools/helper-release.mjs'
 import {readFileSync} from 'node:fs'
@@ -11,11 +12,12 @@ const secret = privateKey.export({format: 'der', type: 'pkcs8'}).toString('base6
 const key = publicKey.export({format: 'der', type: 'spki'}).subarray(-32).toString('base64')
 const exe = 'ForeverLinkSetup.exe', dmg = 'ForeverLink-macos.dmg'
 const bytes = Object.fromEntries([exe, dmg, 'ForeverLinkSetup-macos', 'SHA256SUMS.txt', 'ForeverLink-plugin.zip', 'ForeverLink-1.4.1.zip'].map(n => [n, Buffer.from('fixture ' + n)]))
+const markdown = '## 1.4.0\n\n- Gold & bags <b>sync</b> after `/reload`.\n- 输入 `/reload` 后会同步。\n'
 const digest = b => createHash('sha256').update(b).digest('hex')
 const fixture = (mutate = () => {}, withMac = true) => {
   const files = {...bytes}
   if (!withMac) delete files[dmg]
-  const doc = build.releaseManifest('v1.4.1', '1.4.0', files, secret, key)
+  const doc = build.releaseManifest('v1.4.1', '1.4.0', files, secret, key, markdown)
   const assets = Object.entries(doc.assets).map(([name, a]) => ({name, state: 'uploaded', size: a.size, digest: 'sha256:' + a.sha256}))
   const release = {tag_name: doc.tag, immutable: true, draft: false, prerelease: false, assets}
   mutate(release, doc)
@@ -34,7 +36,12 @@ test('a reused helper advertises its own version and valid Ed25519 signatures ov
   for (const [os, name] of [['windows', exe], ['mac', dmg]]) {
     const xml = await feed(fixture(), os)
     assert.ok(xml.includes('/download/v1.4.1/' + name))
-    assert.match(xml, /<description>[^<]*sync[^<]*同步[^<]*<\/description>/)
+    // Markup of the notes arrives as text, and its list as HTML.
+    const text = '&lt;li&gt;Gold &amp;amp; bags &amp;lt;b&amp;gt;sync&amp;lt;/b&amp;gt; after /reload.&lt;/li&gt;'
+    assert.ok(xml.includes(text))
+    if (os === 'mac') {
+      assert.match(xml, /<description xml:lang="en">[^<]*sync[^<]*<\/description><description xml:lang="zh-Hans">[^<]*同步[^<]*<\/description>/)
+    } else assert.match(xml, /<description>[^<]*sync[^<]*同步[^<]*<\/description>/)
     assert.match(xml, /<sparkle:version>1\.4\.0<\/sparkle:version>/)
     const sig = Buffer.from(xml.match(/sparkle:edSignature="([^"]+)"/)[1], 'base64')
     assert.ok(verify(null, bytes[name], publicKey, sig))
@@ -44,11 +51,27 @@ test('a reused helper advertises its own version and valid Ed25519 signatures ov
     assert.ok(trailer.includes('length: ' + Buffer.byteLength(body)))
   }
 })
+test('the feed of a published release keeps its signed bytes', () => {
+  // v0.4.86 as published, with its own public key. One changed byte would end updates for everyone who is offered it.
+  const doc = JSON.parse(readFileSync(new URL('fixtures/helper-manifest-v0.4.86.json', import.meta.url)))
+  const raw = Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), Buffer.from(doc.updates.publicKey, 'base64')])
+  const published = createPublicKey({key: raw, format: 'der', type: 'spki'})
+  for (const os of ['windows', 'mac']) assert.ok(verify(null, Buffer.from(appcast(doc, os)), published, Buffer.from(doc.updates.feeds[os], 'base64')), os)
+})
+test('a helper without notes in both languages cannot be released', () => {
+  for (const notes of ['', '## 1.4.0\n\n- Only English.\n', '## 1.4.0\n\n- One.\n- Two.\n- 一。\n', '## 1.4.1\n\n- One.\n- 一。\n',
+    '## 1.4.0\n\n- ' + 'a'.repeat(401) + '\n- 一。\n']) {
+    assert.throws(() => build.releaseManifest('v1.4.1', '1.4.0', bytes, secret, key, notes), /needs "## 1\.4\.0"/)
+  }
+  const long = '## 1.4.0\n\n' + ('- ' + 'a'.repeat(300) + '\n- 一。\n').repeat(12)
+  assert.throws(() => build.releaseManifest('v1.4.1', '1.4.0', bytes, secret, key, long), /too long/)
+})
 test('reject missing, stale, downgraded, incomplete and modified releases without stale fallback', async () => {
   for (const mutate of [r => { r.immutable = false }, r => { r.draft = true }, r => { r.prerelease = true },
     r => r.assets.pop(), r => { r.assets[0].digest = '' }, r => { r.assets[2].state = 'new' },
     (_, doc) => { delete doc.updates }, (_, doc) => { doc.assets[exe].edSignature = 'bad' },
-    (_, doc) => { doc.updates.helper = '9.4.0' }]) assert.doesNotMatch(await feed(fixture(mutate)), /<item>/)
+    (_, doc) => { doc.updates.helper = '9.4.0' },
+    (_, doc) => { doc.updates.notes = {en: ['x']} }, (_, doc) => { doc.updates.notes.zh[0] = 'changed' }]) assert.doesNotMatch(await feed(fixture(mutate)), /<item>/)
   for (const v of ['1.4.0', '1.10.0', 'invalid']) assert.doesNotMatch(await feed(fixture(), 'windows', v), /<item>/)
   assert.doesNotMatch(await feed(fixture(undefined, false), 'mac'), /<item>/)
   let online = true
@@ -81,7 +104,7 @@ test('release inputs include the home assets and signing is scoped to releases',
 })
 
 test('a withheld release is not offered to Windows, and a download takes the one before it', async () => {
-  const docs = ['v1.4.1', 'v1.4.0'].map(tag => build.releaseManifest(tag, '1.4.0', bytes, secret, key))
+  const docs = ['v1.4.1', 'v1.4.0'].map(tag => build.releaseManifest(tag, '1.4.0', bytes, secret, key, markdown))
   const listing = docs.map(doc => ({tag_name: doc.tag, immutable: true, draft: false, prerelease: false, assets: [
     ...Object.entries(doc.assets).map(([name, a]) => ({name, state: 'uploaded', size: a.size, digest: 'sha256:' + a.sha256})),
     {name: 'helper-manifest.json', size: Buffer.byteLength(JSON.stringify(doc)), state: 'uploaded', digest: 'sha256:' + digest(JSON.stringify(doc))}]}))

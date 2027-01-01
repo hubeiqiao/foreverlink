@@ -200,6 +200,7 @@ class WordsTest(StoreCase):
             page = home_page.render(facts, zh, 'n', 'c', 60)
             self.assertNotRegex(page, self.WRONG)
             self.assertEqual(page.count(stays), 1)
+            self.assertEqual(page.count('/zh/changes"' if zh else '.com/changes"'), 1)
             self.assertEqual(page.count(update), 1)  # The running helper keeps the old version in use until then.
             self.assertEqual(page.count('Interface → AddOns'), 1)
 
