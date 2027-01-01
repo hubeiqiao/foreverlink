@@ -132,6 +132,7 @@ h1 { margin: 0; font: 700 clamp(2rem, 4.2vw, 3.75rem)/1.08 var(--display); lette
 .catalog .record + .record, .catalog tr { border-top: 1px solid var(--hair); }
 .catalog dt, .catalog th { font-weight: 600; }
 .catalog dt a { display: block; }
+.catalog dd a { text-decoration: underline; text-underline-offset: 3px; }
 .catalog dd, .catalog td { color: var(--soft); }
 .catalog dd strong { font-weight: 500; color: var(--ink); }
 .catalog dd p { margin: 4px 0 0; color: var(--ok); }
@@ -147,6 +148,7 @@ h1 { margin: 0; font: 700 clamp(2rem, 4.2vw, 3.75rem)/1.08 var(--display); lette
   .catalog .record { grid-template-columns: minmax(0,1fr); gap: 4px; }
   .catalog nav { column-gap: 18px; }
   .catalog dt a { display: inline; margin-left: 8px; }
+  .catalog dt a.os { margin-left: 0; }
   .record-groups summary { padding: 14px; }
   .record-groups dl { padding: 0 14px; }
   .catalog table, .catalog tbody, .catalog tr, .catalog td, .catalog th:first-child { display: block; width: 100%; }

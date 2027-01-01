@@ -31,7 +31,7 @@ export const CHATGPT_LISTING = 'https://chatgpt.com/plugins/plugin_asdk_app_6b19
 
 export const chatgptSetup = {
   en: {
-    requirement: 'Plugin access depends on your ChatGPT plan and region. If you can’t connect, use Claude instead.',
+    requirement: 'Plugin access depends on your ChatGPT plan and region. If you can’t connect, use <a href="#app-claude">Claude</a> instead.',
     steps: [
       `Sign in to ChatGPT in your browser, then open <a href="${CHATGPT_LISTING}" rel="noopener">ForeverLink in ChatGPT</a>.`,
       'Click <strong>Connect</strong>.',
@@ -45,7 +45,7 @@ export const chatgptSetup = {
     ],
   },
   zh: {
-    requirement: 'ChatGPT 插件能否使用取决于你的套餐和地区。连不上的话，可以用豆包或 Claude。',
+    requirement: 'ChatGPT 插件能否使用取决于你的套餐和地区。连不上的话，可以用<a href="#app-doubao">豆包</a>或 <a href="#app-claude">Claude</a>。',
     steps: [
       `先在浏览器登录 ChatGPT，再打开 <a href="${CHATGPT_LISTING}" rel="noopener">ForeverLink 插件</a>。`,
       '点 <strong>Connect</strong>（连接）。',

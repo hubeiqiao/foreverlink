@@ -64,6 +64,14 @@ const downloadWinZh = await page('/zh' + windowsStart)
 const downloadMacEn = await page(macStart)
 const downloadMacZh = await page('/zh' + macStart)
 const dataEn = await page('/data'), dataZh = await page('/zh/data')
+
+// A player can click whatever a page sends them to. A file name in a step about a finished download is no link.
+const named = /(?:CurseForge|Wago|WoWInterface|官方英雄榜|official Armory)(?![\w.])/g, files = /ForeverLinkSetup\.exe|ForeverLink-macos\.dmg/g
+for (const [name, html] of Object.entries({en, zh, guideEn, guideZh, downloadWinEn, downloadWinZh, downloadMacEn, downloadMacZh, dataEn, dataZh})) {
+  const text = html.replace(/<(script|style|head|template)\b[\s\S]*?<\/\1>/g, '').replace(/<a\b[\s\S]*?<\/a>/g, '').replace(/<[^>]+>/g, ' ')
+  assert.deepEqual(text.match(named) ?? [], [], name + ' names a site without its link')
+  if (name.startsWith('data')) assert.deepEqual(text.match(files) ?? [], [], name + ' names a download without its link')
+}
 const catalog = JSON.parse(readFileSync(new URL('../data/data-catalog.json', import.meta.url)))
 const versions = [JSON.parse(readFileSync(new URL('../data/helper-release.json', import.meta.url))).version,
   readFileSync(new URL('../addon/ForeverLink/ForeverLink.toc', import.meta.url), 'utf8').match(/^## Version: (\S+)/m)[1]]

@@ -549,7 +549,7 @@ class PairingPageTests(Settings):
         with patch.dict('sys.modules', updater=updater), patch('cloud_client.cloud_request', return_value=summary):
             summary.update(latest_addon='9.9.9')
             page = self.call('GET', '/')[1]
-            self.assertIn('CurseForge → World of Warcraft → Forever → ForeverLink → Update', page)
+            self.assertIn('>CurseForge</a> → World of Warcraft → Forever → ForeverLink → Update', page)
             self.assertNotIn('action="/update"', page)
             self.assertEqual(self.press('/update')[0].status, 403)
             self.authorize()

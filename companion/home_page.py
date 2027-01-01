@@ -797,6 +797,7 @@ def render(facts, zh, nonce, csrf, expires, error=False):
     unknown = t('Unknown', '未知')
     versions, notices = [], []
     update = ''
+    listing = external('https://www.curseforge.com/wow/addons/foreverlink', 'CurseForge')
     for kind, label in [('helper', t('Desktop app', '客户端')), ('addon', t('Addon', '插件'))]:
         installed = facts.get(kind)
         latest = summary.get('latest_' + kind)
@@ -814,8 +815,8 @@ def render(facts, zh, nonce, csrf, expires, error=False):
                 notices.append(f'<p>{version}</p>{update}')
             else:
                 notices.append(f'<p>{version}</p>' + t(
-                    'Quit WoW. Open CurseForge → World of Warcraft → Forever → ForeverLink → Update, then reopen WoW.',
-                    '退出游戏，在 CurseForge 中选择「魔兽世界」→「无限」→ ForeverLink →「更新」，然后重新打开游戏。'))
+                    f'Quit WoW. Open {listing} → World of Warcraft → Forever → ForeverLink → Update, then reopen WoW.',
+                    f'退出游戏，在 {listing} 中选择「魔兽世界」→「无限」→ ForeverLink →「更新」，然后重新打开游戏。'))
         versions.append(version)
     if not notices:
         notices.append(external(site + '/data#updates', t('How to update', '如何更新')))
