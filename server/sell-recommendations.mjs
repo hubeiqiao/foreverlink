@@ -792,7 +792,7 @@ export function priceSources(snapshots, {scanAt, reads, zh, siblingScan, scanPro
     const at = used === 'public_snapshot' ? snapshot.observedAt : own
     const read = Object.values(reads?.[house] ?? {}).reduce((best, p) => !best || p.day > best.day ? p : best, null)
     if (read && (Date.parse(read.day) > at || snapshot?.selection === 'assumed')) {
-      return {house, used: 'minimum', src: read.source, as_of: read.day, ageHours: null, ageDays: read.ageDays,
+      return {house, used: 'minimum', src: read.source, as_of: read.day, ageHours: null,
         missingDepth: true, priceHouse: read.house, scanHelps: true, ...(own && {lastFullScan: new Date(own).toISOString()}),
         why: (zh ? '有更新的最低价，各档数量未知，请核对拍卖行和数量。' :
           'Newer minima have no quantities at each price. Verify the house and supply.') + scanSteps}
