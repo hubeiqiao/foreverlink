@@ -673,6 +673,14 @@ class InstallerTest(unittest.TestCase):
                     setup.main(argv)
         self.assertEqual(seen, [None, '1'])  # The helper's snapshot worker shares its temporary folder.
 
+    def test_a_worker_whose_helper_is_gone_ends_without_an_error_box(self):
+        for error in (OSError(87, 'The parameter is incorrect'), EOFError()):
+            with patch.object(setup.multiprocessing, 'freeze_support', side_effect=error), self.assertRaises(SystemExit) as end:
+                setup.start_worker()
+            self.assertEqual(end.exception.code, 1)
+        with patch.object(setup.multiprocessing, 'freeze_support'):
+            self.assertIsNone(setup.start_worker())
+
     def setup_page(self, *, remove=False, installed=False, **api):
         """The installer page and its server, with every installer step replaced."""
         from installer import setup_page

@@ -37,11 +37,20 @@ def ensure_streams():
             setattr(sys, name, open(os.devnull, 'w', encoding='utf-8'))
 
 
+def start_worker():
+    """Does not return in a snapshot worker."""
+    try:
+        multiprocessing.freeze_support()
+    except Exception:
+        # The helper ended while it started this worker. An error box would keep the worker open, and so hold up an update.
+        sys.exit(1)
+
+
 if __name__ == '__main__':
     ensure_streams()
     sys.dont_write_bytecode = True
     sys.path.insert(1, str(PAYLOAD))
-    multiprocessing.freeze_support()
+    start_worker()
 
 import cloud_route
 import companion
