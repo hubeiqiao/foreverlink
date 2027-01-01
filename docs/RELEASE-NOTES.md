@@ -12,6 +12,16 @@ You update the addon and the helper yourself. From helper 0.4.84, click **Update
 - 刚安装或更新完，如果安全软件删掉了 ForeverLink，安装窗口会告诉你，并说明去哪里查看。
 - The home page has new icons of its own and no longer loads pictures from another website.
 - 主页换上了自己的新图标，不再从其他网站加载图片。
+- The home page opens larger on a large screen and grows with its window. Its text is shorter, and the red button is no longer cut off.
+- 屏幕大，主页打开时就更大，也会跟着窗口放大。文字更短，红色按钮不再被切掉。
+- Addon: fewer chat reminders. They name the boss, item or profession, and stay quiet in combat and when you enter a dungeon or raid.
+- 插件：聊天提醒更少，会写明首领、装备或专业。战斗中和刚进副本时不提醒。
+- Addon: a boss fight keeps its numbers when adds outlive the boss or the next pull starts at once. One hidden value no longer loses the whole pet.
+- 插件：首领死后还有小怪，或马上又开打，那场战斗的数据也不会丢。宠物有一项读不到时，其他数据照常保留。
+- Addon: outside combat it checks your character, gear, bags, quests and skills again every two minutes, so the AI knows how recent they are.
+- 插件：脱离战斗时，每两分钟再核对一次角色、装备、背包、任务和技能，AI 就知道数据有多新。
+- Cloud: gold plans use the newest Auctionator price, and one item without a known sale time no longer hides the daily total.
+- 云端：赚钱方案会用最新的 Auctionator 价格。有一件货估不出多久卖掉，也照样算出每天能赚多少。
 
 ## 0.4.86
 

@@ -2,6 +2,7 @@
 name: Store package prototype
 
 on:
+  workflow_dispatch:
   push:
     branches: [store-package]
 

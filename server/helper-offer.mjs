@@ -1,4 +1,4 @@
-// What players are told to install. Microsoft Defender removed the Windows app of 0.4.86 right after an update
-// (1 January 2027), so Windows gets the release before it. Empty the list and name the new version once one is clear.
-export const offeredHelper = '0.4.85'
+// What players are told to install. Microsoft Defender removed the Windows app of 0.4.85 and 0.4.86 on some computers
+// (1 January 2027), and holding a version back did not prevent it. 0.4.86 stays withheld on Windows: 0.4.87 replaces it.
+export const offeredHelper = '0.4.87'
 export const withheldTags = {windows: ['v0.4.86']}

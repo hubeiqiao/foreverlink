@@ -219,9 +219,9 @@ test('a player who already restarted learns whether the helper was removed and h
   assert.deepEqual(playerSteps.procedures.map(row => row.id), ['helper_restart', 'helper_reinstall'])
   for (const id of ['helper_install', 'helper_update'])
     assert.deepEqual(withPlayerSteps({why: 'x' + steps(id, 'helper_restart', 'helper_reinstall')}, 'en').playerSteps.procedures.map(row => row.id), [id])
-  for (const [zh, words] of [[false, [/already restarted/i, /Windows Security.*Virus & threat protection.*Protection history/, /not digitally signed/, /Defender removes it on some computers.*Keep your protection on/, /checksum.*github\.com\/hubeiqiao\/foreverlink\/releases\/tag\/v0\.4\.85[. ]/,
+  for (const [zh, words] of [[false, [/already restarted/i, /Windows Security.*Virus & threat protection.*Protection history/, /not digitally signed/, /Defender removes it on some computers.*Keep your protection on/, /checksum.*github\.com\/hubeiqiao\/foreverlink\/releases\/tag\/v0\.4\.87[. ]/,
     /you decide/i, /wowforeverlink\.com\/download\/windows/, /Mac.*https:\/\/wowforeverlink\.com/, /support@wowforeverlink\.com/]],
-  [true, [/已经重启/, /Windows 安全中心.*病毒和威胁防护.*保护历史记录/, /没有数字签名/, /Defender 在部分电脑上会删除.*保持杀毒防护开启/, /校验值.*github\.com\/hubeiqiao\/foreverlink\/releases\/tag\/v0\.4\.85[. ]/,
+  [true, [/已经重启/, /Windows 安全中心.*病毒和威胁防护.*保护历史记录/, /没有数字签名/, /Defender 在部分电脑上会删除.*保持杀毒防护开启/, /校验值.*github\.com\/hubeiqiao\/foreverlink\/releases\/tag\/v0\.4\.87[. ]/,
     /由你决定/, /wowforeverlink\.com\/download\/windows/, /Mac.*https:\/\/wowforeverlink\.com\/zh/, /support@wowforeverlink\.com/]]]) {
     const row = procedure('helper_reinstall', [], zh), text = [row.goal, ...row.steps].join('\n')
     // Setup before 0.4.81, run as administrator, left a helper that could not open its own files.
