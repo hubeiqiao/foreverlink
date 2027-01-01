@@ -195,3 +195,12 @@ test('crowded confirmed books keep both dates and the wire budget in both langua
     assert.match(priceSources[0].why, lang === 'zh' ? /数量/ : /Quantities/)
   }
 })
+
+test('a confirmed untagged price warns once about the house without contradicting the known depth', () => {
+  const f = overnight({item: product, percent: 105, unknown: true})
+  for (const tool of ['price', 'price_history']) {
+    const p = read(f, tool, {item: String(product)})
+    assert.equal(p.warnings.filter(w => w.code === 'house_unknown').length, 1)
+    assert.ok(!p.warnings.some(w => w.code === 'unknown_depth'))
+  }
+})

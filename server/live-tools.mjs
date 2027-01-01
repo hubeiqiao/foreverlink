@@ -1639,6 +1639,9 @@ export function priceHistory(live, snapshot, args, now, db, reference, context) 
         .map(([day, lowest, reference, units]) => ({day: today(day * DAY), lowest, reference, units})),
       change7dCopper: anchor && current && anchor !== current ? current[1] - anchor[1] : null,
       sources: [...new Set([latest?.source, used?.source, rows.length ? (unlabelled ? 'Auctionator SavedVariables' : fullSource) : null].filter(Boolean))]}
+    // A confirmed untagged read also appears in the raw history. Its lack
+    // of quantities there must not override the reconciled quote's depth.
+    if (unlabelled && series.faction?.quote?.house === unknownHouse && series.faction.quote.depthAsOf) continue
     cautions.push(...warnings(item, used), ...(latest && latest.kind !== used?.kind ? warnings(item, latest) : []))
   }
   const regionReference = reference?.full(item, houses.map(house => series[house].quote))
