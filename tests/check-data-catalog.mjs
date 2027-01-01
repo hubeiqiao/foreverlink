@@ -58,7 +58,7 @@ test('catalog covers every live key, including older helpers’ supplemental rec
     'hintUse', 'priceHistory', 'historyCoverage', 'savedUTC', 'characters', 'readiness', 'markets', 'auctionHistory',
     'auctionPostings', 'auctionScans', 'auctionItems', 'talentTrees', 'goals', 'staticSources', 'factions', 'factions_en',
     'rep_npcs', 'rep_quests', 'quest_rewards', 'savedRecipes', 'questieCompleted', 'knowledge', 'bindings', 'ledger',
-    'attune', 'reputation', 'runs', 'names', 'gear', 'itemSets', 'npcs', 'objects', 'items', 'zonesZh']
+    'attune', 'reputation', 'runs', 'nit', 'names', 'gear', 'itemSets', 'npcs', 'objects', 'items', 'zonesZh']
   const unavailable = Object.fromEntries([...keys].map(key => [key, {reason: 'collector_unavailable'}]))
   const accepted = projectLive({characters: {fixture: {unavailable}}}).characters.fixture.unavailable
   for (const key of keys) assert.ok(parts.includes(key) || schema.SECTIONS.includes(key) || Object.hasOwn(accepted, key), key)
