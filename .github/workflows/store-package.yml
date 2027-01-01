@@ -93,6 +93,25 @@ jobs:
           name: screens
           path: ${{ runner.temp }}/store/screens
 
+  update-window:  # The real WinSparkle window with the notes of the next version. Nothing is installed.
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version-file: installer/python-version
+      - name: Show the window
+        shell: powershell
+        run: ./tests/update-window.ps1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: update-window
+          path: ${{ runner.temp }}/update-window/*.png
+
   scan:
     needs: package
     if: always() && needs.package.result != 'cancelled'
