@@ -216,10 +216,12 @@ try {
   assert.deepEqual([referenced.regionReference.marketValue, referenced.regionReference.region,
     referenced.regionReference.credit, referenced.regionReference.link],
     [12000, 'US', 'Pricing data from TradeSkillMaster', 'https://tradeskillmaster.com'])
+  let scanExpiry
   if (process.argv.includes('--large-scan')) {
     const items = Array.from({length: 7000}, (_, i) => [i + 1, 12345678, 23456, 123456, 23456789,
       Array.from({length: 5}, (_, level) => [12345678 + level, 23456])])
     const at = Math.floor(liveState.heartbeat.at), day = Math.floor(at / 86400)
+    scanExpiry = (at + 7 * 86400) * 1000 + 1
     const marketDoc = {version: 1, scans: {test: {}}, priceHistory: {test: {faction: {7000: [[day, 12345678, 23456789, 123456]]}}}}
     for (const [key, market] of [['ahScan', 'faction'], ['ahScanNeutral', 'neutral']]) {
       marketDoc.scans.test[key] = {eventTime: at, data: {at, market, items, ref: []}}
@@ -252,9 +254,10 @@ try {
     const before = await stub.writes()
     liveState.heartbeat.at += 60
     assert.equal((await post('/live', liveState, writeHeaders, 'PUT')).status, 204)
-    assert.equal(await stub.writes() - before, 2, 'heartbeat deletes and inserts only the one state row')
+    const afterHeartbeat = await stub.writes()
+    assert.equal(afterHeartbeat - before, 1, 'heartbeat updates one state row without rewriting the market')
     assert.equal((await putMarket(marketDoc)).status, 204)
-    assert.equal(await stub.writes() - before, 2, 'identical market retries write no rows')
+    assert.equal(await stub.writes(), afterHeartbeat, 'identical market retries write no rows')
 
     const result = await readPrices()
     assert.equal(result.series.faction.latest.lowest, 12345678)
@@ -271,7 +274,7 @@ try {
     const scanWrites = await stub.writes() - beforeScan
     assert.ok(scanWrites > 2, 'new scan replaces market rows')
     assert.equal((await readPrices()).series.faction.latest.lowest, 12000000)
-    console.log(`Large market: two 7000-item scans (${bytes} bytes). Heartbeat changed 2 rows, new scan changed ${scanWrites} rows.`)
+    console.log(`Large market: two 7000-item scans (${bytes} bytes). Heartbeat changed one row, new scan changed ${scanWrites} rows.`)
   }
   const listed = await (await post('/mcp', {jsonrpc:'2.0', id:2, method:'tools/list'}, authHeaders)).json()
   assert.deepEqual(listed.result.tools.map(t => t.name), ['character', 'journal', 'equipment', 'economy', 'activity', 'readiness', 'combat', 'professions', 'character_card', 'send_feedback'])
@@ -408,7 +411,12 @@ try {
     headers, 'PUT')).status, 204)
   assert.equal((await stub.getRaid('test', '1:9:rebuilt')).encounters.find(row => row.key === '1:9:rebuilt').raid.players.length, 2)
   const expiry = Math.floor(at * 1000) + 14 * 86400_000 + 1
-  const scheduled = await stub.raidRetention()
+  let scheduled = await stub.raidRetention()
+  // The two scan timestamps share the alarm and expire before either encounter.
+  if (scanExpiry) for (const deadline of [scanExpiry, scanExpiry + 1000]) {
+    assert.equal(scheduled.next, deadline, 'wake when the next full scan expires')
+    scheduled = await stub.raidRetention(deadline)
+  }
   assert.equal(scheduled.count, 2)
   assert.equal(scheduled.next, expiry - 5000, 'wake at the earlier rebuilt encounter expiry')
   const partial = await stub.raidRetention(expiry - 5000)
