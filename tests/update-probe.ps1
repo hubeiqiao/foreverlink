@@ -42,66 +42,48 @@ function Prepare {
   $null = [Packaged]::Start($id, '--companion')
   if (!(Wait-For 60 { Ping })) { throw 'NO HELPER' }
 }
-if ($Mode -like 'race*') {
-  for ($i = 1; $i -le 14; $i++) {
-    Write-Host "===== $Mode round $i"
-    Prepare
-    Start-Sleep 4
-    $since = Get-Date
-    Add-AppxPackage dist\ForeverLink-next.msix -DeferRegistrationWhenPackagesAreInUse
+function All-Events($since) {
+  foreach ($log in 'Microsoft-Windows-AppXDeploymentServer/Operational', 'Microsoft-Windows-AppModel-Runtime/Admin') {
+    Get-WinEvent -FilterHashtable @{ LogName = $log; StartTime = $since } -ErrorAction SilentlyContinue | Sort-Object TimeCreated |
+      Where-Object { $_.Id -notin 5507, 10002, 607, 854, 613 } | ForEach-Object {
+        $m = ($_.Message -replace '\s+', ' ' -replace 'PLACEHOLDER.ForeverLink', 'FL' -replace 'S-1-5-21-[\d-]+', 'SID'); Write-Host "    event $($_.TimeCreated.ToString('HH:mm:ss.fff')) $($_.Id) $($_.LevelDisplayName) $($m.Substring(0, [Math]::Min(420, $m.Length)))" }
+  }
+}
+function Start-And-See([string]$what) {
+  $null = [Packaged]::Start($id, '--companion'); $null = Wait-For 60 { Ping }
+  Write-Host "RESULT $Mode round $i $what runs $(Running)"
+  return (Running)
+}
+$shown = 0
+for ($i = 1; $i -le 9; $i++) {
+  Write-Host "===== $Mode round $i"
+  Prepare
+  Start-Sleep 4
+  $since = Get-Date
+  Add-AppxPackage dist\ForeverLink-next.msix -DeferRegistrationWhenPackagesAreInUse
+  if ($Mode -like 'worker*') {
     $save = Get-ChildItem "$game\WTF\Account\FIXTURE_ACCOUNT\SavedVariables\ForeverLink.lua"
     Start-Sleep 20; $save.LastWriteTime = Get-Date
-    $known = @(Get-Process ForeverLink | ForEach-Object Id)
-    $limit = (Get-Date).AddSeconds(40)
+    $known = @(Get-Process ForeverLink | ForEach-Object Id); $limit = (Get-Date).AddSeconds(40)
     do { $worker = Get-Process ForeverLink | Where-Object { $known -notcontains $_.Id } } while (!$worker -and (Get-Date) -lt $limit)
-    if ($Mode -like 'race-exact*') { Stop-New } else { Get-Process ForeverLink | Stop-Process -Force }
-    $stopped = Get-Date
-    $null = [Packaged]::Start($id, '--companion')
-    $took = [int]((Get-Date) - $stopped).TotalMilliseconds
-    $null = Wait-For 60 { Ping }
-    Write-Host "RESULT $Mode round $i worker $([bool]$worker) start returned after $took ms, runs $(Running)"
-    $old = (Running) -eq '1.4.86.0'
-    if ($old) {
-      Show 'old version again'
-      Start-Sleep 5
-      Stop-New; Start-Sleep 3
-      $null = [Packaged]::Start($id, '--companion'); $null = Wait-For 60 { Ping }
-      Write-Host "RESULT $Mode round $i a later start runs $(Running)"
-    }
-    Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-AppModel-Runtime/Admin'; StartTime = $since } -ErrorAction SilentlyContinue | Sort-Object TimeCreated |
-      Where-Object { $_.Id -in 210, 211, 217 -and $_.Message -match 'ForeverLink' } | ForEach-Object { Note "    event $($_.TimeCreated.ToString('HH:mm:ss.fff')) $($_.Id) $(($_.Message -replace '\s+', ' ').Substring(0, 120))" }
-    Note "stopped at $($stopped.ToString('HH:mm:ss.fff'))"
-    Stop-New
+  } else { Start-Sleep 3 }
+  Get-Process ForeverLink | Stop-Process -Force
+  if ($Mode -like '*later') { Start-Sleep 5 }
+  Note 'stopped'
+  $runs = Start-And-See 'first start'
+  if ($runs -eq '1.4.86.0') {
+    Start-Sleep 4; Stop-New; Start-Sleep 5
+    $runs = Start-And-See 'start after 5 s without processes'
   }
-} else {
-  for ($i = 1; $i -le 4; $i++) {
-    Write-Host "===== $Mode round $i"
-    Prepare
-    Start-Sleep 8
-    $since = Get-Date
-    Add-AppxPackage dist\ForeverLink-next.msix -DeferRegistrationWhenPackagesAreInUse
-    $state = "HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData\$($app.PackageFamilyName)\ForeverLinkStartup"
-    Note "startup task state $((Get-ItemProperty $state -ErrorAction SilentlyContinue).State)"
-    Stop-New; Start-Sleep 3
-    Show 'stopped'
-    if ($Mode -eq 'startmenu') {
-      Start-Process explorer.exe "shell:AppsFolder\$id"
-    } else {
-      # What Explorer does once per sign-in: forget that it did, and start it again.
-      $session = (Get-Process -Id $PID).SessionId
-      $info = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\SessionInfo\$session"
-      Note "session $session, keys: $((Get-ChildItem $info -ErrorAction SilentlyContinue | ForEach-Object PSChildName) -join ', ')"
-      Get-Process explorer | Where-Object SessionId -eq $session | Stop-Process -Force
-      Remove-Item "$info\RunStuffHasBeenRun" -Recurse -Force -ErrorAction SilentlyContinue
-      Start-Sleep 3
-      if (!(Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer.exe }
-    }
-    $came = Wait-For 120 { (Get-New).Count }
-    Start-Sleep 3
-    Show "$Mode started it: $came"
-    Write-Host "RESULT $Mode round $i runs $(Running)"
-    Show-Events $since
-    Stop-New
+  if ($runs -eq '1.4.86.0') {
+    Stop-New; Start-Sleep 45
+    $runs = Start-And-See 'start after 45 s without processes'
+    if ($shown++ -lt 2) { All-Events $since }
+    Note 'adding the same update again'
+    try { Add-AppxPackage dist\ForeverLink-next.msix -DeferRegistrationWhenPackagesAreInUse } catch { Note "$_" }
+    Stop-New; Start-Sleep 5
+    $runs = Start-And-See 'after the update was added again'
   }
+  Stop-New
 }
 Get-AppxPackage PLACEHOLDER.ForeverLink | Remove-AppxPackage
