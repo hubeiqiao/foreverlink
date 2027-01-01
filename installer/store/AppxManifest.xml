@@ -12,7 +12,8 @@
     <DisplayName>ForeverLink</DisplayName>
     <PublisherDisplayName>@PUBLISHER_DISPLAY_NAME@</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
-    <!-- The app runs all day. From Windows 11 24H2 an update waits for the next start instead of ending it. -->
+    <!-- The app runs all day. From Windows 11 24H2 an update waits until all of it has ended, so until the player signs
+         out, and the startup task then starts the new version. -->
     <uap17:UpdateWhileInUse>defer</uap17:UpdateWhileInUse>
   </Properties>
   <Dependencies>

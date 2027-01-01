@@ -96,20 +96,34 @@ Say "Old folder afterwards: $((Get-ChildItem -Force $oldHome -ErrorAction Silent
 
 # 10. An update while the app runs. This Windows has UpdateWhileInUse: a forced update is refused, and one that may
 # wait is kept for the next start. The Store itself cannot be tried here.
-$before = (Get-New).ProcessId | Sort-Object
+# The watcher and the helper have to stay. The helper also starts a worker for each snapshot, which ends by itself.
+function Get-Lasting { @(Get-New | Where-Object CommandLine -notmatch '--multiprocessing-fork' | ForEach-Object ProcessId | Sort-Object) }
+$since, $before = (Get-Date), (Get-Lasting)
+Show-App 'before the update'
 $refused = ''
 try { Add-AppxPackage dist\ForeverLink-next.msix -ForceApplicationShutdown } catch { $refused = $_.Exception.Message }
 Check 'a forced update does not end the app' ($refused -match '0x80073D02' -and (Ping))
 Add-AppxPackage dist\ForeverLink-next.msix -DeferRegistrationWhenPackagesAreInUse
+Show-App 'update added'
 Start-Sleep 20
-$after = (Get-New).ProcessId | Sort-Object
-Check 'the app keeps running through an update' (($before -join ' ') -eq ($after -join ' ') -and (Ping)) "processes $before, then $after"
+Show-App '20 seconds later'
+$all, $after = (Get-New), (Get-Lasting)
+$others = @($all | Where-Object { $after -notcontains $_.ProcessId -and $after -notcontains $_.ParentProcessId })
+Check 'the app keeps running through an update' ($before.Count -eq 2 -and ($before -join ' ') -eq ($after -join ' ') -and !$others.Count -and (Ping)) "processes $before, then $after, workers $($all.Count - $after.Count)"
 Say "Registered while it runs: $((Get-AppxPackage PLACEHOLDER.ForeverLink).Version)"
 Get-New | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-$null = Wait-For 15 { !(Get-New).Count }
+Check 'all of the app ended' (Wait-For 15 { !(Get-New).Count })
+Show-App 'stopped'
+# As at the next sign-in. A start within milliseconds of the end is different: Windows is still clearing up, fails with
+# 0x80073D0F, repairs the old version and forgets the update until something adds it again.
+Start-Sleep 5
+Show-App 'before the next start'
 $null = [Packaged]::Start($id, '--companion')
 $back = Wait-For 90 { Ping }
-Check 'the next start runs the new version with its settings' ($back -and (Get-New)[0].ExecutablePath -match '_1\.4\.9999\.0_') "$((Get-New)[0].ExecutablePath)"
+Show-App 'started'
+$new = $back -and (Get-New)[0].ExecutablePath -match '_1\.4\.9999\.0_'
+Check 'the next start runs the new version with its settings' $new "$((Get-New)[0].ExecutablePath)"
+if (!$new) { Show-Deployment $since }
 $startup = Get-ItemProperty $state -ErrorAction SilentlyContinue
 Check 'the startup task is still on' ($startup.State -eq 2) "State $($startup.State)"
 $watcher = Get-New | Where-Object { $_.CommandLine -notmatch '--config|multiprocessing' } | Select-Object -First 1
