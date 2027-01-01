@@ -6,6 +6,12 @@ You update the addon and the helper yourself. From helper 0.4.84, click **Update
 
 - The home page no longer says that syncing stopped after you switch to a character with the same first name, while live data goes on.
 - 切换到同名角色后，只要实时数据还在同步，主页就不会再误报「同步已停止」。
+- The addon finishes reading the gear of a full auction scan. Before, it could start over again and again while the auction house window stayed open. Leave the window open for 5 minutes after the scan.
+- 完整扫描拍卖行后，插件能把装备读完了。以前只要窗口开着，它就可能反复从头读。扫描完成后，让窗口再开 5 分钟。
+- After `/reload` or logout, the desktop app uploads your saved data within about a minute instead of up to five. A warning about that data leaves the home page within seconds after it.
+- 输入 `/reload` 或退出角色后，客户端约一分钟内就会上传存档，以前最多要等五分钟。上传成功后，主页上的相关提示几秒内就会消失。
+- The home page no longer asks a mage to summon a pet or open the stable, so the exclamation mark can go away.
+- 主页不再让法师去召唤宠物、打开兽栏，感叹号也就不会一直留着。
 
 ## 0.4.85
 

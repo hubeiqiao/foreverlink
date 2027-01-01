@@ -47,7 +47,8 @@ class Stamped:
             self.stream.flush()
 
 
-MARKER_CHECK = 5  # Seconds between looks at the addon marker.
+MARKER_CHECK = 5  # Seconds between looks at the addon marker and the game's save.
+SAVE_GAP = 30  # Shortest wait between two reads of the saves, for a player who types /reload again and again.
 
 
 def waiting_status(error, path=None):
@@ -230,6 +231,17 @@ def snapshot_worker(config, player, attempts, result, quiet_until):
         result.send((failure, log.getvalue(), transport))
 
 
+def save_stamp(config):
+    """Changes when the game writes the addon's save."""
+    if not config.account:
+        return None
+    try:
+        info = (config.game / 'WTF/Account' / config.account / 'SavedVariables/ForeverLink.lua').lstat()
+        return info.st_size, info.st_mtime_ns
+    except OSError:
+        return None
+
+
 def refresh_snapshot(config, player, *, attempts=1, retry=None):
     started = time.monotonic()
     context = multiprocessing.get_context('spawn')
@@ -357,6 +369,7 @@ def run(args):
 
             retry = StartupRetry(startup)
             while not stop.is_set():
+                saved = save_stamp(config)
                 if not keep_bundle(bundle):
                     # The Mac can sleep past the cleanup age. Only a new start unpacks the files again.
                     print('Some of the helper\'s temporary files were removed. Stopping so it can restart with a fresh copy.',
@@ -368,10 +381,16 @@ def run(args):
                 if not retry.delay:
                     sync_feedback()
                 # The game reads the marker only at login, often seconds after an addon update replaced it.
-                again = time.monotonic() + (retry.delay or 300)
+                ended = time.monotonic()
+                again, seen = ended + (retry.delay or 300), saved
                 while (left := again - time.monotonic()) > 0 and not stop.wait(min(MARKER_CHECK, left)):
                     if marked and mark_stamp(config.game) not in (marked, None):
                         mark()
+                    # The game saves at /reload and logout, one addon after the other. Read it once that has settled.
+                    now = save_stamp(config)
+                    if now not in (saved, None) and now == seen and not retry.delay and time.monotonic() - ended >= SAVE_GAP:
+                        break
+                    seen = now
 
         def stop_capture():
             return bundle_lost.is_set() or bool(config.cloud and account_changed())

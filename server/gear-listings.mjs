@@ -299,6 +299,10 @@ export function auctionGear({character, job, version, db, args = {}, now, needsU
 
   // The same scan can be read in two parts, before and after a logout.
   const reading = character.sections.gearReading?.data, sameScan = reading?.at === data.at, rest = sameScan ? gearProgress(character, data.at, now) : undefined
+  // Before 0.4.86 the addon read the same list again and again while the window stayed open, so a new scan ends the same way.
+  const restarts = version && version.localeCompare('0.4.86', 'en', {numeric: true}) < 0 && (data.part || /list:/.test(data.why ?? ''))
+  const again = (restarts ? `The loaded ForeverLink addon (${version}) can start over while it reads a large auction house. For all of it, update the addon to 0.4.86 or later first, then run a full scan again`
+    : 'For all of it, run a full scan again') + ', leave the auction house window open for 5 minutes after it ends, and do not /reload or log out.' + steps(...restarts ? ['update_addon'] : [], ...gearScan)
   const missed = Math.round(data.unread * 100 / Math.max(1, data.seen + data.unread))
   const build = most => {
     const best = sets.slice(0, most)
@@ -315,11 +319,11 @@ export function auctionGear({character, job, version, db, args = {}, now, needsU
         ...(sets.length > best.length ? {more: sets.length - best.length} : {})}} : {}),
       slots: slots.map(({rows, ...group}) => ({...group, listings: rows.slice(0, most).map(({row, change, gain, cost}) => ({...facts(row), stats: row.stats, change, ...perPoint(cost, gain)})),
         ...(rows.length > most ? {more: rows.length - most} : {})})),
-      ...(data.part ? {incomplete: `The auction house window closed or the list changed after ${data.part}% of the list was read, so better or cheaper gear can be missing. For all of it, run a full scan again and wait 10 seconds after it ends before closing the window.` + steps(...gearScan)}
+      ...(data.part ? {incomplete: `The auction house window closed or the list changed after ${data.part}% of the list was read, so better or cheaper gear can be missing. ${again}`}
         : missed >= 10 ? {incomplete: `The stats of about ${missed}% of the gear listings were not read, so better or cheaper gear can be missing. Say this with the answer. ` +
           (rest?.goesOn ? `${rest.text} For all of it, do not scan again: stay logged in and out of combat for about 5 minutes, then ask again.` + steps('gear_reading')
             : (rest ? rest.text : unreadCause(data.why) ?? (sameScan ? 'The addon read to the end, but the game did not load those items.' : 'A /reload, logout or fight soon after the scan can cut the reading short.')) +
-              ' For all of it, run a full scan again and do not /reload or log out for 5 minutes after it ends.' + steps(...gearScan))} : {}),
+              ' ' + again)} : {}),
       note: 'price is copper for one item. change is against what is worn now, without enchants. effects are the game\'s own words and are not in the numbers. With effectsUnread, the item can do more than its stats say. Listings can be gone.' +
         (dual ? ' Dual wielding misses more and the off hand deals half damage; that is not calculated.' : '') +
         (data.unread ? ' unread listings had no item data yet, so their stats are unknown.' : ''),

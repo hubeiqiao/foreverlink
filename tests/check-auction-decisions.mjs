@@ -447,7 +447,7 @@ test('a tiny first batch explains how to measure demand, and a cash stop never a
     const steps = JSON.stringify(body.playerSteps)
     assert.match(steps, /Auctionator/)
     assert.match(steps, lang === 'en' ? /Full Scan/ : /完整扫描/)
-    assert.match(steps, lang === 'en' ? /10 seconds/ : /10 秒/)
+    assert.match(steps, lang === 'en' ? /wait 10 seconds|window open for 5 more minutes/ : /等 10 秒|窗口再开 5 分钟/)
   }
   const plan = (await report({cash: 9999, results: [mail(20)]})).capitalPlan
   assert.match(plan.next, /gold|cash/i)

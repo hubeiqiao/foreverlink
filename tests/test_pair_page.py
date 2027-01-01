@@ -244,6 +244,16 @@ class PairingPageTests(Settings):
             self.assertIn('closed', page)
             running(True)
             self.assertNotEqual(json.loads(self.call('POST', '/alive', origin)[1])['now'], moment)
+            # A refused save, and the one that Cloud takes after it, show within seconds.
+            before = json.loads(self.call('POST', '/alive', origin)[1])['now']
+            from sync import cloud_files, cloud_target
+            config = load_config(self.settings)
+            pause = cloud_files(config.state_dir, cloud_target(config.origin, TOKEN))['pause']
+            marker = pause.with_name(f'{pause.name}.snapshot.json')
+            marker.write_text(json.dumps({'error': 'outdated_upload'}))
+            self.assertNotEqual(json.loads(self.call('POST', '/alive', origin)[1])['now'], before)
+            marker.unlink()
+            self.assertEqual(json.loads(self.call('POST', '/alive', origin)[1])['now'], before)
             self.assertEqual(remote.call_count, 1, 'looking at the game asks nothing of the cloud')
             # The browser's own refresh button reads again, not only the link of the page.
             list(self.server.sessions.values())[-1]['looked'] -= 10
@@ -626,6 +636,23 @@ class PairingPageTests(Settings):
             page = self.call('GET', '/')[1]
             self.assertIn('Data and sync · FixtureMage', page)
             self.assertNotIn('Last synced 2 minutes ago.', page)
+
+    def test_a_class_is_not_asked_for_what_it_cannot_do(self):
+        rows = [{'id': key, 'name': [key, key], 'what': ['', ''], 'sections': [key], 'sent': 'always', 'addon': None,
+                 'how': ['Do it.', '去做。']} for key in ('pet', 'stable', 'training', 'guildbank')]
+        catalog = {'groups': [{'id': 'x', 'name': ['x', 'x'], 'rows': rows}], 'addons': []}
+
+        def draw(job, zh=True):
+            return pair_page.home_page.catalog_panels({'summary': {'characters': [{'name': 'Fixture'}]}, 'reads': {}, 'installed': {},
+                                             'catalog': catalog}, zh, ['Fixture'], job=job)
+        bar, sheets = draw('MAGE')
+        self.assertNotIn('bang', bar)
+        self.assertEqual(sheets.count('仅限猎人。'), 2)
+        self.assertIn('仅限猎人、术士。', sheets)
+        self.assertIn('Hunter and Warlock only.', draw('MAGE', False)[1])
+        for job in ('HUNTER', 'WARLOCK', ''):
+            self.assertIn('bang', draw(job)[0], job)
+        self.assertNotIn('仅限', draw('HUNTER')[1] + draw('')[1])
 
     def test_home_stays_synced_while_the_connection_is_open(self):
         from home_page import status

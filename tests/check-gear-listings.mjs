@@ -59,7 +59,10 @@ test('a scan that was read in part says so and asks for a full one', () => {
   for (const part of [0, 100, 7.5, '75']) assert.equal(stored(body(listed, owned, {part})), undefined)
   const {auctionGear: gear} = ask(live(body(listed, owned, {part: 75})))
   assert.equal(gear.listings.percentOfListRead, 75)
-  assert.match(gear.incomplete, /75% of the list.*full scan again/)
+  assert.match(gear.incomplete, /75% of the list.*update the addon to 0\.4\.86 or later first, then run a full scan again.*window open for 5 minutes/)
+  const steady = ask(live(body(listed, owned, {part: 75}), {version: '0.4.86'})).auctionGear
+  assert.match(steady.incomplete, /For all of it, run a full scan again, leave the auction house window open for 5 minutes/)
+  assert.doesNotMatch(steady.incomplete, /update the addon/)
   assert.equal(ask(live(body(listed, owned, {seen: 95, unread: 5}))).auctionGear.incomplete, undefined)
   // A /reload before the addon had read the stats: a real scan had 14,524 read and 19,225 unread.
   const cut = ask(live(body(listed, owned, {seen: 14524, beaten: 7862, unread: 19225})))

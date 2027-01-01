@@ -3695,6 +3695,7 @@ if scenario == "gear-listings" or scenario == "gear-quick" or scenario == "gear-
           local ok = not (o.refused and o.refused(id))
           cached[id] = ok or nil
           fire("ITEM_DATA_LOAD_RESULT", id, ok)
+          if o.notify then fire("REPLICATE_ITEM_LIST_UPDATE") end
         end)
       end
       local after, info, ask, isCached, stop = C_Timer.After, C_Item.GetItemInfo, C_Item.RequestLoadItemDataByID, C_Item.IsItemDataCachedByID, debugprofilestop
@@ -3734,6 +3735,7 @@ if scenario == "gear-listings" or scenario == "gear-quick" or scenario == "gear-
         local first = 1
         for i = 2, #queue do if queue[i][1] < queue[first][1] then first = i end end
         local job = table.remove(queue, first)
+        if o.notify then now = now + math.floor(math.max(clock, job[1])) - math.floor(clock) end
         clock, stats.now = math.max(clock, job[1]), 0
         job[2]()
         stats.frame, stats.most = math.max(stats.frame, stats.now), math.max(stats.most, open)
@@ -3754,6 +3756,8 @@ if scenario == "gear-listings" or scenario == "gear-quick" or scenario == "gear-
       { "slow, keeps every request", { rate = 40 }, 0 },
       { "slow, every read asks", { rate = 40, implicit = true }, 0 },
       { "slow, links late", { rate = 40, late = 3 }, 0 },
+      -- The game repeats the notification of the list for items that load after the list was read.
+      { "slow, the list is announced again", { rate = 40, late = 3, notify = true }, 0 },
       { "far too slow", { rate = 5 }, nil, "^time:%d+$" },
       { "some never answered", { rate = 200, silent = function(id) return id % 100 == 0 end }, 60, "^silent:60$" },
       { "some refused", { rate = 200, refused = function(id) return id % 100 == 0 end }, 60, "^refused:60$" },
@@ -3771,6 +3775,7 @@ if scenario == "gear-listings" or scenario == "gear-quick" or scenario == "gear-
         assert(case[4] and tostring(out.why):find(case[4]) or not case[4] and out.why == nil, said)
         assert(out.seconds <= 400, said)
         assert(out.frame <= 200, said .. ", " .. out.frame .. " requests in one frame")
+        assert(out.asks <= 2 * (case[2].count or 6000), said .. ", " .. out.asks .. " requests: the same list was read again")
         assert(tostring(out.load):find("^%d+,%d+,%d+,%d+$"), said .. ", load " .. tostring(out.load))
       end
     end

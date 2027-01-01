@@ -164,7 +164,7 @@ const PROCEDURES = {
     ['Click the Full Scan button at the top right.', '点击右上角的「完整扫描」按钮。'],
     ['Do not close the window. A percentage above the button shows the progress.', '不要关窗口。按钮上方的百分比是进度。'],
     names.includes('gear')
-      ? ['When the chat says “Finished processing … items.”, wait 10 seconds, then close the window. You can play on, but do not type /reload, log out or fight for 5 minutes.', '聊天框出现「已完成处理 … 件物品。」后等 10 秒，再关窗口。之后可以继续玩，但 5 分钟内不要输入 /reload、不要退出、不要战斗。']
+      ? ['When the chat says “Finished processing … items.”, leave the auction house window open for 5 more minutes. Do not type /reload, log out or fight until then.', '聊天框出现「已完成处理 … 件物品。」后，让拍卖行窗口再开 5 分钟。这 5 分钟里不要输入 /reload、不要退出、不要战斗。']
       : ['When the chat says “Finished processing … items.”, wait 10 seconds, then close the window. Stay logged in for 1 minute.', '聊天框出现「已完成处理 … 件物品。」后等 10 秒，再关窗口。保持在线 1 分钟。']],
   wait: names.includes('gear') ? ['Until the chat message, then about 5 minutes.', '等到聊天框出现那句话，再过约 5 分钟。']
     : ['Until the chat message, then about 1 minute.', '等到聊天框出现那句话，再过约 1 分钟。'], worked: ['You saw the chat message. Ask again. The answer then has prices with today’s date.', '看到了那句话就成功了。再问一次，答案里会有今天的价格。']}),

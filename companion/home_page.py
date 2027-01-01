@@ -180,11 +180,16 @@ def game_state(config, live):
 
 
 def moment(path):
-    """What an open page compares with the moment it was made: the game and the character in it. Local files only."""
+    """What an open page compares with the moment it was made: the game, the character in it and whether the last saved
+    data could be uploaded. Local files only."""
     try:
         config = load_config(path)
         live = read_json(config.state_dir / 'live-state.json') or {}
-        return f"{game_state(config, live)} {live.get('currentCharacter')}"
+        failed = ''
+        if config.cloud and config.write_token:
+            pause = cloud_files(config.state_dir, cloud_target(config.origin, config.write_token))['pause']
+            failed = UploadFailure(pause, 'snapshot').error
+        return f"{game_state(config, live)} {live.get('currentCharacter')} {failed}"
     except (OSError, ValueError, TypeError, AttributeError, RuntimeError):
         return ''
 
@@ -604,7 +609,11 @@ def action_form(path, csrf, label, reader=None):
             f'<button class="red" name="confirm" value="yes">{label}</button></form>')
 
 
-def catalog_panels(facts, zh, names, shared=False):
+# Only these classes can fill these rows in. A guild bank needs a guild, which the page cannot see.
+CLASS_ROWS = {'pet': ('HUNTER', 'WARLOCK'), 'stable': ('HUNTER',), 'training': ('HUNTER',)}
+
+
+def catalog_panels(facts, zh, names, shared=False, job=''):
     def t(en, cn):
         return cn if zh else en
     summary = facts.get('summary') or {}
@@ -648,9 +657,12 @@ def catalog_panels(facts, zh, names, shared=False):
                     elif shared and row.get('addon'):
                         # Some addons keep their records by first name, so they cannot be told apart.
                         note = t('Not received yet', '尚未收到')
+                    elif job in JOBS and job not in CLASS_ROWS.get(key, (job,)):
+                        note = t(' and '.join(class_name(c, zh) for c in CLASS_ROWS[key]) + ' only.',
+                                 '仅限' + '、'.join(class_name(c, zh) for c in CLASS_ROWS[key]) + '。')
                     elif row.get('how'):
                         note = escape(row['how'][zh])
-                        if specific and not facts.get('incomplete'):
+                        if specific and not facts.get('incomplete') and key != 'guildbank':
                             needs.add(slot)
                     elif row.get('addon'):
                         addon = escape(addons.get(row['addon'], row['addon']))
@@ -854,7 +866,7 @@ def render(facts, zh, nonce, csrf, expires, error=False):
     elif code == 'addon_update':
         action = opener('updates', t('Update', '更新'), 'red')
     elif code in ('stopped', 'offline'):
-        action = opener('trouble', t('Fix it', '修复'), 'red')
+        action = opener('trouble', t('What to do', '怎么办'), 'red')
     elif code == 'unknown':
         action = f'<a class="red" href="/?refresh">{t("Refresh", "刷新")}</a>'
     # A new player has not seen yet what this app is for.
@@ -893,7 +905,8 @@ def render(facts, zh, nonce, csrf, expires, error=False):
                   f'role="group" aria-label="{t("Characters on this computer", "这台电脑上的角色")}">{"".join(buttons)}</div>')
     gate, ai = ai_panel(facts, zh, csrf, site)
     first = [row.get('name') for row in characters]
-    bar, sheets = catalog_panels(facts, zh, names, shared=bool(first) and first.count(first[0]) > 1)
+    bar, sheets = catalog_panels(facts, zh, names, shared=bool(first) and first.count(first[0]) > 1,
+                                 job=job_key(characters[0]) if characters else '')
     stage = ['stage']
     if roster:
         stage.append('many')

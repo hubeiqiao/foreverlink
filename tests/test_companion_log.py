@@ -159,7 +159,8 @@ class CompanionLogTests(unittest.TestCase):
         self.assertRegex(errors.getvalue(), r'\d{4}-\d\d-\d\d \d\d:\d\d:\d\d Snapshot refresh failed \(FileExistsError\)')
         self.assertIn('Snapshot refresh took 11.5s', errors.getvalue())
 
-    def run_with_bundle(self, folder, *, frozen=True, cloud=True, before_capture=lambda bundle: None, during_capture=lambda: None):
+    def run_with_bundle(self, folder, *, frozen=True, cloud=True, before_capture=lambda bundle: None, during_capture=lambda: None,
+                        account=None, played=lambda refreshed: None):
         """Run the companion over a synthetic unpacked bundle. Every bundled file is four days old."""
         bundle, outside = folder / '_MEIfixture', folder / 'outside'
         for path in (bundle / 'base_library.zip', bundle / 'companion/live.py', bundle / 'data/content.json',
@@ -172,7 +173,8 @@ class CompanionLogTests(unittest.TestCase):
         for path in [*bundle.rglob('*'), bundle, outside / 'kept.txt', outside]:
             if not path.is_symlink():
                 os.utime(path, (old, old))
-        config = Config(folder, folder / 'state', cloud=cloud, config_path=folder / 'forever.config.json', official_news=False)
+        config = Config(folder, folder / 'state', cloud=cloud, config_path=folder / 'forever.config.json', official_news=False,
+                        account=account)
         config.state_dir.mkdir()
         (folder / 'forever.config.json').write_text('{}')
         refreshed = []
@@ -189,6 +191,7 @@ class CompanionLogTests(unittest.TestCase):
                     return None
                 time.sleep(0.01)
             during_capture()
+            played(refreshed)
             raise ValueError('fixture finished')
 
         errors = io.StringIO()
@@ -219,6 +222,23 @@ class CompanionLogTests(unittest.TestCase):
                     self.assertGreater(path.stat().st_atime, old + 86400, path.name)
             for path in (outside, outside / 'kept.txt'):
                 self.assertAlmostEqual(path.stat().st_mtime, old, delta=2)
+
+    def test_a_new_save_is_read_soon_and_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            save = Path(directory) / 'WTF/Account/FixtureA/SavedVariables/ForeverLink.lua'
+            save.parent.mkdir(parents=True)
+            save.write_text('first')
+            seen = []
+
+            def played(refreshed):
+                time.sleep(0.2)
+                seen.append(len(refreshed))  # Nothing changed.
+                save.write_text('after a /reload')
+                time.sleep(0.5)
+                seen.append(len(refreshed))
+            with patch.object(companion, 'SAVE_GAP', 0.05):
+                self.run_with_bundle(Path(directory), account='FixtureA', played=played)
+            self.assertEqual(seen, [1, 2])
 
     def test_the_marker_returns_right_after_an_addon_update(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -3298,6 +3298,9 @@ do
     local v = visit
     if (v.ready and at <= v.ready.at) or (v.writing and at <= v.writing) then return end
     if v.reading and v.reading.listing and v.reading.listed == n and api(sameList, v.reading) then return end
+    -- It goes on after the list was read, for every item that the gear reader loads. Reading the same list again would
+    -- replace that work each time, and it would never finish. The game gives a new list after 15 minutes at the earliest.
+    if not v.reading and v.listRead and v.listRead.listed == n and at - v.listRead.at < 900 and api(sameList, v.listRead) then return end
     local scan = {items = {}, ref = {}, byID = {}, pending = {}, listing = true, began = at, listed = n, probe = {}, every = math.ceil(n / 32)}
     local indices, index, limit, retries = nil, 1, n, 0
     local function slice(now)
@@ -3324,6 +3327,7 @@ do
       if #scan.items > 0 then
         scan.unresolved = unresolved > 0 and unresolved or nil
         scan.at, scan.byID, scan.pending = time(), nil, nil
+        v.listRead = {at = scan.at, listed = n, done = scan.done, probe = scan.probe}
         if not scan.gearOnly then
           v.ready = scan
           v.fullAt = scan.at
