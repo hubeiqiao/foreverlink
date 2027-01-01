@@ -193,6 +193,25 @@ def keep_bundle(paths):
     return complete
 
 
+def clear_old_bundles(current):
+    """Delete what earlier starts of this program unpacked and a forced end, such as in Task Manager, left behind.
+
+    Windows refuses to rename a folder while a program runs from it, so a copy in use always stays.
+    """
+    current, suffix = Path(current), '.foreverlink-old'
+    for folder in current.parent.glob('_MEI*'):
+        with suppress(OSError):
+            if folder == current or folder.is_symlink() or folder.is_junction():
+                continue
+            if folder.suffix != suffix:
+                # Other programs unpack into folders with the same name. A new one may still be filling.
+                ours = (folder / 'data/helper-release.json').is_file() and (folder / 'addon/ForeverLink').is_dir()
+                if not ours or time.time() - folder.stat().st_mtime < 600:
+                    continue
+                folder = folder.rename(folder.with_name(folder.name + suffix))
+            shutil.rmtree(folder)
+
+
 def snapshot_worker(config, player, attempts, result, quiet_until):
     with result, redirect_stderr(io.StringIO()) as log:
         failure = None
@@ -282,6 +301,7 @@ def run(args):
         if sys.platform == 'win32' and getattr(sys, 'frozen', False) and not args.once:
             from launch_agent import log_file, repair_windows_task
 
+            threading.Thread(target=clear_old_bundles, args=(sys._MEIPASS,), daemon=True, name='old-bundles').start()
             repair_windows_task(sys.executable, args.config, args.autostart_log or log_file('win32', Path.home()))
         register_stack_dump(stack)
         if config.cloud and not args.once:

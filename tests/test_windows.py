@@ -534,6 +534,39 @@ time.sleep(600)
         self.assertIn('.exe', response.stdout.lower())
 
 
+class OldBundleTest(unittest.TestCase):
+    def test_clears_only_our_own_unused_folders(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            def unpacked(name, *, ours=True, age=3600):
+                folder = root / name
+                (folder / ('addon/ForeverLink' if ours else 'addon')).mkdir(parents=True)
+                (folder / 'data').mkdir()
+                (folder / 'data/helper-release.json').touch()
+                os.utime(folder, (time.time() - age,) * 2)
+                return folder
+            kept = [unpacked('_MEI1'), unpacked('_MEI2', ours=False), unpacked('_MEI3', age=0), unpacked('other')]
+            gone = [unpacked('_MEI4'), root / '_MEI5.foreverlink-old']
+            gone[1].mkdir()
+            held = None
+            if os.name == 'nt':  # A library that a program loaded from the folder, as in a helper that still runs.
+                kept.append(unpacked('_MEI6'))
+                shutil.copy(Path(os.environ['SystemRoot']) / 'System32/version.dll', kept[-1] / 'held.dll')
+                os.utime(kept[-1], (time.time() - 3600,) * 2)
+                held = ctypes.WinDLL(str(kept[-1] / 'held.dll'))
+            try:
+                companion.clear_old_bundles(str(kept[0]))
+                self.assertEqual([folder.name for folder in kept if not (folder / 'data/helper-release.json').is_file()], [])
+                self.assertEqual([folder.name for folder in gone if folder.exists()], [])
+                self.assertEqual(len(list(root.iterdir())), len(kept))
+            finally:
+                if held:
+                    free = ctypes.windll.kernel32.FreeLibrary
+                    free.argtypes = [ctypes.c_void_p]
+                    free(held._handle)
+
+
 class TaskEncodingTest(unittest.TestCase):
     def test_reads_a_task_in_the_code_page_of_the_system(self):
         folder = '\u9b54\u517d'
@@ -630,6 +663,7 @@ class WindowsStartupTest(unittest.TestCase):
         config = SimpleNamespace(state_dir=self.home, cloud=False)
         args = SimpleNamespace(config=self.config, autostart_log=self.log, once=False, local=False)
         with patch.object(sys, 'platform', 'win32'), patch.object(sys, 'frozen', True, create=True), \
+                patch.object(sys, '_MEIPASS', str(Path('missing')), create=True), \
                 patch.object(sys, 'executable', str(self.exe)), patch.object(companion, 'register_stack_dump'), \
                 patch.object(companion, 'load_config', return_value=config), \
                 patch.object(companion, 'first_player', return_value=(None, None)) as player, \
