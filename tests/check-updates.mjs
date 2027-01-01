@@ -64,7 +64,8 @@ test('the script remains reachable from both languages without a disk image', as
     assert.match(await page(fallback, upstream), /curl -fsSL https:\/\/wowforeverlink.com\/mac \| bash/)
     for (const p of ['/', '/guide?os=mac', '/data']) {
       const html = await page(prefix + (p === '/' && prefix ? '' : p), upstream)
-      assert.ok(html.includes(prefix + '/download/mac/start'))
+      // The guide gives the install itself. The other pages link to it.
+      assert.ok(html.includes(p.startsWith('/guide') ? 'curl -fsSL https://wowforeverlink.com/mac | bash' : prefix + '/download/mac/start'), prefix + p)
       assert.doesNotMatch(html, /Open <strong>ForeverLink-macos|打开 <strong>ForeverLink-macos/)
     }
     assert.match(await page(prefix + '/guide?os=mac', upstream), /<strong>ForeverLink<\/strong>.*<strong>ForeverLink Pairing<\/strong>/)

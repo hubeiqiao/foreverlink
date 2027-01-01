@@ -70,17 +70,19 @@ document.addEventListener('click', event => {
 })
 document.querySelector('.lang select').addEventListener('change', event => go('/?lang=' + event.target.value))
 async function alive() {
-  if (await answers()) return look(60000)
+  if (await answers()) return look()
   // An update restarts the helper, so one missed answer proves nothing.
   if (++failed > 1) expire()
   else setTimeout(alive, 2000)
 }
 setInterval(alive, 10000)
 const opened = Date.now()
-// A page that waits for the first sync looks for it. Every other page changes only with the game or on return.
+// A page that waits for the first sync looks for it every minute. Any other page in view looks every five minutes, so
+// "Just now" and a fault are never old. A page that was scrolled is being read: it changes with the game or on return.
 function look(after) {
   const typing = [...document.querySelectorAll('textarea')].some(field => field.value !== field.defaultValue)
-  const old = seen !== moment || ((after < 60000 || waiting && !document.hidden) && Date.now() - opened > after)
+  const idle = waiting ? 60000 : scrollY < 40 ? 300000 : Infinity
+  const old = seen !== moment || Date.now() - opened > (after ?? (document.hidden ? Infinity : idle))
   if (old && Date.now() < end && !document.querySelector('dialog[open]') && !typing) location.replace('/?refresh')
 }
 addEventListener('focus', () => look(20000))""" if keep else ''
