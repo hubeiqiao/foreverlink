@@ -102,7 +102,7 @@ function contradicts(evidence, player, alone) {
 
 // Returns the record for this login, 'wait' while its evidence is still loading, or undefined when full.
 // evidence(id) reads what is stored for a record. It is only needed for a token not seen before.
-function resolve(family, claim, row, base, evidence, elapsed) {
+function resolve(family, claim, row, base, evidence, elapsed, elsewhere) {
   const {records} = family
   const known = records.find(record => record.tokens.includes(claim.token))
   if (known) {
@@ -141,16 +141,40 @@ function resolve(family, claim, row, base, evidence, elapsed) {
     return gear
   })
   if (matches.length === 1) return matches[0]
-  // The original record is unclaimed and every other character with this name is already elsewhere,
+  // The original record is unclaimed and every other character with this name is already elsewhere, often under a
+  // helper ID of its own,
   // or the refused one is known to be another class.
   if (!original.tokens.length && !contradicts(stored, player, false) &&
-      ((claim.siblings.length && !claim.open && claim.siblings.every(id => records.some(record => record.tokens.includes(id)))) ||
+      ((claim.siblings.length && !claim.open && claim.siblings.every(id => elsewhere(id) || records.some(record => record.tokens.includes(id)))) ||
        (lock && !lock.minLevel))) return original
   if (undecided && elapsed < equipmentWait) return 'wait'
   if (records.length >= maxRecords || base.length > 60) return
   const added = {id: base + '-n' + (records.length + 1), tokens: []}
   records.push(added)
   return added
+}
+
+// An earlier version did not look under other helper IDs, and split a character from its own older save. This login names
+// every character with its first name that the addon knows. When each of the others has an ID of its own, nobody else
+// can own the unclaimed original. Returns the record to join with it. evidence is as in resolve.
+export function splitFromItself(family, claim, elsewhere, evidence) {
+  const [original, own, more] = family.records
+  if (!own || more || original.tokens.length || !own.tokens.length || claim.open || !claim.siblings.length || claim.siblings.length > 7) return
+  const all = [claim.token, ...claim.siblings], first = own.logins?.[0]?.[0]
+  if (!all.some(id => own.tokens.includes(id)) || !all.every(id => own.tokens.includes(id) || elsewhere(id))) return
+  const old = evidence(original.id), now = evidence(own.id)
+  const player = now.live?.sections?.player
+  if (!old.saved || old.live?.sections?.player || old.identity?.collision || !player || !(Date.parse(old.saved.levelAt) / 1000 < first)) return
+  return job(old.saved) && !contradicts(old, player, false) ? own : undefined
+}
+// The save as it would be without the split: the newer one, with what only the older one holds.
+export function joinSaves(old, next) {
+  if (!old || !next) return next ?? old
+  const saved = {...next.characters[0]}
+  for (const key of personal) if (saved[key] === undefined && old.characters[0][key] !== undefined) saved[key] = old.characters[0][key]
+  const doc = {...next, characters: [saved], savedUTC: {...old.savedUTC, ...next.savedUTC}}
+  for (const key of markets) if (!doc[key] && old[key]) doc[key] = old[key]
+  return doc
 }
 
 export const newFamily = base => ({records: [{id: base, tokens: []}]})
@@ -233,9 +257,9 @@ function extendBySession(family, doc, base) {
 
 // Records the claim and login even if the upload itself is refused later: both are facts about the past.
 // Returns {record, ends}. Without a record the login is still undecided.
-export function claimRecord(family, claim, doc, base, evidence) {
+export function claimRecord(family, claim, doc, base, evidence, elsewhere = () => false) {
   const row = doc.characters[base]
-  const record = resolve(family, claim, row, base, evidence, (doc.updatedAt ?? doc.heartbeat?.at ?? 0) - claim.since)
+  const record = resolve(family, claim, row, base, evidence, (doc.updatedAt ?? doc.heartbeat?.at ?? 0) - claim.since, elsewhere)
   // From here on nothing is filed under this ID without a proven login, even while this one is undecided.
   const ends = record === 'wait' || separated(family) || claim.siblings.length || evidence(base).identity?.collision
     ? track(family, base, evidence) : {}
@@ -353,6 +377,7 @@ export function noteSave(record, doc) {
   const at = Date.parse(doc.characters[0].levelAt) / 1000
   if (!proven(record, at)) record.saves = [...record.saves ?? [], at].slice(-maxSaves)
 }
+const markets = ['auctionScans', 'auctionHistory', 'auctionPostings']
 const personal = ['equipment', 'bags', 'bank', 'questieCompleted', 'savedRecipes', 'context']
 // An earlier version filed a bag addon's rows under the token of the saved equipment. Such a save has no level, and
 // its other addon files are newer than that equipment. Rows carried over by isolateSave keep an older date.
@@ -382,7 +407,7 @@ export function isolateSave(doc, record, prior, player) {
   doc.characters = [next]
   // What was carried over keeps the date of its own save.
   doc.savedUTC = {...prior?.savedUTC, ...Object.fromEntries(Object.entries(doc.savedUTC ?? {}).filter(([key]) => key.endsWith('-ForeverLink')))}
-  for (const key of ['auctionScans', 'auctionHistory', 'auctionPostings']) {
+  for (const key of markets) {
     if (prior?.[key]) doc[key] = prior[key]
     else delete doc[key]
   }

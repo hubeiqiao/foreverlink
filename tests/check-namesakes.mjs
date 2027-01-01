@@ -655,6 +655,64 @@ test('an unknown token beside two known characters gets its own record', async (
   assert.doesNotMatch(text(rows[current]), /(?<!\d)900\d(?!\d)/)
 })
 
+// A helper that reads full names gives each character an ID of its own. Y is the other character, already known there.
+const Y = 'aaaaaaaa-cccccccc'
+const hunter = (t, more) => capture({id: Y, since: t, at: t + 30, job: 'HUNTER', level: 60, equip: items('A'), owner: {token: A1, siblings: [B1]}, ...more})
+
+test('a character with an ID of its own keeps it when it returns with a higher level and new gear', async () => {
+  const f = account()
+  assert.equal(await f.save(save({at: T0 + 20, player: T0, level: 10}), T0 + 21), true)
+  assert.ok((await f.live(hunter(T0 + 300))).checkpoint)
+  assert.ok((await f.live(capture({since: T0 + 600, at: T0 + 660, level: 13, equip: items('B'), owner: {token: B1, siblings: [A1]}}))).checkpoint)
+  const {current, rows} = await f.read(T0 + 661)
+  assert.deepEqual([current, Object.keys(rows).sort()], [X, [X, Y].sort()], 'no second record')
+  assert.equal(rows[X].live.sections.player.data.level, 13)
+})
+
+// What the released server stored: the same character under X, from a save, and under X-n2, from its logins.
+async function splitFixture(f, {open, job = 'MAGE', playing = false} = {}) {
+  await f.save(save({at: T0 + 20, player: T0, level: 10, job, extra: {questieCompleted: [77]}}), T0 + 21)
+  await f.live(capture({since: T0 + 600, at: T0 + 660, level: 13, equip: items('B'), owner: {token: B1, siblings: [A1]}, sections: {bank: bank(T0 + 630, 8001)},
+    farm: [death('farmB', T0 + 640)], combat: [fight('fightB', T0 + 650)]}))
+  assert.deepEqual(Object.keys((await f.read(T0 + 661)).rows).sort(), [X, B], 'the fixture is split')
+  const next = playing ? capture({since: T0 + 1200, at: T0 + 1230, level: 14, equip: items('B'), owner: {token: B1, siblings: [A1], open}})
+    : hunter(T0 + 1200, {owner: {token: A1, siblings: [B1], open}})
+  if (playing) await f.live(hunter(T0 + 900))
+  return next
+}
+
+for (const playing of [false, true]) {
+  test('a character split from its own older save is joined again' + (playing ? ' while it plays' : ' when another one plays'), async () => {
+    const f = account()
+    const next = await splitFixture(f, {playing})
+    assert.ok((await f.live(next)).checkpoint)
+    // The first upload that names every character proves it, at the latest the one after.
+    assert.ok((await f.live({...next, updatedAt: next.updatedAt + 60, heartbeat: {...next.heartbeat, at: next.updatedAt + 60}})).checkpoint)
+    const {current, rows, history} = await f.read(T0 + 1300)
+    assert.deepEqual(Object.keys(rows).sort(), [X, Y].sort())
+    assert.equal(current, playing ? X : Y)
+    assert.equal(rows[X].live.sections.player.data.level, playing ? 14 : 13)
+    assert.equal(rows[X].live.sections.bank.data.items[0][0], 8001)
+    assert.deepEqual(rows[X].save.characters[0].questieCompleted, [77], 'the older save is kept')
+    assert.deepEqual(history[X].sort(), ['farmB', 'fightB'])
+    assert.deepEqual(await f.run({sql: `SELECT (SELECT count(*) FROM live WHERE instr(k || v, '${B}')) + (SELECT count(*) FROM live_meta WHERE instr(k || v, '${B}')) AS n`, at: T0 + 1301}), [[{n: 0}]])
+    // It goes on as one character, saves included.
+    const t = T0 + 1500
+    assert.ok((await f.live(capture({since: t, at: t + 30, level: 15, equip: items('B', 50), owner: {token: B1, siblings: [A1]}}))).checkpoint)
+    assert.equal(await f.save(save({at: t + 40, player: t, level: 15}), t + 41), true)
+    assert.deepEqual(Object.keys((await f.read(t + 42)).rows).sort(), [X, Y].sort())
+  })
+}
+
+test('real namesakes are never joined', async () => {
+  // open: the addon has seen a third character that has not logged in since.
+  for (const options of [{open: true}, {job: 'DRUID'}]) {
+    const f = account()
+    await f.live(await splitFixture(f, options))
+    assert.deepEqual(Object.keys((await f.read(T0 + 1300)).rows).sort(), [X, B, Y].sort())
+  }
+})
+
 test('a third character in between uses the ordinary switch, and each namesake returns to its own record', async () => {
   const f = account(), other = 'aaaaaaaa-cccccccc'
   await f.live(loginA(T0))
