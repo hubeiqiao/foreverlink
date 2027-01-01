@@ -196,19 +196,19 @@ def keep_bundle(paths):
 def clear_old_bundles(current):
     """Delete what earlier starts of this program unpacked and a forced end, such as in Task Manager, left behind.
 
-    Windows refuses to rename a folder while a program runs from it, so a copy in use always stays.
+    Every helper process has its Python library loaded, and Windows refuses to delete a loaded library. So that file
+    goes first, and a copy in use loses nothing. Renaming the folder proves nothing: Windows allows it.
     """
-    current, suffix = Path(current), '.foreverlink-old'
+    current = Path(current)
     for folder in current.parent.glob('_MEI*'):
         with suppress(OSError):
-            if folder == current or folder.is_symlink() or folder.is_junction():
+            # Other programs unpack into folders with the same name. A new one may still be filling.
+            if (folder == current or folder.is_symlink() or folder.is_junction()
+                    or not (folder / 'data/helper-release.json').is_file() or not (folder / 'addon/ForeverLink').is_dir()
+                    or time.time() - folder.stat().st_mtime < 600):
                 continue
-            if folder.suffix != suffix:
-                # Other programs unpack into folders with the same name. A new one may still be filling.
-                ours = (folder / 'data/helper-release.json').is_file() and (folder / 'addon/ForeverLink').is_dir()
-                if not ours or time.time() - folder.stat().st_mtime < 600:
-                    continue
-                folder = folder.rename(folder.with_name(folder.name + suffix))
+            for library in folder.glob('python3[0-9]*.dll'):  # Not python3.dll, which a helper may leave unloaded.
+                library.unlink()
             shutil.rmtree(folder)
 
 

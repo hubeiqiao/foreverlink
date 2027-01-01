@@ -547,18 +547,21 @@ class OldBundleTest(unittest.TestCase):
                 os.utime(folder, (time.time() - age,) * 2)
                 return folder
             kept = [unpacked('_MEI1'), unpacked('_MEI2', ours=False), unpacked('_MEI3', age=0), unpacked('other')]
-            gone = [unpacked('_MEI4'), root / '_MEI5.foreverlink-old']
-            gone[1].mkdir()
+            gone = [unpacked('_MEI4')]
+            (gone[0] / 'python399.dll').touch()
+            os.utime(gone[0], (time.time() - 3600,) * 2)
             held = None
             if os.name == 'nt':  # A library that a program loaded from the folder, as in a helper that still runs.
                 kept.append(unpacked('_MEI6'))
-                shutil.copy(Path(os.environ['SystemRoot']) / 'System32/version.dll', kept[-1] / 'held.dll')
+                shutil.copy(Path(os.environ['SystemRoot']) / 'System32/version.dll', kept[-1] / 'python399.dll')
+                (kept[-1] / 'python3.dll').touch()
                 os.utime(kept[-1], (time.time() - 3600,) * 2)
-                held = ctypes.WinDLL(str(kept[-1] / 'held.dll'))
+                held = ctypes.WinDLL(str(kept[-1] / 'python399.dll'))
             try:
                 companion.clear_old_bundles(str(kept[0]))
                 self.assertEqual([folder.name for folder in kept if not (folder / 'data/helper-release.json').is_file()], [])
                 self.assertEqual([folder.name for folder in gone if folder.exists()], [])
+                self.assertTrue(held is None or (kept[-1] / 'python3.dll').is_file())
                 self.assertEqual(len(list(root.iterdir())), len(kept))
             finally:
                 if held:
