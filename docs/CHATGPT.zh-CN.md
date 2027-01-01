@@ -4,13 +4,13 @@
 
 ForeverLink 已上架 ChatGPT 插件目录。插件能否使用取决于你的 ChatGPT 套餐、工作区和地区。使用 ForeverLink Cloud 无需安装 Node.js 或 Python。
 
-**为什么要单独装客户端？** 魔兽插件不能联网。插件记录的内容会由游戏写进你电脑上的文件，开源的 ForeverLink 客户端读取这些文件，把 AI 需要的部分交过去。不一定要用 ForeverLink Cloud：可以全部部署在[你自己的 Cloudflare 账号](../README.zh-CN.md#自托管-cloudflare-设置)里（免费版就够），或者[只在自己电脑上运行](../README.zh-CN.md#本地客户端设置)。
+**为什么要单独装客户端？** 魔兽插件不能联网。插件记录的内容会由游戏写进你电脑上的文件，开源的 ForeverLink 客户端读取这些文件，把 AI 需要的部分交过去。从桌面打开它，就能看到你的角色、每类数据上次传到云端的时间、连接了哪些 AI、推荐插件和帮助。不一定要用 ForeverLink Cloud：可以全部部署在[你自己的 Cloudflare 账号](../README.zh-CN.md#自托管-cloudflare-设置)里（免费版就够），或者[只在自己电脑上运行](../README.zh-CN.md#本地客户端设置)。
 
 ## ForeverLink Cloud（最简单）
 
 ForeverLink Cloud 由 ForeverLink 作者运营，你的角色数据存在作者的 Cloudflare 服务器上，不在你自己的账号里，所以无需 Cloudflare 账号。[隐私说明](https://wowforeverlink.com/zh/privacy)
 
-1. 到 [wowforeverlink.com/zh](https://wowforeverlink.com/zh) 下载ForeverLink 客户端。Windows 下载并双击 [ForeverLinkSetup.exe](https://wowforeverlink.com/download/windows)。Mac 请按 [wowforeverlink.com/go](https://wowforeverlink.com/go) 的提示操作。如果网页提供命令，在「终端」粘贴 `curl -fsSL https://wowforeverlink.com/mac | bash` 并按回车。
+1. 到 [wowforeverlink.com/zh](https://wowforeverlink.com/zh) 下载 ForeverLink 客户端。Windows 下载并双击 [ForeverLinkSetup.exe](https://wowforeverlink.com/download/windows)。Mac 从 [Mac 下载页](https://wowforeverlink.com/zh/download/mac/start)下载，把 **ForeverLink** 拖进 **应用程序**，再从那里打开。
 2. 如果安装时魔兽世界开着，请完全退出并重开。登录要连接的角色后输入 `/reload` 保存角色。
 3. [把 ForeverLink 添加到 ChatGPT](#把-foreverlink-添加到-chatgpt)，点 **Connect**。
 4. 在 ForeverLink 授权页点 **在这台电脑上批准**。在本机 ForeverLink 页面核对角色和魔兽账号文件夹，点 **允许并连接**，会自动回到 ChatGPT。
@@ -92,4 +92,4 @@ https://foreverlink.<你的子域名>.workers.dev/mcp
 
 - **App name** 和 **App description** 决定 `@` 列表里显示的名字和描述。
 - 点 **Refresh tools**，从连接器重新加载工具。
-- **Uninstall** 会断开 ChatGPT。要删除托管数据，按[支持页面](https://mcp.wowforeverlink.com/zh/support)运行 Windows 或 macOS 命令。如果从源码安装，运行 `python3 companion/companion.py --delete-cloud-account`。要删除自托管数据，在 Cloudflare 删除 Worker、Durable Object 和 OAuth KV 命名空间。见[常见问题](../README.zh-CN.md#常见问题)。
+- **Uninstall** 会断开 ChatGPT。要删除托管数据，在电脑上打开 **ForeverLink**，选 **帮助 → 删除云端账号**。其他安装方式见[支持页面](https://mcp.wowforeverlink.com/zh/support)。如果从源码安装，运行 `python3 companion/companion.py --delete-cloud-account`。要删除自托管数据，在 Cloudflare 删除 Worker、Durable Object 和 OAuth KV 命名空间。见[常见问题](../README.zh-CN.md#常见问题)。

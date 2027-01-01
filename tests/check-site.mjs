@@ -337,7 +337,7 @@ for (const {lang, home, guide, homePath, armory, features, restart} of [
   assert.ok(armoryRoute.includes(armory), lang)
   assert.ok(armoryRoute.includes(features), lang)
   // Bags, gold and quests appear only where the text says the Armory lacks them.
-  assert.match(armoryRoute, lang === 'en' ? /Bags, gold and quests need the client\. US and EU characters only\./ : /背包、金币和任务要装客户端才能读。目前只支持美服和欧服角色。/)
+  assert.match(armoryRoute, lang === 'en' ? /Bags, gold and quests need the desktop app\. US and EU characters only\./ : /背包、金币和任务要装客户端才能读。目前只支持美服和欧服角色。/)
   assert.equal(armoryRoute.match(/\b(?:bags?|bank|quests?|gold)\b|背包|银行|任务|金币/gi).length, 3, lang)
   assert.ok(home.match(/<div class="hero-links">([\s\S]*?)<\/div>/)[1].includes(`href="${link}"`), 'the start without an install is in the hero')
   // Every sample answer on the page is quoted from the published conversation.
@@ -1008,7 +1008,7 @@ const pictureGuides = [
   {
     html: guideEn, lang: 'en', tag: 'en', home: '/', path: '/guide', other: '/zh/guide',
     apps: ['chatgpt'],
-    headings: ['Install ForeverLink', 'ChatGPT: add ForeverLink', 'Allow read access', 'Ask about your character'],
+    headings: ['Install the ForeverLink desktop app', 'ChatGPT: add ForeverLink', 'Allow read access', 'Ask about your character'],
     disclaimer: 'Unofficial fan project by Just Joe Technologies Inc., not affiliated with or endorsed by Blizzard Entertainment.',
   },
   {
@@ -1126,7 +1126,7 @@ for (const html of [en, zh]) {
   for (const type of ['Organization', 'WebSite', 'SoftwareApplication', 'FAQPage']) assert.ok(types.includes(type), type)
   const faq = ldJson['@graph'].find(node => node['@type'] === 'FAQPage').mainEntity
   assert.equal(faq.length, (html.match(/<details><summary>/g) || []).length)
-  assert.equal(faq.length, 13)
+  assert.equal(faq.length, 14)
   // The Statistics tab counts one or two bosses per dungeon, so the page never promises every boss.
   const totals = faq.find(item => /Statistics tab|统计面板/.test(item.acceptedAnswer.text)).acceptedAnswer.text
   assert.match(totals, /one or two bosses per dungeon|每个副本一般只统计一两个首领/)
@@ -1385,7 +1385,7 @@ assert.equal((await handle(new Request('https://wowforeverlink.com/fonts/cinzel-
   for (const prefix of ['', '/zh']) {
     const html = await (await withReleaseCache(prefix + macStart)).text()
     assert.ok(html.includes('href="/download/mac/app?tag=v1.2.3"') && html.includes('ForeverLink-macos.dmg'))
-    assert.ok(html.includes(prefix ? '更新' : 'Update'))
+    assert.ok(html.includes(prefix ? '拖进<strong>「应用程序」' : 'drag ForeverLink to <strong>Applications'))
   }
   const legacy = async (url, options) => {
     if (url.endsWith('helper-manifest.json')) {
@@ -1683,7 +1683,7 @@ eval "$(cat)"
     })
     assert.doesNotMatch(blocks[0][1], /joespeaking|private server|私服/i)
   }
-  for (const [html, questions] of [[en, ['Why do I need the ForeverLink client?', 'Is it safe? Does it read game memory?', 'Can it get my account banned?', 'How do I update ForeverLink?', 'Does it work with Claude?', 'Is ForeverLink free?']],
+  for (const [html, questions] of [[en, ['Why do I need the ForeverLink desktop app?', 'Is it safe? Does it read game memory?', 'Can it get my account banned?', 'How do I update ForeverLink?', 'Does it work with Claude?', 'Is ForeverLink free?']],
     [zh, ['为什么要装 ForeverLink 客户端？', '安全吗？会读取游戏内存吗？', '会不会被封号？', '怎么更新 ForeverLink？', '能用 Claude 吗？', 'ForeverLink 免费吗？']]]) {
     for (const question of questions) assert.ok(html.includes(`<summary>${question}</summary>`), question)
   }

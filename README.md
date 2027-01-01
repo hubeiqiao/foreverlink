@@ -41,12 +41,12 @@ More in [real ChatGPT conversations](docs/EXAMPLES.md).
 
 ## Try it
 
-**Why a separate client?** WoW addons can’t go online. The game writes what the addon records to files on your computer, and the open-source ForeverLink client (the helper) reads them and passes on what your AI needs. You don’t have to use ForeverLink Cloud: host everything yourself in [your own Cloudflare account](#self-hosted-cloudflare-setup), where the free plan is enough, or keep it [on your computer](#local-client-setup).
+**Why a desktop app?** WoW addons can’t go online. The game writes what the addon records to files on your computer, and the open-source ForeverLink desktop app reads them and passes on what your AI needs. Open it from your desktop to see your characters, when each kind of data last reached ForeverLink Cloud, which AI apps are connected, useful addons and help. You don’t have to use ForeverLink Cloud: host everything yourself in [your own Cloudflare account](#self-hosted-cloudflare-setup), where the free plan is enough, or keep it [on your computer](#local-client-setup).
 
 ### ForeverLink Cloud setup
 
-1. Download the ForeverLink helper for [Windows](https://wowforeverlink.com/download/windows/start) or [Mac](https://wowforeverlink.com/download/mac/start).
-2. On Windows, double-click **ForeverLinkSetup.exe**. On Mac, follow the [download page](https://wowforeverlink.com/go). If it offers **ForeverLink-macos.dmg**, open it and double-click **ForeverLink**. In the installer, click **Agree and install** or **Install**, then **Open ForeverLink**.
+1. Download the ForeverLink desktop app for [Windows](https://wowforeverlink.com/download/windows/start) or [Mac](https://wowforeverlink.com/download/mac/start).
+2. On Windows, double-click **ForeverLinkSetup.exe**. On Mac, open **ForeverLink-macos.dmg**, drag **ForeverLink** to **Applications**, then open it from there. The setup window says what it installs and what it sends. Click **Agree and install**, then **Open ForeverLink**.
 3. If WoW was open during setup, fully quit and reopen it. Log in to the character you want to connect and type `/reload` to save it.
 4. In ChatGPT, open [ForeverLink in the plugin directory](https://chatgpt.com/plugins/plugin_asdk_app_6b19c25d84688191a7457cb7cdf257aa) and choose **Connect**. Plugin access depends on your ChatGPT plan and region. Added ForeverLink as a custom server before? It keeps working.
 
@@ -65,9 +65,9 @@ See the [web picture guide](https://wowforeverlink.com/guide) or [ChatGPT setup 
 
 Unofficial fan project, not affiliated with Blizzard Entertainment. See [Blizzard policies](#blizzard-policies).
 
-**Can it get me banned?** The addon uses the normal addon API. The companion reads WoW logs, SavedVariables and data catalogs from installed addons, and writes the addon's `Helper.lua` marker so the addon can recognize an installed helper. It never reads memory, injects code, sends keystrokes or plays for you. You install it yourself and approve each AI you connect. On China realms it keeps your own character's data, not your group's. All the code is [public on GitHub](https://github.com/hubeiqiao/foreverlink) under the MIT license, so anyone can check what it reads and sends, and you can host it yourself. Blizzard has not approved ForeverLink and decides how its rules apply. The operator in China does penalize accounts for using some third-party apps that send game data, as ForeverLink does. More in [Blizzard policies](#blizzard-policies).
+**Can it get me banned?** The addon uses the normal addon API. The desktop app reads WoW logs, SavedVariables and data catalogs from installed addons, and writes the addon's `Helper.lua` marker so the addon can recognize an installed desktop app. It never reads memory, injects code, sends keystrokes or plays for you. You install it yourself and approve each AI you connect. On China realms it keeps your own character's data, not your group's. All the code is [public on GitHub](https://github.com/hubeiqiao/foreverlink) under the MIT license, so anyone can check what it reads and sends, and you can host it yourself. Blizzard has not approved ForeverLink and decides how its rules apply. The operator in China does penalize accounts for using some third-party apps that send game data, as ForeverLink does. More in [Blizzard policies](#blizzard-policies).
 
-**[What ForeverLink reads](https://wowforeverlink.com/data)** lists what syncs, what optional addons provide and what stays on your computer. Neither the helper nor the addon updates itself. [Check versions, update or uninstall](https://wowforeverlink.com/data#updates) · [Email feedback](mailto:support@wowforeverlink.com)
+**[What ForeverLink reads](https://wowforeverlink.com/data)** lists what syncs, what optional addons provide and what stays on your computer. The desktop app tells you when a new version is out and updates only when you click **Update**. [Check versions, update or uninstall](https://wowforeverlink.com/data#updates) · [Email feedback](mailto:support@wowforeverlink.com)
 
 ## What you can ask
 
@@ -86,14 +86,14 @@ See [real ChatGPT conversations](docs/EXAMPLES.md) ([简体中文](docs/EXAMPLES
 ## How it works
 
 <p align="center">
-  <img src="docs/assets/how-it-works@2x.png" alt="WoW Forever, with the ForeverLink addon recording your character, feeds the ForeverLink companion on your PC, which gives ChatGPT or Claude 9 read-only tools. Every answer can draw on gear and stats, bags, bank and gold, quests and reputation, professions and recipes, auctions and prices, and raid readiness. Three ways to connect: ForeverLink Cloud for ChatGPT, Claude, Gemini and other AI apps, your own Cloudflare Worker, or only on your PC for Claude Code, Codex, Gemini CLI, Cursor and others. Read-only, no memory reading, no input automation, no trades or auction posts, and other players only in your group’s boss fights." width="100%">
+  <img src="docs/assets/how-it-works@2x.png" alt="WoW Forever, with the ForeverLink addon recording your character, feeds the ForeverLink desktop app on your PC, which gives ChatGPT or Claude 9 read-only tools. Every answer can draw on gear and stats, bags, bank and gold, quests and reputation, professions and recipes, auctions and prices, and raid readiness. Three ways to connect: ForeverLink Cloud for ChatGPT, Claude, Gemini and other AI apps, your own Cloudflare Worker, or only on your PC for Claude Code, Codex, Gemini CLI, Cursor and others. Read-only, no memory reading, no input automation, no trades or auction posts, and other players only in your group’s boss fights." width="100%">
 </p>
 
-The addon writes records to the client’s local log with `C_Log`, and its saved state reaches disk on `/reload`, logout or exit. The companion tails those files, keeps one character’s records and serves them through eight data tools and a tool for character overview and raid readiness cards. A separate `send_feedback` tool reports missing, wrong or stale data and tool problems. ForeverLink never changes your character.
+The addon writes records to the client’s local log with `C_Log`, and its saved state reaches disk on `/reload`, logout or exit. The desktop app tails those files, keeps one character’s records and serves them through eight data tools and a tool for character overview and raid readiness cards. A separate `send_feedback` tool reports missing, wrong or stale data and tool problems. ForeverLink never changes your character.
 
 The Armory path skips the addon. When you give a character's name and surname, the server fetches that character's public page on the official WoW Forever Armory, reads the profile data Blizzard embeds in it (gear, talents, stats, professions) and keeps a compact copy for your account. It refetches only when you ask, at most every 30 minutes, and addon data always wins where both exist.
 
-| Mode | Clients | Where the companion sends data |
+| Mode | Clients | Where the desktop app sends data |
 | --- | --- | --- |
 | **Local (stdio)** | Claude Desktop, Claude Code, Codex, Gemini CLI, Cursor and other stdio MCP clients | To the client process on your computer. No server or Cloudflare account is needed. |
 | **[ForeverLink Cloud](https://mcp.wowforeverlink.com)** | ChatGPT, Claude, Gemini, Grok, Perplexity, Le Chat and other remote MCP clients | To ForeverLink’s hosted Worker in a separate account store for each player. Approve on the computer where you play, or connect using your Armory character alone. |
@@ -166,9 +166,11 @@ Tell ChatGPT or Claude your character's name and surname, and ForeverLink reads 
 
 The Armory lists a character from level 10, and only after it logs out. It has no bags, bank, quests, auctions, currencies or live state, so the addon stays the fuller source. Where the addon has sent a section, its data wins. Armory values carry `source: "armory"` and the Armory's `as_of`. ForeverLink reads the page only when you ask, at most once every 30 minutes per account.
 
-On ForeverLink Cloud you can connect with the Armory alone. In ChatGPT, open [ForeverLink in the plugin directory](https://chatgpt.com/plugins/plugin_asdk_app_6b19c25d84688191a7457cb7cdf257aa) and choose **Connect**. When the sign-in page opens, choose **No addon? Use your Armory character**, type the name and surname, pick US or EU, check the character it found and allow read access. That account holds just this character and is deleted after 90 days without use. To add the addon later, install the helper, connect again, and approve on the computer where you play. The companion brings its own account, so link the Armory character there too.
+On ForeverLink Cloud you can connect with the Armory alone. In ChatGPT, open [ForeverLink in the plugin directory](https://chatgpt.com/plugins/plugin_asdk_app_6b19c25d84688191a7457cb7cdf257aa) and choose **Connect**. When the sign-in page opens, choose **No addon? Use your Armory character**, type the name and surname, pick US or EU, check the character it found and allow read access. That account holds just this character and is deleted after 90 days without use. To add the addon later, install the desktop app, connect again, and approve on the computer where you play. The desktop app brings its own account, so link the Armory character there too.
 
 ## Developers and self-hosting
+
+In the source, the desktop app is the `companion/` folder. Its setup window and Mac app are built from `installer/`.
 
 Paste the [setup prompt](docs/SETUP_PROMPT.md) into Claude Code, Codex, or Gemini CLI to set up from source. On Windows, you can also double-click `Setup-ForeverLink.cmd`. For Claude Code, Codex, Cursor and other agents, `npx skills add hubeiqiao/foreverlink` installs the ForeverLink skill.
 
@@ -181,7 +183,7 @@ Follow https://github.com/hubeiqiao/foreverlink/blob/main/docs/SETUP_PROMPT.md t
 **Your own Cloudflare account**
 
 ```text
-Follow https://github.com/hubeiqiao/foreverlink/blob/main/docs/SETUP_PROMPT.md to connect my WoW Forever character to ChatGPT on my own Cloudflare account. Clone the repo, find the game, install the addon and companion, then get my approval to deploy my Worker and upload my data before setting up autostart. Walk me through adding the custom OAuth connector in ChatGPT, authorizing it and testing a tool call.
+Follow https://github.com/hubeiqiao/foreverlink/blob/main/docs/SETUP_PROMPT.md to connect my WoW Forever character to ChatGPT on my own Cloudflare account. Clone the repo, find the game, install the addon and the desktop app from source, then get my approval to deploy my Worker and upload my data before setting up autostart. Walk me through adding the custom OAuth connector in ChatGPT, authorizing it and testing a tool call.
 ```
 
 ### Fallback: manual pairing codes
@@ -195,23 +197,23 @@ Clone the repository or download and extract its source archive. Open a terminal
 1. Install Node.js 22.12+ and Python 3.10+. Run `npm ci` here. Python needs no packages for the basic path. See [ADDONS.md](docs/ADDONS.md) for optional data sources, CBOR support and LuaJIT.
 2. Find the `_forever_` directory under your World of Warcraft installation. Install the addon from [CurseForge](https://www.curseforge.com/wow/addons/foreverlink) (Forever flavor) or [Wago](https://addons.wago.io/addons/foreverlink), or copy this repo’s `addon/ForeverLink` directory into `_forever_/Interface/AddOns` so that the new directory contains `ForeverLink.toc`. Restart the game if you added the addon while it was open. Enable the ForeverLink addon, log into the intended character, run `/reload` and wait for the loading screen to finish.
 3. Keep the default local configuration or copy `examples/forever.config.example.json` to `forever.config.json` and set what you need. To point at a custom install, set `FOREVER_WOW_DIR` or `wow_dir` to the game root or its `_forever_` folder. Run the capture and health check below. Use `python` on Windows if that is the Python 3.10+ command there.
-4. Add the server to your [MCP client](#local-client-setup). The client starts the companion and stdio server with a single command. Use `python3 companion/launch_agent.py --install` to keep capturing while your MCP client is closed. Run the installer with the same Python environment you want the companion to use. Run it without arguments to preview the launchd plist, Task Scheduler XML or systemd user unit. Use `--uninstall` to remove it.
+4. Add the server to your [MCP client](#local-client-setup). The client starts the desktop app and stdio server with a single command. Use `python3 companion/launch_agent.py --install` to keep capturing while your MCP client is closed. Run the installer with the same Python environment you want the desktop app to use. Run it without arguments to preview the launchd plist, Task Scheduler XML or systemd user unit. Use `--uninstall` to remove it.
 
 ```sh
 python3 companion/companion.py --local --once
 npm run health
 ```
 
-Health checks the character snapshot, companion heartbeat, and latest owner capture. A valid snapshot and recent heartbeat pass with `game: closed` and `capture: stale` when the game is closed. Log in and run `/reload` to refresh the capture. Missing or unresolved snapshots, missing or stale heartbeats, and missing captures fail. Stale captures also fail while the game is running or its status is unknown. `npm run local` starts both processes in the foreground for manual stdio use. Stop it with Ctrl-C. MCP clients should launch Node directly so that the npm banner stays out of the protocol stream.
+Health checks the character snapshot, desktop app heartbeat, and latest owner capture. A valid snapshot and recent heartbeat pass with `game: closed` and `capture: stale` when the game is closed. Log in and run `/reload` to refresh the capture. Missing or unresolved snapshots, missing or stale heartbeats, and missing captures fail. Stale captures also fail while the game is running or its status is unknown. `npm run local` starts both processes in the foreground for manual stdio use. Stop it with Ctrl-C. MCP clients should launch Node directly so that the npm banner stays out of the protocol stream.
 
 <details>
 <summary><b>Autostart logs, settings and character discovery</b></summary>
 
-Autostart uses the Python executable’s directory and standard OS command directories. On macOS it also includes `/opt/homebrew/bin` when present. Companion stderr goes to `~/Library/Logs/forever-mcp/companion.log` on macOS, `%LOCALAPPDATA%\forever-mcp\companion.log` on Windows, and `$XDG_STATE_HOME/forever-mcp/companion.log` on Linux (defaulting to `~/.local/state`).
+Autostart uses the Python executable’s directory and standard OS command directories. On macOS it also includes `/opt/homebrew/bin` when present. Desktop app stderr goes to `~/Library/Logs/forever-mcp/companion.log` on macOS, `%LOCALAPPDATA%\forever-mcp\companion.log` on Windows, and `$XDG_STATE_HOME/forever-mcp/companion.log` on Linux (defaulting to `~/.local/state`).
 
-The companion checks the standard macOS and Windows World of Warcraft install directories and common Linux Wine/Lutris prefixes. When the game is installed elsewhere, an explicit path takes priority. `FOREVER_WOW_DIR` wins over `wow_dir`. Relative paths in the private config resolve beside that file. In client configs, use an absolute Node path and set `python` to the absolute Python executable if the client cannot find it.
+The desktop app checks the standard macOS and Windows World of Warcraft install directories and common Linux Wine/Lutris prefixes. When the game is installed elsewhere, an explicit path takes priority. `FOREVER_WOW_DIR` wins over `wow_dir`. Relative paths in the private config resolve beside that file. In client configs, use an absolute Node path and set `python` to the absolute Python executable if the client cannot find it.
 
-The companion selects one account and character when it starts. It ranks the latest player save from the ForeverLink addon, per-character save timestamps and available bag data. If it cannot decide, set `account` to the account directory basename under `WTF/Account`, and set `character.name` and `character.realm` to the in-game values. To switch characters, save the desired character and restart the companion, or change the explicit settings and restart. The game region comes from the client API when available. You can set `region` explicitly if it is missing or incorrect. To maintain separate character histories, use separate state directories.
+The desktop app selects one account and character when it starts. It ranks the latest player save from the ForeverLink addon, per-character save timestamps and available bag data. If it cannot decide, set `account` to the account directory basename under `WTF/Account`, and set `character.name` and `character.realm` to the in-game values. To switch characters, save the desired character and restart the desktop app, or change the explicit settings and restart. The game region comes from the client API when available. You can set `region` explicitly if it is missing or incorrect. To maintain separate character histories, use separate state directories.
 
 </details>
 
@@ -254,7 +256,7 @@ args = ["/absolute/path/to/forever/server/local-mcp.mjs"]
 
 Alternatively, run `codex mcp add forever -- "/absolute/path/to/node" "/absolute/path/to/forever/server/local-mcp.mjs"`. Then check `codex mcp list`. [Codex MCP docs](https://developers.openai.com/codex/mcp)
 
-In any client, ask it to call `character` with `view: "sources"` and report the sources it found. If you installed autostart, the stdio server can read its state without launching a second companion. Add `--no-companion` to the server arguments to do this explicitly.
+In any client, ask it to call `character` with `view: "sources"` and report the sources it found. If you installed autostart, the stdio server can read its state without launching a second desktop app. Add `--no-companion` to the server arguments to do this explicitly.
 
 ### Other MCP apps
 
@@ -287,34 +289,34 @@ The [Forever content registry](data/forever_content.json) tracks sources, verifi
 <details>
 <summary><b>Official news feed</b></summary>
 
-Ask for `journal` → `news` to see linked changes relevant to your character. Pass `since` as `YYYY-MM-DD` to change the default seven-day window. Gear upgrades, loadout, raid readiness, and character sources include up to three recent relevant posts. The companion and the Worker use public Blizzard forum JSON and cache short excerpts for up to 60 days. A missing feed can leave only the dated seed or no matching changes.
+Ask for `journal` → `news` to see linked changes relevant to your character. Pass `since` as `YYYY-MM-DD` to change the default seven-day window. Gear upgrades, loadout, raid readiness, and character sources include up to three recent relevant posts. The desktop app and the Worker use public Blizzard forum JSON and cache short excerpts for up to 60 days. A missing feed can leave only the dated seed or no matching changes.
 
-The local news refresh runs while the companion is active and Node is available. Set `official_news: false` in your private config for offline capture, or set `news_node` to your Node 22 executable if autostart cannot find it. Existing Workers can enable refresh by copying the `[triggers]` section from [examples/wrangler.example.toml](examples/wrangler.example.toml) into their Wrangler config on their next deploy. To review possible registry updates from a local cache, run `node tools/suggest_content_updates.mjs`. Pass the cache path if you use a custom state directory. The script prints suggestions for human review.
+The local news refresh runs while the desktop app is active and Node is available. Set `official_news: false` in your private config for offline capture, or set `news_node` to your Node 22 executable if autostart cannot find it. Existing Workers can enable refresh by copying the `[triggers]` section from [examples/wrangler.example.toml](examples/wrangler.example.toml) into their Wrangler config on their next deploy. To review possible registry updates from a local cache, run `node tools/suggest_content_updates.mjs`. Pass the cache path if you use a custom state directory. The script prints suggestions for human review.
 
 </details>
 
 ## Privacy and limits
 
-- The companion selects one character’s records locally. Other characters’ personal captures and unrelated combat events are filtered. Raw game logs, raw SavedVariables, player GUIDs and macro bodies stay on the computer. Public AH observations and de-identified Auctionator posting summaries can be account-wide. Trade partners and mailbox senders are excluded from the exported ledger. The mailbox read never keeps letter text, subjects or other players' names. For boss encounters in a party or raid outside China, ForeverLink keeps the names and combat numbers of members of your own group, in your account only, for 14 days. They are never public and never include players outside your group.
+- The desktop app selects one character’s records locally. Other characters’ personal captures and unrelated combat events are filtered. Raw game logs, raw SavedVariables, player GUIDs and macro bodies stay on the computer. Public AH observations and de-identified Auctionator posting summaries can be account-wide. Trade partners and mailbox senders are excluded from the exported ledger. The mailbox read never keeps letter text, subjects or other players' names. For boss encounters in a party or raid outside China, ForeverLink keeps the names and combat numbers of members of your own group, in your account only, for 14 days. They are never public and never include players outside your group.
 - In local mode, game files and captures stay on your computer. The optional news requests use public Blizzard forum URLs and send no player data. The stdio client receives tool results, and it may send those results to the model provider you configured.
-- Hosted data is stored on ForeverLink Cloud (Cloudflare). Established companion-backed accounts expire after 90 days without an upload. For established Armory-only accounts, successful tool calls extend the 90-day retention window. See [Support](https://mcp.wowforeverlink.com/support) for the account deletion steps. [Privacy](https://mcp.wowforeverlink.com/privacy) · [Terms](https://mcp.wowforeverlink.com/terms)
-- In Cloudflare mode, the companion uploads normalized snapshots, live observations, bounded history and parsed addon lookup data to your Worker. Its OAuth endpoints are public, and character tools require authenticated read access. To disconnect, remove the ChatGPT connection and stop the companion. Delete the Worker’s storage and OAuth KV if you want to erase the remote data.
+- Hosted data is stored on ForeverLink Cloud (Cloudflare). Established accounts created by the desktop app expire after 90 days without an upload. For established Armory-only accounts, successful tool calls extend the 90-day retention window. See [Support](https://mcp.wowforeverlink.com/support) for the account deletion steps. [Privacy](https://mcp.wowforeverlink.com/privacy) · [Terms](https://mcp.wowforeverlink.com/terms)
+- In Cloudflare mode, the desktop app uploads normalized snapshots, live observations, bounded history and parsed addon lookup data to your Worker. Its OAuth endpoints are public, and character tools require authenticated read access. To disconnect, remove the ChatGPT connection and stop the desktop app. Delete the Worker’s storage and OAuth KV if you want to erase the remote data.
 - Once a day a Worker (self-hosted or ForeverLink Cloud) downloads TradeSkillMaster's public US and EU region price files. The download sends no player data.
 - When you link an Armory character, the server requests that one character's public Armory page from worldofwarcraft.blizzard.com and keeps the link and a compact summary with your other data. It never lists or searches other characters.
-- SavedVariables flush on `/reload`, logout or game exit. The companion checks for saved changes every five minutes. Live updates from the ForeverLink addon typically arrive within seconds, including captures after loading screens. ForeverLink Cloud requests fresh live data when your assistant asks. If the live connection is unavailable, it uses the last upload while the helper sends changed data at the interval set by the service. An addon event, open profession window, full auction scan or logged encounter may be needed before a field becomes available. Stats and collections depend on the game API.
-- Listing prices are observations, sale proceeds come from attributable outcomes, and a partial capture may leave fields unknown. Loadout rotation guidance currently covers Hunters. The addon and companion read game data and do not issue gameplay actions.
+- SavedVariables flush on `/reload`, logout or game exit. The desktop app checks for saved changes every five minutes. Live updates from the ForeverLink addon typically arrive within seconds, including captures after loading screens. ForeverLink Cloud requests fresh live data when your assistant asks. If the live connection is unavailable, it uses the last upload while the desktop app sends changed data at the interval set by the service. An addon event, open profession window, full auction scan or logged encounter may be needed before a field becomes available. Stats and collections depend on the game API.
+- Listing prices are observations, sale proceeds come from attributable outcomes, and a partial capture may leave fields unknown. Loadout rotation guidance currently covers Hunters. The addon and desktop app read game data and do not issue gameplay actions.
 
 ## Blizzard policies
 
 World of Warcraft is a trademark of Blizzard Entertainment, Inc.
 
 - The ForeverLink addon uses the game’s addon API. It is free, its source is readable, and it has no ads or donation requests, as the [UI Add-On Development Policy](https://us.forums.blizzard.com/en/wow/t/ui-add-on-development-policy/24534) requires. It writes records to the client’s local log with `C_Log`. The `whisper` sink, which would send chat traffic to the server, stays off unless you enable it.
-- The companion reads WoW logs, addon SavedVariables and installed addon data catalogs. It updates the addon's `Helper.lua` installation marker. It never reads game memory, injects code, sends keystrokes, moves your character, trades or posts auctions.
+- The desktop app reads WoW logs, addon SavedVariables and installed addon data catalogs. It updates the addon's `Helper.lua` installation marker. It never reads game memory, injects code, sends keystrokes, moves your character, trades or posts auctions.
 - Price answers can include your in-game scan results and TradeSkillMaster regional reference prices. When you open the auction house, the ForeverLink addon requests your own listings once. It never searches the market.
 
 Blizzard’s [End User License Agreement](https://www.blizzard.com/en-us/legal/08b946df-660a-40e4-a072-1fbde65173b1/blizzard-end-user-license-agreement) restricts unauthorized software that reads or collects platform data. Review the rules of the service you play on before using ForeverLink. Blizzard can change or remove the addon APIs this project relies on.
 
-Blizzard has not expressly approved companion apps that read game files. Its [Termination of Service Agreement](https://www.blizzard.com/en-gb/legal/b8a1574a-8137-44ad-acf0-11c92e90b26f/null) prohibits third-party software that “intercepts, "mines", or otherwise collects information from or through any Games.” We read that clause as aimed at tools that read memory or network traffic, and ForeverLink reads neither. It does not name log readers, and Blizzard decides how it applies. Use ForeverLink at your own risk. If Blizzard asks tools like this to stop, the project will comply.
+Blizzard has not expressly approved desktop apps that read game files. Its [Termination of Service Agreement](https://www.blizzard.com/en-gb/legal/b8a1574a-8137-44ad-acf0-11c92e90b26f/null) prohibits third-party software that “intercepts, "mines", or otherwise collects information from or through any Games.” We read that clause as aimed at tools that read memory or network traffic, and ForeverLink reads neither. It does not name log readers, and Blizzard decides how it applies. Use ForeverLink at your own risk. If Blizzard asks tools like this to stop, the project will comply.
 
 The operator in China published a [notice on December 23, 2026](https://ds.163.com/feed/6b2b7f2587dbcb2cef22f10a/) about accounts it suspended for running third-party apps that transmit or store data during play, and for uploading logs with other players’ data. It named no app. ForeverLink transmits game data and has no authorization from the operator. For characters in the China region it stores no other players’ combat data.
 
@@ -324,7 +326,7 @@ The operator in China published a [notice on December 23, 2026](https://ds.163.c
 
 **My AI says it isn't connected, or asks me to `/reload` for prices.** It may be reading old saved files instead of ForeverLink. Those change only on `/reload`, logout or exit. In your AI app, open ForeverLink and choose **Connect** or **Authenticate**, then **Approve on this computer**. If the app refuses ForeverLink, [open an issue](https://github.com/hubeiqiao/foreverlink/issues) with its name.
 
-**Windows warns about the installer. Why?** `ForeverLinkSetup.exe` is not digitally signed, so SmartScreen or an antivirus can flag it. Download it only from wowforeverlink.com or this repository. You can [check the file](docs/WINDOWS.md#verify-the-download-optional), read [what to do if Windows removed it](docs/WINDOWS.md#if-windows-removed-the-helper), or start with [the Armory, with nothing to install](#without-the-addon-the-armory).
+**Windows warns about the installer. Why?** `ForeverLinkSetup.exe` is not digitally signed, so SmartScreen or an antivirus can flag it. Download it only from wowforeverlink.com or this repository. You can [check the file](docs/WINDOWS.md#verify-the-download-optional), read [what to do if Windows blocked it](docs/WINDOWS.md#if-windows-blocks-the-installer), or start with [the Armory, with nothing to install](#without-the-addon-the-armory).
 
 **Can I use this with no other addons?** Yes. The ForeverLink addon provides live character data and a small saved fallback. Additional addons unlock richer quest, inventory, economy and preparation views. [Supported addons](docs/ADDONS.md)
 
@@ -339,7 +341,7 @@ The operator in China published a [notice on December 23, 2026](https://ds.163.c
 <details>
 <summary><b>Developer troubleshooting</b></summary>
 
-**The companion is stuck on macOS or Linux.** Run `kill -USR1 <companion-pid>` to append Python stacks for all threads to `companion-stacks.log` beside `companion.log`.
+**The desktop app is stuck on macOS or Linux.** Run `kill -USR1 <companion-pid>` to append Python stacks for all threads to `companion-stacks.log` beside `companion.log`.
 
 **Wrangler warns about missing OAuth scopes.** Run `npx wrangler whoami --json` and check `loggedIn`. A warning can appear while you are still signed in. If `loggedIn` is false, or deployment fails because it needs a scope you have not granted, run `npx wrangler login` and approve the requested Cloudflare permissions before retrying.
 
@@ -347,7 +349,7 @@ The operator in China published a [notice on December 23, 2026](https://ds.163.c
 
 **Remove a test Worker and its ChatGPT connector.**
 
-1. Stop the test companion. If you installed its autostart job, use `python3 companion/launch_agent.py --uninstall` from that checkout.
+1. Stop the test desktop app. If you installed its autostart job, use `python3 companion/launch_agent.py --uninstall` from that checkout.
 2. In ChatGPT, open Settings → Plugins or Apps, select the test connector, and choose Disconnect. Remove or uninstall its custom app entry if it is still listed. For a managed workspace app, an admin can remove it from the workspace’s plugin settings. [ChatGPT connection settings](https://help.openai.com/en/articles/20001494-connecting-and-managing-app-accounts-in-chatgpt)
 3. Confirm the Worker name in the test checkout’s `wrangler.toml`. Run `npx wrangler delete --config wrangler.toml --dry-run` to preview, then remove `--dry-run` when you are ready to delete that Worker and its Durable Object data. In the Cloudflare dashboard, check Workers KV for the test OAuth namespace and delete it if it remains and is dedicated to this Worker. [Wrangler Worker deletion](https://developers.cloudflare.com/workers/wrangler/commands/workers/#delete)
 

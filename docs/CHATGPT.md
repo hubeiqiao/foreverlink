@@ -4,13 +4,13 @@ English | [简体中文](CHATGPT.zh-CN.md)
 
 ForeverLink is listed in the ChatGPT plugin directory. Plugin access depends on your ChatGPT plan, workspace and region. ForeverLink Cloud setup requires no Node.js or Python.
 
-**Why a separate client?** WoW addons can’t go online. The game writes what the addon records to files on your computer, and the open-source ForeverLink client (the helper) reads them and passes on what your AI needs. You don’t have to use ForeverLink Cloud: host everything yourself in [your own Cloudflare account](../README.md#self-hosted-cloudflare-setup), where the free plan is enough, or keep it [on your computer](../README.md#local-client-setup).
+**Why a desktop app?** WoW addons can’t go online. The game writes what the addon records to files on your computer, and the open-source ForeverLink desktop app reads them and passes on what your AI needs. Open it from your desktop to see your characters, when each kind of data last reached ForeverLink Cloud, which AI apps are connected, useful addons and help. You don’t have to use ForeverLink Cloud: host everything yourself in [your own Cloudflare account](../README.md#self-hosted-cloudflare-setup), where the free plan is enough, or keep it [on your computer](../README.md#local-client-setup).
 
 ## ForeverLink Cloud (easiest)
 
 ForeverLink Cloud is run by the ForeverLink author. Your character data is stored on the author’s Cloudflare server, not in your own account, so you don’t need a Cloudflare account. [Privacy](https://mcp.wowforeverlink.com/privacy)
 
-1. Get the helper from [wowforeverlink.com](https://wowforeverlink.com). On Windows, download and double-click [ForeverLinkSetup.exe](https://wowforeverlink.com/download/windows). On Mac, follow [wowforeverlink.com/go](https://wowforeverlink.com/go). If the page offers the command, paste `curl -fsSL https://wowforeverlink.com/mac | bash` into Terminal and press Return.
+1. Get the desktop app from [wowforeverlink.com](https://wowforeverlink.com). On Windows, download and double-click [ForeverLinkSetup.exe](https://wowforeverlink.com/download/windows). On Mac, use the [Mac download page](https://wowforeverlink.com/download/mac/start), drag **ForeverLink** to **Applications** and open it from there.
 2. If WoW was open during setup, fully quit and reopen it. Log in to the character you want to connect and type `/reload` to save it.
 3. [Add ForeverLink to ChatGPT](#add-foreverlink-to-chatgpt) and click **Connect**.
 4. On the ForeverLink consent page, click **Approve on this computer**. In the local ForeverLink page, check your character and WoW account folder, then click **Allow and connect**. You return to ChatGPT automatically.
@@ -68,7 +68,7 @@ In a new chat, type `@` and pick ForeverLink, then ask:
 
 > Which data sources can you see for my character?
 
-Confirm ChatGPT calls `character` with `view: "sources"` and reports a recent timestamp for the live addon feed. If it says the feed is offline, check that the helper is running and the game has written data since your last `/reload`.
+Confirm ChatGPT calls `character` with `view: "sources"` and reports a recent timestamp for the live addon feed. If it says the feed is offline, check that the desktop app is running and the game has written data since your last `/reload`.
 
 ## Ask real questions
 
@@ -92,4 +92,4 @@ In ChatGPT, open **Settings** → **Plugins** → **ForeverLink**:
 
 - **App name** and **App description** change what you see in the `@` list.
 - **Refresh tools** reloads the tools from your connector.
-- **Uninstall** disconnects ChatGPT. To erase hosted data, follow the Windows or macOS commands on the [support page](https://mcp.wowforeverlink.com/support). For a source install, run `python3 companion/companion.py --delete-cloud-account`. For self-hosted data, delete the Worker, its Durable Object and its OAuth KV namespace in Cloudflare. [Troubleshooting](../README.md#faq)
+- **Uninstall** disconnects ChatGPT. To erase hosted data, open **ForeverLink** on your computer and choose **Help → Delete cloud account**. Other installs are on the [support page](https://mcp.wowforeverlink.com/support). For a source install, run `python3 companion/companion.py --delete-cloud-account`. For self-hosted data, delete the Worker, its Durable Object and its OAuth KV namespace in Cloudflare. [Troubleshooting](../README.md#faq)

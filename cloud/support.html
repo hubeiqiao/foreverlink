@@ -9,7 +9,7 @@
   <p><a href="/zh/support" hreflang="zh-CN" lang="zh-CN">简体中文</a></p>
   <h2>Connect an assistant</h2>
   <ol>
-    <li>Install the ForeverLink client from <a href="https://wowforeverlink.com">wowforeverlink.com</a>. On Windows, download and double-click <a href="https://wowforeverlink.com/download/windows">ForeverLinkSetup.exe</a>. On Mac, follow <a href="https://wowforeverlink.com/go">wowforeverlink.com/go</a>. If the page offers the command, paste <code>curl -fsSL https://wowforeverlink.com/mac | bash</code> into Terminal and press Return.</li>
+    <li>Install the ForeverLink desktop app from <a href="https://wowforeverlink.com">wowforeverlink.com</a>. On Windows, download and double-click <a href="https://wowforeverlink.com/download/windows">ForeverLinkSetup.exe</a>. On Mac, use the <a href="https://wowforeverlink.com/download/mac/start">Mac download page</a>, drag <strong>ForeverLink</strong> to <strong>Applications</strong> and open it from there.</li>
     <li>If WoW was open during setup, fully quit and reopen it. Log in to the character you want to connect and type <code>/reload</code> to save it.</li>
     <li>In ChatGPT, open <a href="https://chatgpt.com/plugins/plugin_asdk_app_6b19c25d84688191a7457cb7cdf257aa">ForeverLink in the plugin library</a> and click <strong>Connect</strong>. Plugin access depends on your ChatGPT plan and region. In other compatible apps, add <code>{{origin}}/mcp</code> as a server with OAuth. In Claude, you can also upload <a href="https://wowforeverlink.com/download/plugin">ForeverLink-plugin.zip</a> and click <strong>Connect</strong>.</li>
     <li>On the ForeverLink consent page, click <strong>Approve on this computer</strong>. In the local ForeverLink page, check your character and WoW account folder, then click <strong>Allow and connect</strong>. You return to your AI app automatically.</li>
@@ -18,7 +18,7 @@
   <p>Type <code>/flk guide</code> in WoW to reopen the picture guide.</p>
   <p>For Armory only, choose <strong>No addon? Use your Armory character</strong>. Confirm your character, save your deletion receipt privately, then continue to your assistant. The Armory provides public profile data after logout.</p>
   <h2>Delete your data</h2>
-  <p>For Armory only, submit the receipt from enrollment on the <a href="/manage">account deletion page</a>. If you installed the ForeverLink client, keep its configuration and run the command for your installation.</p>
+  <p>For Armory only, submit the receipt from enrollment on the <a href="/manage">account deletion page</a>. If you use the ForeverLink desktop app, open it, choose <strong>Help</strong> → <strong>Delete cloud account</strong> and confirm. Do this before you remove the app. Versions before 0.4.84 and source installs use these commands:</p>
   <ul>
     <li>Windows PowerShell <code>&amp; "$env:LOCALAPPDATA\ForeverLink\ForeverLink.exe" --companion --delete-cloud-account</code></li>
     <li>macOS Terminal <code>"$HOME/Library/Application Support/ForeverLink/ForeverLink" --companion --delete-cloud-account</code></li>
