@@ -146,7 +146,7 @@ export function crossHouseFlips({items, quotes, assess, facts, cash, regionPerDa
         continue
       }
       if (units < row.unitsToBuy) Object.assign(row, candidate.size(units))
-      batch?.fund(batch.trade({...row, units: row.unitsToBuy, deposit: row.depositCopper, kind: 'flip'}), row.daysToSell, row.shareBasis)
+      batch?.fund(batch.trade({...row, units: row.unitsToBuy, deposit: row.depositCopper, kind: 'flip'}), row.daysToSell, row.shareBasis, row.profitTotal)
       remaining -= row.unitsToBuy * each
       if (grouped) consumableGold -= row.unitsToBuy * row.buyPrice
     }

@@ -309,7 +309,7 @@ export function capitalPlan(ctx, current, makes, cartFor) {
       materials: materialsToBuy.map(({name, ...line}) => {
         const p = line.source === 'auction' && current.inputs[line.item]
         return p ? {...line, src: p.source, as_of: p.seen} : line
-      }), ...(fromStock.length && {fromStock: fromStock.map(({item, quantity}) => ({item, quantity}))})}, entry.daysToSell, liquidity.shareBasis)
+      }), ...(fromStock.length && {fromStock: fromStock.map(({item, quantity}) => ({item, quantity}))})}, entry.daysToSell, liquidity.shareBasis, expectedProfitCopper)
     allocated.add(route)
     inventoryApplied.add(item)
     claimed.add(group)

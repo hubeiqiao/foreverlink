@@ -134,7 +134,7 @@ export function slowLotScreen({now, own, quotes, facts, name, category, referenc
       stopLossCopper += r.stopLoss
       daily += r.daily
       batch?.limit('slow')
-      batch?.fund(r.scenario, r.daysToSell, r.salesBasis !== 'own_sales')
+      batch?.fund(r.scenario, r.daysToSell, r.salesBasis !== 'own_sales', r.profitTotal)
       rows.push([r.item, [...(name(r.item) || String(r.item))].slice(0, 40).join(''), r.buyHouse, r.sellHouse, r.buyPrice,
         r.units, r.cash, r.sellAt, r.profitTotal, r.daysToSell, r.stopAt, r.stopLoss, r.lostDeposits, r.salesPerDay,
         r.salesBasis, r.sold, r.priceDays, r.recheck ? 'recheck_price' : 'passes'])
