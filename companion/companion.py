@@ -113,7 +113,7 @@ def main():
             if args.open_only:
                 return pair_page.open_page(args.config, wait=20, serve=False)
             from launch_agent import start_helper
-            started = getattr(sys, 'frozen', False) and not pair_page.launch_url(args.config, pair_page.PORT) and start_helper()
+            started = getattr(sys, 'frozen', False) and not pair_page.launch_url(args.config, pair_page.PORT) and start_helper(args.config)
             return pair_page.open_page(args.config, wait=20 if started else 3)
         try:
             made = pair_page.create_shortcut(args.config, executable=sys.executable if getattr(sys, "frozen", False) else None)
@@ -314,10 +314,7 @@ def run(args):
             busy()
             return 0
         if sys.platform == 'win32' and getattr(sys, 'frozen', False) and not args.once:
-            from launch_agent import log_file, repair_windows_task
-
             threading.Thread(target=clear_old_bundles, args=(sys._MEIPASS,), daemon=True, name='old-bundles').start()
-            repair_windows_task(sys.executable, args.config, args.autostart_log or log_file('win32', Path.home()))
         register_stack_dump(stack)
         if config.cloud and not args.once:
             from pair_page import serve_in_background

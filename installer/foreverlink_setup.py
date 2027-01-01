@@ -93,6 +93,7 @@ TEXT = {
         'restart_wow': pair_page.TEXT['en']['restart_wow'],
         'folder': 'Choose your World of Warcraft or _forever_ folder',
         'game_error': 'No valid game folder selected. In Battle.net, choose Show in Explorer and run setup again.',
+        'disappeared': 'ForeverLink is no longer on this computer. Your security software may have removed it, so nothing is syncing. Look for ForeverLink in Windows Security → Virus & threat protection → Protection history, or in your antivirus program. Then send the name of the warning to support@wowforeverlink.com. Your settings and cloud data are still there.',
         'shortcut_error': 'Desktop shortcut unavailable. Setup continues; run ForeverLink Setup again later to add ForeverLink.',
         'guide_error': 'ForeverLink could not open. Wait a moment, then use the ForeverLink shortcut.',
         'unsupported': 'Run ForeverLinkSetup.exe on Windows to install. Use --dry-run to preview from source.',
@@ -126,6 +127,7 @@ TEXT = {
         'restart_wow': pair_page.TEXT['zh']['restart_wow'],
         'folder': '请选择 World of Warcraft 或 _forever_ 文件夹',
         'game_error': '未选择有效的游戏目录。请在战网中选择「在资源管理器中显示」，然后重新安装。',
+        'disappeared': 'ForeverLink 已经不在这台电脑上了，可能是被安全软件删除的，所以现在不会同步。请打开「Windows 安全中心 → 病毒和威胁防护 → 保护历史记录」，或你的杀毒软件，查看有没有 ForeverLink 的记录，再把警告名称发到 support@wowforeverlink.com。你的设置和云端数据都还在。',
         'shortcut_error': '无法创建桌面快捷方式，安装继续。之后重新运行 ForeverLink 安装程序即可补上 ForeverLink。',
         'guide_error': '无法打开设置页面。请稍等片刻，再打开桌面上的 ForeverLink。',
         'unsupported': '请在 Windows 中运行 ForeverLinkSetup.exe。源码可通过 --dry-run 预览。',
@@ -645,14 +647,23 @@ def task_call(action, *args, allowed=(0,)):
     return launch_agent.windows_task_call(launch_agent.WINDOWS_TASK, action, *args, allowed=allowed)
 
 
+task_paused = False  # Setup switched the sign-in task off and has to switch it on again.
+
+
 def restart_helper():
+    global task_paused
+    if task_paused:
+        launch_agent.resume_windows_task(task_call, permanent_home())
+        task_paused = False
     # A missing or disabled task must not hide the failure that setup is about to report.
     with suppress(launch_agent.InstallError):
         task_call('/Run')
 
 
 def stop_helper(recovery):
+    global task_paused
     recovery.callback(restart_helper)  # Before stopping, so that a stop that fails halfway is undone too.
+    task_paused = launch_agent.pause_windows_task(task_call, permanent_home()) or task_paused
     launch_agent.stop_windows_helper(task_call, installed_program())
 
 
@@ -806,9 +817,17 @@ def install_task(config, app=None):
         plist, domain = launch_agent.launchd_location()
         launch_agent.install_launchd(plist, launch_agent.launchd_plist(args, log), domain)
         return
-    xml = launch_agent.windows_task(args, log, processes.windows_sid(), install=True, elevated=processes.elevated())
+    global task_paused
+    xml = launch_agent.windows_task(args, log, processes.windows_sid(), elevated=processes.elevated())
     # Registration calls schtasks /Run, starting the companion outside the setup console.
-    launch_agent.install_windows_task(launch_agent.WINDOWS_TASK, xml, installed_program())
+    launch_agent.install_windows_task(launch_agent.WINDOWS_TASK, xml, installed_program(), paused=task_paused)
+    task_paused = False  # Only now. A failure on the way there still has to switch it on.
+    launch_agent.remove_old_launcher(config.parent)
+
+
+def app_disappeared():
+    """Security software can remove the program a moment after setup started it. Only Windows is known to do this."""
+    return sys.platform == 'win32' and not installed_program().is_file()
 
 
 def open_guide(config, destination):
@@ -846,7 +865,9 @@ def unlink_startup():
 def register_uninstall(home):
     import winreg
     script = home / 'ForeverLink-remove.js'
-    launch_agent.replace_job_file(script, (PAYLOAD / 'installer/ForeverLink-remove.js').read_bytes())
+    contents = (PAYLOAD / 'installer/ForeverLink-remove.js').read_bytes()
+    if not script.is_file() or script.read_bytes() != contents:
+        launch_agent.replace_job_file(script, contents)
     version = json.loads((PAYLOAD / 'data/helper-release.json').read_text(encoding='utf-8'))['version']
     values = {
         'DisplayName': ADDON, 'Publisher': ADDON, 'DisplayVersion': version,
@@ -998,7 +1019,7 @@ def remove_install(game, *, remove_addon, remove_data):
                     if not addon_version(addons.child(check, ADDON, ADDON)):
                         raise PermissionError
                 remove_tree(addons, ADDON)
-        for name in ('ForeverLink-start.js', 'pair-shortcut.sha256'):
+        for name in (launch_agent.OLD_LAUNCHER, 'pair-shortcut.sha256'):
             (home / name).unlink(missing_ok=True)
         for name in ('addon', 'examples', 'data', 'native-update'):
             with suppress(FileNotFoundError):
@@ -1220,8 +1241,7 @@ def run_setup(game_option, dry_run, uninstall, t, *, choose=False, addon_only=Fa
                     previous = previous_job_config()
             show('task')
             if sys.platform == 'win32' and (progress or getattr(sys, 'frozen', False)):
-                for name in ('ForeverLink-start.js', 'ForeverLink-remove.js'):
-                    save_replacement(home / name, cleanup, recovery)
+                save_replacement(home / 'ForeverLink-remove.js', cleanup, recovery)
                 register_uninstall(home)
             install_task(config, app)
             recovery.pop_all()
@@ -1245,6 +1265,8 @@ def run_setup(game_option, dry_run, uninstall, t, *, choose=False, addon_only=Fa
                     progress('shortcut_error')
                 return 0
             guide_status = open_guide(config, t['connect_url'])
+            if app_disappeared():
+                return fail(t['disappeared'])
             if guide_status:
                 return fail(t['guide_port_busy' if guide_status == pair_page.PORT_BUSY else 'guide_error'])
             print(t['done_linked' if kept else 'done'].format(restart=restart), flush=True)

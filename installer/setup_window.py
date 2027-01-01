@@ -42,6 +42,7 @@ COPY = {
     'update_title': ('Update ForeverLink', '更新 ForeverLink'),
     'update_what': ('This updates the addon and the desktop app. Your account, AI connections, settings and history stay.',
                     '将更新游戏插件和客户端。账号、AI 连接、设置和历史都会保留。'),
+    'gone': ('ForeverLink was removed', 'ForeverLink 被删除了'),
     'done': ('ForeverLink is ready', '装好了'), 'addon_done': ('Addon ready', '插件已就绪'),
     'restart': ('Quit WoW completely and reopen it to load the addon.', '请完全退出游戏后重新打开，以加载插件。'),
     'shortcut_error': ('To add the missing desktop shortcut, run setup again.', '请重新打开安装程序来补上桌面快捷方式。'),
@@ -66,6 +67,8 @@ COPY = {
                '此次修复请右键点击 ForeverLinkSetup.exe，选择“以管理员身份运行”。'),
     'running': ('End ForeverLink in Task Manager and try again.', '请在任务管理器中结束 ForeverLink 后重试。'),
     'open_error': ('Sign out of your computer and sign back in to restart ForeverLink.', '请退出电脑账号并重新登录，以重启 ForeverLink。'),
+    'disappeared': ('ForeverLink is no longer on this computer. Your security software may have removed it, so nothing is syncing. Look for ForeverLink in Windows Security → Virus & threat protection → Protection history, or in your antivirus program. Then send the name of the warning to support@wowforeverlink.com. Your settings and cloud data are still there.',
+                    'ForeverLink 已经不在这台电脑上了，可能是被安全软件删除的，所以现在不会同步。请打开「Windows 安全中心 → 病毒和威胁防护 → 保护历史记录」，或你的杀毒软件，查看有没有 ForeverLink 的记录，再把警告名称发到 support@wowforeverlink.com。你的设置和云端数据都还在。'),
     'delete_error': ('Keep your local data and contact support@wowforeverlink.com for help with cloud deletion.',
                      '请保留本地数据，联系 support@wowforeverlink.com 协助删除云端账号。'),
     'trash_app': ('Drag ForeverLink from Applications to the Trash to finish.', '请把 ForeverLink 从「应用程序」拖到废纸篓，即可完成卸载。'),
@@ -358,13 +361,26 @@ class Window:
             if not addon_only:
                 self.button(row, 'open', self.open, 'right').configure(default='active')
             self.button(row, 'close', self.close, 'right')
+            if not addon_only:
+                self.root.after(1000, watch)
+
+        def watch():
+            from tkinter import messagebox
+            if self.busy:
+                return
+            if self.api.app_disappeared():
+                self.status = 1
+                messagebox.showerror('ForeverLink', self.text['disappeared'], parent=self.root)
+                self.render()
+            else:
+                self.root.after(1000, watch)
 
         self.perform('game' if addon_only else 'home', run, done)
 
     def open(self):
         def run(_):
             if self.api.open_home():
-                raise self.api.SetupFailure('open_error')
+                raise self.api.SetupFailure('disappeared' if self.api.app_disappeared() else 'open_error')
         self.perform('opening', run, lambda _: self.close(), 'open_error')
 
     def delete(self):

@@ -34,7 +34,7 @@ Install ForeverLink and save your character on the other computer. Close WoW on 
 
 ## Startup and files
 
-**Forever MCP Companion** is the existing Task Scheduler name. Its author and description identify ForeverLink. Windows Script Host runs **ForeverLink-start.js** under your account and restarts the app after an exit. To pause startup, disable that task. To stop the app, end the task first, then end **ForeverLink** in Task Manager.
+**Forever MCP Companion** is the existing Task Scheduler name. Its author and description identify ForeverLink. It starts **ForeverLink.exe** under your account when you sign in. Every 10 minutes it starts the app again if it is not running. To stop the app and keep it stopped, disable that task first, then end **ForeverLink** in Task Manager. Opening **ForeverLink** from the desktop then runs it only until you sign out or end it. Running setup again turns the task back on. Setup removes **ForeverLink-start.js**, which older versions used.
 
 The app and its settings live in `%LOCALAPPDATA%\ForeverLink`. The log lives in `%LOCALAPPDATA%\forever-mcp`. The addon goes in `_forever_\Interface\AddOns\ForeverLink`. Setup keeps older copies in **ForeverLink Backups**, or **.ForeverLink Backups** inside a linked AddOns folder. Linking a shared AddOns folder means changes there also affect synced copies.
 
@@ -60,7 +60,7 @@ Open **Settings → Apps → Installed apps → ForeverLink → Uninstall**. If 
 
 如果没有这个按钮，或点击后打开了 [Windows 下载页](https://wowforeverlink.com/zh/download/windows/start)，请双击下载的 **ForeverLinkSetup.exe**，选择 **更新**。设置和 AI 连接会保留，插件也会一起更新。单独更新插件可打开 **CurseForge → World of Warcraft → Forever → ForeverLink → Update**。不点就不会更新。客户端和插件的版本可能不同。若提示旧客户端仍在运行，请在任务管理器中结束 **ForeverLink**。只有安装程序明确提示修复时，才需右键选择 **以管理员身份运行**。
 
-任务计划程序沿用 **Forever MCP Companion**，作者和说明标明 ForeverLink。它通过 Windows 脚本宿主在登录时启动客户端，退出后会重试。可禁用此任务来关闭登录启动。要停止运行，请先结束任务，再在任务管理器中结束 **ForeverLink**。客户端和设置位于 `%LOCALAPPDATA%\ForeverLink`，日志位于 `%LOCALAPPDATA%\forever-mcp`，插件位于 `_forever_\Interface\AddOns\ForeverLink`。如果使用共享插件目录，更改会同步到其他副本。
+任务计划程序沿用 **Forever MCP Companion**，作者和说明标明 ForeverLink。登录电脑时，它会以你的账号启动 **ForeverLink.exe**。之后每 10 分钟检查一次，客户端没在运行就再次启动。如果不想让它运行，请先禁用此任务，再在任务管理器中结束 **ForeverLink**。之后从桌面打开 **ForeverLink** 只会临时运行，注销或结束后不会自动启动。重新运行安装程序会再次启用任务。旧版使用的 **ForeverLink-start.js** 会由安装程序删除。客户端和设置位于 `%LOCALAPPDATA%\ForeverLink`，日志位于 `%LOCALAPPDATA%\forever-mcp`，插件位于 `_forever_\Interface\AddOns\ForeverLink`。如果使用共享插件目录，更改会同步到其他副本。
 
 卸载请打开 **设置 → 应用 → 已安装的应用 → ForeverLink → 卸载**。如需清除当前云端账号，请在移除本地设置之前选 **删除云端账号** 并单独确认。这会断开该账号的 AI 连接。只卸载客户端会保留云端数据。
 
