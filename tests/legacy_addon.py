@@ -35,6 +35,7 @@ RELEASES = {
     'v0.4.47': '1152d6f4d4cd6697dfddf67c9d2096ac187d3096',
     'v0.4.50': '63bbc17eedb6bab048e31b689ad5b5674a7bd9b5',
     'v0.4.67': '0a4b5ba9956a507aaf17f8caa3df8186ad2b464d',
+    'v0.4.84': 'a5863f77f6ab27f55be145c48c0caf995aeeab6d',
 }
 
 

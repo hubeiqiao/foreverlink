@@ -380,6 +380,9 @@ NATIVE_SUPPLEMENTS = {('!FLK2:' + kind).ljust(121, '_') for kind in ('bank', 'gu
                                                                  'bankNames', 'equipQuality')}
 
 
+OWNER_RECORD = '!FLK2:owner'.ljust(121, '_')
+
+
 def character(value):
     out = {}
     if isinstance(value.get('sections'), dict):
@@ -402,6 +405,8 @@ def character(value):
         out['client'] = client
     if isinstance(value.get('errors'), list):
         out['errors'] = project(value['errors'], [{**META, 'data': {'err': choice('collector_failed')}}])
+    if value.get('logins'):
+        out['logins'] = project(value['logins'], [(TEXT, NUM, NUM)])
     return out
 
 

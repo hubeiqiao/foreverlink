@@ -1056,6 +1056,36 @@ class LiveTest(unittest.TestCase):
         for key, price in [('ahScan', 9596), ('ahScanNeutral', 8100)]:
             self.assertEqual(sec[key]['data']['items'][0], [18334, price, 2, 55, 231111, [[price, 2], [price + 300, 53]]])
 
+    def test_logins_are_reported_only_as_far_as_one_session_proves_them(self):
+        a, b = 'a' * 24, 'b' * 24
+
+        def logins(*records):
+            st = live.State(lambda name, realm: 'id-Oak', farm_owner='id-Oak')
+            for seq, (session, at, token, since) in enumerate([*records, ('last', 900, a, 900)], 1):
+                rows = [('bank', {'items': [[1, 1]]})]
+                if since:
+                    owner = json.dumps({'token': token, 'since': since})
+                    rows = [('player', {'name': 'Oak', 'realm': ''}), ('recipes', {
+                        'profession': live.OWNER_RECORD, 'count': 2, 'recipes': [{'name': owner[:9]}, {'name': owner[9:]}]})]
+                for i, (kind, body) in enumerate(rows):
+                    st.feed_general(f'FLK1 {session} {seq * 10 + i} {kind} 1/1 {at} {json.dumps(body)}')
+            row = live.project_upload(st.snapshot())['characters']['id-Oak']
+            return row.get('logins', [])
+
+        self.assertEqual(logins(), [])  # the current login proves itself
+        self.assertEqual(logins(('s1', 101, a, 100), ('s1', 200, None, None), ('s2', 301, b, 300), ('s2', 350, None, None)),
+                         [[a, 100, 200], [b, 300, 350]])
+        # Two game clients write one log. The time that both were open belongs to nobody, whoever has a token.
+        self.assertEqual(logins(('s1', 101, a, 100), ('s2', 320, None, None), ('s1', 330, None, None)), [[a, 100, 101]])
+        self.assertEqual(logins(('s1', 101, a, 100), ('s1', 305, None, None), ('s2', 306, b, 300)), [[a, 100, 305]])
+        self.assertEqual(logins(('s1', 101, a, 100), ('s2', 301, b, 300), ('s1', 310, None, None), ('s2', 320, None, None)),
+                         [[a, 100, 101], [b, 300, 301]])
+        # A clock that went back cuts the login whose times are used again.
+        self.assertEqual(logins(('s1', 101, a, 100), ('s1', 200, None, None), ('s2', 150, None, None)), [[a, 100, 149]])
+        # A session whose login line was lost, or came without a token, proves nothing.
+        self.assertEqual(logins(('s1', 120, None, None), ('s1', 200, None, None)), [])
+        self.assertEqual(len(logins(*((f's{n}', 101 + n * 10, a, 100 + n * 10) for n in range(40)))), live.MAX_LOGINS - 1)  # and the current one
+
     def test_checkpoint_carries_the_auction_history_only_until_its_file_is_written(self):
         path, now = self.dir / 'ah-history.json.gz', 1796401200
         options = {'now': lambda: now, 'history_path': path}
