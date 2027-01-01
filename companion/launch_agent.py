@@ -531,8 +531,8 @@ def local_app_data():
 
 
 def package_data():
-    """The Store app's own data folder. Windows deletes it with the app. Anything else that the app creates in AppData
-    would land in a private copy that no other program sees, so settings and state use this folder by its real name."""
+    """The Store app's own data folder. Windows deletes it with the app. Other new folders in AppData become
+    private copies that no other program sees, and existing ones do not, so settings and state use this folder by its real name."""
     family = processes.package_family()
     return local_app_data() / 'Packages' / family / 'LocalState' if family else None
 

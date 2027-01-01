@@ -105,7 +105,7 @@ class WatchTest(StoreCase):
     def test_holds_the_lock_that_the_downloaded_helper_waits_for(self):
         lock = self.old / '.forever-state/companion.lock'
         with store_app.downloaded_helper_excluded(self.home / '.forever-state'):
-            self.assertFalse(lock.exists())  # A new file here would be a private copy that the other never sees.
+            self.assertFalse(lock.exists())  # A new file here could be a private copy that the other never sees.
         lock.parent.mkdir(parents=True)
         lock.touch()
         with store_app.downloaded_helper_excluded(self.home / '.forever-state'):

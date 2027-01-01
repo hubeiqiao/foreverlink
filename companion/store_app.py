@@ -21,7 +21,9 @@ RESTART_GAP, PAUSE_LIMIT = 30, 600
 
 
 def restart_after_update():
-    """Ask Windows to start the watcher again when an update had to close it. Sign-in has the startup task."""
+    """Ask Windows to start the watcher again when an update had to close it. Sign-in has the startup task.
+
+    Windows accepted this but did not act on it in tests/store-package.ps1, which updates without the Store."""
     with suppress(AttributeError, OSError):
         ctypes.windll.kernel32.RegisterApplicationRestart(ctypes.c_wchar_p('--companion'), 8)  # RESTART_NO_REBOOT
 
@@ -61,7 +63,7 @@ def start():
 @contextmanager
 def downloaded_helper_excluded(own, *, on_wait=None):
     """Hold the lock of the helper that ForeverLinkSetup.exe installed. It waits for this lock itself, so the two never
-    run together, whoever starts first. Only an existing file is the one that the other helper sees."""
+    run together, whoever starts first. Only an existing file is sure to be the one that the other helper sees."""
     lock = launch_agent.downloaded_home() / '.forever-state/companion.lock'
     if own == lock.parent or not lock.is_file():
         yield

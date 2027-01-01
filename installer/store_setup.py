@@ -48,7 +48,7 @@ def pause_own(home, recovery, *, wait=20):
 def pause_downloaded(setup, home, recovery):
     """Stop the downloaded helper and switch its startup task off. Return whether it has such a task.
 
-    Files that a packaged app creates beside that helper stay invisible to it. So its stop request goes unheard, and the
+    Windows may keep files that a packaged app creates in AppData private, so its stop request can go unheard. Then the
     Windows Restart Manager ends it, as it ends any program that an installer replaces. The pause mark stays in our home."""
     program = launch_agent.downloaded_home() / launch_agent.helper_program('win32')
     task = launch_agent.windows_task_exists(setup.task_call)
