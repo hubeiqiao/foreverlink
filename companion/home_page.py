@@ -367,7 +367,7 @@ def status(facts):
     if (facts.get('running') is True and summary.get('characters') and
             not facts.get('incomplete') and not facts.get('different_owner')):
         last = max([stamp(c.get('synced_at')) for c in summary['characters']] + [0])
-        if 0 <= time.time() - last / 1000 <= 15 * 60:
+        if last and summary.get('online') is True or 0 <= time.time() - last / 1000 <= 15 * 60:
             return 'healthy'
     return 'unknown'
 
@@ -396,7 +396,7 @@ def feedback(facts, zh, code, synced):
     absent = ', '.join(missing) or (('无' if zh else 'None') if known else unknown)
     local = age(max(facts['reads'].values(), default=0), zh)
     labels = (['客户端', '插件', '操作系统', '状态', '上次读取', '上次同步', '未安装的插件'] if zh else
-              ['Helper', 'Addon', 'OS', 'Status', 'Last read', 'Last sync', 'Missing addons'])
+              ['Desktop app', 'Addon', 'OS', 'Status', 'Last read', 'Last sync', 'Missing addons'])
     if zh:
         code = {'healthy': '已同步', 'closed': '游戏已关闭', 'offline': '云端暂时无法连接', 'stopped': '同步已停止',
                 'no_ai': '等待连接 AI', 'no_character': '等待保存角色', 'helper_update': '客户端可更新',
@@ -764,7 +764,7 @@ def render(facts, zh, nonce, csrf, expires, error=False):
     lang = t('en', 'zh-CN')
     expired = t('Open ForeverLink from your desktop again.', '请从桌面重新打开 ForeverLink。')
     end = expiry_notice(expired, nonce, expires, (t('Open ForeverLink', '打开 ForeverLink'), t('Opening…', '正在打开…')), keep=not facts.get('deleted'),
-                        moment=facts.get('moment', ''), waiting=status(facts) in ('no_character', 'offline') or
+                        moment=facts.get('moment', ''), waiting=status(facts) in ('no_character', 'no_ai', 'offline') or
                         status(facts) == 'unknown' and facts.get('running') is True)
     if facts.get('deleted'):
         return (f'<!doctype html><html lang="{lang}"><meta charset="utf-8"><title>ForeverLink</title>'
@@ -827,7 +827,7 @@ def render(facts, zh, nonce, csrf, expires, error=False):
         'helper_update': t('ForeverLink has a new version', 'ForeverLink 有新版本'),
         'addon_update': t('Your addon has an update', 'ForeverLink 插件有新版本'),
         'closed': t('Game closed', '游戏已关闭'),
-        'healthy': '', 'unknown': t('Sync status unknown', '暂时无法确认同步状态'),
+        'healthy': '', 'unknown': t('No recent sync seen', '最近没有收到同步'),
     }[code]
     if code == 'closed' and synced and (summary.get('apps') or summary.get('readers')):
         title = t('Game closed. You can still ask your AI', '游戏没开，仍可以问 AI')

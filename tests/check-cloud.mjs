@@ -211,6 +211,9 @@ const options = {
           const {kv, sql} = this.ctx.storage
           return JSON.stringify([[...kv.list()], sql.exec('SELECT name FROM sqlite_schema ORDER BY name').toArray(), sql.exec('SELECT total_changes() AS changes').one()])
         }
+        summaryOldCheckpoint() {
+          this.ctx.storage.sql.exec("UPDATE live_meta SET v = json_set(v, '$.persistedAt', ?) WHERE k = 'capture'", Date.now() - 1800000)
+        }
         summaryLinks() {
           const {kv} = this.ctx.storage
           kv.put('computer:fixture-one', {createdAt: Date.now()})
@@ -696,8 +699,14 @@ await test('owner home summary is bounded, read-only and separate from app acces
     {generation, markets: {}, characters: [{id, name, level: 40, job: 'MAGE'}]})).status, 204)
   await save(other, 'other', 'OtherFixture', 1)
   await save(owner, 'first', 'FixtureAlt', 1)
+  // FixtureAlt plays on without a reload after its save.
+  const played = Math.floor(Date.now() / 1000) - 7200
+  assert.equal((await f.put('/live', owner.upload_token, {version: 1, currentCharacter: 'first', updatedAt: played,
+    characters: {first: {sections: {player: {data: {name: 'FixtureAlt', level: 43, class: 'MAGE'},
+      eventTime: played, source: 'general.log'}}}}})).status, 204)
   await save(owner, 'fixture-private', 'FixtureMage', 2)
   const at = Math.floor(Date.now() / 1000) - 3600
+  await stub.expire('usage', {lastLive: 0})
   assert.equal((await f.put('/live', owner.upload_token, {version: 1, currentCharacter: 'fixture-private', updatedAt: at,
     characters: {'fixture-private': {sections: {bags: {data: {items: [[123, 5]]}, eventTime: at, source: 'general.log'}}}}})).status, 204)
   await stub.summaryLinks()
@@ -706,8 +715,19 @@ await test('owner home summary is bounded, read-only and separate from app acces
   const stored = await cold.summaryStorage()
   const result = await summary()
   assert.deepEqual(await cold.summaryStorage(), stored)
-  assert.deepEqual(result.characters.map(c => [c.name, c.level, c.job]), [['FixtureMage', 40, 'MAGE'], ['FixtureAlt', 40, 'MAGE']])
+  assert.deepEqual(result.characters.map(c => [c.name, c.level, c.job]), [['FixtureMage', 40, 'MAGE'], ['FixtureAlt', 43, 'MAGE']])
   assert.ok(result.received.bags > at * 1000)
+  assert.equal(result.online, false)
+  // Live uploads between two checkpoints reach the home page at once.
+  const sent = Math.floor(Date.now() / 1000)
+  await cold.expire('usage', {lastLive: 0})
+  assert.equal((await f.put('/live', owner.upload_token, {version: 1, currentCharacter: 'fixture-private', updatedAt: sent,
+    characters: {'fixture-private': {sections: {player: {data: {name: 'FixtureMage', level: 41, class: 'MAGE'},
+      eventTime: sent, source: 'general.log'}}}}})).status, 204)
+  await cold.summaryOldCheckpoint()
+  const [now, alt] = (await summary()).characters
+  assert.deepEqual([now.level, now.synced_at], [41, sent * 1000])
+  assert.deepEqual([alt.name, alt.level], ['FixtureAlt', 43], 'the level of the later play wins over the older save')
   assert.deepEqual(result.apps.map(app => app.name).sort(), ['ChatGPT', 'Other AI app'])
   assert.ok(result.apps.every(app => app.connected_at > at * 1000 && app.connected_at <= Date.now()))
   assert.equal(result.linked_computers, 2)

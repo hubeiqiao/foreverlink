@@ -68,7 +68,7 @@ class CompanionLogTests(unittest.TestCase):
                 companion.run(SimpleNamespace(config=settings, local=False, once=False, autostart_log=None))
         self.assertEqual(errors.getvalue().splitlines(), [
             'The ForeverLink addon isn’t installed / 还没装 ForeverLink 插件',
-            'Log in and save your character / 登录游戏，保存角色',
+            'Log in so ForeverLink can read your character / 登录游戏，让 ForeverLink 读取角色',
             'Allow the connection in your AI app / 在 AI 应用里允许连接',
         ])
 

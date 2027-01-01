@@ -10,22 +10,26 @@ COPY = {
     'bye': ('You can close this page.', '可以关闭这个页面了。'),
     'cancel': ('Cancel', '取消'), 'change': ('Change', '更改'), 'close': ('Close', '关闭'),
     'open': ('Open ForeverLink', '打开 ForeverLink'), 'addon_only': ('Addon only', '仅安装插件'),
-    'title': ('Connect your character to AI', '把你的角色连到 AI'),
-    'next': ('Log in to WoW Forever. Click “App installed: save character” in the ForeverLink guide or type /reload.',
-             '登录《魔兽世界：无限》，在 ForeverLink 教程里点「客户端已装好，保存角色」，或输入 /reload。'),
-    'why': ('WoW addons can’t go online. This app passes your character’s data to ChatGPT, '
-            'so its answers fit your gear, bags and quests.',
-            '魔兽插件自己不能上网。ForeverLink 客户端负责把你的角色数据传给 ChatGPT，它才能按你的装备、背包和任务来回答。'),
-    'startup': ('It installs with the addon and starts in the background when you sign in.',
-                '会装好插件和客户端。以后登录电脑，客户端会在后台自动启动。'),
-    'disclosure': ('The desktop app sends character, inventory, quest, auction and combat data to ForeverLink Cloud for ChatGPT '
-                   'and other AI apps you connect. Boss fights include group names and combat numbers (not in every region).',
-                   '客户端会将角色、物品、任务、拍卖和战斗数据发送到 ForeverLink 云端。经你授权后，ChatGPT 等 AI 应用可读取这些数据。'
-                   '首领战还会发送队友名字和战斗数据（部分地区不发送）。'),
-    'offline': ('The addon alone sends nothing.', '单独使用插件不会发送数据。'),
+    'title': ('Let ChatGPT read your character', '让 ChatGPT 读懂你的角色'),
+    'next': ('Log in to WoW Forever. Click “App installed: read my character” in the ForeverLink guide or type /reload.',
+             '登录《魔兽世界：无限》，在 ForeverLink 教程里点「客户端已装好，读取我的角色」，或输入 /reload。'),
+    'why': ('ForeverLink passes your character’s data to ChatGPT, so its answers fit your gear, bags and quests.',
+            'ForeverLink 把你的角色数据传给 ChatGPT，它就能按你的装备、背包和任务来回答。'),
+    'disclosure': ('Sends character, inventory, quest, auction and combat data to ForeverLink Cloud. '
+                   'Boss fights include group names and combat numbers (not in every region)',
+                   '向 ForeverLink 云端发送角色、物品、任务、拍卖和战斗数据。首领战含队友名字和战斗数据（部分地区不发送）'),
+    'readers': ('Only ChatGPT and other AI apps you connect can read it', '只有你连接的 ChatGPT 等 AI 能读取'),
+    'startup': ('Runs in the background when you sign in to this computer', '登录电脑后，客户端在后台自动运行'),
+    'addon_note': ('Addon only (ChatGPT can’t read your character)', '仅安装插件（ChatGPT 读不到角色）'),
     'keep': ('Addon only leaves the existing desktop app and sync settings unchanged.', '仅安装插件会保留现有客户端和同步设置。'),
     'data': ('What gets synced', '查看同步内容'), 'privacy': ('Privacy policy', '隐私政策'),
     'game_folder': ('WoW Forever folder', '魔兽世界：无限文件夹'),
+    'find': ('Where is WoW installed?', '魔兽世界装在哪？'),
+    'pick': ('Choose folder', '选择文件夹'),
+    'where': ('In Battle.net, click the gear next to Play, then Show in Explorer. Choose the folder that opens.',
+              '在战网里点「开始游戏」旁的齿轮，再点「在资源管理器中显示」，然后在这里选择打开的文件夹。'),
+    'where_mac': ('In Battle.net, click the gear next to Play, then Show in Finder. Choose the folder that opens.',
+                  '在战网里点「开始游戏」旁的齿轮，再点「在访达中显示」，然后在这里选择打开的文件夹。'),
     'choose': ('Choose your World of Warcraft folder', '选择 World of Warcraft 文件夹'),
     'home': ('Preparing ForeverLink…', '正在准备 ForeverLink…'),
     'game': ('Checking the game folder…', '正在检查游戏文件夹…'),
@@ -56,7 +60,7 @@ COPY = {
     'deleted': ('Cloud account deleted.', '已删除云端账号。'),
     'removing': ('Removing ForeverLink…', '正在卸载 ForeverLink…'),
     'removed': ('ForeverLink removed', '已卸载 ForeverLink'),
-    'game_error': ('Choose a writable WoW Forever folder with Change.', '请点“更改”，选择可写入的魔兽世界：无限文件夹。'),
+    'game_error': ('WoW Forever isn’t in that folder.', '这个文件夹里没有《魔兽世界：无限》。'),
     'retry': ('Please reopen setup and try again.', '请重新打开安装程序。'),
     'repair': ('For this repair, right-click ForeverLinkSetup.exe and choose Run as administrator.',
                '此次修复请右键点击 ForeverLinkSetup.exe，选择“以管理员身份运行”。'),
@@ -70,7 +74,10 @@ COPY = {
 
 
 def words(zh):
-    return {key: pair[int(zh)] for key, pair in COPY.items()}
+    text = {key: pair[int(zh)] for key, pair in COPY.items()}
+    if sys.platform == 'darwin':
+        text['where'] = text['where_mac']
+    return text
 
 
 def public_link(zh, page):
@@ -240,13 +247,17 @@ class Window:
             self.button(actions, 'cancel', self.close, 'right')
             return
         self.label('why')
-        self.label('startup')
         self.label('disclosure')
-        self.label('keep' if self.installed else 'offline')
+        self.label('readers')
+        self.label('startup')
+        if self.installed:
+            self.label('keep')
         links = self.row()
         self.button(links, 'data', lambda: webbrowser.open(public_link(self.zh, 'data')))
         self.button(links, 'privacy', lambda: webbrowser.open(public_link(self.zh, 'privacy')))
         self.label('game_folder')
+        if not self.game:
+            self.label('where')
         folder = self.row()
         self.button(folder, 'change', self.change, 'right')
         self.ttk.Label(folder, text=str(self.game) if self.game else self.text['choose'],
@@ -257,7 +268,7 @@ class Window:
             self.button(actions, 'remove', self.confirm_removal)
         primary.configure(default='active')
         primary.bind('<Return>', lambda _: self.install(False))
-        self.button(actions, 'addon_only', lambda: self.install(True), 'right')
+        self.button(actions, 'addon_only' if self.installed else 'addon_note', lambda: self.install(True), 'right')
         self.button(actions, 'cancel', self.close, 'right')
 
     def confirm_removal(self):
@@ -272,7 +283,7 @@ class Window:
         if choice:
             game = self.api.game_folder(choice)
             if not game:
-                messagebox.showerror('ForeverLink', self.text['game_error'], parent=self.root)
+                messagebox.showerror('ForeverLink', self.text['game_error'] + '\n\n' + self.text['where'], parent=self.root)
                 return
             self.game = game
             self.render()

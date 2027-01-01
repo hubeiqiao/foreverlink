@@ -69,6 +69,8 @@ REGISTRY = (
     *((fr'Microsoft\Windows\CurrentVersion\Uninstall\{name}', 'InstallLocation')
       for name in ('World of Warcraft', 'World of Warcraft Classic', 'Battle.net')),
 )
+BATTLENET = 'Battle.net/Agent/product.db'
+DRIVE_FOLDERS = ('', 'Games', 'Game', 'Battle.net', 'Blizzard', 'Program Files (x86)', 'Program Files')
 VERSION = re.compile(r'^## Version:[ \t]*([0-9]+(?:\.[0-9]+)*)(?:-([\w.-]+))?(?:\+[\w.-]+)?[ \t]*$', re.M)
 
 TEXT = {
@@ -136,8 +138,8 @@ TEXT = {
         'setup_again': '重新运行 ForeverLinkSetup.exe。',
         'uninstall_again': '重新卸载 ForeverLink。',
         'permission': '请确认游戏目录可写，然后重新运行安装程序。',
-        'uninstall': '移除ForeverLink 客户端的登录启动项和 ForeverLink 快捷方式。',
-        'removed': '已移除ForeverLink 客户端的登录启动项和 ForeverLink 快捷方式。',
+        'uninstall': '移除 ForeverLink 客户端的登录启动项和 ForeverLink 快捷方式。',
+        'removed': '已移除 ForeverLink 客户端的登录启动项和 ForeverLink 快捷方式。',
     },
 }
 MAC_TEXT = {
@@ -225,6 +227,73 @@ def windows_roots(env):
                env.get('ProgramFiles') or r'C:\Program Files', Path(drive) / 'Games')
     yield from (Path(folder) / 'World of Warcraft' for folder in folders)
     yield from registry_roots(env)
+    yield from battlenet_roots(Path(env.get('ProgramData') or Path(drive) / 'ProgramData') / BATTLENET)
+    for root in fixed_drives():
+        yield from (root / folder / 'World of Warcraft' for folder in DRIVE_FOLDERS)
+
+
+def fields(data):
+    """The length-delimited fields of one protobuf message. Anything malformed raises."""
+    at = 0
+
+    def number():
+        nonlocal at
+        value = shift = 0
+        while True:
+            byte = data[at]
+            at += 1
+            value |= (byte & 127) << shift
+            shift += 7
+            if byte < 128:
+                return value
+            if shift > 63:
+                raise ValueError('varint')
+
+    while at < len(data):
+        tag = number()
+        kind = tag & 7
+        if kind == 0:
+            number()
+        elif kind in (1, 5):
+            at += 8 if kind == 1 else 4
+        elif kind == 2:
+            size = number()
+            if at + size > len(data):
+                raise ValueError('length')
+            yield tag >> 3, data[at:at + size]
+            at += size
+        else:
+            raise ValueError('wire type')
+
+
+def battlenet_roots(database):
+    """Battle.net's own list of installed games names every folder, on any drive and under any name."""
+    try:
+        with database.open('rb') as file:
+            data = file.read(1 << 20)
+        for field, install in fields(data):
+            if field != 1:
+                continue
+            for name, settings in fields(install):
+                if name != 3:
+                    continue
+                for key, value in fields(settings):
+                    path = Path(value.decode('utf-8')) if key == 1 else None
+                    # A network folder could hang the window while it is looked up.
+                    if path and path.is_absolute() and not str(path).startswith(('\\\\', '//')):
+                        yield path
+    except (OSError, ValueError, IndexError):
+        return
+
+
+def fixed_drives():
+    try:
+        kernel = ctypes.windll.kernel32
+        present = kernel.GetLogicalDrives()
+        names = [f'{letter}:\\' for bit, letter in enumerate('ABCDEFGHIJKLMNOPQRSTUVWXYZ') if present >> bit & 1]
+        return [Path(name) for name in names if kernel.GetDriveTypeW(name) == 3]
+    except (AttributeError, OSError):
+        return []
 
 
 def discover_game(*, platform=None, env=None, home=None):
@@ -237,7 +306,7 @@ def discover_game(*, platform=None, env=None, home=None):
     if platform == 'win32':
         roots = windows_roots(env)
     elif platform == 'darwin':
-        roots = default_game_dirs(platform, home, env)
+        roots = [*default_game_dirs(platform, home, env), *battlenet_roots(Path('/Users/Shared') / BATTLENET)]
     else:
         roots = [home / prefix / 'Program Files (x86)/World of Warcraft'
                  for prefix in ('Games/battlenet/drive_c', '.wine/drive_c')]
