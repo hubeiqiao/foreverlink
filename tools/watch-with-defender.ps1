@@ -46,9 +46,9 @@ $text = 'X5O!P%@AP[4\PZX54(P^)7CC)7}$' + 'EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+
 $works = $false
 for ($try = 1; $try -le 18 -and !$works; $try++) {
   $test = Join-Path $env:LOCALAPPDATA "check-$try.com"
-  try { [IO.File]::WriteAllText($test, $text); Start-Sleep 1; [void][IO.File]::ReadAllText($test) } catch { Write-Host "$($_.Exception.Message)" }
+  try { [IO.File]::WriteAllText($test, $text); Start-Sleep 1; [void][IO.File]::ReadAllText($test) } catch { Write-Host "$($_.Exception.Message)"; $works = "$_" -match 'virus' }
   Start-Sleep 9
-  $works = !(Test-Path $test) -or [bool](Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Windows Defender/Operational'; Id = 1116 } -ErrorAction SilentlyContinue)
+  $works = $works -or !(Test-Path $test) -or [bool](Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Windows Defender/Operational'; Id = 1116 } -ErrorAction SilentlyContinue)
 }
 $status = Retry { Get-MpComputerStatus -ErrorAction Stop }
 Say "$Name`: test file stopped $works after $($try - 1) tries, mode $($status.AMRunningMode), on-access $($status.OnAccessProtectionEnabled)"
