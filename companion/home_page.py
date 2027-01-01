@@ -3,7 +3,7 @@ from base64 import b64encode
 from contextlib import ExitStack, suppress
 from functools import lru_cache
 from datetime import datetime
-from html import escape
+from html import escape, unescape
 import json
 from pathlib import Path
 import re
@@ -620,6 +620,11 @@ def external(url, text, cls=''):
     return f'<a class="{cls}" href="{escape(url)}" target="_blank" rel="noopener noreferrer">{text}</a>'
 
 
+def links(page):
+    """The websites this page links to, read from the page itself, so nothing else can be opened through it."""
+    return {unescape(url) for url in re.findall(r'<a\b[^>]*? href="(https://[^"]+)"', page)}
+
+
 def opener(key, text, cls='row'):
     return f'<button class="{cls}" data-open="{key}" aria-haspopup="dialog">{text}</button>'
 
@@ -1036,6 +1041,17 @@ placeholder="{t('What went wrong, or what would you like?', '遇到了什么问�
         'site/assets/cinzel.woff2', 'font/woff2')).replace('@ICON@', icon_src)
     if zh:
         css = CHINESE_FONT + css
+    window = ''
+    if os == 'Windows':
+        window = OUTSIDE + f"""
+outside(url => fetch('/open', {{ method: 'POST', body: new URLSearchParams({{ csrf: '{csrf}', url }}) }}))
+// The setup window is narrower and moves on to this page.
+if (standalone && outerWidth < {WINDOW[0]} && !sessionStorage.sized) {{
+  const width = Math.min({WINDOW[0]}, screen.availWidth), height = Math.min(Math.max({WINDOW[1]}, outerHeight), screen.availHeight)
+  moveTo(screen.availLeft + (screen.availWidth - width) / 2, screen.availTop + (screen.availHeight - height) / 2)
+  resizeTo(width, height)
+  sessionStorage.sized = 1
+}}"""
     return f"""<!doctype html><html lang="{lang}"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="img-src 'self' data: https://wow.zamimg.com">
@@ -1049,9 +1065,24 @@ placeholder="{t('What went wrong, or what would you like?', '遇到了什么问�
 <nav class="tabs"><a class="on" href="/?refresh" aria-current="page" title="{refresh}">{t('Home', '主页')}</a>
 {opener('addons', t('Addons', '插件'), 'tab')}{opener('help', t('Help', '帮助'), 'tab')}{'' if facts.get('deleted') else language_menu(zh)}</nav>
 <p id="failure" role="alert" hidden>{message}</p></main>{ai}{sheets}{end}
-<script nonce="{nonce}">{SCRIPT}</script></body></html>"""
+<script nonce="{nonce}">{SCRIPT}{window}</script></body></html>"""
 
 
+WINDOW = 1176, 800  # Fits #home with its padding, plus the frame that Windows draws around it.
+
+# Edge shows the app's window on Windows, but the player is signed in to AI apps in the default browser.
+# A browser tab never matches, and if the app does not answer, the link opens as usual.
+OUTSIDE = r"""
+const standalone = matchMedia('(display-mode: standalone)').matches
+function outside(send) {
+  if (standalone) document.addEventListener('click', async event => {
+    const url = event.target.closest('a[href^="https:"]')?.getAttribute('href')
+    if (!url) return
+    event.preventDefault()
+    try { if ((await send(url)).ok) return } catch {}
+    window.open(url, '_blank', 'noopener,noreferrer')
+  })
+}"""
 
 SCRIPT = r"""
 const $ = selector => document.querySelector(selector)

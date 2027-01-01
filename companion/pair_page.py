@@ -53,6 +53,7 @@ from sync import UPLOAD_ERRORS, cloud_target, refresh
 HOST = '127.0.0.1'
 PORT = 47615
 PORT_BUSY = 2
+HOME_SIZE = '%d,%d' % home_page.WINDOW
 SHORTCUT = 'ForeverLink'
 COOKIE = 'ForeverLinkLocal'
 CONNECT_COOKIE = 'ForeverLinkConnect'
@@ -861,6 +862,7 @@ class Handler(BaseHTTPRequestHandler):
         nonce = secrets.token_urlsafe(16)
         page = home_page.render(facts, self.choose_language(session) == 'zh', nonce, session['csrf'],
                                 remaining, session.pop('home_error', False))
+        session['links'] = home_page.links(page) if facts.get('os') == 'Windows' else set()
         self.send(200, page.encode(), {'Content-Type': 'text/html; charset=utf-8',
             'Content-Security-Policy': f"default-src 'none'; style-src 'nonce-{nonce}'; script-src 'nonce-{nonce}'; "
                                        "img-src 'self' data: wow.zamimg.com; font-src 'self' data:; connect-src 'self'; "
@@ -1065,7 +1067,7 @@ class Handler(BaseHTTPRequestHandler):
                 left = max(0, int(session['until'] - now))
             return self.send(200, json.dumps({'left': left, 'now': home_page.moment(self.server.config)}).encode(), {'Content-Type': 'application/json'})
         if self.path not in ('/code', '/new', '/link', '/approve', '/disconnect', '/remove-reader', '/delete-account', '/update',
-                             '/uninstall'):
+                             '/uninstall', '/open'):
             return self.send(404)
         t = TEXT[self.choose_language(session)]
         if self.path == '/approve':
@@ -1076,6 +1078,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(403)
         if fields.get('csrf') != [session['csrf']]:
             return self.send(403)
+        if self.path == '/open':
+            url = fields.get('url', [])
+            if len(url) != 1 or url[0] not in session.get('links', ()):
+                return self.send(403)
+            return self.send(204 if webbrowser.open(url[0]) else 502)
         if self.path == '/uninstall':
             if home_page.uninstaller() != 'app':
                 return self.send(403)
@@ -1392,12 +1399,36 @@ def report_port_busy(port, report_errors):
     return PORT_BUSY
 
 
+def edge():
+    """Every supported Windows has Edge, which can show one page as a window of its own."""
+    import winreg
+    for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        try:
+            path = winreg.QueryValue(root, r'SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe').strip('"')
+        except OSError:
+            continue
+        if os.path.isabs(path) and os.path.isfile(path):
+            return path
+    return None
+
+
+def open_window(url, size=HOME_SIZE):
+    """Show a local page in a window of its own on Windows, or in the browser."""
+    if sys.platform == 'win32' and (program := edge()):
+        try:
+            processes.launch_window([program, '--app=' + url, '--window-size=' + size], stdin=subprocess.DEVNULL)
+            return True
+        except OSError:
+            pass
+    return webbrowser.open(url)
+
+
 def open_page(config, port=PORT, *, linger=1800, wait=0, serve=True, report_errors=True, destination=None):
     """Open the setup destination once Pairing is reachable, defaulting to the local page."""
     deadline = time.monotonic() + wait
     while True:
         if url := launch_url(config, port):
-            return 0 if webbrowser.open(destination or url) else 1
+            return 0 if (webbrowser.open(destination) if destination else open_window(url)) else 1
         if time.monotonic() >= deadline:
             break
         time.sleep(1)
@@ -1419,7 +1450,7 @@ def open_page(config, port=PORT, *, linger=1800, wait=0, serve=True, report_erro
     worker.start()
     try:
         url = launch_url(config, server.port)
-        if not url or not webbrowser.open(destination or url):
+        if not url or not (webbrowser.open(destination) if destination else open_window(url)):
             return 1
         print('ForeverLink is open. Leave this window open while using the page.')
         worker.join(linger)
@@ -1551,7 +1582,9 @@ def windows_shortcut_matches(path, args):
         program, arguments = read_windows_shortcut(path)
     except OSError:
         return False
-    return os.path.normcase(program) == os.path.normcase(args[0]) and arguments == subprocess.list2cmdline(args[1:])
+    # Windows saves the long form of a short name such as RUNNER~1.
+    same = os.path.normcase(os.path.realpath(program)) == os.path.normcase(os.path.realpath(args[0]))
+    return same and arguments == subprocess.list2cmdline(args[1:])
 
 
 def create_shortcut(config, platform=sys.platform, folder=None, *, executable=None, previous_config=None):

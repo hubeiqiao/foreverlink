@@ -7,7 +7,6 @@ from hmac import compare_digest
 from html import escape
 from http.server import BaseHTTPRequestHandler
 import json
-import os
 from pathlib import Path
 import queue
 import secrets
@@ -24,6 +23,7 @@ from installer import setup_window
 from installer.setup_window import public_link, words
 
 HOST = '127.0.0.1'
+WINDOWS = sys.platform == 'win32'
 FILES = {'hero.jpg': ('site/assets/hero.jpg', 'image/jpeg'), 'cinzel.woff2': ('site/assets/cinzel.woff2', 'font/woff2'),
          'kai.ttf': ('site/assets/gkai00mp.ttf', 'font/ttf'), 'icon.png': ('public/icon.png', 'image/png'),
          'app.png': ('installer/icons/page.png', 'image/png')}
@@ -240,12 +240,12 @@ class Page:
 
 def document(page, nonce):
     css = (home_page.CSS.replace('@HERO@', 'hero.jpg').replace('@FONT@', 'cinzel.woff2').replace('@ICON@', 'icon.png'))
-    # The strict policy allows no other site; both public links open in the browser.
+    # The strict policy allows no other site; both public links open in the default browser.
     return f"""<!doctype html><html lang="{'zh-CN' if page.zh else 'en'}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>ForeverLink</title><link rel="icon" href="app.png">
 <style nonce="{nonce}">{home_page.CHINESE_FONT.replace('/kai.ttf', 'kai.ttf')}{css}{CSS}</style></head><body>
 <main id="setup"><div class="f"><div class="plate">ForeverLink</div><div id="view">{page.html()}</div></div></main>
-<script nonce="{nonce}">{SCRIPT}</script></body></html>"""
+<script nonce="{nonce}">{SCRIPT}{home_page.OUTSIDE + OUTSIDE if WINDOWS else ''}</script></body></html>"""
 
 
 CSS = """
@@ -338,6 +338,11 @@ addEventListener('pagehide', () => over || navigator.sendBeacon('left'))
 """
 
 
+OUTSIDE = """
+outside(value => fetch('open', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'open', value }) }))
+"""
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version, sys_version = 'ForeverLink', ''
 
@@ -389,7 +394,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = self.route()
-        if path not in ('act', 'left') or self.headers.get_all('Origin', []) != ['http://' + self.server.host]:
+        if path not in ('act', 'left', 'open') or self.headers.get_all('Origin', []) != ['http://' + self.server.host]:
             return self.send(403)
         try:
             size = int(self.headers.get('Content-Length', ''))
@@ -407,6 +412,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(400)
         self.server.seen()
         page = self.server.page
+        if path == 'open':
+            known = WINDOWS and isinstance(value, str) and value in home_page.links(page.html())
+            return self.send((200 if webbrowser.open(value) else 502) if known else 403)
         page.act(name, value)
         with page.changed:
             return self.send(200, json.dumps(page.state()).encode())
@@ -438,29 +446,8 @@ def app_window(url):
         return None
 
 
-def edge():
-    """Every supported Windows has Edge, which can show one page as a window of its own."""
-    import winreg
-    for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
-        try:
-            path = winreg.QueryValue(root, r'SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe').strip('"')
-        except OSError:
-            continue
-        if os.path.isabs(path) and os.path.isfile(path):
-            return path
-    return None
-
-
 def open_window(url):
-    if window := app_window(url):
-        return window
-    if sys.platform == 'win32' and (program := edge()):
-        try:
-            subprocess.Popen([program, '--app=' + url, '--window-size=820,860'], stdin=subprocess.DEVNULL)
-            return True
-        except OSError:
-            pass
-    return webbrowser.open(url)
+    return app_window(url) or pair_page.open_window(url, '820,860')
 
 
 def show(setup, t, *, remove=False, opener=open_window):

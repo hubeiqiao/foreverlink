@@ -723,6 +723,31 @@ class InstallerTest(unittest.TestCase):
         self.assertTrue(page.jobs.empty())
         calls.run_setup.assert_not_called()
 
+    def test_installer_page_opens_its_own_links_in_the_default_browser(self):
+        from installer import setup_page
+        _, server, _ = self.setup_page()
+        known = setup_page.public_link(True, 'privacy')
+        with patch.object(setup_page.webbrowser, 'open', return_value=True) as browser:
+            with patch.object(setup_page, 'WINDOWS', False):
+                self.assertNotIn(b'display-mode', self.request_page(server)[1])
+                self.assertEqual(self.request_page(server, 'open', body={'name': 'open', 'value': known})[0].status, 403)
+            with patch.object(setup_page, 'WINDOWS', True):
+                self.assertIn(b'display-mode: standalone', self.request_page(server)[1])
+                for value in ('https://evil.example/', known + '/', setup_page.public_link(True, 'guide'), None, [known]):
+                    self.assertEqual(self.request_page(server, 'open', body={'name': 'open', 'value': value})[0].status, 403, value)
+                for refused in (dict(prefix='/wrong/'), dict(host='evil.example'), dict(origin='http://evil.example'), dict(origin='null')):
+                    self.assertEqual(self.request_page(server, 'open', body={'name': 'open', 'value': known}, **refused)[0].status, 403)
+                browser.assert_not_called()
+                self.assertEqual(self.request_page(server, 'open', body={'name': 'open', 'value': known})[0].status, 200)
+        browser.assert_called_once_with(known)
+
+    def test_installer_page_opens_in_the_shared_app_window(self):
+        from installer import setup_page
+        with patch.object(setup_page, 'app_window', return_value=None), \
+                patch.object(setup_page.pair_page, 'open_window', return_value=True) as window:
+            self.assertIs(setup_page.open_window('http://127.0.0.1:1/x/'), True)
+        window.assert_called_once_with('http://127.0.0.1:1/x/', '820,860')
+
     def test_installer_page_installs_once_and_then_opens_the_home_page(self):
         def run(*_, progress, **__):
             for key in (*setup.STEPS, 'restart_wow'):
@@ -1445,6 +1470,8 @@ class InstallerTest(unittest.TestCase):
         self.enterContext(patch.object(setup.sys, 'frozen', True, create=True))
         self.enterContext(patch.object(setup, 'register_uninstall'))
         launcher = exe.with_name('ForeverLink-start.js')
+        # The runner's files belong to its Administrators group.
+        self.enterContext(patch.object(setup, 'windows_config_owned_by_user', return_value=True))
         launcher.write_bytes(b'old launcher')
         self.assertEqual(self.run_windows_setup(game), (0, ''))
         self.assertEqual(windows.alive(*old), [])
