@@ -247,8 +247,12 @@ def install_launchd(plist, rendered, domain, *, run=processes.run, sleep=time.sl
         restore_job(failure, restore, message)
 
 
+def launchd_file():
+    return Path.home() / 'Library/LaunchAgents' / (LABEL + '.plist')
+
+
 def launchd_location():
-    return Path.home() / 'Library/LaunchAgents' / (LABEL + '.plist'), f'gui/{os.getuid()}'
+    return launchd_file(), f'gui/{os.getuid()}'
 
 
 def remove_launchd(plist, domain):

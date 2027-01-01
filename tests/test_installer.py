@@ -387,7 +387,7 @@ class InstallerTest(unittest.TestCase):
         elif platform == 'win32':
             task.assert_called_once_with('/Query', '/XML', '/HRESULT', allowed=None)
         else:
-            location.assert_called_with()
+            location.assert_called_once_with()
         if source != 'installed' or not (choose or stale_pending):
             self.assertEqual(fixture.read_bytes(), original)
         settings = json.loads(config.read_text(encoding='utf-8'))

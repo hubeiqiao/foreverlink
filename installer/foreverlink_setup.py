@@ -799,7 +799,7 @@ def installed_app():
 def already_installed():
     """A copy that was only dragged into place has not been set up yet."""
     return installed_program().is_file() or sys.platform == 'darwin' and (
-        launch_agent.launchd_location()[0].is_file() or installed_app().is_dir() and installed_app() != current_app())
+        launch_agent.launchd_file().is_file() or installed_app().is_dir() and installed_app() != current_app())
 
 
 def current_app():
@@ -1213,7 +1213,7 @@ def moved_job(app, config):
     """True when our own helper still starts from another place. A source checkout keeps its own settings and job."""
     with suppress(OSError, ValueError, plistlib.InvalidFileException):
         if config.is_file() and previous_job_config() == config:
-            job = plistlib.loads(launch_agent.launchd_location()[0].read_bytes())
+            job = plistlib.loads(launch_agent.launchd_file().read_bytes())
             return job['ProgramArguments'][0] != str(app / 'Contents/MacOS/ForeverLink')
     return False
 
