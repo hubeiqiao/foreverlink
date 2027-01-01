@@ -9,7 +9,7 @@ const chinese = /[\u3400-\u9fff]/
 // {version, en: [...], zh: [...]} for each numbered section, as written there: newest first.
 export function releaseNotes(markdown) {
   return markdown.split(/^## /m).slice(1).flatMap(text => {
-    const [version, ...lines] = text.trim().split('\n')
+    const [version, ...lines] = text.trim().split(/\r?\n/)
     if (!numeric.test(version)) return []
     const notes = {version, en: [], zh: []}
     for (const line of lines) if (line.startsWith('- ')) notes[chinese.test(line) ? 'zh' : 'en'].push(line.slice(2).trim())

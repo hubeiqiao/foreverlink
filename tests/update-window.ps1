@@ -2,7 +2,7 @@
 $ErrorActionPreference = 'Stop'
 if (!$env:GITHUB_ACTIONS) { throw 'Run it on a runner.' }
 $work = (New-Item -ItemType Directory -Force (Join-Path $env:RUNNER_TEMP 'update-window')).FullName
-node tests/update-feed.mjs | Set-Content -Encoding utf8 "$work\feed.json"
+node tests/update-feed.mjs "$work\feed.json"
 if ($LASTEXITCODE) { throw 'No feed' }
 $env:FOREVERLINK_UPDATE_PUBLIC_KEY = 'FGcj1aLeNSG1602Z+4S1niWEuh4Sq9Qhsx+Me8PM7tA='
 python installer/update_dependencies.py

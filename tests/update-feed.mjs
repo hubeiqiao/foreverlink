@@ -1,6 +1,6 @@
 // A signed feed for the newest notes, with a key made for this run. tests/update_window.py shows it.
 import {generateKeyPairSync} from 'node:crypto'
-import {readFileSync} from 'node:fs'
+import {readFileSync, writeFileSync} from 'node:fs'
 import {appcast, signedXml} from '../site/appcast.mjs'
 import {releaseNotes} from '../site/changes.mjs'
 import {releaseManifest} from '../tools/helper-release.mjs'
@@ -11,4 +11,5 @@ const markdown = readFileSync(new URL('../docs/RELEASE-NOTES.md', import.meta.ur
 const [{version}] = releaseNotes(markdown)
 const doc = releaseManifest('v' + version, version, {'ForeverLinkSetup.exe': Buffer.from('fixture')},
   privateKey.export({format: 'der', type: 'pkcs8'}).toString('base64'), key, markdown)
-console.log(JSON.stringify({key, feed: signedXml(appcast(doc, 'windows'), doc.updates.feeds.windows)}))
+// Not through a pipe: Windows PowerShell would change the Chinese text.
+writeFileSync(process.argv[2], JSON.stringify({key, feed: signedXml(appcast(doc, 'windows'), doc.updates.feeds.windows)}))

@@ -12,6 +12,7 @@ const markdown = read('docs/RELEASE-NOTES.md');
 const addon = read('addon/ForeverLink/ForeverLink.toc').match(/^## Version:\s*(\S+)/m)[1];
 const helper = JSON.parse(read('data/helper-release.json')).version;
 const sections = new Map(releaseNotes(markdown).map(notes => [notes.version, notes]));
+assert.deepEqual(releaseNotes(markdown.replace(/\r?\n/g, '\r\n')), [...sections.values()]);  // As Git writes it on Windows.
 const problems = [addon, helper].filter(version => !sections.has(version)).map(version => `${version} has no section`);
 for (const [version, notes] of sections) {
   if (newer(version, '0.4.82') && !complete(notes)) problems.push(`${version} has ${notes.en.length} English and ${notes.zh.length} Chinese notes`);
