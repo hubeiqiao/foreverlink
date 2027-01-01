@@ -74,6 +74,46 @@ class InstallerTest(unittest.TestCase):
         with patch.object(setup, 'registry_roots', return_value=[game, third]):
             self.assertEqual(setup.discover_game(platform='win32', env=env), [game, alternate, third])
 
+    def test_finds_a_game_on_another_drive_from_the_battlenet_list_or_a_usual_folder(self):
+        def field(number, value):
+            return bytes([number << 3 | 2, len(value)]) + value
+
+        def listed(*paths):
+            return b''.join(field(1, field(1, b'wow') + field(2, b'wow') + b'\x20\x01' + field(3, field(1, str(path).encode())))
+                            for path in paths)
+        odd, usual = self.make_game(self.root / 'D/我的游戏'), self.make_game(self.root / 'E/Games/World of Warcraft')
+        database = self.root / 'ProgramData' / setup.BATTLENET
+        database.parent.mkdir(parents=True)
+        env = {'ProgramFiles(x86)': str(self.root / 'x86'), 'ProgramFiles': str(self.root / 'x64'),
+               'SystemDrive': str(self.root / 'C'), 'ProgramData': str(self.root / 'ProgramData')}
+        whole = listed('//server/share', 'relative', odd.parent)
+        with patch.object(setup, 'registry_roots', return_value=[]), \
+                patch.object(setup, 'fixed_drives', return_value=[self.root / 'D', self.root / 'E']):
+            self.assertEqual(setup.discover_game(platform='win32', env=env), [usual], 'no list at all')
+            database.write_bytes(whole)
+            self.assertEqual(list(setup.battlenet_roots(database)), [odd.parent])
+            self.assertEqual(setup.discover_game(platform='win32', env=env), [odd, usual])
+            for broken in (b'\xff' * 40, whole[:-3], b'\x0a\x7f', b'\x0b', field(1, field(3, field(1, b'\xff\xfe')))):
+                with self.subTest(broken=broken[:8]):
+                    database.write_bytes(broken)
+                    self.assertEqual(setup.discover_game(platform='win32', env=env), [usual])
+
+    def test_setup_asks_only_for_the_folder_when_the_game_is_not_found(self):
+        from installer.setup_window import words
+        page, _, _ = self.setup_page(configured_game=lambda: None)
+        for zh in (False, True):
+            page.zh = zh
+            html, text = page.html(), words(zh)
+            self.assertIn(text['find'], html)
+            self.assertIn(text['where'], html)
+            self.assertNotIn(text['install'], html)
+            self.assertNotIn('class="err"', html)
+        page.do_change(str(self.root))
+        self.assertIn(words(True)['game_error'], page.html())
+        page.error = None
+        page.do_change(str(self.root / 'Page'))
+        self.assertIn(words(True)['install'], page.html())
+
     def test_environment_override_accepts_parent_or_game_and_never_falls_back(self):
         game = self.make_game(self.root / 'World of Warcraft')
         (game / 'WowForever.exe').touch()
@@ -89,7 +129,8 @@ class InstallerTest(unittest.TestCase):
         game = self.make_game(self.root / 'Applications/World of Warcraft')
         system = self.root / 'System Applications/World of Warcraft/_forever_'
         (system / 'World of Warcraft Forever.app').mkdir(parents=True)
-        with patch.object(setup, 'default_game_dirs', return_value=[system, game]) as dirs:
+        with patch.object(setup, 'battlenet_roots', return_value=[]), \
+                patch.object(setup, 'default_game_dirs', return_value=[system, game]) as dirs:
             self.assertEqual(setup.discover_game(platform='darwin', env={}, home=self.root), [system, game])
             dirs.assert_called_once_with('darwin', self.root, {})
         self.assertEqual(setup.default_game_dirs('darwin', self.root, {}),
@@ -668,7 +709,7 @@ class InstallerTest(unittest.TestCase):
         answer, body = self.request_page(server)
         self.assertEqual(answer.status, 200)
         self.assertIn("default-src 'none'", answer.headers['Content-Security-Policy'])
-        self.assertIn('把你的角色连到 AI', body.decode())
+        self.assertIn('让 ChatGPT 读懂你的角色', body.decode())
         for name in ('hero.jpg', 'cinzel.woff2', 'kai.ttf', 'icon.png', 'app.png'):
             answer, body = self.request_page(server, name)
             self.assertEqual((answer.status, len(body) > 1000), (200, True), name)
@@ -992,8 +1033,8 @@ class InstallerTest(unittest.TestCase):
 
     def test_setup_consent_and_next_click(self):
         from installer.setup_window import words
-        for zh, consent, heading in ((True, '同意并安装', '把你的角色连到 AI'),
-                                     (False, 'Agree and install', 'Connect your character to AI')):
+        for zh, consent, heading in ((True, '同意并安装', '让 ChatGPT 读懂你的角色'),
+                                     (False, 'Agree and install', 'Let ChatGPT read your character')):
             copy = words(zh)
             self.assertEqual(copy['install'], consent)
             self.assertEqual(copy['title'], heading)
@@ -1008,7 +1049,8 @@ class InstallerTest(unittest.TestCase):
                         'remove_addon', 'remove_data', 'cloud', 'privacy', 'data', 'disclosure', 'startup'):
                 self.assertTrue(text[key])
             self.assertNotRegex(' '.join(text.values()), r'--|PowerShell|Terminal|终端|命令行')
-            self.assertIn('ChatGPT', text['disclosure'])
+            self.assertIn('ChatGPT', text['readers'])
+            self.assertIn('ForeverLink', text['disclosure'])
         self.assertIn('登录', zh['startup'])
         self.assertIn('客户端', zh['startup'])
         self.assertIn('sign in', en['startup'])

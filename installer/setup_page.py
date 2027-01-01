@@ -178,25 +178,27 @@ class Page:
             return '<div class="letter">' + ''.join(parts) + '</div>'
 
         def line(key):
-            kind = ' class="why"' if key == 'why' else ''
+            kind = ' class="why"' if key in ('why', 'update_what', 'where') else ''
             return f'<p{kind}>{escape(t[key])}</p>'
 
-        # Without a game folder nothing can be installed, so say where it is before the player has to ask.
-        problem = self.error or ('game_error' if self.screen == 'main' and not self.game else None)
-        error = f'<p class="err" role="alert">{escape(t[problem])}</p>' if problem else ''
+        error = f'<p class="err" role="alert">{escape(t[self.error])}</p>' if self.error else ''
         title, body, foot = 'title', '', ''
         if self.busy and self.busy != 'choose':
             title = self.busy
             body = '<div class="cast" role="progressbar"><i></i></div>'
+        elif self.screen == 'main' and not self.game:
+            # Setup looks everywhere by itself first. Nothing can be installed before this one answer.
+            title = 'find'
+            body = paper(line('where')) + error + button('pick', 'change', 'red big')
         elif self.screen == 'main':
             title = 'update_title' if self.installed else title
-            game = escape(str(self.game)) if self.game else escape(t['choose'])
-            body = (paper(*map(line, ['update_what'] if self.installed else ['why', 'startup']), line('disclosure'), line('keep' if self.installed else 'offline'),
+            facts = ''.join(f'<li>{escape(t[key])}</li>' for key in ('disclosure', 'readers', 'startup'))
+            body = (paper(line('update_what' if self.installed else 'why'), f'<ul>{facts}</ul>',
                           '<p class="lks">', link('data', 'data'), link('privacy', 'privacy'), '</p>')
                     + f'<div class="dir"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M3 8h10l3 4h13v15H3z"/></svg>'
-                      f'<span><b>{escape(t["game_folder"])}</b><bdi>{game}</bdi></span>{button("change", cls="red s grey")}</div>'
+                      f'<bdi title="{escape(t["game_folder"])}">{escape(str(self.game))}</bdi>{button("change", cls="ln")}</div>'
                     + error + button('update' if self.installed else 'install', 'install', 'red big'))
-            foot = button('addon_only', cls='ln') + (
+            foot = button('addon_only', cls='ln', label=None if self.installed else t['addon_note']) + (
                 button('remove', 'ask_remove', 'ln') if self.installed and sys.platform == 'darwin' else '')
         elif self.screen == 'done':
             title = 'addon_done' if self.addon_only else 'done'
@@ -254,14 +256,14 @@ main#setup{max-width:47rem;min-height:100%;margin:auto;padding:40px 16px 22px;di
 :lang(zh) .top h1,:lang(zh) .red{font-weight:500}:lang(zh) .top h1{font-size:2rem;letter-spacing:.04em}
 .in{padding:18px 22px 6px;display:grid;gap:16px;justify-items:center}
 .in .letter{display:block;width:100%;padding:16px 22px;font-size:1.08rem;line-height:1.35}:lang(zh) .in .letter{font-size:1.16rem;line-height:1.42}
-.in .letter p{margin:0;font-size:inherit}.in .letter .why{font-size:1.13em}.in .letter p+p,.in .letter label+p,.in .letter p+label{margin-top:9px}
+.in .letter p{margin:0;font-size:inherit}.in .letter .why{font-size:1.2em;text-wrap:pretty}.in .letter ul{list-style:none;margin:14px 0 0;padding:0;display:grid;gap:8px}.in .letter li{position:relative;padding-left:22px;text-wrap:pretty}.in .letter li:before{content:'';position:absolute;left:4px;top:.5em;width:8px;height:8px;background:#8b2a10;transform:rotate(45deg)}.in .letter .lks{margin-top:12px;padding-left:22px}.in .letter p+p,.in .letter label+p,.in .letter p+label{margin-top:9px}
 .lks{display:flex;gap:26px}.letter .ln{color:#6b1d08;font-size:inherit}
 .ln{color:var(--gold);text-decoration:underline;text-underline-offset:4px;text-decoration-thickness:1px;font-size:1.05rem;min-height:32px}
 .ln:hover{color:#fff}.letter .ln:hover{color:#b02a08}
-.dir{width:100%;display:flex;align-items:center;gap:14px;padding:9px 14px;border-radius:5px;background:rgba(8,5,3,.62);box-shadow:inset 0 0 0 1px #5e431f}
-.dir svg{flex:none;width:36px;fill:#8a6230;stroke:#f3cf86;stroke-width:1.5;stroke-linejoin:round}
-.dir span{flex:1;min-width:0}.dir b{display:block;font:700 1.05rem/1.3 var(--h);color:var(--gold)}:lang(zh) .dir b{font-weight:500;font-size:1.12rem}
-bdi{display:block;overflow-wrap:anywhere;font-size:1rem}.dir .red{flex:none;color:var(--gold)}
+.dir{width:100%;display:flex;align-items:center;gap:12px;padding:5px 16px;border-radius:5px;background:rgba(8,5,3,.62);box-shadow:inset 0 0 0 1px #5e431f}
+.dir svg{flex:none;width:24px;fill:#8a6230;stroke:#f3cf86;stroke-width:1.5;stroke-linejoin:round}
+.dir bdi{flex:1;min-width:0}
+bdi{display:block;overflow-wrap:anywhere;font-size:1rem}.dir .ln{flex:none}
 .big{min-width:290px;min-height:54px;font-size:1.3rem;margin:6px}
 .two{display:flex;gap:24px;justify-content:center;margin:8px 0}.two .red{min-width:170px}
 nav{position:relative;display:flex;flex-wrap:wrap;justify-content:center;gap:4px 34px;min-height:48px;padding:6px 74px 10px}nav .lang{position:absolute;right:14px;bottom:4px}
@@ -274,7 +276,6 @@ nav{position:relative;display:flex;flex-wrap:wrap;justify-content:center;gap:4px
 @keyframes cast{from{transform:translateX(-10%)}to{transform:translateX(135%)}}
 @media(max-width:560px){.top{height:200px}.top h1,:lang(zh) .top h1{font-size:1.45rem}.top .port{width:76px;height:76px}.chain{width:80px;height:80px}.in{padding-inline:6px}.in .letter{padding:14px}.big{min-width:230px}}
 @media(max-height:810px){main#setup{padding-top:34px;padding-bottom:8px}.top{height:176px}.ends{top:22px}.top .port{width:72px;height:72px;padding:9px}.top .port:after{inset:9px}.top .port svg{padding:10px}.chain{width:78px;height:78px}.top h1{bottom:8px}.in{gap:11px;padding-top:12px}.in .letter{padding:12px 18px}nav{padding-bottom:4px}}
-@media(max-height:850px){#view:has(.main .err) .top{height:150px}#view:has(.main .err) .ends{top:18px}#view:has(.main .err) .port{width:72px;height:72px;padding:9px}#view:has(.main .err) .port:after{inset:9px}#view:has(.main .err) .port svg{padding:10px}#view:has(.main .err) .chain{width:78px;height:78px}#view:has(.main .err) h1{bottom:6px}.main:has(.err){gap:7px}.main:has(.err) .big{margin:2px}}
 """
 
 SCRIPT = r"""
