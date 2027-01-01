@@ -194,7 +194,10 @@ function mcpResponse(message, origin, call, noteResult, metric) {
 
 // At a login the save file still holds the character that logged out last. Cloud refuses it until the next save, while
 // live data goes on. The reason stays in the connection status, but nothing has stopped.
-const stopsSync = failure => Boolean(failure) && !(failure.error === 'outdated_upload' &&
+// Helpers repeat a failed upload by themselves, so a failure counts after 15 minutes. A refused save or fight stops
+// nothing while Cloud has accepted newer data since.
+const stopsSync = (failure, accepted = 0, now = Date.now()) => Boolean(failure) && now - (failure.since ?? 0) >= 15 * 60_000 &&
+  (!failure.path || failure.path === '/live' || accepted <= (failure.since ?? now)) && !(failure.error === 'outdated_upload' &&
   (failure.path === '/snapshot' || failure.path?.startsWith('/live/')) && ['identity_conflict', 'different_character'].includes(failure.reason))
 
 export class CloudAccount extends DurableObject {
@@ -610,6 +613,8 @@ export class CloudAccount extends DurableObject {
       // A connected helper uploads only when asked, and released ones know no `online`, so its last ping counts too.
       const heard = socket && live?.heartbeat?.gameRunning !== false ? this.lastPing(socket) || 0 : 0
       const sent = current ? Math.min(now, Math.max(live.updatedAt * 1000 || 0, heard)) : 0
+      result.sync_stopped = stopsSync(this.#usage().uploadFailure,
+        Math.max(receipt || 0, base ? checkpoint || 0 : 0, current ? live.updatedAt * 1000 || 0 : 0))
       add(observedCharacterName(current, saved), player?.level ? player : saved, player?.class ?? saved?.job,
         Math.max(receipt || 0, base ? checkpoint || 0 : 0, sent), Math.max(0, ...Object.values(observed)))
     }
@@ -1473,7 +1478,8 @@ export class CloudAccount extends DurableObject {
     const usage = this.#usage()
     const prior = usage.uploadFailure
     if (prior?.error === error && prior.path === path && prior.reason === reason) return
-    usage.uploadFailure = {status, error, ...(retryAt ? {retryAt} : {}), ...(path ? {path, reason} : {})}
+    usage.uploadFailure = {status, error, ...(retryAt ? {retryAt} : {}), ...(path ? {path, reason} : {}),
+      since: prior && prior.path === path && prior.since || Date.now()}
     this.#kv.put('usage', usage)
     this.#recentReads = new Map()
   }
@@ -1553,7 +1559,8 @@ export class CloudAccount extends DurableObject {
   async #callTool(name, args, companionAccount, state) {
     const syncPaused = this.env.CN_SYNC_PAUSED === '1' &&
       (await this.#live().activeRegion() ?? (this.#kv.get('cn-refused') ? 'CN' : null)) === 'CN'
-    const cloudUpload = name === 'live_status' || name === 'whoami' ? this.#usage().uploadFailure : undefined
+    const {since: _, ...failure} = this.#usage().uploadFailure ?? {}
+    const cloudUpload = (name === 'live_status' || name === 'whoami') && failure.error ? failure : undefined
     return this.#live().callTool(name, args, {waitForFirstSave: companionAccount, armoryOnly: !companionAccount,
       cloudUpload, syncPaused, ...state})
   }

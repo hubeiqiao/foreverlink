@@ -421,6 +421,8 @@ class PairingPageTests(Settings):
         return self.call('POST', path or self.connect_path, {**own, **(headers or {})}, host=host, body=body)
 
     def home_fixture(self):
+        pair_page.home_page.LAST.clear()
+        pair_page.home_page.WAITING.clear()
         game = self.prepare_approval()
         self.install_addon(game)
         (game / 'Interface/AddOns/FixtureBag').mkdir()
@@ -843,8 +845,16 @@ class PairingPageTests(Settings):
         refused = {'at': time.time(), 'status': 409, 'error': 'outdated_upload', 'rejected': 'fixture'}
         for kind, detail, cloud, expected in [
                 ('snapshot', refused, False, 'healthy'), ('snapshot', refused, True, 'stopped'),
-                ('snapshot', {**refused, 'status': 401, 'error': 'unauthorized'}, False, 'stopped'),
-                ('snapshot', {'at': time.time(), 'error': 'URLError'}, False, 'stopped'), ('live', refused, False, 'stopped')]:
+                # One failure is repeated by the helper itself. Only what lasts is shown.
+                ('snapshot', {'at': time.time(), 'error': 'URLError'}, False, 'healthy'), ('live', refused, False, 'healthy'),
+                ('live', {'at': time.time(), 'since': time.time() - 600, 'error': 'URLError'}, False, 'healthy'),
+                ('live', {'at': time.time(), 'since': time.time() - 1000, 'error': 'URLError'}, False, 'stopped'),
+                ('live', {**refused, 'at': time.time() - 1000}, False, 'stopped'),
+                # The computer slept: no new attempt yet.
+                ('live', {'at': time.time() - 30000, 'since': time.time() - 30060, 'error': 'URLError'}, False, 'healthy'),
+                # Newer data arrived after this save failed.
+                ('snapshot', {'at': time.time(), 'since': time.time() - 1000, 'error': 'URLError'}, False, 'healthy'),
+                ('market', {'at': time.time(), 'since': time.time() - 1000, 'error': 'URLError'}, False, 'healthy')]:
             marker = pause.with_name(f'{pause.name}.{kind}.json')
             marker.write_text(json.dumps(detail))
             self.authorize()
@@ -854,10 +864,52 @@ class PairingPageTests(Settings):
             marker.unlink()
         self.authorize()
         self.settings.write_text(json.dumps({**json.loads(self.settings.read_text()), 'region': 'CN'}))
+        # A request that fails now and then keeps the last answer and looks again soon.
         with patch('cloud_client.cloud_request', side_effect=TimeoutError()):
+            page = self.call('GET', '/')[1]
+            self.assertIn('data-status="healthy"', page)
+            self.assertIn('waiting = true', page)
+            pair_page.home_page.LAST = {key: (at - 1000, *rest) for key, (at, *rest) in pair_page.home_page.LAST.items()}
+            self.authorize()
             page = self.call('GET', '/')[1]
             self.assertIn('data-status="offline"', page)
             self.assertIn('Not sent', page)
+
+    def test_home_shows_a_stop_only_when_data_stops(self):
+        from home_page import status
+        now = time.time()
+        known = {'characters': [{'synced_at': (now - 7200) * 1000}]}
+        for facts, expected in [
+                ({'running': False, 'failing': {'live': now - 9000}, 'summary': known}, 'closed'),
+                ({'running': False, 'summary': {**known, 'sync_stopped': True}}, 'closed'),
+                ({'running': False, 'failing': {'snapshot': now - 3600}, 'summary': known}, 'stopped'),
+                ({'running': False, 'stopped': True, 'summary': known}, 'stopped'),
+                ({'running': False, 'step': 'save', 'summary': known}, 'closed'), ({'step': 'save'}, 'no_character'),
+                ({'running': False, 'step': 'addon', 'summary': known}, 'no_character'),
+                ({'running': True, 'different_owner': True, 'incomplete': True,
+                  'summary': {'characters': [{'synced_at': now * 1000}]}}, 'healthy')]:
+            with self.subTest(facts=facts):
+                self.assertEqual(status(facts), expected)
+
+    def test_home_waits_before_it_says_that_no_data_came(self):
+        summary = self.home_fixture()
+        summary['characters'][0]['synced_at'] = (time.time() - 7200) * 1000
+        with patch('cloud_client.cloud_request', return_value=summary):
+            self.assertIn('Waiting for new data…', self.call('GET', '/')[1])
+            pair_page.home_page.WAITING = {key: at - 1000 for key, at in pair_page.home_page.WAITING.items()}
+            self.authorize()
+            self.assertIn('No recent sync seen', self.call('GET', '/')[1])
+
+    def test_home_reads_again_with_a_renewed_key(self):
+        summary = self.home_fixture()
+
+        def answer(origin, path, method, token, **_):
+            if token == TOKEN:
+                self.settings.write_text(json.dumps({**json.loads(self.settings.read_text()), 'cloud_token': 'renewed'.ljust(64, 'x')}))
+                raise HTTPError(origin, 401, 'fixture', {}, io.BytesIO())
+            return summary
+        with patch('cloud_client.cloud_request', side_effect=answer):
+            self.assertEqual(pair_page.home_page.status(pair_page.home_page.collect(self.settings)), 'healthy')
 
     def test_connect_enrolls_then_uploads_before_approving_once(self):
         game = self.prepare_approval(shortcut=False)

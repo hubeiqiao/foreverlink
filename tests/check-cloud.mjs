@@ -1151,8 +1151,12 @@ await test('a refused login save leaves no warning while the namesake was never 
   const stopped = async () => (await (await f.request('/v1/accounts/me/summary', {headers: auth(account.upload_token)})).json()).sync_stopped
   assert.equal(await stopped(), false)
   const refusal = {status: 409, error: 'outdated_upload'}
-  for (const [failure, expected] of [[{...refusal, path: '/live', reason: 'older_capture'}, true], [{...refusal, path: '/live', reason: 'identity_conflict'}, true],
-    [{...refusal, path: '/snapshot', reason: 'future_record'}, true], [{...refusal, path: '/live/combat', reason: 'different_character'}, false],
+  // The helper repeats a failure by itself, so only one that lasts counts.
+  const long = {since: Date.now() - 20 * 60_000}
+  for (const [failure, expected] of [[{...refusal, ...long, path: '/live', reason: 'older_capture'}, true], [{...refusal, ...long, path: '/live', reason: 'identity_conflict'}, true],
+    [{...refusal, path: '/live', reason: 'older_capture', since: Date.now() - 60_000}, false], [{status: 400, error: 'invalid_upload', since: Date.now()}, false],
+    [{...refusal, ...long, path: '/snapshot', reason: 'future_record'}, false],
+    [{...refusal, path: '/snapshot', reason: 'future_record', since: Date.now() - 20 * 60_000 - 86_400_000}, false], [{...refusal, path: '/live/combat', reason: 'different_character'}, false],
     [{status: 400, error: 'invalid_upload'}, true], [{...refusal, path: '/snapshot', reason: 'identity_conflict'}, false]]) {
     await stub.expire('usage', {uploadFailure: failure})
     assert.equal(await stopped(), expected, JSON.stringify(failure))

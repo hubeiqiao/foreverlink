@@ -26,6 +26,10 @@ from wow_paths import addon_folders
 
 CATALOG = Path(__file__).resolve().parents[1] / 'data' / 'data-catalog.json'
 VERSION = re.compile(r'[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}')
+# The helper repeats a failed upload or request by itself. Only what lasts this long, or needs the player, is shown.
+GRACE = 15 * 60
+LAST = {}  # The last answer of Cloud for each account, for a request that fails now and then.
+WAITING = {}  # Since when an account has shown no new data.
 APPS = ('ChatGPT', 'Claude', 'Gemini', 'Grok', 'Perplexity', 'Le Chat', 'Cursor', 'Copilot', 'Windsurf',
         'VS Code', 'Meta AI', 'Glama', 'Antigravity', 'WorkBuddy', 'CodeBuddy')
 JOBS = dict(WARRIOR='战士', PALADIN='圣骑士', HUNTER='猎人', ROGUE='潜行者', PRIEST='牧师',
@@ -217,11 +221,12 @@ def local_facts(config, facts):
     except OSError:
         pass
     pause = cloud_files(config.state_dir, target)['pause']
-    failures = {kind: UploadFailure(pause, kind) for kind in ('live', 'snapshot', 'market', 'questdb')}
+    failures = {kind: UploadFailure(pause, kind) for kind in ('live', 'snapshot')}
     # At a login the save still holds the character that logged out last, so Cloud keeps its own record until the next
     # save. Cloud knows the reason for such a refusal and reports the ones that stop the sync.
-    facts['stopped'] = paused_for(pause) > 0 or any(
-        failure.failed and not (kind == 'snapshot' and failure.error == 'outdated_upload') for kind, failure in failures.items())
+    facts['stopped'] = paused_for(pause) > GRACE
+    facts['failing'] = {kind: failure.since for kind, failure in failures.items()
+                        if failure.lasts(GRACE) and not (kind == 'snapshot' and failure.error == 'outdated_upload')}
     # Keep the account and character filters used by discovery. Bag-only records can belong to other players.
     saves = sorted(_character_candidates(config, foreverlink_only=True), key=lambda item: item[:2], reverse=True)
     if not saves:
@@ -322,7 +327,17 @@ def collect(path):
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
         facts['incomplete'] = True
     try:
-        summary = home_summary(config)
+        try:
+            summary = home_summary(config)
+        except HTTPError as error:
+            # The helper can renew the key between reading it and this request.
+            renewed = load_config(path) if error.code == 401 else config
+            if renewed.write_token == config.write_token:
+                raise
+            error.close()
+            config = renewed
+            facts['target'] = cloud_target(config.origin, config.write_token)
+            summary = home_summary(config)
         if (isinstance(summary, dict) and
                 all(isinstance(summary.get(k), list) and all(isinstance(row, dict) for row in summary[k])
                     for k in ('characters', 'apps')) and
@@ -334,6 +349,7 @@ def collect(path):
             summary = {**summary, 'readers': readers if isinstance(readers, list) else []}
             facts['summary'] = summary
             facts['summary_origin'] = cloud_route.answered(config.origin)
+            LAST[facts.get('target')] = time.monotonic(), summary, facts['summary_origin']
             with suppress(OSError):
                 cache_versions(config.state_dir, summary)
             current = summary['characters'][0].get('name') if summary['characters'] else None
@@ -350,6 +366,13 @@ def collect(path):
         facts['offline'] = True
     except (TypeError, ValueError):
         pass
+    at, summary, origin = LAST.get(facts.get('target'), (0, None, None))
+    if facts.get('offline') and summary and time.monotonic() - at < GRACE:
+        facts.update(offline=False, retrying=True, summary=summary, summary_origin=origin)
+    if status(facts) == 'unknown':
+        facts['waited'] = time.monotonic() - WAITING.setdefault(facts.get('target'), time.monotonic())
+    else:
+        WAITING.pop(facts.get('target'), None)
     return facts
 
 
@@ -363,9 +386,15 @@ def status(facts):
     summary = facts.get('summary', {})
     if facts.get('offline'):
         return 'offline'
-    if facts.get('stopped') or summary.get('sync_stopped'):
+    characters = summary.get('characters') or []
+    last = max([stamp(c.get('synced_at')) for c in characters] + [0])
+    failing = facts.get('failing', {})
+    # With the game closed there is no live data to send. A save that fails stops nothing while newer data arrives.
+    if (facts.get('stopped') or facts.get('running') is not False and (summary.get('sync_stopped') or 'live' in failing) or
+            'snapshot' in failing and last / 1000 <= failing['snapshot']):
         return 'stopped'
-    if facts.get('step'):
+    # A save that cannot be read for a moment does not make a known player new.
+    if facts.get('step') and not (facts['step'] == 'save' and characters):
         return 'no_character'
     for kind in ('helper', 'addon'):
         if newer(summary.get('latest_' + kind), facts.get(kind)):
@@ -374,11 +403,9 @@ def status(facts):
         return 'no_ai'
     if facts.get('running') is False:
         return 'closed'
-    if (facts.get('running') is True and summary.get('characters') and
-            not facts.get('incomplete') and not facts.get('different_owner')):
-        last = max([stamp(c.get('synced_at')) for c in summary['characters']] + [0])
-        if last and summary.get('online') is True or 0 <= time.time() - last / 1000 <= 15 * 60:
-            return 'healthy'
+    if (facts.get('running') is True and last and summary.get('online') is True or
+            0 <= time.time() - last / 1000 <= GRACE):
+        return 'healthy'
     return 'unknown'
 
 
@@ -788,7 +815,7 @@ def render(facts, zh, nonce, csrf, expires, error=False):
     lang = t('en', 'zh-CN')
     expired = t('Open ForeverLink from your desktop again.', '请从桌面重新打开 ForeverLink。')
     end = expiry_notice(expired, nonce, expires, (t('Open ForeverLink', '打开 ForeverLink'), t('Opening…', '正在打开…')), keep=not facts.get('deleted'),
-                        moment=facts.get('moment', ''), waiting=status(facts) in ('no_character', 'no_ai', 'offline') or
+                        moment=facts.get('moment', ''), waiting=facts.get('retrying') or status(facts) in ('no_character', 'no_ai', 'offline') or
                         status(facts) == 'unknown' and facts.get('running') is True)
     if facts.get('deleted'):
         return (f'<!doctype html><html lang="{lang}"><meta charset="utf-8"><title>ForeverLink</title>'
@@ -852,7 +879,7 @@ def render(facts, zh, nonce, csrf, expires, error=False):
         'helper_update': t('ForeverLink has a new version', 'ForeverLink 有新版本'),
         'addon_update': t('Your addon has an update', 'ForeverLink 插件有新版本'),
         'closed': t('Game closed', '游戏已关闭'),
-        'healthy': '', 'unknown': t('No recent sync seen', '最近没有收到同步'),
+        'healthy': '', 'unknown': t('No recent sync seen', '最近没有收到同步') if facts.get('waited', 0) >= GRACE else t('Waiting for new data…', '正在等待新数据…'),
     }[code]
     if code == 'closed' and synced and (summary.get('apps') or summary.get('readers')):
         title = t('Game closed. You can still ask your AI', '游戏没开，仍可以问 AI')

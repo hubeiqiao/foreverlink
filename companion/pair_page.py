@@ -870,6 +870,7 @@ class Handler(BaseHTTPRequestHandler):
         facts = session.get('home', {})
         summary = facts.get('summary', {})
         update = self.path == '/update'
+        home_page.LAST.clear()  # It can show access that this action removes.
         if not facts.get('target') or (not update and fields.get('confirm') != ['yes']):
             return self.send(403)
         if update and not home_page.newer(summary.get('latest_helper'), facts.get('helper')):

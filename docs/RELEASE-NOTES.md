@@ -4,6 +4,8 @@ You update the addon and the helper yourself. From helper 0.4.84, click **Update
 
 ## 0.4.86
 
+- The home page stays calm about short hiccups. The desktop app tries again by itself, and "Sync has stopped" appears only after 15 minutes without success or when the account no longer works.
+- 短暂的上传失败或断网，主页不再马上报错，客户端会自己重试。连续 15 分钟没恢复，或账号已失效时，才会显示「同步已停止」。
 - The home page no longer says that syncing stopped after you switch to a character with the same first name, while live data goes on.
 - 切换到同名角色后，只要实时数据还在同步，主页就不会再误报「同步已停止」。
 - The addon finishes reading the gear of a full auction scan. Before, it could start over again and again while the auction house window stayed open. Leave the window open for 5 minutes after the scan.

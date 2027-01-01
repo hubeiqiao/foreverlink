@@ -137,15 +137,26 @@ class UploadFailure:
         self.rejected = saved.get('rejected') if isinstance(saved, dict) else None
         self.error = saved.get('error') if isinstance(saved, dict) else None
         self.failed = bool(saved)
+        at = saved.get('at') if isinstance(saved, dict) else None
+        self.at = at if isinstance(at, (int, float)) else 0
+        since = saved.get('since') if isinstance(saved, dict) else None
+        self.since = since if isinstance(since, (int, float)) else self.at
+
+    def lasts(self, seconds):
+        """Failing all that time. A computer that slept made no new attempt; a rejected payload is never sent again."""
+        return self.failed and (time.time() if self.rejected else self.at) - self.since >= seconds
 
     def record(self, error, digest, quiet_until=None):
         if quiet_until is not None and network_error(error) and time.monotonic() <= quiet_until:
             return
         self.rejected = digest if permanent(error) else None
+        self.at = time.time()
+        if not self.failed:
+            self.since = self.at
         self.failed = True
         if not self.path:
             return
-        detail = {'at': time.time(), 'error': type(error).__name__}
+        detail = {'at': self.at, 'since': self.since, 'error': type(error).__name__}
         if isinstance(error, urllib.error.HTTPError):
             http_detail(error)
             detail.update(status=error.code, error=error.cloud_code or 'upload_failed')
