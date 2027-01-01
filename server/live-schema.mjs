@@ -993,6 +993,7 @@ function readHintUse(row) {
 export function restoreLocalGearAdvice(character) {
   restoreRecipeColors(character)
   restoreCraftCooldowns(character)
+  if (character) delete character.logins
   if (character?.recipes) {
     delete character.recipes[ownerKey]
     delete character.recipes[hintKey]
@@ -1028,7 +1029,7 @@ export function projectLive(value) {
       if (row) restoreSupplement(c, kind, row)
     }
     reconcileHidden(c)
-    const claim = readClaim(raw.recipes?.[ownerKey], c)
+    const claim = readClaim(raw.recipes?.[ownerKey], {...c, logins: raw.logins})
     if (claim) c.claim = claim
     const hintUse = readHintUse(raw.recipes?.[hintKey])
     if (hintUse) c.hintUse = hintUse

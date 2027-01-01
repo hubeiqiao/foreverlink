@@ -26,8 +26,12 @@ export function readClaim(row, character) {
   if (!token(data?.token) || !time(data.since) || data.since > player.eventTime ||
       time(character.client?.eventTime) > player.eventTime + 2) return
   const siblings = Array.isArray(data.siblings) ? data.siblings.filter(token).slice(0, 8).filter(id => id !== data.token) : []
-  return {token: data.token, since: data.since, siblings, open: data.open === true}
+  const logins = readLogins(character.logins)
+  return {token: data.token, since: data.since, siblings, open: data.open === true, ...(logins.length ? {logins} : {})}
 }
+// Logins that have ended, as [token, start, last record]. Helpers up to 0.4.84 do not send them.
+const readLogins = rows => (Array.isArray(rows) ? rows.slice(-maxLogins) : []).filter(row => Array.isArray(row) && row.length === 3 &&
+  token(row[0]) && time(row[1]) && time(row[2]) && row[1] <= row[2])
 
 // The addon stores the same token with the equipment in its save, which released helpers pass on unchanged.
 export function readSaveClaim(saved) {
@@ -255,6 +259,26 @@ function extendBySession(family, doc, base) {
   }
 }
 
+// While its socket is open a helper uploads only when the player asks, so a login can go on long after its last /live. The
+// helper then says how far its log followed each login that has ended. One addon session wrote all of it, so this proves what
+// a /live at that moment would have proven, and no more: it ends where another character is known to begin.
+function addLogins(family, claim) {
+  // What came before a full list is forgotten, also where another character was playing.
+  const from = Math.max(...family.records.map(({logins}) => logins?.length >= maxLogins ? logins[0][0] : 0))
+  for (const [id, since, last] of claim.logins ?? []) {
+    const record = family.records.find(record => record.tokens.includes(id))
+    if (!record || since >= claim.since || since < Math.max(from, record.unverifiedUntil ?? 0)) continue
+    const others = family.records.filter(other => other !== record).flatMap(other => other.logins ?? [])
+    if (others.some(([start, end]) => start <= since && end >= since)) continue
+    const logins = record.logins ??= [], login = logins.find(([start]) => start === since)
+    const starts = [claim.since, ...others.map(([start]) => start).filter(start => start > since),
+      ...(record.unproven ?? []).filter(start => start > (login?.[1] ?? since - 1))]
+    const end = Math.min(last, ...starts.map(start => start - 1))
+    if (login) login[1] = Math.max(login[1], end)
+    else if (end >= since) record.logins = [...logins, [since, end]].sort((a, b) => a[0] - b[0]).slice(-maxLogins)
+  }
+}
+
 // Records the claim and login even if the upload itself is refused later: both are facts about the past.
 // Returns {record, ends}. Without a record the login is still undecided.
 export function claimRecord(family, claim, doc, base, evidence, elsewhere = () => false) {
@@ -265,7 +289,11 @@ export function claimRecord(family, claim, doc, base, evidence, elsewhere = () =
     ? track(family, base, evidence) : {}
   // A namesake known only from a class lock is kept out by its class. One known by its token can be any class.
   if (family.strict) family.siblings = !!family.siblings || claim.siblings.length > 0
-  if (!record || record === 'wait') return {ends}
+  if (!record || record === 'wait') {
+    // This login is not decided, but the ones before it are. What they prove must not be withdrawn.
+    if (family.strict) addLogins(family, claim)
+    return {ends}
+  }
   if (!record.tokens.includes(claim.token)) {
     if (!record.tokens.length) {
       const {live, saved} = evidence(record.id)
@@ -285,7 +313,10 @@ export function claimRecord(family, claim, doc, base, evidence, elsewhere = () =
     logins.push([claim.since, end])
     record.logins = logins.slice(-maxLogins)
   }
-  if (family.strict) extendBySession(family, doc, base)
+  if (family.strict) {
+    addLogins(family, claim)
+    extendBySession(family, doc, base)
+  }
   return {record, ends}
 }
 
@@ -293,7 +324,9 @@ export function claimRecord(family, claim, doc, base, evidence, elsewhere = () =
 // from the character's own stored record with their original dates. Returns the rows that belong elsewhere.
 export function isolateLogin(doc, base, claim, record, family, prior) {
   const row = doc.characters[base]
-  const own = at => at >= claim.since || proven(record, at)
+  // This helper saw another character at that moment. A login on a second computer does not change that.
+  const foreign = (claim.logins ?? []).filter(([id]) => !record.tokens.includes(id))
+  const own = at => at >= claim.since || (proven(record, at) && !foreign.some(([, start, end]) => at >= start && at <= end))
   for (const [key, entry] of Object.entries(row.sections)) {
     if (key === 'craftCooldowns') {
       // Its eventTime is a receipt. Use the character's own counter ID or the log line.
