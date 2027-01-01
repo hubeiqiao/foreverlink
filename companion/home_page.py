@@ -830,7 +830,7 @@ def render(facts, zh, nonce, csrf, expires, error=False):
                         moment=facts.get('moment', ''), waiting=facts.get('retrying') or status(facts) in ('no_character', 'no_ai', 'offline') or
                         status(facts) == 'unknown' and facts.get('running') is True)
     if facts.get('deleted'):
-        return (f'<!doctype html><html lang="{lang}"><meta charset="utf-8"><title>ForeverLink</title>'
+        return (f'<!doctype html><html lang="{lang}"><meta charset="utf-8"><meta name="google" content="notranslate"><title>ForeverLink</title>'
                 f'<main role="status">{t("Cloud account deleted.", "已删除云端账号。")}</main>{end}</html>')
     code = status(facts)
     summary = facts.get('summary') or {}
@@ -1067,7 +1067,7 @@ if (standalone && outerWidth < {WINDOW[0]} && !sessionStorage.sized) {{
   resizeTo(width, height)
   sessionStorage.sized = 1
 }}"""
-    return f"""<!doctype html><html lang="{lang}"><head>
+    return f"""<!doctype html><html lang="{lang}"><head><meta name="google" content="notranslate">
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="img-src 'self' data: https://wow.zamimg.com">
 <title>ForeverLink</title>{APP_ICON}<style nonce="{nonce}">{css}</style></head><body>

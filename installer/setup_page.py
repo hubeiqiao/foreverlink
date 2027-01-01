@@ -241,7 +241,7 @@ class Page:
 def document(page, nonce):
     css = (home_page.CSS.replace('@HERO@', 'hero.jpg').replace('@FONT@', 'cinzel.woff2').replace('@ICON@', 'icon.png'))
     # The strict policy allows no other site; both public links open in the default browser.
-    return f"""<!doctype html><html lang="{'zh-CN' if page.zh else 'en'}"><head><meta charset="utf-8">
+    return f"""<!doctype html><html lang="{'zh-CN' if page.zh else 'en'}"><head><meta charset="utf-8"><meta name="google" content="notranslate">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>ForeverLink</title><link rel="icon" href="app.png">
 <style nonce="{nonce}">{home_page.CHINESE_FONT.replace('/kai.ttf', 'kai.ttf')}{css}{CSS}</style></head><body>
 <main id="setup"><div class="f"><div class="plate">ForeverLink</div><div id="view">{page.html()}</div></div></main>
@@ -282,7 +282,7 @@ nav{position:relative;display:flex;flex-wrap:wrap;justify-content:center;gap:4px
 .cast i{display:block;width:45%;height:100%;background:linear-gradient(#ffe08a,#e09a12 45%,#a86604);box-shadow:0 0 18px #ffc33a;animation:cast 1.5s ease-in-out infinite alternate}
 @keyframes cast{from{transform:translateX(-10%)}to{transform:translateX(135%)}}
 @media(max-width:560px){.top{height:200px}.top h1,:lang(zh) .top h1{font-size:1.45rem}.top .port{width:76px;height:76px}.chain{width:80px;height:80px}.in{padding-inline:6px}.in .letter{padding:14px}.big{min-width:230px}}
-@media(max-height:810px){main#setup{padding-top:34px;padding-bottom:8px}.top{height:176px}.ends{top:22px}.top .port{width:72px;height:72px;padding:9px}.top .port:after{inset:9px}.top .port svg{padding:10px}.chain{width:78px;height:78px}.top h1{bottom:8px}.in{gap:11px;padding-top:12px}.in .letter{padding:12px 18px}nav{padding-bottom:4px}}
+@media(max-height:840px){main#setup{padding-top:34px;padding-bottom:8px}.top{height:176px}.ends{top:22px}.top .port{width:72px;height:72px;padding:9px}.top .port:after{inset:9px}.top .port svg{padding:10px}.chain{width:78px;height:78px}.top h1{bottom:8px}.in{gap:11px;padding-top:12px}.in .letter{padding:12px 18px}nav{padding-bottom:4px}}
 """
 
 SCRIPT = r"""
@@ -447,7 +447,7 @@ def app_window(url):
 
 
 def open_window(url):
-    return app_window(url) or pair_page.open_window(url, '820,860')
+    return app_window(url) or pair_page.open_window(url, '820,890')
 
 
 def show(setup, t, *, remove=False, opener=open_window):

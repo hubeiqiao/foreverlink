@@ -746,7 +746,7 @@ class InstallerTest(unittest.TestCase):
         with patch.object(setup_page, 'app_window', return_value=None), \
                 patch.object(setup_page.pair_page, 'open_window', return_value=True) as window:
             self.assertIs(setup_page.open_window('http://127.0.0.1:1/x/'), True)
-        window.assert_called_once_with('http://127.0.0.1:1/x/', '820,860')
+        window.assert_called_once_with('http://127.0.0.1:1/x/', '820,890')
 
     def test_installer_page_installs_once_and_then_opens_the_home_page(self):
         def run(*_, progress, **__):
