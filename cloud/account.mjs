@@ -543,7 +543,9 @@ export class CloudAccount extends DurableObject {
     }
     const characters = [], received = {}, observed = {}
     const result = {characters, received, observed, apps, incoming, linked_computers: computers.size,
-      sync_stopped: Boolean(this.#usage().uploadFailure)}
+      sync_stopped: Boolean(this.#usage().uploadFailure),
+      // Between questions a connected helper may send nothing for a long time. That is not a fault.
+      online: Boolean(this.#openSocket())}
     const {sql} = this.ctx.storage
     if (!sql.exec("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='live'").toArray().length) return result
     const reader = {ctx: this.ctx, env: {hosted: true}, liveCache: new Map(), read: LiveState.prototype.read}
@@ -599,8 +601,10 @@ export class CloudAccount extends DurableObject {
         base?.client?.eventTime === current.client.eventTime ? checkpoint : null)
       const market = read('m*')
       for (const [key, row] of Object.entries(market?.scans?.[id] ?? {})) note(key, row.eventTime * 1000, market.uploadClock?.received)
+      // The character's own sync time counts every accepted live upload, bounded by its receipt. Sections stay strict.
+      const sent = current ? Math.min(now, live.updatedAt * 1000 || 0) : 0
       add(observedCharacterName(current, saved), player?.level ? player : saved, player?.class ?? saved?.job,
-        Math.max(receipt || 0, base ? checkpoint || 0 : 0), Math.max(0, ...Object.values(observed)))
+        Math.max(receipt || 0, base ? checkpoint || 0 : 0, sent), Math.max(0, ...Object.values(observed)))
     }
     // Bound the work even on an account with years of archives. Never return internal character keys.
     let remaining = 8 * 1024 * 1024
@@ -616,7 +620,9 @@ export class CloudAccount extends DurableObject {
       if (!/^[\w-]{1,64}$/.test(alt.id) || alt.id === id) continue
       const prefix = 'z' + alt.id + ':'
       const old = archived(prefix + 'p*')?.characters?.[0]
-      const player = old?.level ? old : archived(prefix + 's*')?.characters?.[alt.id]?.sections?.player?.data
+      const seen = archived(prefix + 's*')?.characters?.[alt.id]?.sections?.player
+      // A character that only reloads rarely has a save from many levels ago.
+      const player = seen?.data?.level && !(old?.level && Date.parse(old.levelAt) > seen.eventTime * 1000) ? seen.data : old
       add(alt.observedName, player, alt.job, null, Date.parse(alt.as_of))
     }
     return result
