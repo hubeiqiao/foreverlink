@@ -533,12 +533,12 @@ INLINE = {'chatgpt': '<svg viewBox="0 0 24 24" aria-hidden="true"><path '
            '13.8h4v3.6h-4zM17 13.8h4v3.6h-4z"/><path fill="#e10500" d="M1 '
            '17.4h8v3.6H1zM15 17.4h8v3.6h-8z"/></svg>'}
 GROUPS = {
-    'character': ('Character', '角色', 'inv_helmet_08'),
-    'gear': ('Gear', '装备', 'inv_chest_plate16'),
-    'quests': ('Quests', '任务', 'inv_scroll_03'),
-    'professions': ('Professions', '专业', 'trade_blacksmithing'),
-    'gold': ('Gold', '金币', 'inv_misc_coin_01'),
-    'combat': ('Combat', '战斗', 'ability_warrior_challange'),
+    'character': ('Character', '角色'),
+    'gear': ('Gear', '装备'),
+    'quests': ('Quests', '任务'),
+    'professions': ('Professions', '专业'),
+    'gold': ('Gold', '金币'),
+    'combat': ('Combat', '战斗'),
 }
 ROW_GROUP = {key: group for group, keys in {
     'gear': 'equipment sets bags bank guildbank mail repair vendors savedStock bindings gear',
@@ -547,42 +547,33 @@ ROW_GROUP = {key: group for group, keys in {
     'gold': 'money houses listings results prices scans gearMarket ledger savedPrices',
     'combat': 'loot farm encounters meter ordinary recent deaths boss casting incoming ranking raid runs dungeons lootTables pvp',
 }.items() for key in keys.split()}
-# Every catalog row has its own picture.
 ICONS = {
-    'identity': 'inv_misc_grouplooking', 'position': 'inv_misc_map_01', 'party': 'inv_misc_groupneedmore',
-    'group': 'achievement_guildperk_everybodysfriend', 'stats': 'inv_potion_61', 'buffs': 'spell_holy_wordfortitude',
-    'talents': 'ability_marksmanship', 'spells': 'inv_misc_book_09', 'actions': 'inv_gauntlets_04',
-    'macros': 'inv_misc_note_02', 'currency': 'inv_misc_coin_03', 'travel': 'inv_misc_rune_01',
-    'flights': 'ability_mount_wyvern_01', 'exploration': 'inv_misc_spyglass_03', 'equipment': 'inv_chest_chain_12',
-    'sets': 'inv_misc_armorkit_17', 'bags': 'inv_misc_bag_08', 'bank': 'inv_box_01',
-    'guildbank': 'inv_shirt_guildtabard_01', 'mail': 'inv_letter_15', 'repair': 'trade_blacksmithing',
-    'vendors': 'inv_misc_coin_06', 'quests': 'inv_misc_note_01', 'offers': 'inv_letter_05',
-    'completed': 'inv_misc_note_05', 'skills': 'trade_engineering', 'recipes': 'inv_scroll_04',
-    'reputation': 'inv_misc_ribbon_01', 'legacy': 'inv_misc_rune_07', 'collections': 'ability_mount_ridinghorse',
-    'statistics': 'inv_misc_book_05', 'time': 'inv_misc_pocketwatch_02', 'pvp': 'inv_bannerpvp_02',
-    'pet': 'ability_hunter_beastcall', 'stable': 'ability_hunter_beasttaming', 'training': 'ability_hunter_beastsoothe',
-    'money': 'inv_misc_coin_02', 'houses': 'inv_hammer_15', 'listings': 'inv_hammer_20',
-    'results': 'inv_misc_bag_10', 'prices': 'inv_misc_coin_04', 'scans': 'inv_misc_eye_01',
-    'gearMarket': 'inv_sword_39', 'lockouts': 'inv_misc_head_dragon_01', 'loot': 'inv_box_02',
-    'farm': 'inv_pick_02', 'encounters': 'inv_misc_head_dragon_black', 'meter': 'inv_sword_27',
-    'ordinary': 'ability_dualwield', 'recent': 'ability_defend', 'deaths': 'ability_creature_cursed_02',
-    'boss': 'inv_misc_bone_humanskull_01', 'casting': 'spell_frost_manarecharge', 'incoming': 'inv_shield_06',
-    'ranking': 'inv_axe_09', 'raid': 'spell_holy_prayerofhealing', 'savedPrices': 'inv_misc_coin_05',
-    'ledger': 'inv_misc_pocketwatch_01', 'savedStock': 'inv_crate_01', 'bindings': 'inv_belt_16',
-    'questie': 'inv_misc_map_01', 'guide': 'inv_misc_spyglass_02', 'attunement': 'inv_misc_key_03',
-    'runs': 'spell_arcane_portalironforge', 'dungeons': 'inv_misc_book_11', 'savedRecipes': 'inv_scroll_06',
-    'gear': 'inv_shoulder_20', 'class': 'inv_misc_book_08', 'factions': 'inv_misc_tournaments_banner_human',
-    'labels': 'inv_misc_book_01', 'lootTables': 'inv_box_03', 'abilities': 'ability_physical_taunt',
-    'english': 'inv_misc_book_07', 'maps': 'inv_misc_map02', 'connection': 'spell_nature_lightning',
-    'saves': 'inv_misc_pocketwatch_03', 'errors': 'inv_misc_questionmark', 'goals': 'ability_hunter_snipershot',
-    'suggestions': 'inv_misc_note_03',
+    'identity': 'character', 'position': 'location', 'party': 'party', 'group': 'party', 'stats': 'stats',
+    'buffs': 'buffs', 'talents': 'talents', 'spells': 'spellbook', 'actions': 'actions', 'macros': 'macros',
+    'currency': 'currency', 'travel': 'travel', 'flights': 'flights', 'exploration': 'exploration',
+    'equipment': 'gear', 'sets': 'outfits', 'bags': 'bags', 'bank': 'bank', 'guildbank': 'guild-vault',
+    'mail': 'mail', 'repair': 'repair', 'vendors': 'vendors', 'quests': 'quests', 'offers': 'offers',
+    'completed': 'completed', 'skills': 'professions', 'recipes': 'recipes', 'reputation': 'reputation',
+    'legacy': 'legacy', 'collections': 'collections', 'statistics': 'statistics', 'time': 'play-time',
+    'pvp': 'pvp', 'pet': 'pet', 'stable': 'stable', 'training': 'beast-skills', 'money': 'gold',
+    'houses': 'auction-house', 'listings': 'bids', 'results': 'sales', 'prices': 'prices', 'scans': 'scans',
+    'gearMarket': 'gear-market', 'lockouts': 'lockouts', 'loot': 'loot', 'farm': 'farm',
+    'encounters': 'boss-fight', 'meter': 'meter', 'ordinary': 'combat', 'recent': 'hits', 'deaths': 'deaths',
+    'boss': 'boss-fight', 'casting': 'casting', 'incoming': 'incoming', 'ranking': 'ranking', 'raid': 'raid',
+    'savedPrices': 'price-history', 'ledger': 'ledger', 'savedStock': 'stock', 'bindings': 'bindings',
+    'questie': 'quest-map', 'guide': 'guide', 'attunement': 'attunement', 'runs': 'instances',
+    'dungeons': 'instances', 'savedRecipes': 'recipes', 'gear': 'gear', 'class': 'class-guide',
+    'factions': 'faction-quests', 'labels': 'glossary', 'lootTables': 'drop-guide', 'abilities': 'beast-skills',
+    'english': 'glossary', 'maps': 'map-labels', 'connection': 'link', 'saves': 'save-time',
+    'errors': 'missing', 'goals': 'goals', 'suggestions': 'chat',
 }
-ADDON_ICONS = dict(Auctionator='inv_misc_coin_02', Questie='inv_misc_map_01', Journalator='inv_misc_book_09',
-                   DungeonsForever='inv_misc_book_11', Bagnon='inv_misc_bag_10', RestedXP='inv_misc_spyglass_03',
-                   Attune='inv_misc_key_03', AtlasLootClassic='inv_box_02', Syndicator='inv_box_01',
-                   NovaInstanceTracker='inv_misc_pocketwatch_01', Tamed='ability_hunter_beasttaming',
-                   EnglishLinks='inv_misc_book_07', Leatrix_Maps='inv_misc_map_01')
-# Original line icons stay in their frames until a game icon actually loads.
+ADDON_ICONS = {
+    'Tamed': 'beast-skills', 'Auctionator': 'scans', 'Journalator': 'ledger', 'Bagnon': 'stock',
+    'Syndicator': 'bindings', 'Questie': 'quest-map', 'RestedXP': 'guide', 'Attune': 'attunement',
+    'NovaInstanceTracker': 'instances', 'DungeonsForever': 'instances', 'EnglishLinks': 'glossary',
+    'AtlasLootClassic': 'drop-guide', 'Leatrix_Maps': 'map-labels',
+}
+# The line glyph remains visible until its local painting loads.
 GLYPHS = {
     'character': 'M19 12a7 7 0 1 1 -14 0a7 7 0 1 1 14 0M2 29v-3q10-10 20 0v3',
     'gear': 'M10 4L2 9l3 7 4-2v14h14V14l4 2 3-7-8-5q-6 9-12 0Z',
@@ -616,8 +607,7 @@ def logo(key):
 
 def icon(name, kind='character', frame='ic'):
     path = GLYPHS.get(kind, 'M16 3l13 13-13 13L3 16Z M16 10v12M10 16h12')
-    src = 'https://wow.zamimg.com/images/wow/icons/large/' + name + '.jpg'
-    image = f'<img alt="" referrerpolicy="no-referrer" data-src="{src}">' if name else ''
+    image = f'<img alt="" data-src="/icons/{name}.webp">' if name else ''
     return (f'<span class="{frame} art" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" '
             f'stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="{path}"/></svg>{image}</span>')
 
@@ -676,9 +666,9 @@ def catalog_panels(facts, zh, names, shared=False, job=''):
             read = latest(facts['reads']) if local else 0
             detail = ''
             if slot == 'private':
-                image = 'inv_misc_lockbox_1'
+                image = 'privacy'
             else:
-                image = ICONS.get(key, GROUPS[slot][2])
+                image = ICONS.get(key, slot)
                 if row['sent'] == 'not_in_china' and facts.get('region') == 'CN':
                     detail = '<small class="t stay">' + t('Not sent', '不发送') + '</small>'
                 else:
@@ -723,7 +713,7 @@ def catalog_panels(facts, zh, names, shared=False, job=''):
         else:
             title = GROUPS[key][zh]
             bang = '<i class="bang first" aria-hidden="true">!</i>' if key in needs else ''
-            bar.append(opener(key, f'<span class="slot">{icon(GROUPS[key][2], key)}{bang}</span>{title}', 'sl'))
+            bar.append(opener(key, f'<span class="slot">{icon(key, key)}{bang}</span>{title}', 'sl'))
             head = '<p class="selection"></p>' if names else ''
         sheets.append(panel(key, title, head + ('<div class="gridx">' + ''.join(rows) + '</div>' if rows else unavailable), zh))
     return ''.join(bar), ''.join(sheets)
@@ -735,7 +725,7 @@ def addon_rows(facts, zh):
         installed = facts['installed'].get(addon['id'])
         label = {True: ('Installed', '已安装'), False: ('Not installed', '未安装'), None: ('Unknown', '未知')}[installed][zh]
         title = escape(addon_name(addon, zh))
-        image = icon(ADDON_ICONS.get(addon['id'], 'inv_misc_gear_01'), 'professions')
+        image = icon(ADDON_ICONS.get(addon['id'], 'addon'), 'professions')
         title = re.sub(r'(?<=[a-z])(?=[A-Z])', '<wbr>', title)  # DungeonsForever breaks between its words.
         body = f'{image}<div><b>{title}</b><small>{escape(addon["adds"][zh])}</small></div>'
         if installed:
@@ -792,7 +782,7 @@ def ai_panel(facts, zh, csrf, site):
             remove = (f'<details><summary>{t("Remove", "解除")}</summary>'
                       + t('Stop that computer’s AI from reading this computer?', '不再允许那台电脑上的 AI 读取这台电脑的数据？')
                       + action_form('remove-reader', csrf, t('Yes, remove', '确认解除'), index) + '</details>')
-        body += f'<div class="row">{icon("inv_misc_punchcards_blue")}<div><b>{label}</b><small>{date}</small>{remove}</div></div>'
+        body += f'<div class="row">{icon("reader")}<div><b>{label}</b><small>{date}</small>{remove}</div></div>'
     if type(count) is int and count > len(readers):
         body += (f'<p>{t("Other linked computers", "其他已关联的电脑")} · {count}</p>'
                  + t('Ask your AI “Is ForeverLink connected?” to see and remove links.',
@@ -922,7 +912,7 @@ def render(facts, zh, nonce, csrf, expires, error=False):
         level = str(level) if type(level) is int and 0 < level <= 255 else ''
         detail = ' '.join(filter(None, [t(f'Level {level}', f'{level} 级') if level else '', job]))
         name = escape(names[index] or t('Unnamed character', '角色名未知'))
-        image = 'classicon_' + key.lower() if key in JOBS else ''
+        image = 'class-' + key.lower() if key in JOBS else ''
         when = t('Last sync · Unknown', '上次同步 · 未知')
         if stamp(row.get('synced_at')):
             elapsed = age(row['synced_at'], zh)
@@ -1001,18 +991,18 @@ def render(facts, zh, nonce, csrf, expires, error=False):
                 '已连接的 AI 应用可以读取同步的数据。ForeverLink 无法操作角色。已安装的插件列表仅保存在这台电脑上。')
     help_rows = []
     for image, label, dest in [
-        ('inv_misc_wrench_01', t('No data or connection', '没有数据或连不上'), 'trouble'),
-        ('spell_arcane_portalironforge', t('Connect an AI', '怎么连接 AI'), '/guide#guide-assistant'),
-        ('inv_misc_questionmark', t('What to ask', '可以问什么'), '/guide#guide-ask'),
-        ('trade_engineering', t('Update', '更新'), 'updates'),
-        ('inv_misc_gear_01', t('Startup and removal', '开机启动和卸载'), 'startup'),
-        ('inv_letter_15', t('Email feedback', '发邮件反馈'), 'feedback'),
-        ('inv_misc_lockbox_1', t('What is never uploaded', '哪些内容不会上传'), 'private'),
-        ('inv_misc_key_03', t('Delete cloud account', '删除云端账号'), 'delete'),
+        ('trouble', t('No data or connection', '没有数据或连不上'), 'trouble'),
+        ('link', t('Connect an AI', '怎么连接 AI'), '/guide#guide-assistant'),
+        ('chat', t('What to ask', '可以问什么'), '/guide#guide-ask'),
+        ('update', t('Update', '更新'), 'updates'),
+        ('settings', t('Startup and removal', '开机启动和卸载'), 'startup'),
+        ('mail', t('Email feedback', '发邮件反馈'), 'feedback'),
+        ('privacy', t('What is never uploaded', '哪些内容不会上传'), 'private'),
+        ('delete', t('Delete cloud account', '删除云端账号'), 'delete'),
     ]:
         body = icon(image, 'help') + f'<b>{label}</b>'
         help_rows.append(external(site + dest, body, 'row') if dest.startswith('/') else opener(dest, body))
-    help_rows.append(opener('privacy', icon('inv_misc_book_11', 'help') + '<b>' + t('Privacy', '隐私') + '</b>'))
+    help_rows.append(opener('privacy', icon('privacy', 'help') + '<b>' + t('Privacy', '隐私') + '</b>'))
     links = ''.join(external(site + path, label) for path, label in [
         ('/guide', t('Guide', '使用指南')), ('#faq' if zh else '/#faq', t('FAQ', '常见问题')),
         ('/privacy', t('Privacy policy', '隐私政策')), ('/donate', t('Support us', '支持项目'))])
@@ -1069,7 +1059,7 @@ if (standalone && outerWidth < {WINDOW[0]} && !sessionStorage.sized) {{
 }}"""
     return f"""<!doctype html><html lang="{lang}"><head><meta name="google" content="notranslate">
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="img-src 'self' data: https://wow.zamimg.com">
+<meta http-equiv="Content-Security-Policy" content="img-src 'self' data:">
 <title>ForeverLink</title>{APP_ICON}<style nonce="{nonce}">{css}</style></head><body>
 <main id="home" data-status="{code}">{error_html}<div class="f"><div class="plate">ForeverLink</div>
 <div class="{' '.join(stage)}">{''.join(portraits)}
@@ -1176,21 +1166,25 @@ if (roster) {
 addEventListener('resize', () => { positionBeams(); drawLines() })
 choose(0)
 positionBeams()
-function loadIcons(parent) {
-  for (const img of parent.querySelectorAll('img[data-src]')) {
+// Observe the frame because the image is hidden until it has decoded.
+// Closed sheets, rows below the fold and hidden portraits make no requests.
+const pictures = new IntersectionObserver(entries => {
+  for (const {target, isIntersecting} of entries) {
+    if (!isIntersecting) continue
+    pictures.unobserve(target)
+    const img = target.querySelector('img[data-src]')
     img.onload = () => img.classList.add('ready')
     img.onerror = () => img.remove()
     img.src = img.dataset.src
     delete img.dataset.src
   }
-}
-loadIcons($('#home'))
+})
+for (const img of all('.art img[data-src]')) pictures.observe(img.parentElement)
 const draft = $('#draft'), result = $('#result'), mail = $('#mail')
 document.addEventListener('click', event => {
   const open = event.target.closest('[data-open]')
   if (open) {
     const dialog = document.getElementById(open.dataset.open)
-    loadIcons(dialog)
     dialog.showModal()
     dialog.querySelector('.body').scrollTop = 0
     if (dialog.id === 'feedback') draft.focus()
@@ -1201,8 +1195,7 @@ document.addEventListener('click', event => {
     if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) event.target.close()
   }
 })
-// Navigation POSTs under no-referrer send Origin: null. Use a same-site fetch that retains the
-// actual Origin and the session cookie. Never accept a missing or opaque origin on the server.
+// Keep failed actions on the page so the player can see the error and retry.
 document.addEventListener('submit', async event => {
   event.preventDefault()
   const form = event.target, button = event.submitter
@@ -1210,7 +1203,7 @@ document.addEventListener('submit', async event => {
   body.set('confirm', 'yes')
   if (button) button.disabled = true
   try {
-    const response = await fetch(form.action, {method:'POST', body, redirect:'manual', mode:'cors'})
+    const response = await fetch(form.action, {method:'POST', body, redirect:'manual'})
     if (response.type !== 'opaqueredirect') throw Error()
     location.replace('/')
   } catch {

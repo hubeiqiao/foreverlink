@@ -867,9 +867,9 @@ class Handler(BaseHTTPRequestHandler):
         session['links'] = home_page.links(page) if facts.get('os') == 'Windows' else set()
         self.send(200, page.encode(), {'Content-Type': 'text/html; charset=utf-8',
             'Content-Security-Policy': f"default-src 'none'; style-src 'nonce-{nonce}'; script-src 'nonce-{nonce}'; "
-                                       "img-src 'self' data: wow.zamimg.com; font-src 'self' data:; connect-src 'self'; "
+                                       "img-src 'self' data:; font-src 'self' data:; connect-src 'self'; "
                                        "form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
-            'Referrer-Policy': 'no-referrer', 'Cross-Origin-Resource-Policy': 'same-origin'})
+            'Cross-Origin-Resource-Policy': 'same-origin'})
 
     def home_action(self, session, fields):
         facts = session.get('home', {})
@@ -963,10 +963,15 @@ class Handler(BaseHTTPRequestHandler):
         # The setup window comes from another port, which is same-site. It holds a ticket that works once.
         if not self.same_origin() or site not in ('none', 'same-origin') and not (ticketed and site == 'same-site'):
             return self.send(403)
-        if font := {'/kai.ttf': ('gkai00mp.ttf', 'font/ttf'), '/cinzel.woff2': ('cinzel.woff2', 'font/woff2')}.get(self.path):
+        font = {'/kai.ttf': ('gkai00mp.ttf', 'font/ttf'), '/cinzel.woff2': ('cinzel.woff2', 'font/woff2')}.get(self.path)
+        picture = re.fullmatch(r'/icons/([a-z]+(?:-[a-z]+)*\.webp)', self.path)
+        if font or picture:
+            if font:
+                file, mime = home_page.ROOT / 'site/assets' / font[0], font[1]
+            else:
+                file, mime = home_page.ROOT / 'companion/icons' / picture[1], 'image/webp'
             try:
-                return self.send(200, (home_page.ROOT / 'site/assets' / font[0]).read_bytes(),
-                                 {'Content-Type': font[1], 'Cache-Control': 'private, max-age=86400'})
+                return self.send(200, file.read_bytes(), {'Content-Type': mime, 'Cache-Control': 'private, max-age=86400'})
             except OSError:
                 return self.send(404)
         if connect_route == '/connect/review':

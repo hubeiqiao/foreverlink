@@ -61,6 +61,15 @@ test('every input of the program counts', t => {
   }
 })
 
+test('all desktop builds bundle the icons and an icon change invalidates helper reuse', t => {
+  const spec = readFileSync(join(root, 'installer/ForeverLink.spec'), 'utf8')
+  assert.match(spec, /\(str\(companion \/ 'icons'\), 'companion\/icons'\)/)
+  const {commit, helper, plan} = repository(t)
+  commit(helper('0.4.79'), 'v0.4.79')
+  commit({'companion/icons/gear.webp': 'fixture'})
+  assert.equal(plan(['v0.4.79']).reuse, false)
+})
+
 test('the packaged files are all covered by the inputs', () => {
   const spec = readFileSync(join(root, 'installer/ForeverLink.spec'), 'utf8')
   for (const [, folder, name] of spec.matchAll(/root \/ '(\w+)' \/ '([\w.]+)'/g)) {

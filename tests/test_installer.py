@@ -20,6 +20,7 @@ from helper_mark import MARK
 import launch_agent
 import processes
 from tests.fake_windows import FakeWindows
+from tests.desktop_images import check_local_images
 
 
 def setUpModule():
@@ -709,6 +710,7 @@ class InstallerTest(unittest.TestCase):
         answer, body = self.request_page(server)
         self.assertEqual(answer.status, 200)
         self.assertIn("default-src 'none'", answer.headers['Content-Security-Policy'])
+        check_local_images(self, answer, body.decode())
         self.assertIn('让 ChatGPT 读懂你的角色', body.decode())
         for name in ('hero.jpg', 'cinzel.woff2', 'kai.ttf', 'icon.png', 'app.png'):
             answer, body = self.request_page(server, name)
