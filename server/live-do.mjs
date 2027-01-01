@@ -443,7 +443,13 @@ export class LiveState extends DurableObject {
     for (const {k, v} of sql.exec("SELECT k, v FROM live_meta WHERE k GLOB 'names:*'").toArray()) {
       const base = k.slice(6), family = JSON.parse(v)
       if (!separated(family) || base === owner || !this.hasAlt(base)) continue
-      const own = splitFromItself(family, claim, this.#elsewhere(base), id => this.#evidence(id, snapshot, live, owner))
+      // Reading both records can take megabytes. Once per login and object is enough.
+      const login = [base, claim.token, claim.since].join()
+      if (this.joinRefused === login) continue
+      const own = splitFromItself(family, claim, this.#elsewhere(base), id => {
+        this.joinRefused = login
+        return this.#evidence(id, snapshot, live, owner)
+      })
       if (!own) continue
       this.ctx.storage.transactionSync(() => this.#rename(own, base, {...family, records: [{...own, id: base}]}, own.id === owner))
       joined = true
