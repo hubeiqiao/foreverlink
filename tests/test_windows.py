@@ -465,10 +465,12 @@ time.sleep(600)
         exe, args, log = self.make_probe()
         copy = exe.parent / 'copy'
         shutil.copytree(exe.parent, copy)
-        neighbor = subprocess.Popen([str(copy / 'python.exe'), str(copy / 'probe.py'), 'child'])
+        # Without a console of their own, Windows would send both the Ctrl+C that ends one. The app has no console.
+        quiet = {'creationflags': subprocess.CREATE_NO_WINDOW}
+        neighbor = subprocess.Popen([str(copy / 'python.exe'), str(copy / 'probe.py'), 'child'], **quiet)
         self.addCleanup(neighbor.wait)
         self.addCleanup(neighbor.kill)
-        outer = subprocess.Popen(args)
+        outer = subprocess.Popen(args, **quiet)
         self.addCleanup(outer.wait)
         pids = self.wait_for_probe(exe)
         outer.kill()  # Ending the task does this. The inner process of a one-file program goes on.
@@ -579,7 +581,7 @@ class WindowsStartupTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.home = Path(temp.name) / "Synthetic & O'Brien 测试"
+        self.home = Path(temp.name).resolve() / "Synthetic & O'Brien 测试"
         self.home.mkdir()
         self.exe = self.home / 'ForeverLink.exe'
         self.config = self.home / 'forever.config.json'
@@ -663,6 +665,34 @@ class WindowsStartupTest(unittest.TestCase):
                 self.assertEqual('/Create' in windows.log, name != 'current')
                 self.assertTrue(launch_agent.same_task(self.task(), windows.xml))
                 self.assertEqual((windows.task, windows.enabled), ('running', True))
+
+    def test_recognises_the_task_as_windows_reads_it_back(self):
+        wanted = self.task()
+        saved = wanted.replace(f'<UserId>{SID}</UserId><', '<UserId>HOME-PC\\玩家</UserId><', 1)
+        self.assertNotEqual(saved, wanted)
+        with patch.dict(os.environ, {'USERDOMAIN': 'Home-PC', 'USERNAME': '玩家'}), \
+                patch.object(launch_agent, 'TASK_ENCODING', 'cp437'):
+            lossy = saved.encode('cp437', errors='replace').decode('cp437')
+            self.assertIn('??', lossy)
+            self.assertTrue(launch_agent.same_task(wanted, lossy))
+            self.assertFalse(launch_agent.same_task(wanted, lossy.replace('HOME-PC', 'OTHER-PC')))
+            self.assertFalse(launch_agent.same_task(wanted, lossy.replace('ForeverLink.exe', 'Other.exe')))
+
+    def test_never_writes_back_a_task_with_unreadable_folder_names(self):
+        self.exe.write_bytes(b'program')
+        windows = FakeWindows(task='stopped').install(self)
+        windows.xml = self.old_task().replace('测试', '??')
+        scheduler, runs = windows.schtasks, []
+
+        def call(action, *args, **options):
+            if action == '/Run' and not runs:
+                runs.append(action)
+                raise launch_agent.InstallError('fixture')
+            return scheduler(action, *args, **options)
+        with patch.object(windows, 'schtasks', side_effect=call), self.assertRaises(launch_agent.InstallError):
+            self.install(windows, self.task())
+        self.assertNotIn('?', windows.xml)
+        self.assertEqual(windows.task, 'running')
 
     def test_switches_a_paused_task_on_again_without_writing_it(self):
         self.exe.write_bytes(b'program')
@@ -773,7 +803,7 @@ class WindowsStartupTest(unittest.TestCase):
 class RealShortcutTest(unittest.TestCase):
     def test_makes_and_reads_a_shortcut_without_starting_a_program(self):
         with tempfile.TemporaryDirectory() as tmp:
-            home = Path(tmp) / "Test & O'Brien 测试"
+            home = Path(tmp).resolve() / "Test & O'Brien 测试"
             home.mkdir()
             exe = home / 'ForeverLink.exe'
             exe.write_bytes(b'program')
@@ -803,7 +833,7 @@ class RealShortcutTest(unittest.TestCase):
             link = pair_page.create_shortcut(config, 'win32', desktop, executable=exe)
             with patch.object(pair_page, 'windows_shortcut', side_effect=AssertionError('written again')):
                 self.assertEqual(pair_page.create_shortcut(config, 'win32', desktop, executable=exe), link)
-            moved = Path(tmp) / 'Moved.exe'
+            moved = Path(tmp).resolve() / 'Moved.exe'
             pair_page.create_shortcut(config, 'win32', desktop, executable=moved)
             self.assertEqual(pair_page.read_windows_shortcut(link)[0], str(moved))
 

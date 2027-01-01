@@ -1582,7 +1582,9 @@ def windows_shortcut_matches(path, args):
         program, arguments = read_windows_shortcut(path)
     except OSError:
         return False
-    return os.path.normcase(program) == os.path.normcase(args[0]) and arguments == subprocess.list2cmdline(args[1:])
+    # Windows saves the long form of a short name such as RUNNER~1.
+    same = os.path.normcase(os.path.realpath(program)) == os.path.normcase(os.path.realpath(args[0]))
+    return same and arguments == subprocess.list2cmdline(args[1:])
 
 
 def create_shortcut(config, platform=sys.platform, folder=None, *, executable=None, previous_config=None):

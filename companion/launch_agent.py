@@ -302,16 +302,24 @@ TASK_DEFAULTS = {'Enabled': 'true', 'RunLevel': 'LeastPrivilege', 'StopAtDuratio
 
 def same_task(wanted, saved):
     """Whether Windows already has this task, so that an update can leave it alone. Windows adds settings of its own,
-    orders them differently and may leave out a default."""
+    orders them differently, may leave out a default and names the player of the sign-in trigger instead of the SID."""
+    def read(text):  # schtasks answers "?" for a letter that its code page lacks: see task_xml.
+        return text.encode(TASK_ENCODING, errors='replace').decode(TASK_ENCODING, errors='replace')
+
+    player = read(f"{os.environ.get('USERDOMAIN')}\\{os.environ.get('USERNAME')}").casefold()
+
     def shape(element):
         children = [shape(child) for child in element]
-        name, text = element.tag.rpartition('}')[2], (element.text or '').strip()
+        name, text = element.tag.rpartition('}')[2], read((element.text or '').strip())
+        if name == 'UserId' and text.casefold() == player:
+            text = sid
         return name, text, tuple(sorted(child for child in children if TASK_DEFAULTS.get(child[0]) != child[1]))
 
     def sections(xml):
         return {name: children for name, _, children in map(shape, ET.fromstring(xml))}
 
     try:
+        sid = ET.fromstring(wanted).findtext('.//{*}Principal/{*}UserId', default='')
         wanted, saved = sections(wanted), sections(saved)
     except ET.ParseError:
         return False
@@ -345,9 +353,10 @@ def start_windows_helper(config, call):
     return True
 
 
-def start_helper(config=None, *, platform=sys.platform, run=processes.run):
+def start_helper(config=None, *, platform=None, run=processes.run):
     """Start the registered helper after something ended it. A job that the player removed stays off, and one that the
     player disabled stays disabled. False when there is nothing to wait for."""
+    platform = platform or sys.platform
     try:
         if platform == 'win32':
             return start_windows_helper(config or windows_home() / DEFAULT_CONFIG.name, partial(windows_task_call, WINDOWS_TASK, run=run))
@@ -506,7 +515,8 @@ def install_windows_task(task, rendered, program, *, paused=False, run=processes
         except (InstallError, OSError, KeyboardInterrupt) as failure:
             def restore():
                 if previous is not None:
-                    register(previous)
+                    # Its folder names may have been read back as "?". The new task starts the same program.
+                    register(rendered if '?' in previous else previous)
                     if enabled:
                         call('/Run')
                 elif created:

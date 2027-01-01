@@ -1470,6 +1470,8 @@ class InstallerTest(unittest.TestCase):
         self.enterContext(patch.object(setup.sys, 'frozen', True, create=True))
         self.enterContext(patch.object(setup, 'register_uninstall'))
         launcher = exe.with_name('ForeverLink-start.js')
+        # The runner's files belong to its Administrators group.
+        self.enterContext(patch.object(setup, 'windows_config_owned_by_user', return_value=True))
         launcher.write_bytes(b'old launcher')
         self.assertEqual(self.run_windows_setup(game), (0, ''))
         self.assertEqual(windows.alive(*old), [])
