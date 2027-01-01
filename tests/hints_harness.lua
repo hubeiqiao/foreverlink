@@ -7,7 +7,7 @@ function GetCurrentRegion() return china and 5 or 1 end
 local printed, timers, frames = {}, {}, {}
 local clock, now, day = 1000, 1796400000, 1
 local combat, place, inRaid, leader, assistant = false, "none", true, false, false
-local resting, ghost = false, false
+local resting, ghost, zone = false, false, "Fixture Vale"
 local logging, refused, switches = false, false, {}
 local class = "HUNTER"
 local worn, buffs = {}, {}
@@ -61,14 +61,15 @@ function UnitName() return "Testhero" end
 function UnitClass() return class, class end
 function UnitGUID() return "Player-1-0000FEED" end
 function InCombatLockdown() return combat end
-function GetInstanceInfo() return "Fixture", place, 0, "", 40, 0, false, 249 end
+function GetInstanceInfo() return place == "none" and "Fixture Continent" or "Fixture Keep", place, 0, "", 40, 0, false, 249 end
 function IsInInstance() return place ~= "none", place end
 function IsInRaid() return inRaid end
 function IsResting() return resting end
 function UnitIsDeadOrGhost() return ghost end
 function UnitIsGroupLeader() return leader end
 function UnitIsGroupAssistant() return assistant end
-function GetInventoryItemLink(_, slot) return worn[slot] and "|Hitem:100:" .. worn[slot] .. ":::|h[Item]|h" end
+function GetInventoryItemLink(_, slot) return worn[slot] and "|Hitem:100:" .. worn[slot] .. ":::|h[Fixture Item " .. slot .. "]|h" end
+function GetRealZoneText() return zone end
 C_UnitAuras = { GetAuraDataByIndex = function(_, i) return buffs[i] and { name = buffs[i] } end }
 C_ChatInfo = { IsLoggingCombat = function() return logging, false end }
 function LoggingCombat(v)
@@ -115,7 +116,7 @@ end
 local function hints()
   local out = {}
   for _, line in ipairs(printed) do
-    local kind = line:match("|Haddon:ForeverLink:(%a+)|h")
+    local kind = line:match("|Haddon:ForeverLink:(%a+):?%d*|h")
     if kind then out[#out + 1] = kind end
   end
   return table.concat(out, " ")
@@ -126,16 +127,22 @@ local function click(link)
   return box
 end
 local function enter(to, login, reload) place = to; fire("PLAYER_ENTERING_WORLD", login or false, reload or false); drain(); drain() end
-local function boss(success, seconds, dead, id)
-  fire("ENCOUNTER_START", id or 1084, "Fixture", 9, 40)
+local function boss(success, seconds, dead, id, name)
+  fire("ENCOUNTER_START", id or 1084, name or "Fixture Boss", 9, 40)
   combat = true
   clock = clock + (seconds or 60)
   if dead then fire("PLAYER_DEAD") end
   fire("ENCOUNTER_END", 1084, "Fixture", 9, 40, success)
 end
-local function later() clock = clock + 601 end
+local function later() clock = clock + 1201 end
 local function gather(raid, rest) inRaid, resting = raid, rest ~= false; fire("GROUP_ROSTER_UPDATE"); drain(); drain() end
 local function peace() combat = false; fire("PLAYER_REGEN_ENABLED"); drain() end
+local function said(text, why)
+  local line = ""
+  for _, one in ipairs(printed) do if one:find("|Haddon:ForeverLink:", 1, true) then line = one end end
+  assert(line:find(text, 1, true), (why or "text") .. ": wanted '" .. text .. "' in '" .. line .. "'")
+end
+local en = locale == "enUS"
 local function expect(want, why) assert(hints() == want, (why or "hints") .. ": wanted '" .. want .. "', got '" .. hints() .. "'") end
 
 fire("ADDON_LOADED", "ForeverLink")
@@ -180,24 +187,81 @@ function S.kill()
   expect("", "still outside with the group")
   resting = true; fire("PLAYER_UPDATE_RESTING"); drain()
   expect("fight", "home after the raid, also for the leader")
+  said(en and "Back from Fixture Keep." or "从Fixture Keep回来了")
   fire("PLAYER_UPDATE_RESTING"); drain()
   day = 2; fire("PLAYER_UPDATE_RESTING"); drain()
   expect("fight", "once for each raid")
   enter("raid"); boss(1); peace(); resting = false; enter("none"); expect("fight", "the group is still together outside")
   later(); gather(false, false)
   expect("fight fight", "left the group")
-  day = 3; enter("raid"); gather(true); boss(0); peace(); enter("none"); drain()
-  expect("fight fight lost", "a raid without a kill had its line at the wipe")
+  day = 4; later(); gather(true); enter("raid"); fire("ENCOUNTER_START", 1084, "Fixture Boss", 9, 40); place = "none"
+  fire("ENCOUNTER_END", 1084, "Fixture Boss", 9, 40, 1); drain(); gather(false)
+  expect("fight fight fight", "released before the kill")
+  said(en and "Back from Fixture Keep." or "从Fixture Keep回来了", "the raid, not where the ghost is")
+  day = 5; enter("raid"); gather(true); boss(0); peace(); enter("none"); drain()
+  expect("fight fight fight lost", "a raid without a kill had its line at the wipe")
 end
 function S.wipes()
-  for i = 1, 5 do boss(0); peace() end
+  boss(0); peace(); said(en and "Wiped on Fixture Boss." or "打Fixture Boss灭团了", "the boss")
+  for i = 1, 4 do boss(0); peace() end
   expect("lost lost", "the first and the third wipe on a boss")
+  said(en and "Wiped on Fixture Boss 3 times." or "打Fixture Boss灭了 3 次", "how often")
   boss(0, 60, false, 1085); peace()
-  expect("lost lost lost", "another boss")
-  boss(0, 60, false, 1086); peace()
-  expect("lost lost lost", "three a day")
+  expect("lost lost", "two a day")
   later(); fire("AUCTION_HOUSE_SHOW"); fire("AUCTION_HOUSE_AUCTION_CREATED", 1); fire("AUCTION_HOUSE_CLOSED")
-  expect("lost lost lost sell", "wipes leave the quiet moments their own three")
+  expect("lost lost", "an auction house inside a raid")
+  enter("none"); fire("AUCTION_HOUSE_SHOW"); fire("AUCTION_HOUSE_AUCTION_CREATED", 1); fire("AUCTION_HOUSE_CLOSED")
+  expect("lost lost sell", "wipes leave the quiet moments their own two")
+end
+function S.names()
+  -- A name the client hides or that could break the line is left out.
+  local hidden = {}
+  function issecretvalue(v) return v == hidden end
+  boss(0, 60, false, 1, hidden); peace(); said(en and "|r: Wiped. " or "：灭团了。", "a hidden name")
+  boss(0, 60, false, 2, "Bad|Hname"); peace(); said(en and "|r: Wiped. " or "：灭团了。", "a broken name")
+  day = 2; boss(0, 60, false, 3, "100% Boss"); peace(); said("100% Boss", "a percent sign")
+end
+function S.inside()
+  -- Inside an instance only a wipe is worth a line. What can wait comes up outside.
+  inRaid = false; enter("party")
+  combat = true; fire("PLAYER_LEVEL_UP", 30); peace()
+  expect("", "a level in a dungeon waits")
+  boss(0); peace(); expect("lost", "a wipe does not")
+  later(); fire("PLAYER_REGEN_ENABLED"); drain(); expect("lost", "still inside")
+  enter("none"); expect("lost level", "outside")
+end
+function S.encounter()
+  -- A dead player is out of combat while the others still fight.
+  fire("ENCOUNTER_START", 1084, "Fixture Boss", 9, 40)
+  combat = true; clock = clock + 60; fire("PLAYER_DEAD")
+  local before = #printed
+  shared.notice("logOff"); peace()
+  assert(#printed == before, "said during the encounter")
+  fire("ENCOUNTER_END", 1084, "Fixture Boss", 9, 40, 1); drain()
+  assert(#printed == before + 1, "said after it")
+end
+function S.arrival()
+  enter("none"); enter("raid")
+  local before = #printed
+  shared.notice("logOff"); boss(0, 20, true); peace()
+  assert(#printed == before, "said on the way in")
+  clock = clock + 20; fire("PLAYER_REGEN_ENABLED"); drain()
+  expect("lost", "after the first half minute")
+end
+function S.retired()
+  -- Kinds of 0.4.86 and before: their last counts still go out, and an old link in chat does nothing.
+  local sent
+  function shared.sendHintUse(rows) sent = rows end
+  local today = math.floor(now / 86400)
+  ForeverLinkDB.hintUse = { [today] = { reward = { 2, 0 }, bags = { 1, 1 } } }
+  enter("none", true)
+  assert(sent and #sent == 2, "the last counts of a retired kind were dropped")
+  click("addon:ForeverLink:reward"); click("addon:ForeverLink:bags")
+  assert(not ForeverLinkQuestion and ForeverLinkDB.hintUse[today].bags[2] == 1, "a retired link still works")
+  ERR_INV_FULL = "Fixture full"
+  function GetNumQuestChoices() return 3 end
+  fire("QUEST_COMPLETE"); fire("UI_ERROR_MESSAGE", 3, "Fixture full"); drain()
+  expect("")
 end
 function S.use()
   local sent = {}
@@ -226,40 +290,34 @@ function S.use()
   boss(0, 60, false, 1086); peace(); click("addon:ForeverLink:lost")
   assert(#sent == n, "counted while suggestions are off")
 end
-function S.reward()
-  enter("none")
-  function GetNumQuestChoices() return 1 end
-  fire("QUEST_COMPLETE"); expect("", "nothing to choose")
-  function GetNumQuestChoices() return 3 end
-  fire("QUEST_COMPLETE"); expect("reward")
-end
 function S.quests()
   enter("none")
   fire("QUEST_ACCEPTED", 1); fire("QUEST_ACCEPTED", 2); drain(); expect("", "two are easy to order")
   later(); fire("QUEST_ACCEPTED", 3); clock = clock + 5; fire("QUEST_ACCEPTED", 4); drain(); expect("", "two in ten minutes")
   clock = clock + 5; fire("QUEST_ACCEPTED", 5); fire("QUEST_REMOVED", 5); drain(); expect("quests")
+  said(en and "3 new quests." or "刚接了 3 个任务")
 end
 function S.stuck()
   enter("none")
   fire("PLAYER_DEAD"); clock = clock + 1000; fire("PLAYER_DEAD"); expect("", "one death at a time")
   clock = clock + 300; fire("PLAYER_DEAD"); expect("stuck")
-  day = 2; later(); enter("pvp"); fire("PLAYER_DEAD"); fire("PLAYER_DEAD"); expect("stuck", "dying is part of a battleground")
-end
-function S.bags()
-  ERR_INV_FULL = "Fixture full"
-  fire("UI_ERROR_MESSAGE", 1, "Out of range"); expect("", "another message")
-  combat = true; fire("UI_ERROR_MESSAGE", 3, "Fixture full"); fire("UI_ERROR_MESSAGE", 3, "Fixture full"); expect("", "in combat")
-  peace(); expect("bags")
+  said(en and "Died twice in Fixture Vale." or "在Fixture Vale连死两次")
+  day = 2; later(); fire("PLAYER_DEAD"); zone = "Fixture Hills"; fire("PLAYER_DEAD"); expect("stuck stuck")
+  said(en and "Died twice." or "：连死两次", "two places")
+  day = 3; later(); enter("pvp"); fire("PLAYER_DEAD"); fire("PLAYER_DEAD"); expect("stuck stuck", "dying is part of a battleground")
 end
 function S.level()
-  fire("PLAYER_LEVEL_UP", 9); expect("", "no talents yet")
-  combat = true; fire("PLAYER_LEVEL_UP", 23); expect(""); peace(); expect("level")
-  later(); fire("PLAYER_LEVEL_UP", 24); expect("level", "once a day")
+  enter("none")
+  fire("PLAYER_LEVEL_UP", 9); fire("PLAYER_LEVEL_UP", 23); expect("", "nothing new opens")
+  combat = true; fire("PLAYER_LEVEL_UP", 30); expect(""); peace(); expect("level")
+  said(en and "Level 30." or "30 级了")
+  later(); fire("PLAYER_LEVEL_UP", 40); expect("level", "once a day")
   fire("PLAYER_LEVEL_UP", 60); expect("level cap")
 end
 function S.craft()
+  enter("none")
   local rank, id, linked = 100, 171, false
-  C_TradeSkillUI = { GetBaseProfessionInfo = function() return { skillLevel = rank, professionID = id } end,
+  C_TradeSkillUI = { GetBaseProfessionInfo = function() return { skillLevel = rank, professionID = id, professionName = "Fixture Craft " .. id } end,
     IsTradeSkillLinked = function() return linked end, IsTradeSkillGuild = function() return false end }
   local function visit(to) fire("TRADE_SKILL_LIST_UPDATE"); rank = to; fire("TRADE_SKILL_LIST_UPDATE"); fire("TRADE_SKILL_CLOSE") end
   visit(100); expect("", "only looking")
@@ -267,6 +325,11 @@ function S.craft()
   linked = true; visit(200); expect("", "someone else's")
   linked = false; rank = 299; visit(300); expect("", "finished")
   rank = 100; visit(103); expect("craft")
+  said(en and "Fixture Craft 164 is at 103." or "Fixture Craft 164 103 点了")
+  local box = click("addon:ForeverLink:craft:164")
+  assert(box.text:find("Fixture Craft 164", 1, true), "the question names the profession: " .. box.text)
+  assert(click("addon:ForeverLink:craft:171").text == ForeverLinkGuideText().questions.craft, "a link from before a reload")
+  day = 2; later(); enter("party"); rank = 110; visit(112); enter("none"); expect("craft", "made inside an instance")
 end
 function S.week()
   local left = 5000
@@ -280,14 +343,17 @@ function S.week()
   enter("none", true); expect("week", "once")
 end
 function S.scan()
+  enter("none")
   shared.scanned()
   expect("", "a scan that is sent after the visit")
   fire("AUCTION_HOUSE_SHOW"); drain(); shared.scanned()
   expect("sell", "new prices, and the auction house is open")
+  said(en and "Scan done." or "扫描好了")
   fire("AUCTION_HOUSE_AUCTION_CREATED", 1); fire("AUCTION_HOUSE_CLOSED")
   expect("sell", "once a day")
 end
 function S.reset()
+  clock = clock + 60
   boss(0, 2); peace()
   expect("", "a boss that resets at once is not a wipe")
   boss(0, 2, true); peace()
@@ -315,12 +381,10 @@ function S.limits()
   later(); gather(false); gather(true)
   expect("fight improve")
   later(); sell()
-  expect("fight improve sell")
-  later(); fire("PLAYER_LEVEL_UP", 60)
-  expect("fight improve sell", "three a day in total")
+  expect("fight improve", "two a day in total")
   day = 2
-  sell(); later(); sell()
-  expect("fight improve sell sell", "a new day")
+  sell(); clock = clock + 1100; gather(false); gather(true)
+  expect("fight improve sell", "a new day, and twenty minutes apart")
 end
 function S.ignored()
   for i = 1, 8 do day = i; boss(0, 60, false, i); peace(); boss(0, 60, false, 100 + i); peace() end
@@ -328,6 +392,11 @@ function S.ignored()
   shared.hintsEnabled(false); shared.hintsEnabled(true)
   boss(0, 60, false, 200); peace()
   expect("lost lost lost lost lost lost lost lost lost lost lost", "switched on by hand")
+end
+function S.quiet()
+  enter("none")
+  for i = 1, 6 do day = i; later(); fire("AUCTION_HOUSE_SHOW"); shared.scanned(); fire("AUCTION_HOUSE_CLOSED") end
+  expect("sell sell sell", "a quiet kind stops after three days without a click")
 end
 function S.clicked()
   -- Records of 0.4.74 and before counted clicks and stopped after two.
@@ -346,8 +415,8 @@ function S.told()
   assert(n == 1, "where to switch it off is said once, not " .. n)
 end
 function S.box()
-  for _, kind in ipairs(LEAD == "wipe" and { "wipe", "lost", "fight", "sell", "improve", "reward", "quests", "stuck", "bags", "level", "cap", "craft", "week" }
-    or { "lost", "fight", "sell", "improve", "reward", "quests", "stuck", "bags", "level", "cap", "craft", "week" }) do
+  for _, kind in ipairs(LEAD == "wipe" and { "wipe", "lost", "fight", "sell", "improve", "quests", "stuck", "level", "cap", "craft", "week" }
+    or { "lost", "fight", "sell", "improve", "quests", "stuck", "level", "cap", "craft", "week" }) do
     local box = assert(click("addon:ForeverLink:" .. kind), "no box")
     assert(box.focused and box.selected == box.text and box.text ~= "", "question not selected")
     assert(ForeverLinkQuestion.shown)
@@ -392,6 +461,7 @@ function S.off()
   assert(ForeverLinkDB.combatlog == false and not logging, "the combat log box did not switch it off")
 end
 function S.auction()
+  enter("none")
   local function visit(use) fire("AUCTION_HOUSE_SHOW"); drain(); if use then use() end; fire("AUCTION_HOUSE_CLOSED") end
   visit()
   expect("", "only looking around")
@@ -411,10 +481,13 @@ function S.improve()
   expect("", "out in the world there is no enchanter")
   resting = true; fire("PLAYER_UPDATE_RESTING"); drain()
   expect("improve", "grouped up in a city with no enchant on the chest")
-  day = 2; gather(true); enter("none"); fire("GROUP_ROSTER_UPDATE"); drain()
+  said(en and "Fixture Item 5 has no enchant." or "Fixture Item 5没附魔")
+  day = 2; worn[10] = "0"; gather(true); enter("none"); fire("GROUP_ROSTER_UPDATE"); drain()
   expect("improve", "said once for each raid group")
   later(); gather(false); gather(true)
   expect("improve improve", "a new raid group on another day")
+  said(en and "Fixture Item 5 and 1 more have no enchant." or "Fixture Item 5和另外 1 件没附魔")
+  worn[10] = "1503"
   day = 3; later(); gather(false); gather(true, false); enter("raid"); resting = true; enter("none"); fire("PLAYER_UPDATE_RESTING"); drain()
   expect("improve improve", "home after the raid, still in the group")
   worn[5], buffs = "1503", {}; gather(false); gather(true)
@@ -427,14 +500,17 @@ function S.improve()
 end
 S["log-off"] = function()
   enter("raid")
-  expect("log")
+  expect("", "nothing on the way in")
+  boss(0); peace()
+  expect("log", "when there is a fight to review")
   assert(not logging, "the option is off")
-  for i = 2, 4 do day = i; enter("none"); enter("raid") end
-  expect("log", "said a single time")
+  for i = 2, 4 do day = i; enter("none"); enter("raid"); boss(0, 60, false, i); peace() end
+  expect("log lost lost lost", "said a single time")
+  local before = #printed
   click("addon:ForeverLink:log")
   assert(ForeverLinkDB.combatlog == true and logging, "the link did not turn it on")
   drain()
-  assert(#printed == 2, "one confirmation")
+  assert(#printed == before + 1, "one confirmation")
 end
 function S.china()
   leader = true
@@ -450,10 +526,11 @@ function S.relog()
   -- Switched off by hand after it was seen on: it stays off, and the player hears about it once.
   logging = false
   local before = #printed
+  clock = clock + 60
   fire("ENCOUNTER_START", 1, "Fixture", 9, 40); combat = true; drain()
   assert(not logging, "a boss pull overrode a manual off")
   assert(#printed == before, "nothing is said in combat")
-  peace()
+  fire("ENCOUNTER_END", 1, "Fixture", 9, 40, 1); peace()
   assert(#printed == before + 1, "said once")
   fire("ENCOUNTER_START", 1, "Fixture", 9, 40); drain()
   assert(not logging and #printed == before + 1, "not said again")
