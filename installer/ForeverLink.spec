@@ -11,6 +11,7 @@ store = sys.platform == 'win32' and os.environ.get('FOREVERLINK_STORE') == '1'
 companion = root / 'companion'
 payload = [(str(path), 'companion') for pattern in ('*.py', '*.lua') for path in companion.glob(pattern)]
 payload += [
+    (str(companion / 'icons'), 'companion/icons'),
     (str(root / 'addon' / 'ForeverLink'), 'addon/ForeverLink'),
     (str(root / 'data' / 'forever_content.json'), 'data'),
     (str(root / 'data' / 'helper-release.json'), 'data'),

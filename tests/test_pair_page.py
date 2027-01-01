@@ -25,6 +25,7 @@ from urllib.request import build_opener
 from cloud_client import cloud_command, pairing
 from forever_config import account_scope, first_player, load_config
 import pair_page
+from tests.desktop_images import check_local_images
 
 TOKEN = 'synthetic-upload-secret-'.ljust(64, 'x')
 MINTED = {'pairing_code': 'ABCD2345', 'pairing_id': 'synthetic-pair01', 'expires_in': 1800, 'uses_left': 6,
@@ -532,6 +533,50 @@ class PairingPageTests(Settings):
                     response, page = self.call('GET', path)
                 self.assertEqual('src:url(/kai.ttf)' in page, used, (lang, path))
                 self.assertIn("font-src 'self'", response.getheader('Content-Security-Policy'))
+                check_local_images(self, response, page)
+
+    def test_public_desktop_pictures_are_local(self):
+        for path in ('/', '/connect'):
+            response, page = self.call('GET', path)
+            self.assertEqual(response.status, 200)
+            check_local_images(self, response, page)
+
+    def test_icon_files_match_rendered_catalog_and_routes(self):
+        import home_page
+        catalog = home_page.load_catalog()
+        # Exercise the fallback used by a newer catalog with an unknown add-on.
+        catalog = {**catalog, 'addons': [*catalog['addons'], {**catalog['addons'][0], 'id': 'FixtureExtra'}]}
+        summary = self.home_fixture()
+        summary.update(characters=[dict(name=f'Fixture{i}', job=key, level=60)
+                                   for i, key in enumerate(home_page.JOBS)],
+                       readers=[{'linked_at': 1000, 'remove': 'fixture.' + 'x' * 102}])
+        with patch('cloud_client.cloud_request', return_value=summary), patch('home_page.load_catalog', return_value=catalog):
+            response, page = self.call('GET', '/')
+        check_local_images(self, response, page)
+        paths = set(re.findall(r'data-src="([^"]+)"', page))
+        for name in (*home_page.ICONS.values(), *home_page.ADDON_ICONS.values(), *home_page.GROUPS):
+            self.assertIn(f'/icons/{name}.webp', paths)
+        self.assertIn('/icons/reader.webp', paths)
+        self.assertIn('/icons/addon.webp', paths)
+        for key in home_page.JOBS:
+            self.assertIn(f'/icons/class-{key.lower()}.webp', paths)
+        folder = home_page.ROOT / 'companion' / 'icons'
+        files = {f'/icons/{file.name}': file for file in folder.iterdir()}
+        self.assertEqual(paths, set(files))
+        self.assertLess(sum(file.stat().st_size for file in files.values()), 1_500_000)
+        for path, file in files.items():
+            response, data = self.call('GET', path, raw=True)
+            self.assertEqual((response.status, response.getheader('Content-Type')), (200, 'image/webp'), path)
+            self.assertEqual(data[8:12], b'WEBP', path)
+            self.assertEqual(data, file.read_bytes(), path)
+
+    def test_icon_route_and_fallback(self):
+        for path in ('/icons/nonexistent.webp', '/icons/../home_page.py', '/icons/a/b.webp', '/icons/%2e%2e.webp'):
+            self.assertEqual(self.call('GET', path, raw=True)[0].status, 404, path)
+        self.assertEqual(self.call('GET', '/icons/gear.webp', {'Sec-Fetch-Site': 'cross-site'}, raw=True)[0].status, 403)
+        html = pair_page.home_page.icon('nonexistent', 'gear')
+        self.assertIn('<svg', html)
+        self.assertIn('data-src="/icons/nonexistent.webp"', html)
 
     def test_portal_catalog_and_presets(self):
         import home_page
@@ -539,9 +584,10 @@ class PairingPageTests(Settings):
         summary = self.home_fixture()
         with patch('cloud_client.cloud_request', return_value=summary), patch('home_page.load_catalog', return_value=catalog):
             response, page = self.call('GET', '/')
-        self.assertEqual(response.getheader('Referrer-Policy'), 'no-referrer')
-        self.assertIn("img-src 'self' data: wow.zamimg.com;", response.getheader('Content-Security-Policy'))
-        self.assertIn("img-src 'self' data: https://wow.zamimg.com", page)
+        self.assertEqual(response.getheader('Referrer-Policy'), 'same-origin')
+        self.assertIn("img-src 'self' data:;", response.getheader('Content-Security-Policy'))
+        self.assertIn("img-src 'self' data:\"", page)
+        self.assertNotIn('referrerpolicy=', page)
         self.assertEqual(page.count('class="sl"'), 6)
         self.assertIn('prefers-reduced-motion', page)
         for group in catalog['groups']:
@@ -981,6 +1027,7 @@ class PairingPageTests(Settings):
                      'Read-only access.', 'ForeverLink Cloud will sync', 'Allow and connect', 'Cancel'):
             self.assertIn(text, page)
         self.assertIn('frame-ancestors', response.getheader('Content-Security-Policy'))
+        check_local_images(self, response, page)
         self.assertNotIn(cloud.origin, response.getheader('Content-Security-Policy'))
         self.assertEqual(response.getheader('X-Frame-Options'), 'DENY')
         self.assertEqual([row[:2] for row in cloud.calls],
