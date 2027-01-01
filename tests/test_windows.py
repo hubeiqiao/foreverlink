@@ -497,10 +497,10 @@ time.sleep(600)
         def saved():
             return launch_agent.task_xml(call('/Query', '/XML').stdout)
         self.assertTrue(launch_agent.same_task(xml, saved()[0]), saved()[0])
-        self.assertTrue(launch_agent.pause_windows_task(call))
+        self.assertTrue(launch_agent.pause_windows_task(call, exe.parent))
         self.assertFalse(saved()[1])
         self.assertFalse(launch_agent.same_task(xml, saved()[0]))
-        launch_agent.resume_windows_task(call)
+        launch_agent.resume_windows_task(call, exe.parent)
         self.assertTrue(launch_agent.same_task(xml, saved()[0]), saved()[0])
         self.assertTrue(launch_agent.end_windows_task(call))
         self.check_stopped(exe, call)
@@ -668,7 +668,7 @@ class WindowsStartupTest(unittest.TestCase):
         self.exe.write_bytes(b'program')
         windows = FakeWindows(task='running').install(self)
         windows.xml = self.task()
-        self.assertTrue(launch_agent.pause_windows_task(windows.schtasks))
+        self.assertTrue(launch_agent.pause_windows_task(windows.schtasks, self.home))
         self.assertFalse(windows.enabled)
         self.install(windows, self.task(), paused=True)
         self.assertNotIn('/Create', windows.log)
@@ -677,10 +677,66 @@ class WindowsStartupTest(unittest.TestCase):
     def test_a_task_that_the_player_switched_off_is_not_taken_for_a_pause(self):
         windows = FakeWindows(task='stopped').install(self)
         windows.enabled = False
-        self.assertFalse(launch_agent.pause_windows_task(windows.schtasks))
+        self.assertFalse(launch_agent.pause_windows_task(windows.schtasks, self.home))
         self.assertNotIn('/Change', windows.log)
         windows.task = None
-        self.assertFalse(launch_agent.pause_windows_task(windows.schtasks))
+        self.assertFalse(launch_agent.pause_windows_task(windows.schtasks, self.home))
+
+    def click(self, windows):
+        """What the desktop shortcut does while nothing runs. Returns the program it started itself, if any."""
+        self.exe.write_bytes(b'program')
+        with patch.object(launch_agent, 'windows_home', return_value=self.home), \
+                patch.object(launch_agent, 'windows_task_call',
+                             side_effect=lambda _task, action, *args, run=None, **rest: windows.schtasks(action, *args, **rest)), \
+                patch.object(sys, 'platform', 'win32'), patch.object(sys, 'frozen', True, create=True), \
+                patch.object(processes, 'launch_window') as start, patch.object(pair_page, 'launch_url', return_value=None), \
+                patch.object(pair_page, 'open_page', return_value=0) as page, \
+                patch.object(sys, 'argv', ['ForeverLink.exe', '--config', str(self.config), '--pair-page']):
+            self.assertEqual(companion.main(), 0)
+        page.assert_called_once_with(self.config, wait=20)
+        return start.call_args and start.call_args.args[0]
+
+    def test_the_icon_brings_the_app_back_after_setup_was_cut_off(self):
+        windows = FakeWindows(task='running').install(self)
+        windows.xml = self.task()
+        self.assertTrue(launch_agent.pause_windows_task(windows.schtasks, self.home))
+        windows.schtasks('/End')  # Here the power fails. Nothing switches the task on again.
+        self.assertFalse(windows.enabled)
+        self.assertIsNone(self.click(windows))
+        self.assertEqual((windows.task, windows.enabled), ('running', True))
+        self.assertFalse((self.home / launch_agent.TASK_PAUSED).exists())
+        # Switched off by the player afterwards: that is not setup's pause any more.
+        windows.task, windows.enabled = 'stopped', False
+        self.assertIsNotNone(self.click(windows))
+        self.assertFalse(windows.enabled)
+
+    def test_the_icon_runs_the_app_but_keeps_startup_off_when_the_player_disabled_it(self):
+        windows = FakeWindows(task='stopped').install(self)
+        windows.xml, windows.enabled = self.task(), False
+        started = self.click(windows)
+        self.assertEqual(Path(started[0]).name, 'ForeverLink.exe')
+        self.assertIn('--companion', started)
+        self.assertNotIn('--pair-page', started)
+        self.assertEqual((windows.task, windows.enabled), ('stopped', False))
+        self.assertEqual(windows.log, ['/Query'])
+
+    def test_the_icon_leaves_a_pause_alone_while_setup_works(self):
+        windows = FakeWindows(task='stopped').install(self)
+        windows.xml = self.task()
+        self.assertTrue(launch_agent.pause_windows_task(windows.schtasks, self.home))
+        with launch_agent.file_lock(self.home / 'setup.lock', wait=False) as held:
+            self.assertTrue(held)
+            self.assertIsNone(self.click(windows))
+        self.assertEqual((windows.task, windows.enabled), ('stopped', False))
+
+    def test_a_later_setup_still_knows_the_pause_of_one_that_was_cut_off(self):
+        windows = FakeWindows(task='stopped').install(self)
+        windows.xml = self.task()
+        for _ in range(2):
+            self.assertTrue(launch_agent.pause_windows_task(windows.schtasks, self.home))
+        launch_agent.resume_windows_task(windows.schtasks, self.home)
+        self.assertTrue(windows.enabled)
+        self.assertEqual([path.name for path in self.home.iterdir()], [])
 
     def test_removal_ends_a_helper_that_the_check_started_just_before(self):
         self.exe.write_bytes(b'program')

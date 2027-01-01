@@ -14,6 +14,7 @@ import xml.etree.ElementTree as ET
 
 from forever_config import DEFAULT_CONFIG
 import processes
+from state_files import file_lock
 
 APP_ID = 'com.wowforeverlink.ForeverLink'
 LABEL = 'local.forever-mcp.companion'
@@ -324,13 +325,32 @@ def windows_task_call(task, action, *args, allowed=(0,), run=processes.run):
     return scheduler(run, processes.windows_utility('schtasks'), action, '/TN', task, *args, allowed=allowed)
 
 
-def start_helper(*, platform=sys.platform, run=processes.run):
-    """Start the registered helper after something ended it. A job that the player removed or disabled stays off.
-    False when there is nothing to wait for."""
+def start_windows_helper(config, call):
+    """The player opened ForeverLink and it does not run."""
+    home = windows_home()
+    if (home / TASK_PAUSED).is_file():
+        with file_lock(home / 'setup.lock', wait=False) as free:
+            if not free:
+                return True  # Setup is at work and starts the helper itself.
+            resume_windows_task(call, home)  # Setup was cut off, for example by a power failure.
+    query, enabled = call('/Query', '/XML', '/HRESULT', allowed=None), True
+    with suppress(UnicodeError, ET.ParseError):
+        enabled = query.returncode != 0 or task_xml(query.stdout)[1]
+    if enabled:
+        call('/Run')
+        return True
+    # The player switched sign-in startup off. Opening the app runs it now and leaves that choice alone.
+    args = companion_command(config)
+    processes.launch_window([*args, '--autostart-log', str(log_file('win32', Path.home()))])
+    return True
+
+
+def start_helper(config=None, *, platform=sys.platform, run=processes.run):
+    """Start the registered helper after something ended it. A job that the player removed stays off, and one that the
+    player disabled stays disabled. False when there is nothing to wait for."""
     try:
         if platform == 'win32':
-            windows_task_call(WINDOWS_TASK, '/Run', run=run)
-            return True
+            return start_windows_helper(config or windows_home() / DEFAULT_CONFIG.name, partial(windows_task_call, WINDOWS_TASK, run=run))
         if platform == 'darwin':
             plist, domain = launchd_location()
             if not launchd_loaded(run, f'{domain}/{LABEL}'):
@@ -400,6 +420,8 @@ def remove_windows_task(task, program, *, call=None):
             processes.end_program(program)
         except processes.ProgramRunning as error:
             raise HelperRunning from error
+    with suppress(OSError):
+        Path(program).with_name(TASK_PAUSED).unlink(missing_ok=True)
 
 
 def remove_old_launcher(home):
@@ -408,19 +430,34 @@ def remove_old_launcher(home):
         (home / OLD_LAUNCHER).unlink(missing_ok=True)
 
 
-def pause_windows_task(call):
-    """Keep the ten-minute check from starting the helper in the middle of an update. True when it was on."""
-    with suppress(InstallError, UnicodeError, ET.ParseError):
+# Beside the program while setup has the task switched off. Without it, the player did that.
+TASK_PAUSED = 'setup-paused-startup'
+
+
+def pause_windows_task(call, home):
+    """Keep the ten-minute check from starting the helper in the middle of an update. True when setup has to switch the
+    task on again: now, or after an earlier setup that was cut off."""
+    mark = home / TASK_PAUSED
+    with suppress(InstallError, OSError, UnicodeError, ET.ParseError):
         query = call('/Query', '/XML', '/HRESULT', allowed=None)
-        if query.returncode == 0 and task_xml(query.stdout)[1]:
+        if query.returncode:
+            return False
+        if not task_xml(query.stdout)[1]:
+            return mark.is_file()
+        mark.touch()  # First, so that a power failure never leaves a pause that looks like the player's choice.
+        try:
             call('/Change', '/DISABLE')
-            return True
+        except InstallError:
+            mark.unlink(missing_ok=True)
+            raise
+        return True
     return False  # Also a task that only an administrator may change. Setup stops the helper again before it goes on.
 
 
-def resume_windows_task(call):
-    with suppress(InstallError):
+def resume_windows_task(call, home):
+    with suppress(InstallError, OSError):
         call('/Change', '/ENABLE')
+        (home / TASK_PAUSED).unlink(missing_ok=True)
 
 
 def install_windows_task(task, rendered, program, *, paused=False, run=processes.run):
@@ -428,7 +465,7 @@ def install_windows_task(task, rendered, program, *, paused=False, run=processes
         return windows_task_call(task, action, *args, allowed=allowed, run=run)
 
     if paused:
-        resume_windows_task(call)  # The new program is in place, and the saved task below must be the player's own.
+        resume_windows_task(call, Path(program).parent)  # The new program is in place, and the saved task below must be the player's own.
 
     query = call('/Query', '/XML', '/HRESULT', allowed=None)
     if query.returncode == 0:
@@ -463,6 +500,8 @@ def install_windows_task(task, rendered, program, *, paused=False, run=processes
         try:
             register(rendered)
             created = True
+            with suppress(OSError):
+                Path(program).with_name(TASK_PAUSED).unlink(missing_ok=True)
             call('/Run')
         except (InstallError, OSError, KeyboardInterrupt) as failure:
             def restore():

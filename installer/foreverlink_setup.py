@@ -653,7 +653,7 @@ task_paused = False  # Setup switched the sign-in task off and has to switch it 
 def restart_helper():
     global task_paused
     if task_paused:
-        launch_agent.resume_windows_task(task_call)
+        launch_agent.resume_windows_task(task_call, permanent_home())
         task_paused = False
     # A missing or disabled task must not hide the failure that setup is about to report.
     with suppress(launch_agent.InstallError):
@@ -663,7 +663,7 @@ def restart_helper():
 def stop_helper(recovery):
     global task_paused
     recovery.callback(restart_helper)  # Before stopping, so that a stop that fails halfway is undone too.
-    task_paused = launch_agent.pause_windows_task(task_call) or task_paused
+    task_paused = launch_agent.pause_windows_task(task_call, permanent_home()) or task_paused
     launch_agent.stop_windows_helper(task_call, installed_program())
 
 

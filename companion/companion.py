@@ -113,7 +113,7 @@ def main():
             if args.open_only:
                 return pair_page.open_page(args.config, wait=20, serve=False)
             from launch_agent import start_helper
-            started = getattr(sys, 'frozen', False) and not pair_page.launch_url(args.config, pair_page.PORT) and start_helper()
+            started = getattr(sys, 'frozen', False) and not pair_page.launch_url(args.config, pair_page.PORT) and start_helper(args.config)
             return pair_page.open_page(args.config, wait=20 if started else 3)
         try:
             made = pair_page.create_shortcut(args.config, executable=sys.executable if getattr(sys, "frozen", False) else None)
