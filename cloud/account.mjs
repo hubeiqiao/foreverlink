@@ -192,6 +192,11 @@ function mcpResponse(message, origin, call, noteResult, metric) {
   })
 }
 
+// At a login the save file still holds the character that logged out last. Cloud refuses it until the next save, while
+// live data goes on. The reason stays in the connection status, but nothing has stopped.
+const stopsSync = failure => Boolean(failure) && !(failure.error === 'outdated_upload' &&
+  (failure.path === '/snapshot' || failure.path?.startsWith('/live/')) && ['identity_conflict', 'different_character'].includes(failure.reason))
+
 export class CloudAccount extends DurableObject {
   #state
   #pull
@@ -543,7 +548,7 @@ export class CloudAccount extends DurableObject {
     }
     const characters = [], received = {}, observed = {}, socket = this.#openSocket()
     const result = {characters, received, observed, apps, incoming, linked_computers: computers.size,
-      sync_stopped: Boolean(this.#usage().uploadFailure),
+      sync_stopped: stopsSync(this.#usage().uploadFailure),
       // Between questions a connected helper may send nothing for a long time. That is not a fault.
       online: Boolean(socket)}
     const {sql} = this.ctx.storage
