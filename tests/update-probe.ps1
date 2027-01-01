@@ -34,63 +34,74 @@ function Edges([string]$when) {
   $e = @(Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'edge|identity_helper' })
   Note "$when | Edge processes $($e.Count)"
 }
-$rounds = 4
-for ($i = 1; $i -le $rounds; $i++) {
-  Write-Host "===== $Mode round $i"
+function Prepare {
   Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
   Get-AppxPackage PLACEHOLDER.ForeverLink | Remove-AppxPackage
   Install-Package
   New-Config "$data\forever.config.json"
   $null = [Packaged]::Start($id, '--companion')
-  if (!(Wait-For 60 { Ping })) { Note 'NO HELPER'; continue }
-  Start-Sleep 12
-  $since = Get-Date
-  if ($Mode -match '^edge') {
-    $null = [Packaged]::Start($id, '')
-    $null = Wait-For 40 { Get-Process msedge -ErrorAction SilentlyContinue }
-    Start-Sleep 6
-    Edges 'window open'
-    Show-Container 'window open'
-  }
-  if ($Mode -eq 'edgekill') {
-    Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-    Start-Sleep 20
-    Edges 'Edge killed'
-    Show-Container 'Edge killed'
-  }
-  if ($Mode -eq 'child') {
-    Invoke-CommandInDesktopPackage -PackageFamilyName $app.PackageFamilyName -AppId App -Command "$env:SystemRoot\System32\PING.EXE" -Args '-n 45 127.0.0.1'
-    Start-Sleep 2
-    Show-Container 'child running'
-  }
-  Add-AppxPackage dist\ForeverLink-next.msix -DeferRegistrationWhenPackagesAreInUse
-  Show 'update added'
-  if ($Mode -eq 'timing') {
+  if (!(Wait-For 60 { Ping })) { throw 'NO HELPER' }
+}
+if ($Mode -like 'race*') {
+  for ($i = 1; $i -le 14; $i++) {
+    Write-Host "===== $Mode round $i"
+    Prepare
+    Start-Sleep 4
+    $since = Get-Date
+    Add-AppxPackage dist\ForeverLink-next.msix -DeferRegistrationWhenPackagesAreInUse
     $save = Get-ChildItem "$game\WTF\Account\FIXTURE_ACCOUNT\SavedVariables\ForeverLink.lua"
     Start-Sleep 20; $save.LastWriteTime = Get-Date
-    $null = Wait-For 90 { (Get-New).Count -gt 2 }
-    Start-Sleep -Milliseconds (250 * ($i - 1))
-  } else { Start-Sleep 5 }
-  # Everything that descends from the app, whatever its name.
-  $all = @(Get-CimInstance Win32_Process); $ours = @((Get-New).ProcessId)
-  do { $more = @($all | Where-Object { $ours -contains $_.ParentProcessId -and $ours -notcontains $_.ProcessId }); $ours += $more.ProcessId } while ($more.Count)
-  $all | Where-Object { $ours -contains $_.ProcessId } | ForEach-Object { Note "    descendant $($_.ProcessId) parent $($_.ParentProcessId) $($_.Name)" }
-  for ($start = 1; $start -le 4; $start++) {
-    if ($start -eq 3) { Get-Process msedge, PING -ErrorAction SilentlyContinue | Stop-Process -Force; Note 'Edge and the child are ended' }
-    Stop-New
+    $known = @(Get-Process ForeverLink | ForEach-Object Id)
+    $limit = (Get-Date).AddSeconds(40)
+    do { $worker = Get-Process ForeverLink | Where-Object { $known -notcontains $_.Id } } while (!$worker -and (Get-Date) -lt $limit)
+    if ($Mode -like 'race-exact*') { Stop-New } else { Get-Process ForeverLink | Stop-Process -Force }
     $stopped = Get-Date
-    Show "stopped for start $start"
     $null = [Packaged]::Start($id, '--companion')
-    Note "start $start returned $([int]((Get-Date) - $stopped).TotalMilliseconds) ms after the stop"
+    $took = [int]((Get-Date) - $stopped).TotalMilliseconds
     $null = Wait-For 60 { Ping }
-    $runs = Running
-    Show "start $start"
-    Write-Host "RESULT $Mode round $i start $start runs $runs"
-    if ($runs -eq '1.4.9999.0') { break }
-    Show-Container "start $start runs the old version"
-    Start-Sleep 8
+    Write-Host "RESULT $Mode round $i worker $([bool]$worker) start returned after $took ms, runs $(Running)"
+    $old = (Running) -eq '1.4.86.0'
+    if ($old) {
+      Show 'old version again'
+      Start-Sleep 5
+      Stop-New; Start-Sleep 3
+      $null = [Packaged]::Start($id, '--companion'); $null = Wait-For 60 { Ping }
+      Write-Host "RESULT $Mode round $i a later start runs $(Running)"
+    }
+    Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-AppModel-Runtime/Admin'; StartTime = $since } -ErrorAction SilentlyContinue | Sort-Object TimeCreated |
+      Where-Object { $_.Id -in 210, 211, 217 -and $_.Message -match 'ForeverLink' } | ForEach-Object { Note "    event $($_.TimeCreated.ToString('HH:mm:ss.fff')) $($_.Id) $(($_.Message -replace '\s+', ' ').Substring(0, 120))" }
+    Note "stopped at $($stopped.ToString('HH:mm:ss.fff'))"
+    Stop-New
   }
-  Show-Events $since
-  Stop-New
+} else {
+  for ($i = 1; $i -le 4; $i++) {
+    Write-Host "===== $Mode round $i"
+    Prepare
+    Start-Sleep 8
+    $since = Get-Date
+    Add-AppxPackage dist\ForeverLink-next.msix -DeferRegistrationWhenPackagesAreInUse
+    $state = "HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData\$($app.PackageFamilyName)\ForeverLinkStartup"
+    Note "startup task state $((Get-ItemProperty $state -ErrorAction SilentlyContinue).State)"
+    Stop-New; Start-Sleep 3
+    Show 'stopped'
+    if ($Mode -eq 'startmenu') {
+      Start-Process explorer.exe "shell:AppsFolder\$id"
+    } else {
+      # What Explorer does once per sign-in: forget that it did, and start it again.
+      $session = (Get-Process -Id $PID).SessionId
+      $info = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\SessionInfo\$session"
+      Note "session $session, keys: $((Get-ChildItem $info -ErrorAction SilentlyContinue | ForEach-Object PSChildName) -join ', ')"
+      Get-Process explorer | Where-Object SessionId -eq $session | Stop-Process -Force
+      Remove-Item "$info\RunStuffHasBeenRun" -Recurse -Force -ErrorAction SilentlyContinue
+      Start-Sleep 3
+      if (!(Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer.exe }
+    }
+    $came = Wait-For 120 { (Get-New).Count }
+    Start-Sleep 3
+    Show "$Mode started it: $came"
+    Write-Host "RESULT $Mode round $i runs $(Running)"
+    Show-Events $since
+    Stop-New
+  }
 }
 Get-AppxPackage PLACEHOLDER.ForeverLink | Remove-AppxPackage

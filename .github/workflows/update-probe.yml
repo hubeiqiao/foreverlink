@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [edge, edgekill, child, timing]
+        mode: [race-exact, race-exact-2, race-fast, startmenu, signin]
     name: probe ${{ matrix.mode }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
