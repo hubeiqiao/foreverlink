@@ -81,9 +81,9 @@ end
 local TEXT = {
   zh = {
     lang = "zh", copyForAI = "复制给 AI", title = "ForeverLink 新手教程", prev = "上一步", next = "下一步", finish = "完成", copy = "Ctrl+C 复制",
-    hasClient = "客户端已装好", save = "客户端已装好，保存角色", notYet = "还没装客户端",
-    saveNote = "保存时会重新载入界面，几秒就好。",
-    saveCombat = "ForeverLink：战斗中不能保存，脱战后再点。",
+    hasClient = "客户端已装好", save = "客户端已装好，读取我的角色", notYet = "还没装客户端",
+    saveNote = "界面会重新载入几秒，客户端就能读到你的角色。",
+    saveCombat = "ForeverLink：战斗中不能读取，脱战后再点。",
     addon = "插件已装好，正在记录", helper = "ForeverLink 客户端已装好",
     nudge = "继续设置：安装 ForeverLink 客户端（" .. SITE .. "），再在 AI 里连接。输入 /flk guide 看图文教程",
     pages = {
@@ -92,7 +92,7 @@ local TEXT = {
       { id = "download", head = "下载 ForeverLink 客户端",
         body = WHY.zh .. "\n点一下下面的输入框，按 Ctrl+C 复制地址，全屏时按 Alt+Tab 切出去，在浏览器打开，点「下载 ForeverLinkSetup.exe」，再回来点「下一步」。", copy = SITE },
       { id = "install", head = "安装客户端和插件",
-        body = "双击官网或 GitHub 下载的文件。若 Windows 提示，点「更多信息」，确认是 ForeverLinkSetup.exe，再点「仍要运行」。选择「同意并安装」或「安装」，然后点「打开 ForeverLink」。完全退出并重开魔兽世界：无限，登录角色。" },
+        body = "双击官网或 GitHub 下载的文件。若 Windows 提示，点「更多信息」，确认是 ForeverLinkSetup.exe，再点「仍要运行」。点「同意并安装」，然后点「打开 ForeverLink」。完全退出并重开魔兽世界：无限，登录角色，点教程里的「客户端已装好，读取我的角色」。" },
       { head = "在 AI 里添加 ForeverLink", tabs = {
         { id = "chatgpt", name = "ChatGPT", copy = CHATGPT,
           body = "先在浏览器登录 ChatGPT，再打开下面的地址，点 Connect（连接）。" },
@@ -104,9 +104,9 @@ local TEXT = {
           body = "打开 Kimi 工作，新建任务，输入 /plugin，选「创建插件」。把下面整段话复制发过去，不用看懂也不用改。做好后到 插件 → 个人 → ForeverLink → 安装。打开授权页后按下一步操作。" },
       } },
       { id = "consent", head = "批准连接",
-        body = "在 AI 里点连接后，按 Alt+Tab 切到浏览器。在授权页点「在这台电脑上批准」，核对角色和魔兽账号后，在本机页面点「允许并连接」，会自动回到 AI。" },
+        body = "在 AI 里点连接后，按 Alt+Tab 切到浏览器。会先后出现两页：第一页点「在这台电脑上批准」，第二页核对角色和魔兽账号，再点「允许并连接」，会自动回到 AI。" },
       { id = "approve", head = "批准没成功？用配对码",
-        body = "在玩游戏的电脑上双击桌面上的 ForeverLink（旧版叫 ForeverLink Pairing）。若有「连接其他 AI」，先点它，再点「获取配对码」。回到 AI 打开的 ForeverLink 授权页粘贴，点「继续」，再点「允许读取」。" },
+        body = "在玩游戏的电脑上双击桌面上的 ForeverLink（旧版叫 ForeverLink Pairing）。若有「连接其他 AI」，先点它，再点「获取配对码」。回到 AI 打开的 ForeverLink 页面粘贴，点「继续」，再点「允许读取」。" },
       { id = "ask", head = "好了，直接问",
         body = "新开对话。ChatGPT 输入 @ 选择 ForeverLink，豆包选「工作」，千问办公开启连接器。试着问「" .. GEAR_QUESTION.zh .. "」" },
       { id = "questions", head = "试试这些问题", tabWidth = 98, tabsPerRow = 5, tabs = {
@@ -134,9 +134,9 @@ local TEXT = {
   en = {
     lang = "en", copyForAI = "Copy for AI", title = "ForeverLink setup guide", prev = "Back", next = "Next", finish = "Done", copy = "Ctrl+C to copy",
     otherAssistant = "Other assistants with remote MCP and OAuth: add the server URL and connect.",
-    hasClient = "App installed", save = "App installed: save character", notYet = "Not installed",
-    saveNote = "Saving reloads the interface. It takes a few seconds.",
-    saveCombat = "ForeverLink: can't save in combat. Try again after combat.",
+    hasClient = "App installed", save = "App installed: read my character", notYet = "Not installed",
+    saveNote = "The interface reloads for a few seconds. Then the desktop app can read your character.",
+    saveCombat = "ForeverLink: can't read your character in combat. Try again after combat.",
     addon = "Addon installed and recording", helper = "ForeverLink desktop app installed",
     nudge = "Finish setup: install the ForeverLink desktop app (" .. SITE .. "), then connect your AI. Type /flk guide for the picture guide",
     pages = {
@@ -145,7 +145,7 @@ local TEXT = {
       { id = "download", head = "Download the ForeverLink desktop app",
         body = WHY.en .. "\nClick the box below and press Ctrl+C to copy the address. If WoW is fullscreen, press Alt+Tab. Open it in your browser, click “Download ForeverLinkSetup.exe”, then come back and click Next.", copy = SITE },
       { id = "install", head = "Install the desktop app and addon",
-        body = "Double-click ForeverLinkSetup.exe from the site or GitHub. If warned, click More info, check the file name, then Run anyway. Click Agree and install or Install, then Open ForeverLink. Now fully quit and reopen WoW and log in." },
+        body = "Double-click ForeverLinkSetup.exe from the site or GitHub. If warned, click More info, check the file name, then Run anyway. Click Agree and install, then Open ForeverLink. Now fully quit and reopen WoW, log in and click “App installed: read my character” in this guide." },
       { head = "Add ForeverLink", tabs = {
         { id = "chatgpt", name = "ChatGPT", copy = CHATGPT,
           body = "Sign in to ChatGPT in your browser, open the address below, then click Connect." },
@@ -161,7 +161,7 @@ local TEXT = {
           body = "Open Connectors → + Add Connector → Custom MCP Connector. Paste the URL below, leave the client secret empty, and sign in." },
       } },
       { id = "consent", head = "Approve the connection",
-        body = "After Connect in your AI, press Alt+Tab to see your browser. Click “Approve on this computer”. Check your character and WoW account, then click “Allow and connect” on the local page. You return to your AI automatically." },
+        body = "After Connect in your AI, press Alt+Tab to see your browser. Two pages open in turn. On the first, click “Approve on this computer”. On the second, check your character and WoW account, then click “Allow and connect”. You return to your AI automatically." },
       { id = "approve", head = "Approval didn’t work? Use a pairing code",
         body = "On your game computer, double-click ForeverLink (formerly ForeverLink Pairing). Click Connect another AI if shown, then Get pairing code. Paste it on the page your AI opened. Click Continue, then Allow read access." },
       { id = "ask", head = "Done. Just ask",
@@ -211,7 +211,7 @@ TEXT.zh.macPages = {
   { id = "mac1", head = "在 Mac 上安装客户端", copy = SITE,
     body = WHY.zh .. "\n点下方地址，按 Command+C 复制。按 Command+Tab 切到浏览器，打开地址，按网页提示操作。若网页提供命令，点「复制命令」查看用法。" },
   { id = "mac2", head = "打开 ForeverLink",
-    body = "按网页提示操作。若出现安装窗口，点「同意并安装」或「安装」，完成后点「打开 ForeverLink」。完全退出并重开魔兽世界：无限，登录角色。" },
+    body = "按网页提示操作。若出现安装窗口，点「同意并安装」，完成后点「打开 ForeverLink」。完全退出并重开魔兽世界：无限，登录角色，点教程里的「客户端已装好，读取我的角色」。" },
 }
 TEXT.en.macPages = {
   { id = "mac1", head = "Get the Mac helper", copy = SITE,

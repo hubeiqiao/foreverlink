@@ -238,16 +238,16 @@ class GuideTest(unittest.TestCase):
 
     def test_first_page_saves_the_character_or_leads_to_the_download(self):
         for locale, state, client, following in (
-            ('zhCN', 'unsaved', '客户端已装好，保存角色', '还没装客户端'),
-            ('enUS', 'unsaved', 'App installed: save character', 'Not installed'),
+            ('zhCN', 'unsaved', '客户端已装好，读取我的角色', '还没装客户端'),
+            ('enUS', 'unsaved', 'App installed: read my character', 'Not installed'),
             ('zhCN', 'new', '客户端已装好', '还没装客户端'),
-            ('zhCN', 'unsavedhelper', '客户端已装好，保存角色', '下一步'),
+            ('zhCN', 'unsavedhelper', '客户端已装好，读取我的角色', '下一步'),
         ):
             with self.subTest(locale=locale, state=state):
                 out = run(locale, state)
                 self.assertIn('page=1\n', out)
                 self.assertIn(f'client={client} next={following}\n', out)
-                note = '保存时会重新载入界面' if locale == 'zhCN' else 'Saving reloads the interface.'
+                note = '客户端就能读到你的角色' if locale == 'zhCN' else 'Then the desktop app can read your character.'
                 self.assertEqual(note in out, state != 'new')
                 self.assertLessEqual(sum(0.55 if ' ' <= c <= '~' else 1 for c in client) * 12, 230 - 12)
 

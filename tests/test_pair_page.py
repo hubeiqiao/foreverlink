@@ -591,6 +591,23 @@ class PairingPageTests(Settings):
             self.assertIn('Data and sync · FixtureMage', page)
             self.assertNotIn('Last synced 2 minutes ago.', page)
 
+    def test_home_stays_synced_while_the_connection_is_open(self):
+        from home_page import status
+        facts = {'running': True, 'summary': {'characters': [{'synced_at': (time.time() - 3600) * 1000}]}}
+        self.assertEqual(status(facts), 'unknown')
+        facts['summary']['online'] = True
+        self.assertEqual(status(facts), 'healthy')
+        facts['summary']['characters'][0]['synced_at'] = None
+        self.assertEqual(status(facts), 'unknown', 'nothing was ever received')
+
+    def test_home_looks_again_by_itself_until_an_ai_is_connected(self):
+        summary = self.home_fixture()
+        summary.update(apps=[], readers=[])
+        with patch('cloud_client.cloud_request', return_value=summary):
+            page = self.call('GET', '/')[1]
+        self.assertIn('data-status="no_ai"', page)
+        self.assertIn('waiting = true', page)
+
     def test_home_unconfirmed_dates_and_revoke_after_account_switch(self):
         summary = self.home_fixture()
         summary['characters'][0]['synced_at'] = None
@@ -667,7 +684,7 @@ class PairingPageTests(Settings):
             # The one timer keeps the session on this computer. Nothing polls the cloud.
             self.assertEqual((page.count('setInterval'), page.count("fetch('/alive'")), (1, 1))
             feedback = re.search(r'<textarea[^>]*>(.*?)</textarea>', page, re.S)[1]
-            for text in ('Helper', 'Addon', 'healthy', 'Bank', 'OS', 'sync'):
+            for text in ('Desktop app', 'Addon', 'healthy', 'Bank', 'OS', 'sync'):
                 self.assertIn(text, feedback)
             for secret in ('FixtureA', 'FixtureMage', 'Alt', 'FixtureGroup', str(self.root), TOKEN):
                 self.assertNotIn(secret, feedback)
@@ -934,7 +951,7 @@ class PairingPageTests(Settings):
         self.install_addon(game)
         response, page = self.call('GET', self.connect_path)
         self.assertEqual(response.status, 200)
-        self.assertIn('<h1>Log in and save your character</h1>', page)
+        self.assertIn('<h1>Log in so ForeverLink can read your character</h1>', page)
         self.assertIn(f'<meta http-equiv="refresh" content="5;url={self.connect_path}">', page)
         self.assertNotIn('Allow and connect', page)
         self.assertEqual(cloud.calls, [], 'waiting for a save sends nothing to Cloud')
@@ -982,17 +999,17 @@ class PairingPageTests(Settings):
 
         titles('The ForeverLink addon isn’t installed')
         self.install_addon(game)
-        titles('Log in and save your character')
+        titles('Log in so ForeverLink can read your character')
         saved = game / 'WTF/Account/FixtureA/SavedVariables'
         saved.mkdir(parents=True)
         other = saved / 'Other.lua'
         other.write_text('Other = {}')
         os.utime(other, (900, 900))
-        titles('Log in and save your character')
+        titles('Log in so ForeverLink can read your character')
         os.utime(other, (1100, 1100))
         titles('Quit WoW completely, then reopen it')
         (saved / 'ForeverLink.lua').write_text('ForeverLinkDB = {}')
-        titles('Log in and save your character')
+        titles('Log in so ForeverLink can read your character')
         game.rename(game.with_name('moved'))
         titles('WoW Forever wasn’t found')
 
@@ -1267,11 +1284,11 @@ class PairingPageTests(Settings):
 
         with patch('cloud_client.cloud_request', side_effect=remote), patch('pair_page.refresh', create=True, side_effect=upload):
             _, page = self.call('GET', '/pair')
-            self.assertIn('<h1>Log in and save your character</h1>', page)
+            self.assertIn('<h1>Log in so ForeverLink can read your character</h1>', page)
             self.assertIn('quit it completely and reopen it first', page)
             self.assertNotIn('Get pairing code', page)
             _, chinese = self.call('GET', '/pair', {'Accept-Language': 'zh'})
-            self.assertIn('<h1>登录游戏，保存角色</h1>', chinese)
+            self.assertIn('<h1>登录游戏，让 ForeverLink 读取角色</h1>', chinese)
             self.assertIn('http-equiv="refresh" content="5;url=/pair"', page)
             self.save_player(game, 'FixtureA', 'Demohunter', 42, 'HUNTER')
             (game / 'WTF/Account/SavedVariables').mkdir()

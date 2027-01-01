@@ -11,18 +11,18 @@ COPY = {
     'cancel': ('Cancel', '取消'), 'change': ('Change', '更改'), 'close': ('Close', '关闭'),
     'open': ('Open ForeverLink', '打开 ForeverLink'), 'addon_only': ('Addon only', '仅安装插件'),
     'title': ('Connect your character to AI', '把你的角色连到 AI'),
-    'next': ('Log in to WoW Forever. Click “App installed: save character” in the ForeverLink guide or type /reload.',
-             '登录《魔兽世界：无限》，在 ForeverLink 教程里点「客户端已装好，保存角色」，或输入 /reload。'),
+    'next': ('Log in to WoW Forever. Click “App installed: read my character” in the ForeverLink guide or type /reload.',
+             '登录《魔兽世界：无限》，在 ForeverLink 教程里点「客户端已装好，读取我的角色」，或输入 /reload。'),
     'why': ('WoW addons can’t go online. This app passes your character’s data to ChatGPT, '
             'so its answers fit your gear, bags and quests.',
             '魔兽插件自己不能上网。ForeverLink 客户端负责把你的角色数据传给 ChatGPT，它才能按你的装备、背包和任务来回答。'),
     'startup': ('It installs with the addon and starts in the background when you sign in.',
                 '会装好插件和客户端。以后登录电脑，客户端会在后台自动启动。'),
-    'disclosure': ('The desktop app sends character, inventory, quest, auction and combat data to ForeverLink Cloud for ChatGPT '
-                   'and other AI apps you connect. Boss fights include group names and combat numbers (not in every region).',
-                   '客户端会将角色、物品、任务、拍卖和战斗数据发送到 ForeverLink 云端。经你授权后，ChatGPT 等 AI 应用可读取这些数据。'
+    'disclosure': ('It sends character, inventory, quest, auction and combat data to ForeverLink Cloud. Only ChatGPT or other AI '
+                   'apps you connect can read it. Boss fights include group names and combat numbers (not in every region).',
+                   '它会把角色、物品、任务、拍卖和战斗数据发送到 ForeverLink 云端，只有你连接的 ChatGPT 等 AI 才能读取。'
                    '首领战还会发送队友名字和战斗数据（部分地区不发送）。'),
-    'offline': ('The addon alone sends nothing.', '单独使用插件不会发送数据。'),
+    'offline': ('Addon only: nothing is sent, so ChatGPT can’t see your character.', '仅安装插件：不发送数据，ChatGPT 也读不到你的角色。'),
     'keep': ('Addon only leaves the existing desktop app and sync settings unchanged.', '仅安装插件会保留现有客户端和同步设置。'),
     'data': ('What gets synced', '查看同步内容'), 'privacy': ('Privacy policy', '隐私政策'),
     'game_folder': ('WoW Forever folder', '魔兽世界：无限文件夹'),
@@ -56,7 +56,8 @@ COPY = {
     'deleted': ('Cloud account deleted.', '已删除云端账号。'),
     'removing': ('Removing ForeverLink…', '正在卸载 ForeverLink…'),
     'removed': ('ForeverLink removed', '已卸载 ForeverLink'),
-    'game_error': ('Choose a writable WoW Forever folder with Change.', '请点“更改”，选择可写入的魔兽世界：无限文件夹。'),
+    'game_error': ('Can’t find WoW Forever? In Battle.net, click the gear next to Play and choose Show in Explorer (Finder on a Mac). Then click Change and pick that folder.',
+                   '找不到魔兽世界：无限？在战网里点「开始游戏」旁边的齿轮，选「在资源管理器中显示」（Mac 是「在访达中显示」），再点「更改」，选那个文件夹。'),
     'retry': ('Please reopen setup and try again.', '请重新打开安装程序。'),
     'repair': ('For this repair, right-click ForeverLinkSetup.exe and choose Run as administrator.',
                '此次修复请右键点击 ForeverLinkSetup.exe，选择“以管理员身份运行”。'),

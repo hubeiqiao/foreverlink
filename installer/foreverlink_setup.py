@@ -136,8 +136,8 @@ TEXT = {
         'setup_again': '重新运行 ForeverLinkSetup.exe。',
         'uninstall_again': '重新卸载 ForeverLink。',
         'permission': '请确认游戏目录可写，然后重新运行安装程序。',
-        'uninstall': '移除ForeverLink 客户端的登录启动项和 ForeverLink 快捷方式。',
-        'removed': '已移除ForeverLink 客户端的登录启动项和 ForeverLink 快捷方式。',
+        'uninstall': '移除 ForeverLink 客户端的登录启动项和 ForeverLink 快捷方式。',
+        'removed': '已移除 ForeverLink 客户端的登录启动项和 ForeverLink 快捷方式。',
     },
 }
 MAC_TEXT = {

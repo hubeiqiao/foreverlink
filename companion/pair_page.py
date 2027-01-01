@@ -93,8 +93,8 @@ def proof(secret, purpose, instance, challenge):
 
 TEXT = {
     'en': {
-        'lang': 'en', 'title': 'ForeverLink Pairing',
-        'connect_intro': 'Add ForeverLink in ChatGPT or another AI app and click Connect. On the consent page, choose Approve on this computer.',
+        'lang': 'en', 'title': 'Connect ForeverLink',
+        'connect_intro': 'Add ForeverLink in ChatGPT or another AI app and click Connect. On the page that opens, choose Approve on this computer.',
         'code_intro': 'If approval didn’t work or your AI is on another device, get a pairing code below.',
         'approving': 'Approving…',
         'character': '{name} · Level {level} · {job}',
@@ -117,8 +117,8 @@ TEXT = {
         'port_busy': 'Another ForeverLink or program is using pairing port {port}. Quit it or restart your Mac, then double-click ForeverLink (formerly ForeverLink Pairing) on your desktop.',
     },
     'zh': {
-        'lang': 'zh-CN', 'title': 'ForeverLink 配对页',
-        'connect_intro': '在 ChatGPT 或其他 AI 应用里添加 ForeverLink，并点击「连接」。在授权页点「在这台电脑上批准」。',
+        'lang': 'zh-CN', 'title': '连接 ForeverLink',
+        'connect_intro': '在 ChatGPT 或其他 AI 应用里添加 ForeverLink，并点击「连接」。在打开的页面点「在这台电脑上批准」。',
         'code_intro': '如果批准没成功，或 AI 在另一台设备上，请在下方获取配对码。',
         'approving': '正在批准…',
         'character': '{name} · {level} 级 · {job}',
@@ -129,7 +129,7 @@ TEXT = {
         'choose_failed': '无法批准此账号。请核对所选账号后重试。',
         'public': '请从桌面重新打开 ForeverLink（旧版叫 ForeverLink Pairing）。',
         'get': '获取配对码', 'copy': '复制', 'copied': '已复制', 'new': '换一个配对码',
-        'paste': '粘贴到 AI 应用打开的 ForeverLink 授权页面。',
+        'paste': '粘贴到 AI 应用打开的 ForeverLink 页面。',
         'left': lambda uses, until: f'{until} 前还可以连接 {uses} 个应用。',
         'busy': lambda minutes: f'这一小时内获取的配对码太多了，请 {minutes} 分钟后再试。',
         'unsafe_link': '无法安全使用 {section} 链接（{reason}）。请改用有写入权限的本地文件夹，避开系统和其他用户的目录。请勿链接单个文件。修复后重新运行安装程序。',
@@ -163,7 +163,7 @@ CONNECT_TEXT = {
         'unavailable': 'This approval page couldn’t open the connection request.',
         'restart': 'Go back to your AI app and click Connect again.',
         'claimed': 'Start a new connection in your AI app.',
-        'waiting': 'Log in and click “App installed: save character” in the ForeverLink guide.',
+        'waiting': 'Log in and click “App installed: read my character” in the ForeverLink guide.',
         'changed': 'The WoW account or character changed. Review your selection and try again.',
         'completed': 'This request has already been approved.',
     },
@@ -183,10 +183,10 @@ CONNECT_TEXT = {
         'continue': '继续',
         'retry': '重试',
         'expired': '此请求已过期。',
-        'unavailable': '此授权页面无法打开连接请求。',
+        'unavailable': '这个页面无法打开连接请求。',
         'restart': '回到 AI 应用重新点连接。',
         'claimed': '请在 AI 应用中重新发起连接。',
-        'waiting': '请登录角色，在 ForeverLink 教程中点「客户端已装好，保存角色」。',
+        'waiting': '请登录角色，在 ForeverLink 教程中点「客户端已装好，读取我的角色」。',
         'changed': '魔兽账号或角色已更改。请核对选择后重试。',
         'completed': '此请求已经批准。',
     },
@@ -1392,7 +1392,7 @@ def open_page(config, port=PORT, *, linger=1800, wait=0, serve=True, report_erro
         if sys.platform == 'darwin' and mac_port_in_use(port):
             return report_port_busy(port, report_errors)
         if report_errors:
-            print('ForeverLink Pairing is not running yet. The helper starts it at sign-in.', file=sys.stderr)
+            print('ForeverLink is not running yet. It starts when you sign in to this computer.', file=sys.stderr)
         return 1
     try:
         server = PairingServer(config, port)
