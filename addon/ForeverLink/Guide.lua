@@ -40,7 +40,7 @@ local VOICE = {
 
 local WHY = {
   zh = "插件不能联网，所以要靠 ForeverLink 客户端把数据交给 AI。它是开源的，你也可以全部自己部署，见 wowforeverlink.com 的「自部署」。",
-  en = "Addons can’t go online, so the ForeverLink client passes your data to the AI. It’s open source, and you can host everything yourself: see “Self-host” on wowforeverlink.com.",
+  en = "Addons can’t go online, so the ForeverLink desktop app passes your data to the AI. It’s open source, and you can host everything yourself: see “Self-host” on wowforeverlink.com.",
 }
 
 -- The questions of the last page. Hints.lua offers the same wording at the moment it helps.
@@ -88,7 +88,7 @@ local TEXT = {
     nudge = "继续设置：安装 ForeverLink 客户端（" .. SITE .. "），再在 AI 里连接。输入 /flk guide 看图文教程",
     pages = {
       { id = "intro", head = "让 AI 读懂你的角色",
-        body = "让 AI 按你的专业、库存和行情分析该卖什么，也能复盘战斗、提升角色。\n在电脑上安装 ForeverLink 客户端，再连接 ChatGPT 或豆包，就能问自己的装备和天赋。约需 5 分钟。AI 只读数据，不碰账号密码，也无法修改游戏。" },
+        body = "让 AI 按你的专业、库存和行情分析该卖什么，也能复盘战斗、提升角色。\n插件不能上网，还要在这台电脑上装 ForeverLink 客户端，由它把角色数据传给 ChatGPT 或豆包。装好连上就能问，约需 5 分钟。AI 只读数据，不碰账号密码，也无法修改游戏。" },
       { id = "download", head = "下载 ForeverLink 客户端",
         body = WHY.zh .. "\n点一下下面的输入框，按 Ctrl+C 复制地址，全屏时按 Alt+Tab 切出去，在浏览器打开，点「下载 ForeverLinkSetup.exe」，再回来点「下一步」。", copy = SITE },
       { id = "install", head = "安装客户端和插件",
@@ -134,17 +134,17 @@ local TEXT = {
   en = {
     lang = "en", copyForAI = "Copy for AI", title = "ForeverLink setup guide", prev = "Back", next = "Next", finish = "Done", copy = "Ctrl+C to copy",
     otherAssistant = "Other assistants with remote MCP and OAuth: add the server URL and connect.",
-    hasClient = "Client installed", save = "Client installed: save character", notYet = "Not installed",
+    hasClient = "App installed", save = "App installed: save character", notYet = "Not installed",
     saveNote = "Saving reloads the interface. It takes a few seconds.",
     saveCombat = "ForeverLink: can't save in combat. Try again after combat.",
-    addon = "Addon installed and recording", helper = "ForeverLink client installed",
-    nudge = "Finish setup: install the ForeverLink client (" .. SITE .. "), then connect your AI. Type /flk guide for the picture guide",
+    addon = "Addon installed and recording", helper = "ForeverLink desktop app installed",
+    nudge = "Finish setup: install the ForeverLink desktop app (" .. SITE .. "), then connect your AI. Type /flk guide for the picture guide",
     pages = {
       { id = "intro", head = "Let your AI read your character",
-        body = "Find out what to sell from your professions, stock and prices, review your fights and improve your character.\nInstall the ForeverLink client and connect your AI. Then ask about your gear and talents. Setup takes about 5 minutes. Access is read-only. No password is needed, and the AI can’t change anything in the game." },
-      { id = "download", head = "Download the ForeverLink helper",
+        body = "Find out what to sell from your professions, stock and prices, review your fights and improve your character.\nAddons can’t go online, so the ForeverLink desktop app on this computer passes your character’s data to ChatGPT. Setup takes about 5 minutes. Access is read-only. No password is needed, and the AI can’t change anything in the game." },
+      { id = "download", head = "Download the ForeverLink desktop app",
         body = WHY.en .. "\nClick the box below and press Ctrl+C to copy the address. If WoW is fullscreen, press Alt+Tab. Open it in your browser, click “Download ForeverLinkSetup.exe”, then come back and click Next.", copy = SITE },
-      { id = "install", head = "Install the helper and addon",
+      { id = "install", head = "Install the desktop app and addon",
         body = "Double-click ForeverLinkSetup.exe from the site or GitHub. If warned, click More info, check the file name, then Run anyway. Click Agree and install or Install, then Open ForeverLink. Now fully quit and reopen WoW and log in." },
       { head = "Add ForeverLink", tabs = {
         { id = "chatgpt", name = "ChatGPT", copy = CHATGPT,
@@ -561,23 +561,23 @@ local function showHome()
   local current, helper, nextAddon, nextHelper = versions()
   home.character:SetText((UnitName and UnitName("player")) or (zh and "当前角色" or "Character"))
   home.addon:SetText((zh and "插件 " or "Addon ") .. (current or "?"))
-  home.client:SetText(helper and ((zh and "客户端 " or "Helper ") .. helper)
-    or (helperInstalled() and (zh and "客户端已安装" or "Helper installed"))
-    or (helperKnown() and (zh and "客户端：待刷新" or "Helper: reload to check") or (zh and "未检测到客户端" or "Helper: Not detected")))
+  home.client:SetText(helper and ((zh and "客户端 " or "Desktop app ") .. helper)
+    or (helperInstalled() and (zh and "客户端已安装" or "Desktop app installed"))
+    or (helperKnown() and (zh and "客户端：待刷新" or "Desktop app: type /reload") or (zh and "未检测到客户端" or "Desktop app: not found")))
   home.reminders:SetText(home:ReminderText())
   local heading = zh and "上传状态和已连接的 AI" or "Uploads and connected AI apps"
   local detail = zh and "双击桌面上的 ForeverLink 查看详情。旧版叫 ForeverLink Pairing。"
     or "Double-click ForeverLink on your desktop. Look for ForeverLink Pairing if you have an older version."
   if not helperInstalled() and helperKnown() then
-    heading = zh and "输入 /reload 刷新客户端状态" or "Type /reload to check the helper"
+    heading = zh and "输入 /reload 刷新客户端状态" or "Type /reload to check the desktop app"
     detail = zh and "插件刚更新过。刷新后还是这样，就双击桌面上的 ForeverLink，等一分钟再输入 /reload。"
       or "The addon was just updated. If this page stays the same, double-click ForeverLink on your desktop, wait a minute and type /reload again."
   elseif not helperInstalled() then
-    heading = zh and "查找客户端" or "Find the desktop helper"
+    heading = zh and "查找客户端" or "Find the desktop app"
     detail = zh and "在桌面找 ForeverLink（旧版叫 ForeverLink Pairing）。没找到就点下方的「设置教程」。"
       or "Look for ForeverLink or the older ForeverLink Pairing on your desktop. If neither is there, click Setup guide below."
   elseif not helper then
-    heading = zh and "旧版客户端" or "Older desktop helper"
+    heading = zh and "旧版客户端" or "Older desktop app"
     detail = zh and "双击桌面上的 ForeverLink（旧版叫 ForeverLink Pairing）。旧版只能配对，新版可在首页查看上传状态和已连接的 AI。"
       or "Double-click ForeverLink on your desktop. The older ForeverLink Pairing only shows the pairing page. The new home shows uploads and connected AI apps."
   end
@@ -594,7 +594,7 @@ local function showHome()
   end
   if nextHelper then
     y = put(home.update, y + GAP, zh and ("客户端 " .. nextHelper .. "：退出游戏，在客户端首页点「更新」，按提示操作。")
-      or ("Helper " .. nextHelper .. ": quit WoW. Click Update on the ForeverLink home page and follow the prompts."))
+      or ("Desktop app " .. nextHelper .. ": quit WoW. Click Update on the ForeverLink home page and follow the prompts."))
   end
   if nextAddon then
     local quit = nextHelper and "" or (zh and "退出游戏，" or "Quit WoW. ")
@@ -803,7 +803,7 @@ local function notify()
   local zh, changes = text().lang == "zh", {}
   if nextHelper and (not version(db.helperNotice) or newer(nextHelper, db.helperNotice)) then
     db.helperNotice = nextHelper
-    table.insert(changes, (zh and "客户端 " or "helper ") .. nextHelper)
+    table.insert(changes, (zh and "客户端 " or "desktop app ") .. nextHelper)
   end
   if nextAddon and (not version(db.addonNotice) or newer(nextAddon, db.addonNotice)) then
     db.addonNotice = nextAddon
@@ -816,7 +816,7 @@ local function notify()
     db.homeSeen = true
   elseif helper and not db.homeSeen then
     db.homeSeen = true
-    line = zh and "输入 /flk 查看新的角色和客户端状态页。" or "Type /flk for the new character and helper view."
+    line = zh and "输入 /flk 查看新的角色和客户端状态页。" or "Type /flk for the new character and desktop app view."
   elseif not helperKnown() and not db.nudged then
     db.nudged = true
     line = text().nudge

@@ -72,16 +72,16 @@ const approve = [
 // Each text is [English, Chinese]. The order here is the order of the answer: what must work first comes first.
 const PROCEDURES = {
   helper_install: () => ({goal: ['Connect the game to your AI', '把游戏连接到你的 AI'], steps: [
-    ['On the Mac or Windows PC where you play, open https://wowforeverlink.com and install the ForeverLink helper. It also installs the addon.', '在你玩游戏的 Mac 或 Windows 电脑上打开 https://wowforeverlink.com，安装 ForeverLink 客户端。它会一起装好插件。'],
+    ['On the Mac or Windows PC where you play, open https://wowforeverlink.com and install the ForeverLink desktop app. It also installs the addon.', '在你玩游戏的 Mac 或 Windows 电脑上打开 https://wowforeverlink.com，安装 ForeverLink 客户端。它会一起装好插件。'],
     ['Start World of Warcraft, or quit it fully and start it again if it was open. Log in to your character.', '启动魔兽世界；如果已经开着，先完全退出再启动。登录你的角色。'], reload, ...approve],
   wait: saved, worked: ['Ask again. The answer then names your character’s bags or gold.', '再问一次，答案里会出现你角色的背包或金币。']}),
-  helper_restart: () => ({goal: ['Start the ForeverLink helper again', '让 ForeverLink 客户端重新运行'], steps: [
+  helper_restart: () => ({goal: ['Start the ForeverLink desktop app again', '让 ForeverLink 客户端重新运行'], steps: [
     ['Finish what you are doing and close the game.', '先把游戏里手头的事做完，然后关掉游戏。'],
     ['Sign out of Windows or macOS and sign in again, or restart the computer. Do this before you start the game.', '注销 Windows 或 macOS，再重新登录，或者重启电脑。这一步要在启动游戏之前做。'],
-    ['The helper starts in the background. No need to click or download anything.', 'ForeverLink 客户端会在后台自动启动，不用点击或下载。'],
+    ['The desktop app starts in the background. No need to click or download anything.', 'ForeverLink 客户端会在后台自动启动，不用点击或下载。'],
     ['Start the game and log in to your character.', '启动游戏，登录你的角色。']],
   wait: minute, worked: ['Ask again. It worked if the data is only minutes old. If not, ask “Is ForeverLink connected?”', '再问一次。答案里的数据时间是最近几分钟，就说明好了。如果没好，问「ForeverLink 连上了吗？」，会得到下一步。']}),
-  helper_reinstall: () => ({goal: ['Only if you already restarted and it is still offline: see whether the helper was removed, then install it again', '只有已经重启过、还是连不上时才做：看看客户端是不是被删除了，再重新安装'], steps: [
+  helper_reinstall: () => ({goal: ['Only if you already restarted and it is still offline: see whether the desktop app was removed, then install it again', '只有已经重启过、还是连不上时才做：看看客户端是不是被删除了，再重新安装'], steps: [
     ['On a Mac, open https://wowforeverlink.com, follow the install steps there and go to the last step. The next steps are for Windows.', '如果是 Mac，打开 https://wowforeverlink.com/zh ，按那里的步骤重新安装，然后直接看最后一步。下面几步是给 Windows 的。'],
     ['Open the Start menu, type Windows Security and open it. Click Virus & threat protection, then Protection history.', '打开「开始」菜单，输入「Windows 安全中心」并打开。点击「病毒和威胁防护」，再点击「保护历史记录」。'],
     ['Look for an entry with ForeverLink.exe or ForeverLinkSetup.exe and click it. It shows whether Windows removed the file. Another antivirus program has its own history. If there is no entry, go on.', '找有没有 ForeverLink.exe 或 ForeverLinkSetup.exe 的记录，点开就能看到 Windows 是不是删除了它。如果用的是别的杀毒软件，看它自己的历史记录。没有记录也继续往下做。'],
@@ -93,15 +93,15 @@ const PROCEDURES = {
     ['If Windows asks for a password instead, do not continue: your Windows account is not an administrator. Write to support@wowforeverlink.com.', '如果 Windows 要求输入密码，不要继续：你的 Windows 账号不是管理员。请写邮件到 support@wowforeverlink.com。'],
     ['Start the game and log in to your character.', '启动游戏，登录你的角色。']],
   wait: minute, worked: ['Ask again. It worked if the answer gives a time from the last few minutes.', '再问一次。答案里的数据时间是最近几分钟，就说明好了。']}),
-  helper_network: () => ({goal: ['Only if the helper is installed and still nothing arrives: see whether your network blocks it', '只有客户端已经装好、还是没有任何数据时才做：看看是不是网络挡住了'], steps: [
+  helper_network: () => ({goal: ['Only if the desktop app is installed and still nothing arrives: see whether your network blocks it', '只有客户端已经装好、还是没有任何数据时才做：看看是不是网络挡住了'], steps: [
     ['Close the game. Turn off any VPN, proxy or game accelerator.', '关掉游戏，再关掉 VPN、代理和游戏加速器。'],
     ['Connect the computer to another network, for example your phone’s hotspot.', '让电脑连上另一个网络，比如手机热点。'],
-    ['Restart the computer while it stays on that network. Without the restart the helper may keep the old connection.', '保持连着这个网络，重启电脑。不重启的话，客户端可能还在用原来的连接。'],
+    ['Restart the computer while it stays on that network. Without the restart the desktop app may keep the old connection.', '保持连着这个网络，重启电脑。不重启的话，客户端可能还在用原来的连接。'],
     ['Start the game and log in to your character.', '启动游戏，登录你的角色。'],
     ['If it works there but not at home, your home network, accelerator or security program blocks ForeverLink. Send that to support@wowforeverlink.com.', '如果这样能用、换回家里的网络又不行，就是家里的网络、加速器或安全软件挡住了 ForeverLink。把这个结果发到 support@wowforeverlink.com。'],
     ['After the test, turn your VPN, proxy or accelerator back on.', '试完以后，把 VPN、代理或加速器重新打开。']],
   wait: ['3 minutes', '3 分钟'], worked: ['Ask “Is ForeverLink connected?” It worked if the answer gives a time from the last few minutes.', '问「ForeverLink 连上了吗？」。答案里的数据时间是最近几分钟，就说明好了。']}),
-  helper_update: () => ({goal: ['Update the ForeverLink helper', '更新 ForeverLink 客户端'], steps: [
+  helper_update: () => ({goal: ['Update the ForeverLink desktop app', '更新 ForeverLink 客户端'], steps: [
     ['Finish what you are doing, then close the game.', '先把游戏里手头的事做完，然后关掉游戏。'],
     ['Mac only — Open https://wowforeverlink.com/download/mac/start and follow the page. If offered, open ForeverLink-macos.dmg, double-click ForeverLink and click Update.', '仅限 Mac — 打开 https://wowforeverlink.com/download/mac/start 按页面提示操作。如果提供了 ForeverLink-macos.dmg，打开它，双击 ForeverLink，点击「更新」。'],
     ['Windows only — Open https://wowforeverlink.com/download/windows/start and double-click ForeverLinkSetup.exe in Downloads. Click Update.', '仅限 Windows — 打开 https://wowforeverlink.com/download/windows/start ，在「下载」中双击 ForeverLinkSetup.exe，点击「更新」。'],
@@ -218,7 +218,7 @@ const PROCEDURES = {
     ['Click Advanced Options in the list on the left.', '点击左侧列表里的「高级选项」。'],
     ['Under Damage Meter, tick Enable Damage Meter, then close the window.', '在「伤害统计」下面勾选「启用伤害统计」，关闭窗口。']],
   wait: ['None. It counts from the next fight.', '不用等，从下一场战斗开始统计。'], worked: ['The box stays ticked.', '勾选保留着就成功了。']}),
-  boss_fight: () => ({goal: ['Record a boss fight', '记录一场首领战'], steps: [['Fight a boss in a dungeon or raid with the ForeverLink helper running.', '保持 ForeverLink 客户端运行，在地下城或团队副本里打一个首领。'],
+  boss_fight: () => ({goal: ['Record a boss fight', '记录一场首领战'], steps: [['Fight a boss in a dungeon or raid with the ForeverLink desktop app running.', '保持 ForeverLink 客户端运行，在地下城或团队副本里打一个首领。'],
     ['Stay inside until the fight is over.', '战斗结束前不要离开副本。']], wait: ['A few minutes after the fight.', '战斗结束后几分钟。'], worked: ['Ask about that fight.', '问一问那场战斗。']}),
   mob_fight: () => ({goal: ['Record ordinary fights', '记录打小怪的战斗'], steps: [
     ['Kill about 5 creatures of your level one way, then about 5 the other way. Leave combat between them for 2 seconds.', '用一种打法杀大约 5 只同等级的怪，再用另一种打法杀大约 5 只。每只之间脱离战斗 2 秒。']],

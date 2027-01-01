@@ -121,10 +121,10 @@ test('an Armory-only account hears once what the ForeverLink addon and helper wo
   for (const [tool, args, addon, path] of rows.filter(row => !['characters.0.why', 'pet.why', 'inventory_why', 'runs_why'].includes(row[3]) && row[1].view !== 'pvp')) {
     const out = read(tool, args, 'armory')
     const texts = [pick(out, path), out.reason, out.why, out.recipes?.reason].filter(Boolean)
-    assert.ok(texts.some(text => /Needs the ForeverLink addon and desktop helper/.test(text)), `${args.view} ${addon}: ${texts}`)
+    assert.ok(texts.some(text => /Needs the ForeverLink addon and desktop app/.test(text)), `${args.view} ${addon}: ${texts}`)
   }
   for (const section of ['bags', 'bank']) {
-    assert.match(read('character', {view: 'detail', section}, 'armory')[section].why, /Needs the ForeverLink addon and desktop helper/)
+    assert.match(read('character', {view: 'detail', section}, 'armory')[section].why, /Needs the ForeverLink addon and desktop app/)
   }
 })
 
@@ -264,7 +264,7 @@ test('farm keeps what ForeverLink measured and says what the net leaves out', ()
 test('Armory-only income and farm ask for the helper, not for /reload or more farming', () => {
   for (const [tool, view] of [['economy', 'income'], ['activity', 'farm']]) {
     const {addonHint, ...out} = read(tool, {view}, 'armory')
-    assert.match(out.reason, /^Needs the ForeverLink addon and desktop helper/)
+    assert.match(out.reason, /^Needs the ForeverLink addon and desktop app/)
     assert.doesNotMatch(JSON.stringify(out), /Type \/reload|No recent owner/)
   }
 })

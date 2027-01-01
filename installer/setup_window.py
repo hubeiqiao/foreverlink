@@ -11,16 +11,19 @@ COPY = {
     'cancel': ('Cancel', '取消'), 'change': ('Change', '更改'), 'close': ('Close', '关闭'),
     'open': ('Open ForeverLink', '打开 ForeverLink'), 'addon_only': ('Addon only', '仅安装插件'),
     'title': ('Connect your character to AI', '把你的角色连到 AI'),
-    'next': ('Log in to WoW Forever. Click “Client installed: save character” in the ForeverLink guide or type /reload.',
+    'next': ('Log in to WoW Forever. Click “App installed: save character” in the ForeverLink guide or type /reload.',
              '登录《魔兽世界：无限》，在 ForeverLink 教程里点「客户端已装好，保存角色」，或输入 /reload。'),
-    'startup': ('Install the WoW addon and desktop helper. The helper starts now and whenever you sign in.',
-                '将安装游戏插件和桌面客户端。客户端会立即启动，以后每次登录电脑时自动启动。'),
-    'disclosure': ('The helper sends character, inventory, quest, auction and combat data to ForeverLink Cloud for ChatGPT '
+    'why': ('WoW addons can’t go online. This app passes your character’s data to ChatGPT, '
+            'so its answers fit your gear, bags and quests.',
+            '魔兽插件自己不能上网。ForeverLink 客户端负责把你的角色数据传给 ChatGPT，它才能按你的装备、背包和任务来回答。'),
+    'startup': ('It installs with the addon and starts in the background when you sign in.',
+                '会装好插件和客户端。以后登录电脑，客户端会在后台自动启动。'),
+    'disclosure': ('The desktop app sends character, inventory, quest, auction and combat data to ForeverLink Cloud for ChatGPT '
                    'and other AI apps you connect. Boss fights include group names and combat numbers (not in every region).',
                    '客户端会将角色、物品、任务、拍卖和战斗数据发送到 ForeverLink 云端。经你授权后，ChatGPT 等 AI 应用可读取这些数据。'
                    '首领战还会发送队友名字和战斗数据（部分地区不发送）。'),
     'offline': ('The addon alone sends nothing.', '单独使用插件不会发送数据。'),
-    'keep': ('Addon only leaves the existing helper and sync settings unchanged.', '仅安装插件会保留现有客户端和同步设置。'),
+    'keep': ('Addon only leaves the existing desktop app and sync settings unchanged.', '仅安装插件会保留现有客户端和同步设置。'),
     'data': ('What gets synced', '查看同步内容'), 'privacy': ('Privacy policy', '隐私政策'),
     'game_folder': ('WoW Forever folder', '魔兽世界：无限文件夹'),
     'choose': ('Choose your World of Warcraft folder', '选择 World of Warcraft 文件夹'),
@@ -33,13 +36,13 @@ COPY = {
     'start': ('Starting ForeverLink…', '正在启动 ForeverLink…'),
     'opening': ('Opening ForeverLink…', '正在打开 ForeverLink…'),
     'update_title': ('Update ForeverLink', '更新 ForeverLink'),
-    'update_what': ('This updates the addon and the helper. Your account, AI connections, settings and history stay.',
-                    '将更新游戏插件和桌面客户端。账号、AI 连接、设置和历史都会保留。'),
+    'update_what': ('This updates the addon and the desktop app. Your account, AI connections, settings and history stay.',
+                    '将更新游戏插件和客户端。账号、AI 连接、设置和历史都会保留。'),
     'done': ('ForeverLink is ready', '装好了'), 'addon_done': ('Addon ready', '插件已就绪'),
     'restart': ('Quit WoW completely and reopen it to load the addon.', '请完全退出游戏后重新打开，以加载插件。'),
     'shortcut_error': ('To add the missing desktop shortcut, run setup again.', '请重新打开安装程序来补上桌面快捷方式。'),
     'remove_title': ('Remove ForeverLink?', '卸载 ForeverLink？'),
-    'remove_what': ('This stops the helper and removes the app, sign-in startup and desktop shortcut.',
+    'remove_what': ('This stops and removes the desktop app, its sign-in startup and desktop shortcut.',
                     '将停止客户端，移除应用、登录启动项和桌面快捷方式。'),
     'remove_addon': ('Remove the ForeverLink addon', '移除 ForeverLink 插件'),
     'remove_data': ('Remove local data (settings, saved copies and log)', '删除本地数据（设置、同步副本和日志）'),
@@ -47,7 +50,7 @@ COPY = {
     'cloud': ('Cloud data stays unless you select Delete cloud account before removing local data.',
               '卸载会保留云端数据。如需删除，请在清除本地数据前选择“删除云端账号”。'),
     'delete': ('Delete cloud account…', '删除云端账号…'),
-    'confirm': ('Permanently delete this helper’s current cloud account and disconnect its AI apps?',
+    'confirm': ('Permanently delete this desktop app’s current cloud account and disconnect its AI apps?',
                 '永久删除当前客户端连接的云端账号，并断开该账号的所有 AI 应用？'),
     'deleting': ('Deleting the cloud account…', '正在删除云端账号…'),
     'deleted': ('Cloud account deleted.', '已删除云端账号。'),
@@ -236,6 +239,7 @@ class Window:
             self.button(actions, 'remove', self.uninstall, 'right')
             self.button(actions, 'cancel', self.close, 'right')
             return
+        self.label('why')
         self.label('startup')
         self.label('disclosure')
         self.label('keep' if self.installed else 'offline')

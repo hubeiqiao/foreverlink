@@ -163,7 +163,7 @@ CONNECT_TEXT = {
         'unavailable': 'This approval page couldn’t open the connection request.',
         'restart': 'Go back to your AI app and click Connect again.',
         'claimed': 'Start a new connection in your AI app.',
-        'waiting': 'Log in and click “Client installed: save character” in the ForeverLink guide.',
+        'waiting': 'Log in and click “App installed: save character” in the ForeverLink guide.',
         'changed': 'The WoW account or character changed. Review your selection and try again.',
         'completed': 'This request has already been approved.',
     },
