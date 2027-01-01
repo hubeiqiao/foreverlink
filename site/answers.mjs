@@ -15,11 +15,11 @@ export const answerPages = [
       answer: 'ForeverLink is a ChatGPT plugin with a free in-game addon. ChatGPT reads your own WoW Forever character: gear, bags, gold, quests, professions, auctions and boss fights. It is in ChatGPT’s plugin library, so you can search for “ForeverLink” there and connect it.',
       sections: [
         ['Set it up', [
-          '<a href="/guide#install">Install the ForeverLink client</a> on the Windows PC or Mac where you play. It installs the addon too.',
+          '<a href="/guide#install">Install the ForeverLink desktop app</a> on the Windows PC or Mac where you play. It installs the addon too.',
           `Open <a href="${CHATGPT_LISTING}" rel="noopener">ForeverLink in ChatGPT</a> and click <strong>Connect</strong>.`,
           'On the ForeverLink page, click <strong>Approve on this computer</strong> and check your character.',
         ]],
-        ['Why it needs an addon', 'ChatGPT can’t see into the game, and WoW addons can’t go online. The addon records your character, the client on your computer passes it on, and the plugin lets ChatGPT read it. Most changes in game arrive within seconds.'],
+        ['Why it needs an addon', 'ChatGPT can’t see into the game, and WoW addons can’t go online. The addon records your character, the desktop app on your computer passes it on, and the plugin lets ChatGPT read it. Most changes in game arrive within seconds.'],
         ['What it can’t do', 'It only reads. It can’t play for you, press keys, trade, post auctions or change your character, and it never reads game memory.'],
         ['Which ChatGPT plan you need', 'Plugin access depends on your ChatGPT plan and region. If you can’t connect, the same ForeverLink works with Claude, Gemini, Grok, Perplexity and Le Chat.'],
         ['Added it by hand before?', 'That connection keeps working. To switch, connect the plugin first, check that it answers, then delete the old one.'],

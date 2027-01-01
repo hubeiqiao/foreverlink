@@ -1,6 +1,6 @@
 # CurseForge release
 
-CurseForge ships only the in-game addon (`addon/ForeverLink`). The companion and the Cloudflare Worker are installed from this repository.
+CurseForge ships only the in-game addon (`addon/ForeverLink`). The desktop app and the Cloudflare Worker are installed from this repository.
 
 ## One-time setup (maintainer)
 
@@ -10,10 +10,10 @@ CurseForge ships only the in-game addon (`addon/ForeverLink`). The companion and
 
 ## Releasing
 
-1. Update `## Version:` in `ForeverLink.toc` and add a section with that version to [RELEASE-NOTES.md](RELEASE-NOTES.md). The GitHub release shows that section. Set `data/helper-release.json` to the same version only if the helper changed. `node tools/helper-release.mjs plan` tells you (it needs `GITHUB_REPOSITORY=hubeiqiao/foreverlink`). Otherwise leave it, and the release carries the published helper files.
+1. Update `## Version:` in `ForeverLink.toc` and add a section with that version to [RELEASE-NOTES.md](RELEASE-NOTES.md). The GitHub release shows that section. Set `data/helper-release.json` to the same version only if the desktop app changed. `node tools/helper-release.mjs plan` tells you (it needs `GITHUB_REPOSITORY=hubeiqiao/foreverlink`). Otherwise leave it, and the release carries the published desktop app files.
 2. Push a tag such as `v0.4.2`. The `Release addon` workflow checks the addon, packages it with [BigWigs packager](https://github.com/BigWigsMods/packager), attaches the zip to a GitHub release and uploads it to CurseForge when `CF_API_KEY` and the project ID are set.
 
-`.pkgmeta` moves `addon/ForeverLink` to the package root and excludes the companion, Worker sources and development files. The `## Interface: 16001` line tags the file for WoW Forever.
+`.pkgmeta` moves `addon/ForeverLink` to the package root and excludes the desktop app, Worker sources and development files. The `## Interface: 16001` line tags the file for WoW Forever.
 
 ## Project description
 
@@ -29,7 +29,7 @@ CurseForge ships only the in-game addon (`addon/ForeverLink`). The companion and
 >
 > If you use RestedXP Guides (optional), your assistant also sees the guide step you are on.
 >
-> **This addon alone does nothing visible.** Addons can't go online, so it is the in-game half: it records your own character to the game's log and SavedVariables. The free, open-source ForeverLink client on your computer reads those files and gives your assistant nine read-only tools and a feedback tool. Use ForeverLink Cloud (`https://mcp.wowforeverlink.com/mcp`), or host everything yourself: in your own Cloudflare account, where the free plan is enough, or only on your computer. On Windows, a setup wizard installs both. Website and setup: https://wowforeverlink.com
+> **This addon alone does nothing visible.** Addons can't go online, so it is the in-game half: it records your own character to the game's log and SavedVariables. The free, open-source ForeverLink desktop app on your computer reads those files and gives your assistant nine read-only tools and a feedback tool. Use ForeverLink Cloud (`https://mcp.wowforeverlink.com/mcp`), or host everything yourself: in your own Cloudflare account, where the free plan is enough, or only on your computer. The app installs the addon too, and its home page shows your characters, when each kind of data last reached the cloud and which AI apps are connected. Website and setup: https://wowforeverlink.com
 >
 > **Using ChatGPT?** Open [ForeverLink in the plugin directory](https://chatgpt.com/plugins/plugin_asdk_app_6b19c25d84688191a7457cb7cdf257aa) and select **Connect**. Plugin access depends on your ChatGPT plan and region.
 >

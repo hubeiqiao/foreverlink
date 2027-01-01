@@ -15,7 +15,7 @@ Changes from anyone else are reviewed in a pull request before they are merged. 
 
 ## Privacy
 
-The helper sends your character data to ForeverLink Cloud, or to your own server if you host one, so the AI apps you connect can read it. Read the [privacy policy](https://mcp.wowforeverlink.com/privacy) ([中文](https://wowforeverlink.com/zh/privacy)). Setup shows this before it installs anything. `ForeverLinkSetup.exe --addon-only` installs the addon without the helper, and nothing is sent.
+The desktop app sends your character data to ForeverLink Cloud, or to your own server if you host one, so the AI apps you connect can read it. Read the [privacy policy](https://mcp.wowforeverlink.com/privacy) ([中文](https://wowforeverlink.com/zh/privacy)). Setup shows this before it installs anything. `ForeverLinkSetup.exe --addon-only` installs the addon without the desktop app, and nothing is sent.
 
 ## Uninstall
 

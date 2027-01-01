@@ -1,28 +1,32 @@
 # ForeverLink for Windows
 
-Download [ForeverLinkSetup.exe](https://wowforeverlink.com/download/windows). The file is unsigned. Windows may show **Unknown publisher**. If Windows blocks the file, stop and check **Windows Security → Virus & threat protection → Protection history**. You can send the warning name and file version to [support](mailto:support@wowforeverlink.com).
+Download [ForeverLinkSetup.exe](https://wowforeverlink.com/download/windows). The file is not digitally signed, so Windows may show **Unknown publisher**.
+
+## If Windows blocks the installer
+
+Stop and check **Windows Security → Virus & threat protection → Protection history**. You can send the warning name and file version to [support](mailto:support@wowforeverlink.com).
 
 ## Verify the download (optional)
 
-Compare the version in **Properties → Details** with the helper version on the download page. The [GitHub releases](https://github.com/hubeiqiao/foreverlink/releases) include checksums and build attestations. The **ForeverLink** company name in Details and the publisher in Settings are labels. They do not verify the publisher.
+Compare the version in **Properties → Details** with the desktop app version on the download page. The [GitHub releases](https://github.com/hubeiqiao/foreverlink/releases) include checksums and build attestations. The **ForeverLink** company name in Details and the publisher in Settings are labels. They do not verify the publisher.
 
 ## Install
 
 Double-click **ForeverLinkSetup.exe**. Check the game folder. To find it, open Battle.net, click the gear next to **Play**, then **Show in Explorer**. Use **Change** to select the game folder or its **_forever_** folder.
 
-**Install** adds the addon and starts the helper now and at sign-in. The helper sends saved character and game data to ForeverLink Cloud. Boss fights include group names and combat numbers except on China clients. [What gets synced](https://wowforeverlink.com/data) · [Privacy policy](https://wowforeverlink.com/privacy)
+**Agree and install** adds the addon and starts the desktop app now and at sign-in. It sends saved character and game data to ForeverLink Cloud. Boss fights include group names and combat numbers except on China clients. [What gets synced](https://wowforeverlink.com/data) · [Privacy policy](https://wowforeverlink.com/privacy)
 
-**Addon only** installs the addon without adding a helper. The addon alone sends nothing. An existing helper keeps its settings and continues syncing. **Cancel** leaves the installation unchanged.
+**Addon only** installs the addon without the desktop app. The addon alone sends nothing. If the app is already installed, it keeps its settings and continues syncing. **Cancel** leaves the installation unchanged.
 
-Choose **Open ForeverLink** to see your characters, sync and AI connections. If WoW was open, quit fully and reopen it. Log in and log out of your character to save. Choose **Connect** in [ChatGPT](https://chatgpt.com/plugins/plugin_asdk_app_6b19c25d84688191a7457cb7cdf257aa) or another supported AI app, then review the character before allowing access. Reopen **ForeverLink** (formerly **ForeverLink Pairing**) from your desktop at any time.
+Choose **Open ForeverLink** to see your characters, when each kind of data last reached ForeverLink Cloud, and your AI connections. If WoW was open, quit fully and reopen it. Log in to the character you want to ask about, then click **App installed: read my character** in the ForeverLink guide, or type `/reload`. Choose **Connect** in [ChatGPT](https://chatgpt.com/plugins/plugin_asdk_app_6b19c25d84688191a7457cb7cdf257aa) or another supported AI app, then review the character before allowing access. Reopen **ForeverLink** (formerly **ForeverLink Pairing**) from your desktop at any time.
 
 ## Update
 
 Quit WoW Forever. Open **ForeverLink** and click **Update**. Review the version and notes, then choose **Install update**. Click **Update** in setup.
 
-If the button is missing or takes you to the [Windows download page](https://wowforeverlink.com/download/windows/start), open **ForeverLinkSetup.exe** and choose **Update**. Keep your settings and AI connections. For just the addon, open **CurseForge → World of Warcraft → Forever → ForeverLink → Update**. Neither component updates itself. Their versions can differ.
+If the button is missing or takes you to the [Windows download page](https://wowforeverlink.com/download/windows/start), open **ForeverLinkSetup.exe** and choose **Update**. Keep your settings and AI connections. This updates the addon too. For just the addon, open **CurseForge → World of Warcraft → Forever → ForeverLink → Update**. Nothing updates without your click. The app and addon versions can differ.
 
-If setup reports an old helper still running, end **ForeverLink** in Task Manager. A previous elevated installation may require a one-time repair. Use **Run as administrator** only if setup explicitly requests it.
+If setup reports an old version still running, end **ForeverLink** in Task Manager. A previous elevated installation may require a one-time repair. Use **Run as administrator** only if setup explicitly requests it.
 
 ## Play on two computers
 
@@ -30,15 +34,15 @@ Install ForeverLink and save your character on the other computer. Close WoW on 
 
 ## Startup and files
 
-**Forever MCP Companion** is the existing Task Scheduler name. Its author and description identify ForeverLink. Windows Script Host runs **ForeverLink-start.js** under your account and restarts the helper after an exit. To pause startup, disable that task. To stop an active helper, end the task first, then end **ForeverLink** in Task Manager.
+**Forever MCP Companion** is the existing Task Scheduler name. Its author and description identify ForeverLink. Windows Script Host runs **ForeverLink-start.js** under your account and restarts the app after an exit. To pause startup, disable that task. To stop the app, end the task first, then end **ForeverLink** in Task Manager.
 
-The helper and its settings live in `%LOCALAPPDATA%\ForeverLink`. The log lives in `%LOCALAPPDATA%\forever-mcp`. The addon goes in `_forever_\Interface\AddOns\ForeverLink`. Setup keeps older copies in **ForeverLink Backups**, or **.ForeverLink Backups** inside a linked AddOns folder. Linking a shared AddOns folder means changes there also affect synced copies.
+The app and its settings live in `%LOCALAPPDATA%\ForeverLink`. The log lives in `%LOCALAPPDATA%\forever-mcp`. The addon goes in `_forever_\Interface\AddOns\ForeverLink`. Setup keeps older copies in **ForeverLink Backups**, or **.ForeverLink Backups** inside a linked AddOns folder. Linking a shared AddOns folder means changes there also affect synced copies.
 
 ## Uninstall
 
-Open **Settings → Apps → Installed apps → ForeverLink → Uninstall**. If you want to erase the current cloud account, choose **Delete cloud account** and confirm separately while this computer still has its settings. This disconnects its AI apps. Removing the helper alone leaves cloud data in place.
+Open **Settings → Apps → Installed apps → ForeverLink → Uninstall**. If you want to erase the current cloud account, choose **Delete cloud account** and confirm separately while this computer still has its settings. This disconnects its AI apps. Removing the app alone leaves cloud data in place.
 
-**Remove the ForeverLink addon** and **Remove local data** are separate options, both off by default. Local data includes this installation’s settings, synced copies and log. Choose **Remove** to stop the helper and remove its startup task, desktop shortcut, program and Apps entry. WoW’s **SavedVariables**, addon backups and other addons stay in place.
+**Remove the ForeverLink addon** and **Remove local data** are separate options, both off by default. Local data includes this installation’s settings, synced copies and log. Choose **Remove** to stop the app and remove its startup task, desktop shortcut, program and Apps entry. WoW’s **SavedVariables**, addon backups and other addons stay in place.
 
 ## 简体中文
 
@@ -46,15 +50,15 @@ Open **Settings → Apps → Installed apps → ForeverLink → Uninstall**. If 
 
 双击安装程序，核对游戏文件夹。可在战网点击“开始游戏”旁的齿轮，选择“在资源管理器中显示”。点 **更改** 可选择游戏目录或其中的 **_forever_** 文件夹。
 
-选 **安装** 会安装插件和客户端。客户端会立即启动，以后每次登录电脑时自动启动，把角色和游戏数据同步到 ForeverLink 云端。首领战包含队友名字和战斗数据，国服客户端不发送这些队友信息。[查看同步内容](https://wowforeverlink.com/zh/data) · [隐私政策](https://wowforeverlink.com/zh/privacy)
+选 **同意并安装** 会安装插件和客户端。客户端会立即启动，以后每次登录电脑时自动启动，把角色和游戏数据同步到 ForeverLink 云端。首领战包含队友名字和战斗数据，国服客户端不发送这些队友信息。[查看同步内容](https://wowforeverlink.com/zh/data) · [隐私政策](https://wowforeverlink.com/zh/privacy)
 
 **仅安装插件** 不会新增客户端。插件本身不发送数据。已有客户端会按原设置继续同步。选 **取消** 不会更改安装。
 
-点 **打开 ForeverLink** 可查看角色、同步状态和已连接的 AI 应用。若游戏开着，请完全退出再重开。登录角色后返回角色选择画面即可保存。在 [ChatGPT](https://chatgpt.com/plugins/plugin_asdk_app_6b19c25d84688191a7457cb7cdf257aa) 或其他支持的 AI 应用中点 **连接**，核对角色后授权。以后双击桌面上的 **ForeverLink**（旧版叫 **ForeverLink Pairing**）即可打开主页。
+点 **打开 ForeverLink** 可查看角色、每类数据上次传到云端的时间和已连接的 AI 应用。若游戏开着，请完全退出再重开。登录你想问的角色，在 ForeverLink 教程里点 **客户端已装好，读取我的角色**，或输入 `/reload`。在 [ChatGPT](https://chatgpt.com/plugins/plugin_asdk_app_6b19c25d84688191a7457cb7cdf257aa) 或其他支持的 AI 应用中点 **连接**，核对角色后授权。以后双击桌面上的 **ForeverLink**（旧版叫 **ForeverLink Pairing**）即可打开主页。
 
 完全退出《魔兽世界：无限》。打开 **ForeverLink**，点击 **更新**。查看版本和更新说明，确认安装，在安装程序中点击 **更新**。
 
-如果没有这个按钮，或点击后打开了 [Windows 下载页](https://wowforeverlink.com/zh/download/windows/start)，请双击下载的 **ForeverLinkSetup.exe**，选择 **更新**。设置和 AI 连接会保留。单独更新插件可打开 **CurseForge → World of Warcraft → Forever → ForeverLink → Update**。客户端和插件版本可能不同，两者都不会自行更新。若提示旧客户端仍在运行，请在任务管理器中结束 **ForeverLink**。只有安装程序明确提示修复时，才需右键选择 **以管理员身份运行**。
+如果没有这个按钮，或点击后打开了 [Windows 下载页](https://wowforeverlink.com/zh/download/windows/start)，请双击下载的 **ForeverLinkSetup.exe**，选择 **更新**。设置和 AI 连接会保留，插件也会一起更新。单独更新插件可打开 **CurseForge → World of Warcraft → Forever → ForeverLink → Update**。不点就不会更新。客户端和插件的版本可能不同。若提示旧客户端仍在运行，请在任务管理器中结束 **ForeverLink**。只有安装程序明确提示修复时，才需右键选择 **以管理员身份运行**。
 
 任务计划程序沿用 **Forever MCP Companion**，作者和说明标明 ForeverLink。它通过 Windows 脚本宿主在登录时启动客户端，退出后会重试。可禁用此任务来关闭登录启动。要停止运行，请先结束任务，再在任务管理器中结束 **ForeverLink**。客户端和设置位于 `%LOCALAPPDATA%\ForeverLink`，日志位于 `%LOCALAPPDATA%\forever-mcp`，插件位于 `_forever_\Interface\AddOns\ForeverLink`。如果使用共享插件目录，更改会同步到其他副本。
 

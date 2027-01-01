@@ -2,13 +2,13 @@
 
 English | [简体中文](ADDON-GUIDE.zh-CN.md)
 
-The ForeverLink addon records your own character's state while you play, so the ForeverLink companion can pass it to ChatGPT, Claude and other assistants. It reads with the normal addon API and never acts on your character, the auction house or other players. It runs on WoW Forever (interface 16001). [Release notes](RELEASE-NOTES.md) list what each version changed.
+The ForeverLink addon records your own character's state while you play, so the ForeverLink desktop app can pass it to ChatGPT, Claude and other assistants. It reads with the normal addon API and never acts on your character, the auction house or other players. It runs on WoW Forever (interface 16001). [Release notes](RELEASE-NOTES.md) list what each version changed.
 
 ## Install
 
-**Why a separate client?** WoW addons can’t go online. The game writes what the addon records to files on your computer, and the open-source ForeverLink client (the helper) reads them and passes on what your AI needs. You don’t have to use ForeverLink Cloud: host everything yourself in [your own Cloudflare account](../README.md#self-hosted-cloudflare-setup), where the free plan is enough, or keep it [on your computer](../README.md#local-client-setup).
+**Why a desktop app?** ForeverLink passes your character’s data to ChatGPT, so its answers fit your gear, bags and quests. WoW addons can’t go online, so you need this app on the computer you play on. Open it any time to see your characters, when their data was last updated and which AI apps are connected.
 
-Get the helper from [wowforeverlink.com](https://wowforeverlink.com). On Windows, download and double-click [ForeverLinkSetup.exe](https://wowforeverlink.com/download/windows). On Mac, follow [wowforeverlink.com/go](https://wowforeverlink.com/go). If the page offers the command, run `curl -fsSL https://wowforeverlink.com/mac | bash` in Terminal. Setup installs both the helper and addon. Follow the [picture guide](https://wowforeverlink.com/guide) to add ForeverLink in your AI app and approve the connection.
+Get the desktop app from [wowforeverlink.com](https://wowforeverlink.com). On Windows, download and double-click [ForeverLinkSetup.exe](https://wowforeverlink.com/download/windows). On Mac, use the [Mac download page](https://wowforeverlink.com/download/mac/start), drag **ForeverLink** to **Applications** and open it from there. Setup installs both the desktop app and addon. Follow the [picture guide](https://wowforeverlink.com/guide) to add ForeverLink in your AI app and approve the connection.
 
 For an addon-only install, use one of these sites. Pick the **Forever** game version where the site asks.
 
@@ -53,23 +53,25 @@ Everything is about your own character. Records update when the game reports a c
 | Boss encounters | A boss pull starts and ends. A wipe also keeps the health each boss had left, when the game reports it |
 | Auction house | You open and close the auction house, your own auctions update, or auction mail arrives. Prices come from scans you ran with Auctionator or DungeonsForeverProf; ForeverLink never searches the auction house itself |
 
-When you enter the world, the addon also sends a full copy of every area above, a status record, and a heartbeat every two minutes so the companion can tell "nothing changed" from "the addon stopped".
+When you enter the world, the addon also sends a full copy of every area above, a status record, and a heartbeat every two minutes so the desktop app can tell "nothing changed" from "the addon stopped".
 
 It does not record chat text, macro text, mail text or subjects, other players' names or mail senders. The mailbox read keeps each letter's items, money, COD, days left and kind (auction, your own character, another player or the game), plus the sender's name only when it is one of your own characters.
 
 ### What the addon changes in your client
 
 - **Chat logging.** ForeverLink leaves WoW’s chat logging setting alone.
-- **Combat logging.** Outside China, in dungeons and raids the addon turns on the combat log (`Logs/WoWCombatLog*.txt`) so the companion can measure boss fights, and checks it again at every boss pull. When you leave, it turns logging off again, but only if it was the one that turned it on. Boss fights include the names and combat numbers of your group. A checkbox under Options → AddOns → ForeverLink switches this off. From 0.4.69, turning the log off with `/combatlog` anywhere is remembered as well, until you turn it on with `/combatlog` or in `/flk settings`. The game saves this at logout or `/reload`, so a crash before then loses it. On China realms the addon never turns the log on and records nothing about other players.
+- **Combat logging.** Outside China, in dungeons and raids the addon turns on the combat log (`Logs/WoWCombatLog*.txt`) so the desktop app can measure boss fights, and checks it again at every boss pull. When you leave, it turns logging off again, but only if it was the one that turned it on. Boss fights include the names and combat numbers of your group. A checkbox under Options → AddOns → ForeverLink switches this off. From 0.4.69, turning the log off with `/combatlog` anywhere is remembered as well, until you turn it on with `/combatlog` or in `/flk settings`. The game saves this at logout or `/reload`, so a crash before then loses it. On China realms the addon never turns the log on and records nothing about other players.
 - **Log padding.** The game holds addon log lines in a buffer before writing them. After a batch of records the addon writes 25 short filler lines so the batch reaches disk at once. After changes that happen all the time it waits: up to 10 seconds for bags and quests, up to 30 seconds for position, buffs and stats. `/flk pad` changes the count.
 
-## How the companion gets it
+## How the desktop app gets it
 
-The addon writes each record as a line in `Logs/General.log` through the game's `C_Log` API. The companion follows that file and usually sees a change 1–3 seconds after it happens in game. Combat log lines can take from a moment to a few minutes, depending on when the game flushes them.
+The addon writes each record as a line in `Logs/General.log` through the game's `C_Log` API. The desktop app follows that file and usually sees a change 1–3 seconds after it happens in game. Combat log lines can take from a moment to a few minutes, depending on when the game flushes them.
 
-The addon also keeps the newest record of each kind in its saved variables (`WTF/Account/<account>/SavedVariables/ForeverLink.lua`, plus a per-character file for auctions, recipes and NPC quest offers). The game writes saved variables only at `/reload`, logout or exit. The companion checks them, and other addons' saved data, every 5 minutes. When the game is closed, assistants see these last saved records.
+The addon also keeps the newest record of each kind in its saved variables (`WTF/Account/<account>/SavedVariables/ForeverLink.lua`, plus a per-character file for auctions, recipes and NPC quest offers). The game writes saved variables only at `/reload`, logout or exit. The desktop app checks them, and other addons' saved data, every 5 minutes. When the game is closed, assistants see these last saved records.
 
-With ForeverLink Cloud, the companion keeps one connection open while you play and sends the latest live data when your assistant asks. If the live connection is unavailable, the service uses the last upload while the helper sends changed data at the interval the service sets. Saved snapshots upload when they change. With a self-hosted Worker, the helper uploads live state at most once every 2 seconds.
+With ForeverLink Cloud, the desktop app keeps one connection open while you play and sends the latest live data when your assistant asks. If the live connection is unavailable, the service uses the last upload while the desktop app sends changed data at the interval the service sets. Saved snapshots upload when they change. With a self-hosted Worker, the desktop app uploads live state at most once every 2 seconds.
+
+**How it works, and hosting it yourself.** The game writes what the addon records to files on your computer. The open-source desktop app reads those files and passes on what your AI needs. You don’t have to use ForeverLink Cloud: host everything in [your own Cloudflare account](../README.md#self-hosted-cloudflare-setup), where the free plan is enough, or keep it [on your computer](../README.md#local-client-setup).
 
 ## When data refreshes
 
@@ -89,13 +91,13 @@ Every answer from ForeverLink includes when each source was last observed. Ask *
 
 ## Questions to ask, at the right moment
 
-After setup, type `/flk` to see the current character, addon version and the helper detected when the game loaded. Updating either part keeps your guide progress. A missing marker can also mean the helper hasn’t written it yet. Double-click **ForeverLink** (formerly **ForeverLink Pairing**) on the desktop to check uploads and connected AI apps. If you only see pairing, follow [the download page](https://wowforeverlink.com/go) to update the helper.
+After setup, type `/flk` to see the current character, the addon version and the desktop app version. Updating either part keeps your guide progress. A missing marker can also mean the desktop app hasn’t written it yet. Double-click **ForeverLink** (formerly **ForeverLink Pairing**) on the desktop to check uploads and connected AI apps. If you only see pairing, follow [the download page](https://wowforeverlink.com/go) to update the desktop app.
 
 **Reminders** switches both question suggestions and update notices on or off. For an addon update, quit the game, open CurseForge, choose **World of Warcraft → Forever → ForeverLink → Update**, then reopen the game. You can also use the addon sites above or rerun the installer.
 
 `/flk ask` opens the page with questions worth asking: what to sell, what to flip, how your last fight went, what to improve next, and, outside China in English, why the raid wiped. Each one has a copy box.
 
-Once the ForeverLink client is installed, the addon also suggests one of these in chat when it helps:
+Once the ForeverLink desktop app is installed, the addon also suggests one of these in chat when it helps:
 
 | When | Question |
 | --- | --- |
@@ -111,7 +113,7 @@ Once the ForeverLink client is installed, the addon also suggests one of these i
 | A profession skill went up while its window was open | The cheapest way to 300 |
 | First login after the weekly reset, at level 60 | What to do first this week |
 
-Click the link and a small box opens with the question selected. Copy it and paste it into your AI. Your question is never sent. From 0.4.75 the addon counts how often each kind of hint is shown and opened, and the ForeverLink client sends those counts with your data, so that we can keep the useful ones. Turning hints off ends the count.
+Click the link and a small box opens with the question selected. Copy it and paste it into your AI. Your question is never sent. From 0.4.75 the addon counts how often each kind of hint is shown and opened, and the ForeverLink desktop app sends those counts with your data, so that we can keep the useful ones. Turning hints off ends the count.
 
 Hints never appear in combat. You get at most three a day about wipes, and three about everything else, at least ten minutes apart. A kind stops after five days in a row without a click. Hints are on by default. To turn them off, untick the box under Options → AddOns → ForeverLink.
 
@@ -124,10 +126,10 @@ Settings are saved for your account.
 | `/flk guide` | Reopens the in-game picture setup guide. |
 | `/flk ask` | Opens the questions you can ask your AI. |
 | `/flk settings` | Opens the ForeverLink page in the game's options. |
-| `/flk copy` | Shows a text snapshot of your character to read, copy and paste into any AI. It works without the ForeverLink client and leaves out your character name, realm, guild and other players. |
-| `/flk` | After setup, opens the character, helper and addon status. Shows the version, the command list, and whether chat and combat logging are on. Any unknown command shows the same. |
+| `/flk copy` | Shows a text snapshot of your character to read, copy and paste into any AI. It works without the ForeverLink desktop app and leaves out your character name, realm, guild and other players. |
+| `/flk` | After setup, opens the character, desktop app and addon status. Shows the version, the command list, and whether chat and combat logging are on. Any unknown command shows the same. |
 | `/flk sync` | Sends a full copy of every record now. Use it when an answer looks out of date. |
-| `/flk probe` | Writes a test marker to each output channel. The companion log reports which log files received it and how late. |
+| `/flk probe` | Writes a test marker to each output channel. The desktop app log reports which log files received it and how late. |
 | `/flk sinks` | Lists the output channels in use. The default is `clog` (`General.log`). |
 | `/flk sink <name>` | Turns one output channel on or off: `clog`, `chat`, `hiddenchat`, `frame` or `console`. Only for troubleshooting a client whose logs stay empty. |
 | `/flk perf` | Shows in chat which steps of ForeverLink, and which addons, had the slowest frames. Nothing is sent. |
@@ -135,22 +137,22 @@ Settings are saved for your account.
 
 ## Troubleshooting
 
-**The assistant says the live feed is offline.** Check that the companion is running (setup starts it at sign-in) and that you are logged in. Run `/flk sync`, then ask again for the data sources.
+**The assistant says the live feed is offline.** Check that the desktop app is running (setup starts it at sign-in) and that you are logged in. Run `/flk sync`, then ask again for the data sources.
 
 **`/flk` does nothing.** The addon is not loaded. On the character screen, open AddOns, enable ForeverLink, and if it is listed as out of date, enable out-of-date addons. Check the folder: `_forever_/Interface/AddOns/ForeverLink/ForeverLink.toc`, not a nested `ForeverLink/ForeverLink/` folder.
 
-**Answers lag by minutes.** Run `/flk pad 25` to restore the default padding. Run `/flk probe` and check the companion log for which channel arrived and how late.
+**Answers lag by minutes.** Run `/flk pad 25` to restore the default padding. Run `/flk probe` and check the desktop app log for which channel arrived and how late.
 
 **Bank, recipes or prices are missing.** These update only when you open the bank, the profession window or the auction house. See [When data refreshes](#when-data-refreshes).
 
-**Other addons' data are old.** Saved data reaches the companion only after `/reload` or logout. Wait up to 5 minutes afterwards.
+**Other addons' data are old.** Saved data reaches the desktop app only after `/reload` or logout. Wait up to 5 minutes afterwards.
 
-**It shows the wrong character.** With ForeverLink Cloud, log in to the character you want on the same WoW account and type `/reload`. To switch WoW accounts, run the installed helper with `--choose-account` and approve the new account in ForeverLink (formerly ForeverLink Pairing). For local source installs, see [character discovery](../README.md#quick-start).
+**It shows the wrong character.** With ForeverLink Cloud, log in to the character you want on the same WoW account and type `/reload`. To switch WoW accounts, run the desktop app with `--choose-account` and approve the new account in ForeverLink (formerly ForeverLink Pairing). For local source installs, see [character discovery](../README.md#quick-start).
 
 **Combat log shows `false` in `/flk`.** That is normal outside dungeons and raids.
 
 **Boss damage is missing.** From 0.4.68 the addon reads your own numbers from the game's built-in damage meter after each boss, when the game makes it available. Turn it on under Esc → Options → Advanced Options → Damage Meter → Enable Damage Meter. More detail comes from the combat log, which the addon turns on only inside dungeons and raids outside China. Check that its box is ticked under Options → AddOns → ForeverLink. If you turn the log off by hand during a fight, that fight has no damage.
 
-For anything else, [open an issue](https://github.com/hubeiqiao/foreverlink/issues) with your operating system, `/flk` output and the companion log. Keep pairing codes and your config file private.
+For anything else, [open an issue](https://github.com/hubeiqiao/foreverlink/issues) with your operating system, `/flk` output and the desktop app log. Keep pairing codes and your config file private.
 
 ForeverLink is an unofficial fan project by Just Joe Technologies Inc., not affiliated with or endorsed by Blizzard Entertainment.

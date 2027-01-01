@@ -6,9 +6,9 @@ ForeverLink 插件在你游戏时记录你自己角色的状态，ForeverLink �
 
 ## 安装
 
-**为什么要单独装客户端？** 魔兽插件不能联网。插件记录的内容会由游戏写进你电脑上的文件，开源的 ForeverLink 客户端读取这些文件，把 AI 需要的部分交过去。不一定要用 ForeverLink Cloud：可以全部部署在[你自己的 Cloudflare 账号](../README.zh-CN.md#自托管-cloudflare-设置)里（免费版就够），或者[只在自己电脑上运行](../README.zh-CN.md#本地客户端设置)。
+**为什么要装客户端？** ForeverLink 把你的角色数据传给 ChatGPT，它就能按你的装备、背包和任务来回答。魔兽插件自己不能上网，所以要在玩游戏的电脑上装客户端。随时可以打开它，看看你的角色、数据上次更新的时间，还有连接了哪些 AI。
 
-到 [wowforeverlink.com/zh](https://wowforeverlink.com/zh) 安装ForeverLink 客户端，插件也会一起装好。Windows 下载并双击 [ForeverLinkSetup.exe](https://wowforeverlink.com/download/windows)。Mac 请按 [wowforeverlink.com/go](https://wowforeverlink.com/go) 的提示操作。如果网页提供命令，在「终端」运行 `curl -fsSL https://wowforeverlink.com/mac | bash`。按[图文教程](https://wowforeverlink.com/zh/guide)在 AI 应用里添加 ForeverLink 并批准连接。
+到 [wowforeverlink.com/zh](https://wowforeverlink.com/zh) 安装 ForeverLink 客户端，插件也会一起装好。Windows 下载并双击 [ForeverLinkSetup.exe](https://wowforeverlink.com/download/windows)。Mac 从 [Mac 下载页](https://wowforeverlink.com/zh/download/mac/start)下载，把 **ForeverLink** 拖进 **应用程序**，再从那里打开。按[图文教程](https://wowforeverlink.com/zh/guide)在 AI 应用里添加 ForeverLink 并批准连接。
 
 如果只想装插件，可以从下面任意一个网站安装。网站要求选择游戏版本时，选 **Forever**。
 
@@ -20,7 +20,7 @@ ForeverLink 插件在你游戏时记录你自己角色的状态，ForeverLink �
 
 如果游戏开着，先重启游戏。在角色选择界面的「插件」列表里确认 **ForeverLink** 已启用，登录后执行一次 `/reload`。
 
-从源码安装ForeverLink 客户端或自托管，请参阅[快速开始](../README.zh-CN.md#快速开始)。
+从源码安装 ForeverLink 客户端或自托管，请参阅[快速开始](../README.zh-CN.md#快速开始)。
 
 ## 记录哪些内容
 
@@ -53,14 +53,14 @@ ForeverLink 插件在你游戏时记录你自己角色的状态，ForeverLink �
 | 商人卖什么 | 你打开商人窗口 |
 | 在售装备的属性和随机后缀 | 你在阵营拍卖行做一次完整扫描 |
 
-进入游戏世界时，插件还会把上面所有内容完整发送一遍，外加一条状态记录，并且每两分钟发一次心跳，让ForeverLink 客户端分清「没有变化」和「插件停了」。
+进入游戏世界时，插件还会把上面所有内容完整发送一遍，外加一条状态记录，并且每两分钟发一次心跳，让 ForeverLink 客户端分清「没有变化」和「插件停了」。
 
 插件不记录聊天内容、宏的文字、邮件正文或标题、其他玩家的名字或邮件发件人。读取邮箱时只保存每封信的物品、金币、货到付款金额、剩余天数和类型（拍卖、你自己的角色、其他玩家或游戏），只有发件人是你自己的角色时才保存其名字。
 
 ### 插件会改动客户端的哪些设置
 
 - **聊天记录。** ForeverLink 保留游戏原有的聊天记录设置。
-- **战斗记录。** 国服以外，在地下城和团队副本里，插件会打开战斗记录（`Logs/WoWCombatLog*.txt`），让ForeverLink 客户端统计首领战，每次开打首领时再检查一遍。离开时会再关掉，但只关它自己打开的那一次。BOSS 战会包括队友的名字和战斗数据。不想用的话，在「选项 → 插件 → ForeverLink」里取消勾选。从 0.4.69 起，在任何地方用 `/combatlog` 关掉也会记住，直到你用 `/combatlog` 或 `/flk settings` 再打开。游戏在登出或 `/reload` 时才保存，在那之前崩溃就会丢。国服不会自动打开战斗记录，也不采集其他玩家的数据。
+- **战斗记录。** 国服以外，在地下城和团队副本里，插件会打开战斗记录（`Logs/WoWCombatLog*.txt`），让 ForeverLink 客户端统计首领战，每次开打首领时再检查一遍。离开时会再关掉，但只关它自己打开的那一次。BOSS 战会包括队友的名字和战斗数据。不想用的话，在「选项 → 插件 → ForeverLink」里取消勾选。从 0.4.69 起，在任何地方用 `/combatlog` 关掉也会记住，直到你用 `/combatlog` 或 `/flk settings` 再打开。游戏在登出或 `/reload` 时才保存，在那之前崩溃就会丢。国服不会自动打开战斗记录，也不采集其他玩家的数据。
 - **日志填充。** 游戏会先把插件写的日志行放在缓冲区里，攒够了再写盘。插件每写完一批记录，会再写 25 行短填充，让这一批马上落盘。经常变化的内容会等一等：背包和任务最多 10 秒，位置、buff 和属性最多 30 秒。`/flk pad` 可以改这个数量。
 
 ## ForeverLink 客户端怎么拿到数据
@@ -70,6 +70,8 @@ ForeverLink 插件在你游戏时记录你自己角色的状态，ForeverLink �
 插件还会把每种记录的最新一条保存在它的 SavedVariables 里（`WTF/Account/<账号>/SavedVariables/ForeverLink.lua`，拍卖、配方和 NPC 任务另存在角色自己的文件里）。游戏只在 `/reload`、登出或退出时写 SavedVariables。ForeverLink 客户端每 5 分钟检查一次这些文件以及其他插件的保存数据。游戏关闭时，AI 助手看到的就是这些最后保存的记录。
 
 使用 ForeverLink Cloud 时，ForeverLink 客户端在你玩游戏时保持一条连接，AI 提问时才发送最新的实时数据。实时连接不可用时，服务先用上次上传的数据，ForeverLink 客户端按服务设定的间隔补传有变化的记录。保存的快照有变化时才上传。自托管模式下，ForeverLink 客户端最多每 2 秒上传一次实时状态。
+
+**工作原理和自己部署。** 插件记录的内容会由游戏写进你电脑上的文件，开源的客户端读取这些文件，把 AI 需要的部分交过去。不一定要用 ForeverLink Cloud：可以全部部署在[你自己的 Cloudflare 账号](../README.zh-CN.md#自托管-cloudflare-设置)里（免费版就够），或者[只在自己电脑上运行](../README.zh-CN.md#本地客户端设置)。
 
 ## 什么时候刷新
 
@@ -89,7 +91,7 @@ ForeverLink 的每个回答都会注明每个数据源最后一次观察到的�
 
 ## 什么时候问什么
 
-完成设置后，输入 `/flk` 查看当前角色、插件版本和游戏载入时检测到的客户端。更新后会保留教程进度。没检测到客户端也可能是因为客户端还没写入安装标记。双击桌面上的 **ForeverLink**（旧版叫 **ForeverLink Pairing**）查看上传状态和已连接的 AI。如果只看到配对页，请按[下载页](https://wowforeverlink.com/go)提示更新客户端。
+完成设置后，输入 `/flk` 查看当前角色、插件版本和客户端版本。更新后会保留教程进度。没检测到客户端也可能是因为客户端还没写入安装标记。双击桌面上的 **ForeverLink**（旧版叫 **ForeverLink Pairing**）查看上传状态和已连接的 AI。如果只看到配对页，请按[下载页](https://wowforeverlink.com/go)提示更新客户端。
 
 「提醒」同时控制聊天里的提问建议和更新提示。更新插件时，先退出游戏，在 CurseForge 选择「魔兽世界 → 无限 → ForeverLink → 更新」，再重开游戏。也可以用上面列出的插件网站，或重新运行安装程序。
 
@@ -135,22 +137,22 @@ ForeverLink 的每个回答都会注明每个数据源最后一次观察到的�
 
 ## 常见问题
 
-**AI 说实时数据离线。** 确认ForeverLink 客户端在运行（安装向导会设置开机登录后自动启动），并且你已登录游戏。执行 `/flk sync`，再让 AI 查一次数据源。
+**AI 说实时数据离线。** 确认 ForeverLink 客户端在运行（安装向导会设置开机登录后自动启动），并且你已登录游戏。执行 `/flk sync`，再让 AI 查一次数据源。
 
 **输入 `/flk` 没反应。** 插件没有加载。在角色选择界面打开「插件」，启用 ForeverLink；如果显示「过期」，勾选加载过期插件。检查目录：应是 `_forever_/Interface/AddOns/ForeverLink/ForeverLink.toc`，不要多套一层 `ForeverLink/ForeverLink/`。
 
-**回答延迟好几分钟。** 执行 `/flk pad 25` 恢复默认填充。再执行 `/flk probe`，在ForeverLink 客户端日志里看哪个通道收到了、延迟多久。
+**回答延迟好几分钟。** 执行 `/flk pad 25` 恢复默认填充。再执行 `/flk probe`，在 ForeverLink 客户端日志里看哪个通道收到了、延迟多久。
 
 **银行、配方或价格没有。** 这些只在打开银行、专业窗口或拍卖行时更新。见[什么时候刷新](#什么时候刷新)。
 
-**其他插件的数据是旧的。** 保存的数据要在 `/reload` 或登出后才会到ForeverLink 客户端，之后最多等 5 分钟。
+**其他插件的数据是旧的。** 保存的数据要在 `/reload` 或登出后才会到 ForeverLink 客户端，之后最多等 5 分钟。
 
-**显示的是另一个角色。** 使用 ForeverLink Cloud 时，在同一个魔兽账号内登录想问的角色并输入 `/reload`。切换魔兽账号时，用 `--choose-account` 运行已安装的ForeverLink 客户端，再在 ForeverLink（旧版叫 ForeverLink Pairing）里批准新账号。源码本地模式的角色设置见[快速开始](../README.zh-CN.md#快速开始)。
+**显示的是另一个角色。** 使用 ForeverLink Cloud 时，在同一个魔兽账号内登录想问的角色并输入 `/reload`。切换魔兽账号时，用 `--choose-account` 运行已安装的 ForeverLink 客户端，再在 ForeverLink（旧版叫 ForeverLink Pairing）里批准新账号。源码本地模式的角色设置见[快速开始](../README.zh-CN.md#快速开始)。
 
 **`/flk` 显示战斗记录为 `false`。** 在地下城和团队副本外，这是正常的。
 
 **没有首领战伤害。** 从 0.4.68 起，每场首领战结束后，插件会读取游戏自带伤害统计里你自己的数据，前提是游戏提供这项统计。更细的内容来自战斗记录，插件只在国服以外的地下城和团队副本里打开它。先看「选项 → 插件 → ForeverLink」里有没有勾选。如果你在战斗中手动关掉，这一场就没有伤害数据。
 
-其他问题请[提交 issue](https://github.com/hubeiqiao/foreverlink/issues)，附上操作系统、`/flk` 的输出和ForeverLink 客户端日志。配对码和配置文件请勿公开。
+其他问题请[提交 issue](https://github.com/hubeiqiao/foreverlink/issues)，附上操作系统、`/flk` 的输出和 ForeverLink 客户端日志。配对码和配置文件请勿公开。
 
 ForeverLink 是 Just Joe Technologies Inc. 的非官方玩家项目，与暴雪娱乐无关，也未获其认可。

@@ -131,14 +131,14 @@ const card = (n, i, all) => { const ic = lead(i);  // an empty lead keeps titles
   return `<div class="node${i === all.length - 1 ? " end" : ""}"><div class="lead">${ic}</div><b>${n[0]}</b><span>${n[1]}</span></div>`; };
 const nodes = [
   ["WoW Forever", "ForeverLink addon and the game’s own logs"],
-  ["Your PC", "ForeverLink client follows your character"],
+  ["Your PC", "ForeverLink desktop app follows your character"],
   ["Storage", "ForeverLink Cloud, your own Worker or this PC"],
   ["ChatGPT or Claude", "9 read-only tools"],
 ];
 document.getElementById("flow").innerHTML = nodes.map(card).join(arrow);
 const short = [
   ["WoW Forever", "Addon and game logs"],
-  ["Your PC", "ForeverLink client"],
+  ["Your PC", "ForeverLink desktop app"],
   ["Storage", "Cloud, your Worker or PC"],
   ["ChatGPT or Claude", "9 read-only tools"],
 ];
