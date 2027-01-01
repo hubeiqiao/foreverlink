@@ -61,7 +61,7 @@ You update the addon and the helper yourself. From helper 0.4.84, click **Update
 - The action bar check now lists every spell on your bars with its slot and rank, and says which ones it could not check.
 - 检查动作条时，会列出每个技能的位置和等级，也会说明哪些没法核对。
 - Pet training answers now say that training points are not gold, and that ForeverLink can’t read what the pet trainer charges.
-- The privacy page now names the login times that the next helper sends and the image server that item and class pictures come from.
+- The privacy page now names the login times that the next desktop app sends and the image server that item and class pictures come from.
 
 ## Cloud, December 31, 2026
 
