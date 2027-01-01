@@ -2,6 +2,12 @@ import catalog from '../data/data-catalog.json' with {type: 'json'}
 import helper from '../data/helper-release.json' with {type: 'json'}
 import {latestAddon} from '../server/player-steps.mjs'
 
+// Where the addon is listed.
+export const LISTINGS = {
+  curseforge: 'https://www.curseforge.com/wow/addons/foreverlink',
+  wago: 'https://addons.wago.io/addons/foreverlink',
+  wowinterface: 'https://www.wowinterface.com/downloads/info27374-ForeverLink.html',
+}
 export const dataTitle = ['What ForeverLink reads', 'ForeverLink 会读取什么']
 export const dataDescription = [
   'See which WoW Forever records sync, what stays on your computer, what optional addons add and how to update or remove ForeverLink.',
@@ -24,7 +30,10 @@ export function dataBody(zh) {
     ${r.how ? `<p>${r.how[i]}</p>` : ''}</dd></div>`
   const links = [['records', zh ? '同步内容' : 'Synced data'], ['addons', zh ? '支持的插件' : 'Supported addons'],
     ['local', zh ? '仅限本机' : 'Local only'], ['updates', zh ? '更新' : 'Updates'], ['removal', zh ? '启动与卸载' : 'Startup and removal']]
-  const installer = os => `<a href="${prefix}/download/${os}/start">${os === 'mac' ? 'Mac' : 'Windows'}</a>`
+  const exe = `<a href="/download/windows">ForeverLinkSetup.exe</a>`
+  const macPage = `<a href="${prefix}/download/mac/start">${zh ? 'Mac 安装页' : 'Mac install page'}</a>`
+  const curseforge = `<a href="${LISTINGS.curseforge}" rel="noopener">CurseForge</a>`
+  const installer = os => `<a class="os" href="${prefix}/download/${os}/start">${os === 'mac' ? 'Mac' : 'Windows'}</a>`
   return `<main class="wrap catalog">
     <h1>${dataTitle[i]}</h1>
     <p class="catalog-intro">${zh
@@ -52,9 +61,10 @@ export function dataBody(zh) {
     <section id="updates"><h2>${zh ? '如何更新' : 'How to update'}</h2>
       <p class="release-line">${versions(zh)}</p>
       <p>${zh ? '客户端和插件都不会自行更新。先完全退出游戏。打开桌面上的 ForeverLink（旧版叫 ForeverLink Pairing），点击「更新」。如果没有这个按钮，请按下面的方法安装一次。' : 'Neither updates itself. Quit WoW completely. Open ForeverLink (formerly ForeverLink Pairing) on your desktop and click Update. If there’s no Update button, use the installer below once.'}</p>
-      <dl><div class="record"><dt>${installer('windows')}</dt><dd>${zh ? '下载并打开 ForeverLinkSetup.exe，点击「更新」。' : 'Download and open ForeverLinkSetup.exe, then click Update.'}</dd></div>
-      <div class="record"><dt>${installer('mac')}</dt><dd>${zh ? '打开 Mac 安装页。按页面提示运行安装脚本，或打开下载的应用，点击「更新」。' : 'Open the Mac install page. Follow the script instructions or open the downloaded app and click Update.'}</dd></div>
-      <div class="record"><dt>${zh ? '只更新插件' : 'Addon only'}</dt><dd>CurseForge → World of Warcraft → Forever → ForeverLink → ${zh ? '更新' : 'Update'}</dd></div></dl>
+      <dl><div class="record"><dt>${installer('windows')}</dt><dd>${zh ? `下载并打开 ${exe}，点击「更新」。` : `Download and open ${exe}, then click Update.`}</dd></div>
+      <div class="record"><dt>${installer('mac')}</dt><dd>${zh ? `打开 ${macPage}。按页面提示运行安装脚本，或打开下载的应用，点击「更新」。` : `Open the ${macPage}. Follow the script instructions or open the downloaded app and click Update.`}</dd></div>
+      <div class="record"><dt>${zh ? '只更新插件' : 'Addon only'}</dt><dd>${curseforge} → World of Warcraft → Forever → ForeverLink → ${zh ? '更新' : 'Update'}
+        <br>${zh ? '也可以从这里下载：' : 'Also on '}<a href="${LISTINGS.wago}" rel="noopener">Wago</a>${zh ? '、' : ' and '}<a href="${LISTINGS.wowinterface}" rel="noopener">WoWInterface</a>${zh ? '。' : '.'}</dd></div></dl>
       <p>${zh ? '重新启动游戏，登录你的角色。' : 'Reopen WoW and log in to your character.'}</p>
     </section>
     <section id="removal"><h2>${links.at(-1)[1]}</h2>
@@ -62,8 +72,8 @@ export function dataBody(zh) {
         : 'At sign-in, the Forever MCP Companion task on Windows or a login agent on Mac starts the ForeverLink helper. It waits for game records in the background and can restart after it stops. The addon runs only in WoW.'}</p>
       <p>${zh ? '要停止某个 AI 应用的访问，在该应用的连接设置中断开 ForeverLink。' : 'To end access for one AI app, disconnect ForeverLink in that app’s connection settings.'}</p>
       <p>${zh ? '卸载不会删除云端数据。若要删除云端账号，请先在 ForeverLink 中选择删除云端账号并确认。' : 'Uninstalling leaves cloud data in place. To erase it, first choose cloud account deletion in ForeverLink and confirm.'}</p>
-      <p>${zh ? '退出游戏，打开 ForeverLink，选择「卸载」以停止客户端并移除登录启动项。要移除插件，在 CurseForge 中选中 ForeverLink 并卸载，或从游戏的 Interface → AddOns 中删除 ForeverLink 文件夹。'
-        : 'Quit WoW, open ForeverLink and choose Uninstall to stop the helper and remove sign-in startup. To remove the addon, uninstall ForeverLink in CurseForge or delete its folder under Interface → AddOns in WoW.'}</p>
+      <p>${zh ? `退出游戏，打开 ForeverLink，选择「卸载」以停止客户端并移除登录启动项。要移除插件，在 ${curseforge} 中选中 ForeverLink 并卸载，或从游戏的 Interface → AddOns 中删除 ForeverLink 文件夹。`
+        : `Quit WoW, open ForeverLink and choose Uninstall to stop the helper and remove sign-in startup. To remove the addon, uninstall ForeverLink in ${curseforge} or delete its folder under Interface → AddOns in WoW.`}</p>
       <p>${zh ? '本机的存档、备份和已发送给 AI 的副本可能仍然保留。' : 'Local saves, backups and copies already sent to AI apps may remain.'}</p>
       <a class="addon-link" href="mailto:support@wowforeverlink.com">${zh ? '邮件反馈' : 'Email feedback'} →</a>
     </section>
