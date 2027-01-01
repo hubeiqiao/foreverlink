@@ -308,6 +308,17 @@ class PairingPageTests(Settings):
         page = response.read()
         return response, page if raw else page.decode()
 
+    def test_a_refused_request_still_gets_its_answer(self):
+        for _ in range(5):
+            with socket.create_connection(('127.0.0.1', self.port), timeout=5) as client:
+                client.sendall(f'POST /code HTTP/1.1\r\nHost: 127.0.0.1:{self.port}\r\nOrigin: http://evil.example\r\n'
+                               'Content-Length: 6000\r\n\r\n'.encode())
+                time.sleep(0.05)  # the refusal is written before the body arrives
+                client.sendall(b'a' * 3000)
+                time.sleep(0.05)
+                client.sendall(b'a' * 3000)
+                self.assertIn(b' 403 ', client.recv(4096))
+
     def press(self, path='/code', headers=None):
         own = {'Origin': f'http://127.0.0.1:{self.port}', 'Sec-Fetch-Site': 'same-origin'}
         session = self.server.sessions.get(getattr(self, 'cookie', '').partition('=')[2], {})

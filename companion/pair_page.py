@@ -698,6 +698,17 @@ class LocalServer(ThreadingHTTPServer):
         TCPServer.server_bind(self)
         self.server_name, self.server_port = self.server_address
 
+    def shutdown_request(self, request):
+        # Closing a request that was refused before all of it was read resets the connection, and the browser can lose
+        # the answer. End this side first and take what is still on its way.
+        with suppress(OSError):
+            request.shutdown(socket.SHUT_WR)
+            request.settimeout(0.5)
+            for _ in range(16):
+                if not request.recv(4096):
+                    break
+        self.close_request(request)
+
 
 class PairingServer(LocalServer):
     # Windows SO_REUSEADDR lets a second process bind the same port, so use an exclusive bind there instead.
