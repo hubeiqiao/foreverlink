@@ -62,3 +62,6 @@ dist/
 
 /_status.md
 build/
+
+# Local full-resolution art, prompts and review screenshots
+/icon-drafts/
