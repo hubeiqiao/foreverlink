@@ -8,6 +8,12 @@ You update the addon and the helper yourself. From helper 0.4.84, click **Update
 - 主页上每个角色只列一次。名字相同的角色会带上姓氏，方便区分。
 - The home page follows the game by itself. Open it before or after you log in: it changes within seconds, and the browser's refresh button reads everything again.
 - 主页会自己跟上游戏状态。先开主页还是先进游戏都行，几秒内就会变；按浏览器的刷新也会重新读取。
+- With the game closed, the home page still shows when each character last synced.
+- 游戏没开时，主页也会显示每个角色上次同步的时间。
+- Characters that share a first name keep their own bags, bank, finished quests, dungeon visits, reputation and gold history from other addons, when those addons save the surname.
+- 同名不同姓的角色，也能用上其他插件保存的背包、银行、已完成任务、副本记录、声望和金币流水，前提是那个插件存了姓氏。
+- An auction scan is no longer lost when you type `/reload` right after it, also with several characters of the same first name.
+- 扫描拍卖行后马上输入 `/reload`，数据不会再丢，有同名角色时也一样。
 - After an addon update, `/flk` no longer says that the desktop app is missing. If it could not check yet, it asks you to type `/reload`.
 - 更新插件后，`/flk` 不会再误报“未检测到客户端”。还没确认到时，会提示你输入 `/reload`。
 - Setup, the home page and the in-game guide now start by saying what the desktop app is for.
