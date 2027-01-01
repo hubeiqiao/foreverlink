@@ -418,8 +418,8 @@ difference and then `checked`. `readAt` is when the comparison began, `kinds` ar
 the collectors that raised an error. A check that falls into combat runs two seconds after it.
 
 The cloud calls a section `current` only through `readAt`, or through its own record when that is newer, and for at most 330
-seconds. Otherwise it is `as_of` its last read. Addons without `checked` leave bags, skills, reputation, talents, stats and
-buffs for the end of a fight, so these are `as_of`. Their level, gear and quests are current through the last addon record.
+seconds. Otherwise it is `as_of` its last read. Addons without `checked` stay current through their last record of any kind. They
+leave bags, skills, reputation, talents, stats and buffs for the end of a fight, so these say that a recent change may need a `/reload`.
 Helpers without this kind pass the carrier on as a recipe list. `tests/check-old-helpers.mjs` runs 0.4.79 and older ones.
 
 ## Countdowns in 0.4.66

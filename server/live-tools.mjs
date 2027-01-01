@@ -172,8 +172,9 @@ export function buffRead(c) {
 
 // Until when the record of one kind is known to be what the game showed, in seconds, or why that is not known.
 // Addon 0.4.87 and later reads each kind again every two minutes outside combat and says which reads arrived ("checked").
-// An older addon only writes changes. Its last record of any kind is the last moment it was heard, and for what waits
-// for the end of a fight even that proves nothing. The time of an upload never proves anything about the game.
+// An older addon only writes changes, so its last record of any kind is the last moment it was heard. It can miss a change
+// without a word. Most records are still true, so the answer only names that doubt: a player who changed nothing must not
+// be told to /reload. The time of an upload never proves anything about the game.
 function confirmedThrough(c, kind, at) {
   const checked = c.sections.checked
   if (checked && checked.eventTime >= (c.client?.eventTime ?? 0)) {
@@ -181,13 +182,13 @@ function confirmedThrough(c, kind, at) {
     if (at > readAt) return {until: at}
     return kinds.includes(kind) ? {until: readAt} : {why: failed?.includes(kind) ? 'failed' : 'unread'}
   }
-  if (WAITS_FOR_CALM.has(kind)) return {why: 'old_addon'}
-  return (c.errors ?? []).some(error => error.eventTime >= at) ? {why: 'failed'} : {until: lastAddonRecord(c)}
+  return {until: lastAddonRecord(c), doubt: WAITS_FOR_CALM.has(kind) || (c.errors ?? []).some(error => error.eventTime >= at)}
 }
+const DOUBT = 'If something the player just changed is missing, /reload outside combat reads it again.'
 const UNCONFIRMED = {
-  failed: ': the addon could not read it again',
-  old_addon: ': this addon version cannot confirm it',
-  fight: ': the addon waits for the end of a fight',
+  failed: ': the addon could not read it again. /reload outside combat reads it again.',
+  unread: '. /reload outside combat reads it again.',
+  fight: '. The addon reads it again by itself after the fight.',
 }
 
 export function sectionFreshness(c, kind, confirmedAt) {
@@ -204,12 +205,12 @@ export function sectionFreshness(c, kind, confirmedAt) {
     return quiet ? {} : {state: 'as_of', lastChangedAt}
   }
   const feedAt = Date.parse(confirmedAt) / 1000
-  const {until, why} = confirmedThrough(c, kind, at)
+  const {until, why, doubt} = confirmedThrough(c, kind, at)
   const through = Math.min(Math.max(until ?? 0, at), feedAt)
   if (why || feedAt - through > ADDON_OK) return {state: 'as_of', lastChangedAt, ...(why ? {} : {lastReadAt: iso(through)}),
-    explain: `last read at ${iso(through)}. Later changes may be missing${UNCONFIRMED[why ?? 'fight'] ?? ''}. /reload outside combat reads it again.`}
+    explain: `last read at ${iso(through)}. Later changes may be missing${UNCONFIRMED[why ?? 'fight']}`}
   return {state: 'current', lastChangedAt, confirmedAt: iso(through),
-    explain: `${confirmedPart[kind] ?? ''}unchanged since ${lastChangedAt}, confirmed current at ${iso(through)}`}
+    explain: `${confirmedPart[kind] ?? ''}unchanged since ${lastChangedAt}, confirmed current at ${iso(through)}${doubt ? '. ' + DOUBT : ''}`}
 }
 
 // Without a live current character, fall back to the saved character whose recipes were seen last, then the highest level.
@@ -371,12 +372,17 @@ export function feedStatus(live, c, now) {
   if (confirmedAt) {
     // The reason is the same for most of them, so it is given once.
     const unconfirmed = []
+    let doubt = false
     for (const kind of FEED_SECTIONS) {
       const section = sectionFreshness(c, kind, confirmedAt)
       if (section.state === 'as_of' && section.explain && !hiddenSince(c, kind)) unconfirmed.push(`${kind} (${section.lastReadAt ?? section.lastChangedAt})`)
-      else if (section.explain) explain += ` ${kind}: ${section.explain}.`
+      else if (section.explain) {
+        doubt ||= section.explain.endsWith(DOUBT)
+        explain += ` ${kind}: ${section.explain.replace('. ' + DOUBT, '').replace(/\.$/, '')}.`
+      }
     }
-    if (unconfirmed.length) explain += ` Not confirmed since their last read: ${unconfirmed.join(', ')}. Later changes may be missing. /reload outside combat reads them again.`
+    if (unconfirmed.length) explain += ` Not confirmed since their last read: ${unconfirmed.join(', ')}. Later changes may be missing until the addon reads them again, after a fight by itself or at a /reload outside combat.`
+    if (doubt) explain += ' ' + DOUBT
   }
   if (status !== 'reconnecting' && addonVersion && companionVersion && versionOrder(addonVersion, latestAddon) < 0 &&
       versionOrder(addonVersion, companionVersion) < 0) {

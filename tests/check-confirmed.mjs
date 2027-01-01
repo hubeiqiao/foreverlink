@@ -31,14 +31,15 @@ test('an upload proves nothing about the game: the newest word from the addon is
   assert.deepEqual([of('player').state, of('player').confirmedAt], ['current', iso(heard)])
 })
 
-test('bags and skills wait for the end of a fight, so an addon that says nothing of it cannot confirm them', () => {
+test('an older addon keeps its records current and names the doubt once, so nobody is sent to /reload for nothing', () => {
   const {feed, of} = capture()
   for (const kind of ['bags', 'skills']) {
-    assert.deepEqual([of(kind).state, of(kind).lastChangedAt, of(kind).confirmedAt], ['as_of', iso(old), undefined], kind)
-    assert.match(of(kind).explain, /last read at .*this addon version cannot confirm it.*\/reload outside combat/)
+    assert.deepEqual([of(kind).state, of(kind).lastChangedAt, of(kind).confirmedAt], ['current', iso(old), iso(heard)], kind)
+    assert.match(of(kind).explain, /confirmed current at .*If something the player just changed is missing, \/reload/)
   }
-  assert.match(feed.explain, /Not confirmed since their last read: bags \(/)
-  assert.doesNotMatch(feed.explain, /bags: unchanged/)
+  assert.doesNotMatch(of('player').explain, /reload/)
+  assert.equal(feed.explain.split('/reload').length, 2)
+  assert.doesNotMatch(feed.explain, /Not confirmed/)
 })
 
 test('a kind that the addon compared with the game is current until that moment', () => {
@@ -57,18 +58,19 @@ test('a read that failed, and a comparison that is too old, confirm nothing', ()
   assert.deepEqual(liveQuery(null, failed.live, 'live_status', {lang: 'en'}, now).failedReads, {kinds: ['bags', 'pet'], at: iso(heard)})
   const fight = capture({checked: {readAt: now - 900, kinds: all}, checkedAt: now - 900})
   assert.deepEqual([fight.of('bags').state, fight.of('bags').lastReadAt], ['as_of', iso(now - 900)])
-  assert.match(fight.of('bags').explain, /end of a fight/)
+  assert.match(fight.of('bags').explain, /by itself after the fight/)
 })
 
 test('a comparison of an earlier login says nothing about this one', () => {
   const {of} = capture({checked: {readAt: old - 60, kinds: all}, checkedAt: old - 60})
-  assert.equal(of('bags').state, 'as_of')
+  assert.match(of('bags').explain, /just changed is missing/)
 })
 
-test('a failed read of an older addon leaves the kind unknown, so none is confirmed', () => {
+test('a failed read of an older addon names the doubt and nothing more', () => {
   const {of} = capture({errors: [{...row(now - 200), data: {err: 'collector_failed'}}]})
-  assert.equal(of('player').state, 'as_of')
-  assert.equal(capture({errors: [{...row(old - 1), data: {err: 'collector_failed'}}]}).of('player').state, 'current')
+  assert.equal(of('player').state, 'current')
+  assert.match(of('player').explain, /just changed is missing/)
+  assert.doesNotMatch(capture({errors: [{...row(old - 1), data: {err: 'collector_failed'}}]}).of('player').explain, /reload/)
 })
 
 test('the comparison carries kinds and a time only', () => {
