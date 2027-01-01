@@ -6,7 +6,7 @@ The ForeverLink addon records your own character's state while you play, so the 
 
 ## Install
 
-**Why a desktop app?** WoW addons can’t go online. The ForeverLink desktop app passes your character’s data to ChatGPT, so its answers fit your gear, bags and quests. Open it any time to see your characters, when their data was last updated and which AI apps are connected.
+**Why a desktop app?** ForeverLink passes your character’s data to ChatGPT, so its answers fit your gear, bags and quests. WoW addons can’t go online, so you need this app on the computer you play on. Open it any time to see your characters, when their data was last updated and which AI apps are connected.
 
 Get the desktop app from [wowforeverlink.com](https://wowforeverlink.com). On Windows, download and double-click [ForeverLinkSetup.exe](https://wowforeverlink.com/download/windows). On Mac, use the [Mac download page](https://wowforeverlink.com/download/mac/start), drag **ForeverLink** to **Applications** and open it from there. Setup installs both the desktop app and addon. Follow the [picture guide](https://wowforeverlink.com/guide) to add ForeverLink in your AI app and approve the connection.
 

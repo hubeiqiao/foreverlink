@@ -4,19 +4,19 @@
 
 ForeverLink 已上架 ChatGPT 插件目录。插件能否使用取决于你的 ChatGPT 套餐、工作区和地区。使用 ForeverLink Cloud 无需安装 Node.js 或 Python。
 
-**为什么要装客户端？** 魔兽插件自己不能上网。ForeverLink 客户端负责把你的角色数据传给 ChatGPT，它才能按你的装备、背包和任务来回答。随时可以打开它，看看你的角色、数据上次更新的时间，还有连接了哪些 AI。
+**为什么要装客户端？** ForeverLink 把你的角色数据传给 ChatGPT，它就能按你的装备、背包和任务来回答。魔兽插件自己不能上网，所以要在玩游戏的电脑上装客户端。随时可以打开它，看看你的角色、数据上次更新的时间，还有连接了哪些 AI。
 
 ## ForeverLink Cloud（最简单）
 
 ForeverLink Cloud 由 ForeverLink 作者运营，你的角色数据存在作者的 Cloudflare 服务器上，不在你自己的账号里，所以无需 Cloudflare 账号。[隐私说明](https://wowforeverlink.com/zh/privacy)
 
 1. 到 [wowforeverlink.com/zh](https://wowforeverlink.com/zh) 下载 ForeverLink 客户端。Windows 下载并双击 [ForeverLinkSetup.exe](https://wowforeverlink.com/download/windows)。Mac 从 [Mac 下载页](https://wowforeverlink.com/zh/download/mac/start)下载，把 **ForeverLink** 拖进 **应用程序**，再从那里打开。
-2. 如果安装时魔兽世界开着，请完全退出并重开。登录你想问的角色，在弹出的 ForeverLink 教程里点 **客户端已装好，保存角色**。没弹出教程？按回车，输入 `/reload`，再按回车。
+2. 如果安装时魔兽世界开着，请完全退出并重开。登录你想问的角色，在弹出的 ForeverLink 教程里点 **客户端已装好，读取我的角色**。没弹出教程？按回车，输入 `/reload`，再按回车。
 3. [把 ForeverLink 添加到 ChatGPT](#把-foreverlink-添加到-chatgpt)，点 **Connect**。
-4. 在 ForeverLink 授权页点 **在这台电脑上批准**。在本机 ForeverLink 页面核对角色和魔兽账号文件夹，点 **允许并连接**，会自动回到 ChatGPT。
+4. 会先后打开两个页面。在第一个页面点 **在这台电脑上批准**，在第二个页面核对角色和魔兽账号，点 **允许并连接**，会自动回到 ChatGPT。
 5. 新开对话，[检查连接](#检查连接)。
 
-如果批准没成功，或 AI 在另一台设备上，请在玩魔兽的电脑上双击桌面上的 **ForeverLink**（旧版叫 **ForeverLink Pairing**）。如果看到**连接其他 AI**，先点它，再点 **获取配对码**。复制配对码，然后返回授权页粘贴，点 **继续**，核对角色后点 **允许读取**。
+如果批准没成功，或 AI 在另一台设备上，请在玩魔兽的电脑上双击桌面上的 **ForeverLink**（旧版叫 **ForeverLink Pairing**）。如果看到**连接其他 AI**，先点它，再点 **获取配对码**。复制配对码，然后回到浏览器里的 ForeverLink 页面粘贴，点 **继续**，核对角色后点 **允许读取**。
 
 之前用 `https://foreverlink-cloud.hubeiqiao.workers.dev/mcp` 添加的连接器可以继续使用，它们的授权页面仍在那个域名上。
 

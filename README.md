@@ -41,19 +41,19 @@ More in [real ChatGPT conversations](docs/EXAMPLES.md).
 
 ## Try it
 
-**Why a desktop app?** WoW addons can’t go online. The ForeverLink desktop app passes your character’s data to ChatGPT, so its answers fit your gear, bags and quests. Open it any time to see your characters, when their data was last updated and which AI apps are connected.
+**Why a desktop app?** ForeverLink passes your character’s data to ChatGPT, so its answers fit your gear, bags and quests. WoW addons can’t go online, so you need this app on the computer you play on. Open it any time to see your characters, when their data was last updated and which AI apps are connected.
 
 ### ForeverLink Cloud setup
 
 1. Download the ForeverLink desktop app for [Windows](https://wowforeverlink.com/download/windows/start) or [Mac](https://wowforeverlink.com/download/mac/start).
-2. On Windows, double-click **ForeverLinkSetup.exe**. On Mac, open **ForeverLink-macos.dmg**, drag **ForeverLink** to **Applications**, then open it from there. The setup window says what it installs and what it sends. Click **Agree and install**, then **Open ForeverLink**.
-3. If WoW was open during setup, fully quit and reopen it. Log in to the character you want to ask about. In the ForeverLink guide that opens in the game, click **App installed: save character**. No guide? Press Enter, type `/reload` and press Enter again. The app then shows **Connect your AI and start asking**.
+2. On Windows, double-click **ForeverLinkSetup.exe**. On Mac, open **ForeverLink-macos.dmg**, drag **ForeverLink** to **Applications**, then open it from there. The setup window says what it installs and what it sends. Click **Agree and install** and wait for **ForeverLink is ready**.
+3. If WoW was open during setup, fully quit and reopen it. Log in to the character you want to ask about. In the ForeverLink guide that opens in the game, click **App installed: read my character**. No guide? Press Enter, type `/reload` and press Enter again. The game reloads for a few seconds. Then click **Open ForeverLink**, or double-click it on your desktop: it shows **Connect your AI and start asking**.
 4. In ChatGPT, open [ForeverLink in the plugin directory](https://chatgpt.com/plugins/plugin_asdk_app_6b19c25d84688191a7457cb7cdf257aa) and choose **Connect**. Plugin access depends on your ChatGPT plan and region. Added ForeverLink as a custom server before? It keeps working.
 
    In Claude, download [ForeverLink-plugin.zip](https://wowforeverlink.com/download/plugin), open **Customize → Plugins → Add → Upload plugin**, then choose **Connect** under **ForeverLink → Connectors**. In other AI apps that support remote MCP, add the same server URL with OAuth and click **Connect**.
-5. On the ForeverLink consent page, click **Approve on this computer**. In the local ForeverLink page, check your character and WoW account folder, then click **Allow and connect**. You return to your AI app automatically; ask a question. In a new ChatGPT chat, type `@` and pick ForeverLink.
+5. Two pages open in turn. On the first, click **Approve on this computer**. On the second, check your character and WoW account, then click **Allow and connect**. You return to your AI app automatically; ask a question. In a new ChatGPT chat, type `@` and pick ForeverLink.
 
-If approval doesn’t work, or your AI is on another device, double-click **ForeverLink** (formerly **ForeverLink Pairing**) on your game computer’s desktop. Click **Connect another AI** if shown, then **Get pairing code**, copy the code, then go back to the consent page and paste it there. Click **Continue**, check your character, then click **Allow read access**.
+If approval doesn’t work, or your AI is on another device, double-click **ForeverLink** (formerly **ForeverLink Pairing**) on your game computer’s desktop. Click **Connect another AI** if shown, then **Get pairing code**, copy the code, then go back to the ForeverLink page in your browser and paste it there. Click **Continue**, check your character, then click **Allow read access**.
 
 See the [web picture guide](https://wowforeverlink.com/guide) or [ChatGPT setup guide](docs/CHATGPT.md). After setup, type `/flk` for your character and versions. Type `/flk guide` in WoW chat to reopen the in-game picture guide.
 
@@ -63,7 +63,7 @@ See the [web picture guide](https://wowforeverlink.com/guide) or [ChatGPT setup 
 
 - **No install:** add `https://demo.wowforeverlink.com/mcp` as a custom connector with no authentication. It serves Demohunter, a synthetic level 60 Hunter ([demo notes](docs/DEMO.md)). Claude's free plan allows one custom connector. ChatGPT needs a paid plan.
 - **Addon only:** type `/flk copy` in WoW chat. A window shows your character as text. Read it, copy it and paste it into any AI. Nothing is sent, and the text is a snapshot, so copy it again after things change.
-- **Armory only:** Add ForeverLink the same way and choose **No addon? Use your Armory character** on the consent page. [Armory setup](#without-the-addon-the-armory)
+- **Armory only:** Add ForeverLink the same way and choose **No addon? Use your Armory character** on the ForeverLink page that opens. [Armory setup](#without-the-addon-the-armory)
 
 Unofficial fan project, not affiliated with Blizzard Entertainment. See [Blizzard policies](#blizzard-policies).
 

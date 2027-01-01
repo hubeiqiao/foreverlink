@@ -6,7 +6,7 @@ ForeverLink 插件在你游戏时记录你自己角色的状态，ForeverLink �
 
 ## 安装
 
-**为什么要装客户端？** 魔兽插件自己不能上网。ForeverLink 客户端负责把你的角色数据传给 ChatGPT，它才能按你的装备、背包和任务来回答。随时可以打开它，看看你的角色、数据上次更新的时间，还有连接了哪些 AI。
+**为什么要装客户端？** ForeverLink 把你的角色数据传给 ChatGPT，它就能按你的装备、背包和任务来回答。魔兽插件自己不能上网，所以要在玩游戏的电脑上装客户端。随时可以打开它，看看你的角色、数据上次更新的时间，还有连接了哪些 AI。
 
 到 [wowforeverlink.com/zh](https://wowforeverlink.com/zh) 安装 ForeverLink 客户端，插件也会一起装好。Windows 下载并双击 [ForeverLinkSetup.exe](https://wowforeverlink.com/download/windows)。Mac 从 [Mac 下载页](https://wowforeverlink.com/zh/download/mac/start)下载，把 **ForeverLink** 拖进 **应用程序**，再从那里打开。按[图文教程](https://wowforeverlink.com/zh/guide)在 AI 应用里添加 ForeverLink 并批准连接。
 

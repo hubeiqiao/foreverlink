@@ -7,8 +7,8 @@ const tabRules = (group, ids) => ids.map(id => `
 
 // The AI picker keeps each logo in its own colors: the chosen tile gets a gold ring instead of a gold fill.
 const pickRules = ids => ids.map(id => `
-#app-${id}:checked ~ .picker label[for="app-${id}"] { color: var(--gold-hi); background: rgba(231,194,124,.12); box-shadow: inset 0 0 0 1px rgba(231,194,124,.6); }
-#app-${id}:focus-visible ~ .picker label[for="app-${id}"] { outline: 2px solid var(--gold); outline-offset: 2px; }
+#app-${id}:checked ~ * label[for="app-${id}"] { color: var(--gold-hi); background: rgba(231,194,124,.12); box-shadow: inset 0 0 0 1px rgba(231,194,124,.6); }
+#app-${id}:focus-visible ~ * label[for="app-${id}"] { outline: 2px solid var(--gold); outline-offset: 2px; }
 #app-${id}:checked ~ .panels .p-${id} { display: block; }`).join('')
 
 export const css = appIds => `
@@ -180,7 +180,7 @@ h1 { margin: 0; font: 700 clamp(2rem, 4.2vw, 3.75rem)/1.08 var(--display); lette
 .btn:active, .top nav a:active, .tablist label:active, .more-line summary:active { scale: .96; }
 
 /* Shared brass frame */
-.journey a, .card, .shot, .picker, .screens, .addon-scene {
+.journey a, .card, .shot, .picker, .screens {
   border: 2px solid transparent; border-radius: 8px;
   background: var(--leather) padding-box, var(--brass) border-box;
   box-shadow: inset 0 0 0 2px #110d08, inset 0 0 0 3px #ffe2a422, 0 2px 2px #000a, 0 12px 30px -12px #000b;
@@ -242,11 +242,6 @@ h1 { margin: 0; font: 700 clamp(2rem, 4.2vw, 3.75rem)/1.08 var(--display); lette
 .journey a:hover { filter: brightness(1.1); }
 .scene { display: block; position: relative; overflow: hidden; border-radius: 3px; aspect-ratio: 2; background: #16120f; }
 .scene img { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); height: auto; }
-/* Crop the Windows illustration to the button and wordmark. */
-.mac-download, .show-mac img, .guide:has(#os-mac:checked) .scene-download img { display: none; }
-.show-mac .mac-download, .guide:has(#os-mac:checked) .mac-download { display: grid; height: 100%; place-content: center; justify-items: center; gap: 12px; color: #53432d; background: var(--paper); font-weight: 500; }
-.scene-download:has(img[src*="/download-"]) { background: white; }
-.scene-download img[src*="/download-"] { width: 179%; top: 67%; clip-path: inset(15% 0 36%); }
 .scene-chatgpt img { width: 100%; }
 .scene-login { display: grid; place-items: center; padding: 0 4%; background: radial-gradient(ellipse at 50% 0%, #2a2017, #0d0b09 80%); }
 .game-button { justify-self: center; padding: 9px 14px; border-radius: 4px; color: #ffd76a; font: 700 .9375rem/1.25 var(--display); text-align: center; text-wrap: balance; background: linear-gradient(#8f1d12, #5a0d07); box-shadow: inset 0 0 0 1px #c98a3a, 0 2px 6px #000a; }
@@ -480,8 +475,11 @@ footer p { color: var(--mute); font-size: .8125rem; }
 .guide-intro .guide-why { text-align: center; }
 .download-page .guide-why { margin-top: 14px; }
 .phone-note { display: none; margin-top: 12px; padding: 12px 16px; border-radius: 8px; text-align: center; color: var(--ink); background: var(--gold-dim); box-shadow: inset 0 0 0 1px var(--edge); }
-@media (hover: none) and (pointer: coarse) { .phone-note { display: block; } }
-.step-done::before { content: "✓ "; color: var(--gold-hi); font-weight: 700; }
+@media (hover: none) and (pointer: coarse) { .phone-note { display: block; } .desk-only { display: none !important; } }
+.setup-art { width: min(100%, 35rem); margin-top: 14px; }
+.connect-flow .panels { scroll-margin-top: 80px; }
+.other-apps { margin-block: 8px 24px; }
+.other-apps .picker { margin-top: 8px; }
 #guide-others { display: grid; gap: 8px; }
 #guide-others .quiet-links { justify-content: start; }
 .guide-step { padding-top: 32px; }
@@ -496,8 +494,6 @@ footer p { color: var(--mute); font-size: .8125rem; }
 .addon-head { display: grid; justify-items: center; gap: 8px; padding-bottom: 8px; text-align: center; }
 .addon-head h2 { font-size: clamp(1.75rem, 3.4vw, 2.5rem); }
 .addon-flow .block + .block { border-top: 1px solid var(--hair); }
-.addon-get { display: flex; flex-wrap: wrap; gap: 10px; }
-.addon-get .btn { min-height: 48px; padding: 0 20px; }
 .addon-card p { color: var(--ink); }
 .addon-sites { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .addon-sites a { text-decoration: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 92px; padding: 12px 6px; border-radius: 6px; color: var(--ink); font-weight: 600; font-size: .9375rem; text-align: center; background: rgba(255,240,210,.05); box-shadow: inset 0 0 0 1px rgba(240,220,180,.14); transition-property: background-color, color, scale; transition-duration: .15s; }
@@ -511,7 +507,7 @@ footer p { color: var(--mute); font-size: .8125rem; }
 .addon-card code { font-size: .8125rem; }
 .addon-art { display: grid; gap: 12px; justify-items: center; padding: 28px 20px; border-radius: 8px; background: radial-gradient(ellipse at 50% 0%, #2a2017, #0d0b09 80%); box-shadow: inset 0 0 0 1px var(--hair); }
 .addon-window { display: grid; gap: 8px; width: min(100%, 22rem); padding: 14px 16px 16px; border: 2px solid transparent; border-radius: 6px; background: linear-gradient(#17120d, #100c09) padding-box, var(--brass) border-box; box-shadow: 0 12px 30px -12px #000; }
-.addon-window strong { justify-self: center; padding-bottom: 4px; color: var(--gold); font: 700 1rem/1.2 var(--display); }
+.addon-window strong { justify-self: center; text-align: center; padding-bottom: 4px; color: var(--gold); font: 700 1rem/1.2 var(--display); }
 .addon-row { display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 0 10px; border-radius: 4px; color: var(--ink); font-weight: 600; background: rgba(255,240,210,.04); }
 .addon-row.on { background: var(--gold-dim); box-shadow: inset 0 0 0 1px var(--edge); }
 .addon-row i { flex: none; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 3px; background: var(--well); box-shadow: inset 0 0 0 1px rgba(240,220,180,.3); }
@@ -520,7 +516,6 @@ footer p { color: var(--mute); font-size: .8125rem; }
 .addon-row b.short { width: 44%; }
 .addon-chat { width: min(100%, 22rem); padding: 8px 12px; border-radius: 4px; font: 600 .9375rem/1.4 var(--mono); color: #fff; background: rgba(0,0,0,.55); box-shadow: inset 0 0 0 1px rgba(240,220,180,.18); }
 .addon-chat::before { content: "> "; color: var(--gold); }
-.addon-scene { display: block; width: min(100%, 30rem); margin-inline: auto; padding: 7px; }
 .addon-voice { width: min(100%, 15rem); margin-inline: auto; }
 
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } *, *::before, *::after { transition: none !important; animation: none !important; } }
@@ -597,7 +592,6 @@ footer p { color: var(--mute); font-size: .8125rem; }
   .faq summary { min-height: 56px; font-size: 1rem; }
   .os label { flex: 1; }
   .os { width: 100%; display: grid; grid-template-columns: 1fr 1fr; }
-  .addon-get { display: grid; width: 100%; }
   .addon-sites a { min-height: 84px; padding-inline: 4px; font-size: .8125rem; }
   .addon-sites i { display: none; }
 }

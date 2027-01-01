@@ -10,7 +10,7 @@ Check the game folder. In Battle.net, click the gear next to **Play** and choose
 
 **Addon only** leaves the desktop app out. The addon alone sends nothing. If you already use the app, it keeps its settings and continues syncing. Choose **Cancel** to leave everything unchanged.
 
-Choose **Open ForeverLink** to see your characters, when each kind of data last reached ForeverLink Cloud, and your AI connections. If WoW was open, quit it fully and reopen it. Log in and log out of your character to save. Choose **Connect** in [ChatGPT](https://chatgpt.com/plugins/plugin_asdk_app_6b19c25d84688191a7457cb7cdf257aa) or another supported AI app. Review your character before allowing access.
+Choose **Open ForeverLink** to see your characters, when each kind of data last reached ForeverLink Cloud, and your AI connections. If WoW was open, quit it fully and reopen it. Log in to the character you want to ask about, then click **App installed: read my character** in the ForeverLink guide, or type `/reload`. Choose **Connect** in [ChatGPT](https://chatgpt.com/plugins/plugin_asdk_app_6b19c25d84688191a7457cb7cdf257aa) or another supported AI app. Review your character before allowing access.
 
 You can eject the disk image. Open **ForeverLink** (formerly **ForeverLink Pairing**) from your desktop or **Applications** to return to your home page.
 
@@ -44,7 +44,7 @@ Quit WoW. Open **ForeverLink** and choose **Help → Startup and removal → How
 
 **仅安装插件** 不会新增客户端。插件本身不发送数据。已有客户端会按原设置继续同步。选 **取消** 不会更改安装。
 
-点 **打开 ForeverLink** 可查看角色、每类数据上次传到云端的时间和已连接的 AI 应用。若游戏开着，请完全退出再重开。登录角色后返回角色选择画面即可保存。在 [ChatGPT](https://chatgpt.com/plugins/plugin_asdk_app_6b19c25d84688191a7457cb7cdf257aa) 或其他支持的 AI 应用中点 **连接**，核对角色后授权。安装后可以推出磁盘映像。以后从桌面上的 **ForeverLink**（旧版叫 **ForeverLink Pairing**）或 **应用程序** 打开 ForeverLink 即可回到主页。
+点 **打开 ForeverLink** 可查看角色、每类数据上次传到云端的时间和已连接的 AI 应用。若游戏开着，请完全退出再重开。登录你想问的角色，在 ForeverLink 教程里点 **客户端已装好，读取我的角色**，或输入 `/reload`。在 [ChatGPT](https://chatgpt.com/plugins/plugin_asdk_app_6b19c25d84688191a7457cb7cdf257aa) 或其他支持的 AI 应用中点 **连接**，核对角色后授权。安装后可以推出磁盘映像。以后从桌面上的 **ForeverLink**（旧版叫 **ForeverLink Pairing**）或 **应用程序** 打开 ForeverLink 即可回到主页。
 
 完全退出《魔兽世界：无限》。打开 **ForeverLink**，点击 **更新**，查看版本和更新说明，确认安装并重新打开客户端。
 

@@ -41,19 +41,19 @@ https://github.com/user-attachments/assets/9fe9014c-0eaf-4876-add5-532d7f06450b
 
 ## 试一试
 
-**为什么要装客户端？** 魔兽插件自己不能上网。ForeverLink 客户端负责把你的角色数据传给 ChatGPT，它才能按你的装备、背包和任务来回答。随时可以打开它，看看你的角色、数据上次更新的时间，还有连接了哪些 AI。
+**为什么要装客户端？** ForeverLink 把你的角色数据传给 ChatGPT，它就能按你的装备、背包和任务来回答。魔兽插件自己不能上网，所以要在玩游戏的电脑上装客户端。随时可以打开它，看看你的角色、数据上次更新的时间，还有连接了哪些 AI。
 
 ### ForeverLink Cloud 设置
 
 1. 下载适合这台电脑的 ForeverLink 客户端（[Windows](https://wowforeverlink.com/zh/download/windows/start) 或 [Mac](https://wowforeverlink.com/zh/download/mac/start)）。
-2. Windows 双击 **ForeverLinkSetup.exe**。Mac 打开 **ForeverLink-macos.dmg**，把 **ForeverLink** 拖进 **应用程序**，再从那里打开。安装窗口会写清楚装什么、发送什么。点 **同意并安装**，完成后点 **打开 ForeverLink**。
-3. 如果安装时魔兽世界开着，请完全退出并重开。登录你想问的角色，在游戏里弹出的 ForeverLink 教程中点 **客户端已装好，保存角色**。没弹出教程？按回车，输入 `/reload`，再按回车。客户端随后会显示 **连上 AI，就可以开始问了**。
+2. Windows 双击 **ForeverLinkSetup.exe**。Mac 打开 **ForeverLink-macos.dmg**，把 **ForeverLink** 拖进 **应用程序**，再从那里打开。安装窗口会写清楚装什么、发送什么。点 **同意并安装**，等到显示 **装好了**。
+3. 如果安装时魔兽世界开着，请完全退出并重开。登录你想问的角色，在游戏里弹出的 ForeverLink 教程中点 **客户端已装好，读取我的角色**。没弹出教程？按回车，输入 `/reload`，再按回车。游戏界面会重新加载几秒。然后点 **打开 ForeverLink**，或双击桌面上的图标，会显示 **连上 AI，就可以开始问了**。
 4. 在 ChatGPT 打开 [ForeverLink 插件页](https://chatgpt.com/plugins/plugin_asdk_app_6b19c25d84688191a7457cb7cdf257aa)，点 **Connect**。ChatGPT 插件能否使用取决于你的套餐和地区。之前手动添加过 ForeverLink 的，可以继续用。
 
    在 Claude 下载 [ForeverLink-plugin.zip](https://wowforeverlink.com/download/plugin)，打开 **Customize → Plugins → Add → Upload plugin**，选中 ZIP，再打开 **ForeverLink → Connectors → Connect**。其他支持远程 MCP 的应用可添加同一服务器地址，认证选 OAuth，再点「连接」（Connect）。
-5. 在 ForeverLink 授权页点 **在这台电脑上批准**。在本机 ForeverLink 页面核对角色和魔兽账号文件夹，点 **允许并连接**，会自动回到 AI，直接提问。在 ChatGPT 的新对话里，输入 `@` 并选择 ForeverLink。
+5. 会先后打开两个页面。在第一个页面点 **在这台电脑上批准**，在第二个页面核对角色和魔兽账号，点 **允许并连接**，会自动回到 AI，直接提问。在 ChatGPT 的新对话里，输入 `@` 并选择 ForeverLink。
 
-如果批准没成功，或 AI 在另一台设备上，请在玩魔兽的电脑上双击桌面上的 **ForeverLink**（旧版叫 **ForeverLink Pairing**）。如果看到**连接其他 AI**，先点它，再点 **获取配对码**。复制配对码，然后返回授权页粘贴，点 **继续**，核对角色后点 **允许读取**。
+如果批准没成功，或 AI 在另一台设备上，请在玩魔兽的电脑上双击桌面上的 **ForeverLink**（旧版叫 **ForeverLink Pairing**）。如果看到**连接其他 AI**，先点它，再点 **获取配对码**。复制配对码，然后回到浏览器里的 ForeverLink 页面粘贴，点 **继续**，核对角色后点 **允许读取**。
 
 查看[网页图文教程](https://wowforeverlink.com/zh/guide)或 [ChatGPT 设置详解](docs/CHATGPT.zh-CN.md)。完成设置后，输入 `/flk` 查看角色和版本。在游戏聊天框输入 `/flk guide` 可以重看游戏内的图文教程。
 
@@ -63,7 +63,7 @@ https://github.com/user-attachments/assets/9fe9014c-0eaf-4876-add5-532d7f06450b
 
 - **不用安装：** 把 `https://demo.wowforeverlink.com/mcp` 添加为自定义连接器，不需要认证。它提供虚构的 60 级猎人 Demohunter（[演示说明](docs/DEMO.md)）。Claude 免费版可以添加一个自定义连接器，ChatGPT 需要付费订阅。
 - **只装插件：** 在游戏聊天框输入 `/flk copy`，窗口会用文字显示你的角色。看过内容后复制，粘贴给任何 AI。不会自动发送。这是一张快照，角色有变化要重新复制。
-- **只用英雄榜：** 用同样的方式添加 ForeverLink，在授权页选 **没装插件？使用英雄榜角色**。[英雄榜](#没装插件也能用英雄榜)
+- **只用英雄榜：** 用同样的方式添加 ForeverLink，在打开的 ForeverLink 页面选 **没装插件？使用英雄榜角色**。[英雄榜](#没装插件也能用英雄榜)
 
 这是非官方的玩家项目，与暴雪娱乐无关。见[暴雪政策](#暴雪政策)。
 

@@ -4,7 +4,7 @@ import {css} from './style.mjs'
 import {donate, donateBody} from './donate.mjs'
 import {player, playerScript} from './player.mjs'
 import {answerBody, answerLinks, answerPages, answerPath} from './answers.mjs'
-import {CHATGPT_LISTING, appRequirement, askBlock, auctionQuestion, block, chatgptSetup, claudeFallback, claudeSteps, connectFlow, copyValue, disclosure, guideBody, guideCopy, macCommand, otherAssistants, setupScene, saveScene, remoteAssistantSteps, uses, usesList, voiceSteps} from './guide.mjs'
+import {CHATGPT_LISTING, appRequirement, askBlock, auctionQuestion, block, chatgptSetup, claudeFallback, claudeSteps, connectFlow, copyValue, disclosure, guideBody, guideCopy, macCommand, otherAssistants, setupWindow, saveScene, remoteAssistantSteps, uses, usesList, voiceSteps, pictureSrc} from './guide.mjs'
 
 export const SITE = 'https://wowforeverlink.com'
 export const CLOUD = 'https://mcp.wowforeverlink.com'
@@ -101,9 +101,15 @@ const setupScript = `
 function selectApp() {
   const app = /^#app-[a-z]+$/.test(location.hash) && document.getElementById(location.hash.slice(1))
   if (app) app.checked = true
+  const others = document.querySelector('.other-apps')
+  if (app && others && app.id !== 'app-chatgpt') others.open = true
 }
 selectApp()
 window.addEventListener('hashchange', selectApp)
+// The guide's picker sits below the steps, so bring the chosen app's steps into view.
+document.querySelector('.other-apps')?.addEventListener('click', event => {
+  if (event.target.closest('label')) document.querySelector('.connect-flow .panels').scrollIntoView({behavior: 'instant'})
+})
 for (const link of document.querySelectorAll('a[href^="#app-"]')) link.addEventListener('click', () => {
   const app = document.getElementById(link.hash.slice(1))
   if (app) app.checked = true
@@ -126,7 +132,6 @@ function selectOS(os) {
   for (const link of alternatives) link.hidden = link.dataset.downloadOs === os
   actions.querySelector('.download-links').hidden = false
   actions.querySelector('.download-note').hidden = true
-  document.querySelector('.scene-download').classList.toggle('show-mac', os === 'mac')
 }
 
 if (os) selectOS(os)
@@ -163,28 +168,29 @@ const en = {
   navCta: 'Connect',
   guideLink: ['/guide', 'Follow the picture guide'],
   h1: '<span>Play WoW Forever.</span> <em>Ask ChatGPT.</em>',
-  lead: 'WoW addons can’t go online. The ForeverLink desktop app passes your character’s data to ChatGPT, so its answers fit your gear, bags and quests.',
+  lead: 'ForeverLink passes your character’s data to ChatGPT, so its answers fit your gear, bags and quests.',
   journey: ['Install the desktop app', 'Log in to the game', 'Connect ChatGPT', 'Ask about your character'],
   download: {
     guide: 'Setup guide', windows: 'Download for Windows', mac: 'Install on Mac',
     alternate: {windows: 'On Windows?', mac: 'On a Mac?'},
-    note: 'On your phone? Open wowforeverlink.com on the computer you play on.',
+    note: 'Open wowforeverlink.com on the computer you play on.',
     title: {windows: 'ForeverLink desktop app for Windows', mac: 'ForeverLink desktop app for Mac'},
     pageTitle: {windows: 'ForeverLink for Windows: download ForeverLinkSetup.exe', mac: 'ForeverLink for Mac: download the desktop app'},
     pageDescription: {
       windows: 'Download ForeverLinkSetup.exe, the free ForeverLink desktop app for Windows that lets ChatGPT and Claude read your WoW Forever character.',
       mac: 'Get the free ForeverLink desktop app for the Mac you play WoW Forever on and connect your character to ChatGPT or another AI app.',
     },
-    why: 'WoW addons can’t go online. The ForeverLink desktop app passes your character’s data to ChatGPT, so its answers fit your gear, bags and quests.',
+    why: 'ForeverLink passes your character’s data to ChatGPT, so its answers fit your gear, bags and quests. WoW addons can’t go online, so you need this app on the computer you play on.',
+    phone: 'Open <strong>wowforeverlink.com</strong> on the computer you play on.',
     hosting: link => `ForeverLink is open source, and you can <a href="${link}">host it yourself</a>.`,
     paste: 'Open Terminal: press <strong>Command+Space</strong>, type <strong>Terminal</strong>, press <strong>Return</strong>. Paste this command and press Return.',
     open: 'Open <strong>ForeverLinkSetup.exe</strong> from your downloads.',
-    setup: 'Click <strong>Agree and install</strong>. If you already have ForeverLink, click <strong>Update</strong>. When you see <strong>ForeverLink is ready</strong>, click <strong>Open ForeverLink</strong>.',
+    setup: 'Click <strong>Agree and install</strong>. If you already have ForeverLink, click <strong>Update</strong>. Wait until it says <strong>ForeverLink is ready</strong>.',
     smartScreen: 'If Windows shows “Windows protected your PC,” choose <strong>More info</strong> → <strong>Run anyway</strong>.',
     signing: `The Windows installer is not digitally signed, so Windows may show a warning. GitHub builds it from the public source code. <a href="${REPO}/blob/main/docs/WINDOWS.md#verify-the-download-optional">How to check your download</a>`,
     smartScreenAlt: 'Windows SmartScreen shows the More info and Run anyway controls.',
-    restart: 'If WoW was open during setup, quit it completely and reopen it. Log in to your character, then click <strong>App installed: save character</strong> in the ForeverLink guide. No guide? Press <strong>Enter</strong>, type <code>/reload</code> and press <strong>Enter</strong> again.',
-    next: 'Now connect ChatGPT, or another AI app you use.',
+    restart: 'If WoW was open during setup, quit it completely and reopen it. Log in to your character, then click <strong>App installed: read my character</strong> in the ForeverLink guide. No guide? Press <strong>Enter</strong>, type <code>/reload</code> and press <strong>Enter</strong> again.',
+    next: 'The game reloads for a few seconds. Then click <strong>Open ForeverLink</strong> and connect ChatGPT.',
     expiry: 'Connect within 7 days. After that, an account that no AI app has connected to is deleted, and you would need to set it up again.',
     choose: 'Connect ChatGPT', retry: 'Download didn’t start? Try again',
   },
@@ -253,7 +259,7 @@ const en = {
   connectTitle: 'Choose <em>your app</em>',
   armory: ['No install? Use the Armory', [
     'Add ForeverLink to your AI <a href="#connect">as above</a>.',
-    'On the consent page, choose <strong>No addon? Use your Armory character</strong>.',
+    'On the ForeverLink page that opens, choose <strong>No addon? Use your Armory character</strong>.',
     'Find your character by name and surname, then <strong>Allow read access</strong>. Ask “Which of my gear has no enchant?”',
     'You get gear, talents, stats and professions, updated after you log out. Bags, gold and quests need the desktop app. US and EU characters only.',
   ]],
@@ -278,7 +284,7 @@ const en = {
   faqTitle: 'Questions',
   faq: [
     ['What is ForeverLink?', 'ForeverLink connects WoW Forever to AI apps. Ask ChatGPT, Claude, Gemini, Grok or another AI about your character, and it answers from your real gear, bags, gold, quests, professions, auctions and raid readiness. An in-game addon records your own character, and the ForeverLink desktop app on your Windows PC or Mac passes it on. Your AI can only read it, never change it. The connection uses MCP, an open standard for AI apps.'],
-    ['Why do I need the ForeverLink desktop app?', 'WoW addons can’t go online. The ForeverLink desktop app passes your character’s data to ChatGPT, so its answers fit your gear, bags and quests. The game writes what the addon records to files on your computer. The desktop app reads those files, keeps only what your AI needs and passes it on. WeakAuras Companion and the Warcraft Logs uploader exist for the same reason. The code is open source, and you can <a href="#hosting">host all of it yourself</a>: in your own Cloudflare account, where the free plan is enough, or only on your computer. Don’t want the app? With the addon alone, type <code>/flk copy</code> in game, read the text and paste it into your AI yourself. Or your AI can use the official Armory, which shows gear, talents and professions but not bags, gold or quests.'],
+    ['Why do I need the ForeverLink desktop app?', 'ForeverLink passes your character’s data to ChatGPT, so its answers fit your gear, bags and quests. WoW addons can’t go online, so you need this app on the computer you play on. The game writes what the addon records to files on your computer. The desktop app reads those files, keeps only what your AI needs and passes it on. WeakAuras Companion and the Warcraft Logs uploader exist for the same reason. The code is open source, and you can <a href="#hosting">host all of it yourself</a>: in your own Cloudflare account, where the free plan is enough, or only on your computer. Don’t want the app? With the addon alone, type <code>/flk copy</code> in game, read the text and paste it into your AI yourself. Or your AI can use the official Armory, which shows gear, talents and professions but not bags, gold or quests.'],
     ['What can I see in the desktop app?', 'Your characters, when each kind of data last reached ForeverLink Cloud, which AI apps are connected, useful addons and help. Double-click ForeverLink on your desktop to open it. It comes in English and Chinese.'],
     ['Is it safe? Does it read game memory?', 'ForeverLink only reads. It never changes your character, reads game memory, presses keys, trades or posts auctions. The open-source ForeverLink desktop app works from files the game itself writes to disk: its log and the addon’s saved data (SavedVariables). Your AI gets nine read-only tools and one feedback tool. The only other players it keeps are your own group in boss fights outside China, for 14 days, never public. Every release publishes SHA-256 checksums and GitHub build provenance, and Windows can show a warning because the installer is not digitally signed. <a href="https://github.com/hubeiqiao/foreverlink/blob/main/docs/CODE-SIGNING.md">Code signing policy</a> · <a href="https://github.com/hubeiqiao/foreverlink/blob/main/docs/WINDOWS.md">Windows details</a> · <a href="https://github.com/hubeiqiao/foreverlink/blob/main/docs/MACOS.md">Mac details</a>, including how to verify and uninstall.'],
     ['Does it know what I did before installing it?', 'Yes, for what the game’s own Statistics tab counts: boss kills, deaths, gold, quests, travel, professions, reputation and PvP. The game keeps these totals for your character, so installing late or changing computers makes no difference. Ask “How many times have I killed General Drakkisath?”, “How often have I died, and from what?” or “How much gold have I earned in total?” The tab usually counts only one or two bosses per dungeon. Completed quests count too.'],
@@ -303,28 +309,29 @@ const zh = {
   navCta: '连接',
   guideLink: ['/zh/guide', '查看图文教程'],
   h1: '<span>边玩魔兽无限</span> <em>边问 ChatGPT</em>',
-  lead: '魔兽插件自己不能上网。ForeverLink 客户端负责把你的角色数据传给 ChatGPT，它才能按你的装备、背包和任务来回答。',
+  lead: 'ForeverLink 把你的角色数据传给 ChatGPT，它就能按你的装备、背包和任务来回答。',
   journey: ['安装 ForeverLink 客户端', '登录游戏', '连接 ChatGPT', '问问你的角色'],
   download: {
     guide: '查看安装教程', guideLink: '安装教程', windows: '下载 Windows 版', mac: '在 Mac 上安装',
     alternate: {windows: '用 Windows？', mac: '用 Mac？'},
-    note: '正在用手机看？请在玩游戏的电脑上打开 wowforeverlink.com/zh。',
+    note: '请在玩游戏的电脑上打开 wowforeverlink.com/zh。',
     title: {windows: 'ForeverLink 客户端 Windows 版', mac: 'ForeverLink 客户端 Mac 版'},
     pageTitle: {windows: 'ForeverLink Windows 版下载：ForeverLinkSetup.exe', mac: 'ForeverLink Mac 版：下载客户端'},
     pageDescription: {
       windows: '下载 ForeverLinkSetup.exe，免费的 ForeverLink 客户端 Windows 版，让 ChatGPT、豆包读取你的《魔兽世界：无限》角色。',
       mac: '在玩《魔兽世界：无限》的 Mac 上下载并安装免费的 ForeverLink 客户端，把你的角色连接到 ChatGPT、豆包或其他 AI 应用。',
     },
-    why: '魔兽插件自己不能上网。ForeverLink 客户端负责把你的角色数据传给 ChatGPT，它才能按你的装备、背包和任务来回答。',
+    why: 'ForeverLink 把你的角色数据传给 ChatGPT，它就能按你的装备、背包和任务来回答。魔兽插件自己不能上网，所以要在玩游戏的电脑上装客户端。',
+    phone: '请在玩游戏的电脑上打开 <strong>wowforeverlink.com/zh</strong>。',
     hosting: link => `代码开源，也可以<a href="${link}">自己部署</a>。`,
     paste: '打开「终端」：按 <strong>Command+空格</strong>，输入「终端」并回车。粘贴这行命令，再按回车。',
     open: '在下载文件夹里打开 <strong>ForeverLinkSetup.exe</strong>。',
-    setup: '点<strong>「同意并安装」</strong>，以前装过就点<strong>「更新」</strong>。看到<strong>「装好了」</strong>，再点<strong>「打开 ForeverLink」</strong>。',
+    setup: '点<strong>「同意并安装」</strong>，以前装过就点<strong>「更新」</strong>。等到显示<strong>「装好了」</strong>。',
     smartScreen: '如果出现蓝色的「Windows 已保护你的电脑」提示，点<strong>「更多信息」</strong> → <strong>「仍要运行」</strong>。',
     signing: `Windows 安装程序没有数字签名，所以 Windows 可能会弹出提醒。它由 GitHub 用公开的源代码自动生成。<a href="${REPO}/blob/main/docs/WINDOWS.md#verify-the-download-optional">怎么核对下载的文件</a>`,
     smartScreenAlt: 'Windows 安全提示中的「更多信息」和「仍要运行」按钮。',
-    restart: '如果安装时游戏开着，先完全退出再重开。登录你的角色，在弹出的 ForeverLink 教程里点<strong>「客户端已装好，保存角色」</strong>。没弹出教程？按<strong>回车</strong>，输入 <code>/reload</code>，再按<strong>回车</strong>。',
-    next: '最后连接 ChatGPT，或你用的其他 AI。',
+    restart: '如果安装时游戏开着，先完全退出再重开。登录你的角色，在弹出的 ForeverLink 教程里点<strong>「客户端已装好，读取我的角色」</strong>。没弹出教程？按<strong>回车</strong>，输入 <code>/reload</code>，再按<strong>回车</strong>。',
+    next: '游戏界面会重新加载几秒。然后点<strong>「打开 ForeverLink」</strong>，连接 ChatGPT。',
     expiry: '请在 7 天内连接。一直没有连接 AI 的账号，7 天后会自动删除，需要重新设置。',
     choose: '连接 ChatGPT', retry: '下载没开始？点此重试',
   },
@@ -392,7 +399,7 @@ const zh = {
   connectTitle: '选择你用的 <em>AI 应用</em>',
   armory: ['暂时不想装？用英雄榜', [
     '按<a href="#connect">上面的步骤</a>把 ForeverLink 加到 AI。',
-    '在授权页选<strong>「没装插件？使用英雄榜角色」</strong>。',
+    '在打开的 ForeverLink 页面选<strong>「没装插件？使用英雄榜角色」</strong>。',
     '输入名字和姓氏找到角色，再点<strong>「允许读取」</strong>。试着问「我哪几件装备没附魔？」',
     '能读到装备、天赋、属性和专业技能，下线后更新。背包、金币和任务要装客户端才能读。目前只支持美服和欧服角色。',
   ]],
@@ -412,7 +419,7 @@ const zh = {
     doubao: [
       '「插件·技能·伙伴」→「添加」→「新建自定义连接器」。',
       `填写连接器名称，例如：<br>${copyValue('zh', 'name', 'ForeverLink')}<br>传输类型选 HTTP，粘贴服务器地址，再点「保存」。`,
-      '点「去授权」打开 ForeverLink 授权页。授权后，在「工作」模式里提问。',
+      '点「去授权」，会打开 ForeverLink 页面。允许后，在「工作」模式里提问。',
     ],
     qwen: [
       '「扩展」→「连接器」→「添加」→「手动填写配置」。',
@@ -436,7 +443,7 @@ const zh = {
   faqTitle: '常见问题',
   faq: [
     ['ForeverLink 是什么？', 'ForeverLink 把《魔兽世界：无限》和 AI 应用连起来。问 ChatGPT、豆包、Kimi 工作、Claude 等 AI，它就能按你真实的装备、背包、金币、任务、专业技能、拍卖行和团本准备来回答。游戏插件记录你自己的角色，电脑上的 ForeverLink 客户端负责转交。AI 只能读取，不能改动你的角色。连接用的是 AI 应用通用的 MCP 标准。'],
-    ['为什么要装 ForeverLink 客户端？', '魔兽插件自己不能上网。ForeverLink 客户端负责把你的角色数据传给 ChatGPT，它才能按你的装备、背包和任务来回答。插件记录的内容会由游戏写进你电脑上的文件，客户端读取这些文件，只挑出 AI 需要的部分交过去。WeakAuras Companion 也是因为这个才需要单独安装。代码全部开源，也可以<a href="#hosting">全部自己部署</a>：放在你自己的 Cloudflare 账号里（免费版就够），或者只在自己电脑上运行。不想装客户端的话，只装插件，在游戏里输入 <code>/flk copy</code>，看过内容后自己复制给 AI。也可以让 AI 看官方英雄榜，但只有装备、天赋和专业技能，没有背包、金币和任务。'],
+    ['为什么要装 ForeverLink 客户端？', 'ForeverLink 把你的角色数据传给 ChatGPT，它就能按你的装备、背包和任务来回答。魔兽插件自己不能上网，所以要在玩游戏的电脑上装客户端。插件记录的内容会由游戏写进你电脑上的文件，客户端读取这些文件，只挑出 AI 需要的部分交过去。WeakAuras Companion 也是因为这个才需要单独安装。代码全部开源，也可以<a href="#hosting">全部自己部署</a>：放在你自己的 Cloudflare 账号里（免费版就够），或者只在自己电脑上运行。不想装客户端的话，只装插件，在游戏里输入 <code>/flk copy</code>，看过内容后自己复制给 AI。也可以让 AI 看官方英雄榜，但只有装备、天赋和专业技能，没有背包、金币和任务。'],
     ['客户端里能看到什么？', '你的角色、每类数据上次传到云端的时间、连接了哪些 AI、推荐插件和帮助。双击桌面上的 ForeverLink 就能打开，有中文和英文。'],
     ['安全吗？会读取游戏内存吗？', 'ForeverLink 只读取，不操作。它不会改变你的角色，不读游戏内存，不模拟按键，不交易，也不上架拍卖。开源的 ForeverLink 客户端用的是游戏自己写到硬盘的文件：日志和插件存档（SavedVariables）。AI 能用的是 9 个只读工具和 1 个反馈工具。其他玩家的数据只有首领战里的队友（中国大陆除外），存 14 天，从不公开。每个版本都公布 SHA-256 校验值和 GitHub 构建来源证明；Windows 安装程序没有数字签名，所以 Windows 可能会弹出提示。<a href="https://github.com/hubeiqiao/foreverlink/blob/main/docs/CODE-SIGNING.md">代码签名政策</a> · <a href="https://github.com/hubeiqiao/foreverlink/blob/main/docs/WINDOWS.md">Windows 说明</a> · <a href="https://github.com/hubeiqiao/foreverlink/blob/main/docs/MACOS.md">Mac 说明</a>，包括怎么校验和卸载。'],
     ['装插件之前的记录也能读到吗？', '游戏自带统计面板里有的都能读到：首领击杀、死亡、金币、任务、旅行、专业、声望和 PvP。这些累计数字是游戏给你的角色记的，所以晚装插件、换电脑都不影响。可以问「我一共打过几次达基萨斯将军？」「我死过多少次，哪种最多？」「我一共赚过多少金币？」。每个副本一般只统计一两个首领。已完成的任务也能读到。'],
@@ -631,7 +638,7 @@ function downloadPage(t, os, tag) {
   const title = download.title[os]
   const zh = lang === 'zh', dataPath = zh ? '/zh/data' : '/data'
   const mac = script ? `<p>${download.paste}</p>${copyValue(lang, 'mac', macCommand, 'scroll-pre')}` : tag
-    ? `<a class="btn gold mac-app" href="/download/mac/app?tag=${tag}" download>${zh ? '下载 Mac 版' : 'Download for Mac'}</a>
+    ? `<p class="phone-note">${download.phone}</p><a class="btn gold mac-app desk-only" href="/download/mac/app?tag=${tag}" download>${zh ? '下载 Mac 版' : 'Download for Mac'}</a>
       <p>${zh ? '打开 ForeverLink-macos.dmg，把 ForeverLink 拖进<strong>「应用程序」</strong>，再从那里打开。以前装过的话，先关掉 ForeverLink 窗口，系统询问时选「替换」。' : 'Open ForeverLink-macos.dmg, drag ForeverLink to <strong>Applications</strong>, then open it from there. If you already have ForeverLink, close its window first and choose Replace when macOS asks.'}</p>`
     : `<a class="btn gold" href="${zh ? '/zh' : ''}/download/mac/script">${zh ? '用安装脚本安装或更新' : 'Install or update with the script'}</a>
       <p class="mac-unavailable">${zh ? '暂时无法下载 Mac 应用。请稍后再试，或' : 'The Mac app is unavailable. Try again later or '}<a href="${t.path}?source=armory#start">${zh ? '先用英雄榜' : 'start with the Armory'}</a>${zh ? '。' : '.'}</p>`
@@ -639,7 +646,7 @@ function downloadPage(t, os, tag) {
   <header>
     <h1>${title}</h1>
     <p class="guide-why">${download.why}</p>
-    ${windows ? `<a class="download-retry" href="/download/windows" download>${download.retry}</a>` : ''}
+    ${windows ? `<a class="download-retry desk-only" href="/download/windows" download>${download.retry}</a><p class="phone-note">${download.phone}</p>` : ''}
   </header>
   <div class="download-instructions">
     ${windows ? `<p>${download.open}</p>` : mac}
@@ -690,9 +697,9 @@ export function home(t, source = 'addon', app = false) {
   const {voice} = t
   const [armorySummary, armoryLines] = t.armory
   const journey = [
-    {href: guidePath + '#install', image: 'download', icon: 'inv_scroll_03'},
+    {href: guidePath + '#install', scene: `<span class="scene scene-login" aria-hidden="true">${setupWindow(lang)}</span>`, icon: 'inv_scroll_03'},
     {href: guidePath + '#guide-login', scene: `<span class="scene scene-login" aria-hidden="true">${saveScene(lang)}</span>`, icon: 'inv_misc_note_01'},
-    {href: guidePath + '#app-chatgpt', image: 'chatgpt', icon: 'inv_misc_key_03'},
+    {href: guidePath + '#app-chatgpt', scene: `<span class="scene scene-chatgpt"><img src="${pictureSrc('chatgpt', lang)}" width="1024" height="512" alt="" loading="lazy"></span>`, icon: 'inv_misc_key_03'},
     {href: guidePath + '#guide-ask', icon: 'ability_marksmanship'},
   ]
   const body = `<main>
@@ -706,8 +713,8 @@ export function home(t, source = 'addon', app = false) {
 </div></section>
 
 <ol class="wrap journey">
-  ${journey.map(({href, image, scene, icon}, i) => `<li><a href="${href}">
-    ${image ? setupScene(image, lang, macGlyph, app) : scene
+  ${journey.map(({href, scene, icon}, i) => `<li><a href="${href}">
+    ${scene
       ?? `<span class="scene scene-ask"><span class="question">${auctionQuestion[lang]}</span><span class="linked">✓ ForeverLink</span></span>`}
     <span class="objective">${tile(icon)}<span>${t.journey[i]}</span></span>
   </a></li>`).join('')}
@@ -767,7 +774,7 @@ function guide(t, otherPath, os, app) {
   const prefix = lang === 'en' ? '' : '/zh'
   const addon = {
     app, downloads: {windows: prefix + DOWNLOAD_START.windows, mac: prefix + DOWNLOAD_START.mac},
-    versions: versions(lang === 'zh'), glyphs: {windows: windowsGlyph, mac: macGlyph}, labels: t.download, releases: REPO + '/releases/latest',
+    versions: versions(lang === 'zh'), labels: t.download, releases: REPO + '/releases/latest',
     sites: addonSites.map(([id, name]) => ({id, name, href: ADDON[id]})),
   }
   const body = guideBody(t, {ids: setupIds[lang], mcpUrl: MCP_URL, appHref, logos: LOGOS, feedback: feedback[lang], os, addon, tile})
@@ -843,13 +850,13 @@ ${t.data.addons.map(([, name, , adds]) => `- With ${name} installed too: ${adds}
 
 ## Setup
 
-1. On the computer where you play, download and open ForeverLinkSetup.exe from ${SITE}/download/windows/start or follow the Mac installation instructions at ${SITE}/download/mac/start. Click Agree and install, then Open ForeverLink when it says “ForeverLink is ready”.
-2. Log in to the game (quit and reopen it first if it was open during setup) and click “App installed: save character” in the ForeverLink guide, or type /reload in chat.
+1. On the computer where you play, download and open ForeverLinkSetup.exe from ${SITE}/download/windows/start or follow the Mac installation instructions at ${SITE}/download/mac/start. Click Agree and install and wait for “ForeverLink is ready”.
+2. Log in to the game (quit and reopen it first if it was open during setup) and click “App installed: read my character” in the ForeverLink guide, or type /reload in chat. Then click Open ForeverLink.
 3. In ChatGPT, open ForeverLink in the plugin directory (${CHATGPT_LISTING}) and click Connect. In Claude, you can upload the plugin from ${SITE}/download/plugin. Other compatible AI apps can add the same server with OAuth.
-4. On the ForeverLink consent page, click Approve on this computer. Check your character on the local page and click Allow and connect. You return to your AI app automatically.
+4. Two pages open in turn. On the first, click Approve on this computer. On the second, check your character and WoW account and click Allow and connect. You return to your AI app automatically.
 5. Start a new chat, type @ and pick ForeverLink in ChatGPT, then ask about your character.
 
-If approval doesn’t work or your AI is on another device, open the ForeverLink desktop shortcut (formerly ForeverLink Pairing) on the computer where you play. Get a pairing code there, then go back to the consent page and paste it. Click Continue, check your character, then click Allow read access. Type /flk guide in WoW chat to open the in-game guide.
+If approval doesn’t work or your AI is on another device, open the ForeverLink desktop shortcut (formerly ForeverLink Pairing) on the computer where you play. Get a pairing code there, then go back to the ForeverLink page in the browser and paste it. Click Continue, check your character, then click Allow read access. Type /flk guide in WoW chat to open the in-game guide.
 
 ## Connect an assistant
 
