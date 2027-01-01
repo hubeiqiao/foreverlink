@@ -48,8 +48,8 @@ $sdk = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\sign
   Sort-Object { [version]$_.Directory.Parent.Name } | Select-Object -Last 1 -ExpandProperty FullName
 $certificate = New-SelfSignedCertificate -Type Custom -Subject 'CN=PLACEHOLDER' -KeyUsage DigitalSignature -CertStoreLocation Cert:\CurrentUser\My `
   -FriendlyName 'ForeverLink runner test' -NotAfter (Get-Date).AddDays(1) -TextExtension '2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}'
-Export-Certificate $certificate "$work\test.cer" | Out-Null
-Import-Certificate "$work\test.cer" -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null
+Export-Certificate -Cert $certificate -FilePath "$work\test.cer" | Out-Null
+Import-Certificate -FilePath "$work\test.cer" -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null
 foreach ($package in 'dist\ForeverLink.msix', 'dist\ForeverLink-next.msix') {
   & $sdk sign /fd SHA256 /sha1 $certificate.Thumbprint $package
   if ($LASTEXITCODE) { throw "signtool failed for $package" }
@@ -91,7 +91,8 @@ Check 'installed' $app "$($app.PackageFullName), signature $($app.SignatureKind)
 $id, $data = "$($app.PackageFamilyName)!App", "$env:LOCALAPPDATA\Packages\$($app.PackageFamilyName)\LocalState\ForeverLink"
 $state = "HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData\$($app.PackageFamilyName)\ForeverLinkStartup"
 function Start-App([string]$arguments, [int]$seconds = 120) {
-  $process = Get-Process -Id ([Packaged]::Start($id, $arguments))
+  $started = [Packaged]::Start($id, $arguments)
+  try { $process = Get-Process -Id $started } catch { return 'ended before it could be read' }
   $null = $process.Handle
   if (!$process.WaitForExit($seconds * 1000)) { return 'still running' }
   return $process.ExitCode
