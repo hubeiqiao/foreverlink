@@ -14,24 +14,28 @@ function Say([string]$text) {
   if ($env:GITHUB_STEP_SUMMARY) { "- $text" | Add-Content -Encoding utf8 $env:GITHUB_STEP_SUMMARY }
 }
 
-if ((Get-Service WinDefend).Status -ne 'Running') { Start-Service WinDefend }
-for ($try = 1; ; $try++) {
-  try {
-    $old = Get-MpPreference
-    foreach ($kind in 'ExclusionPath', 'ExclusionProcess', 'ExclusionExtension') {
-      if ($old.$kind) { $set = @{ $kind = $old.$kind }; Remove-MpPreference @set }
-    }
-    # Cloud lookups on, as on a player's computer. Never submit samples.
-    Set-MpPreference -DisableRealtimeMonitoring $false -DisableBehaviorMonitoring $false -DisableIOAVProtection $false `
-      -DisableScriptScanning $false -DisableBlockAtFirstSeen $false -MAPSReporting Advanced -SubmitSamplesConsent NeverSend
-    break
-  } catch { if ($try -ge 6) { throw }; Write-Host "Defender is not ready yet: $_"; Start-Sleep 10 }
+# The service restarts while it updates itself, and its commands fail until it is back.
+function Retry([scriptblock]$action, [int]$times = 18) {
+  for ($try = 1; ; $try++) {
+    try { return & $action } catch { if ($try -ge $times) { throw }; Write-Host "Defender is not ready yet: $_"; Start-Sleep 10 }
+  }
 }
-Update-MpSignature -ErrorAction Continue
-for ($try = 1; $try -le 12; $try++) {
-  $status = Get-MpComputerStatus
-  if ($status.RealTimeProtectionEnabled -and $status.BehaviorMonitorEnabled) { break }
-  Start-Sleep 5
+Retry { if ((Get-Service WinDefend).Status -ne 'Running') { Start-Service WinDefend -ErrorAction Stop } }
+try { Update-MpSignature -ErrorAction Stop } catch { Write-Host "Update: $_" }
+Start-Sleep 20
+Retry {
+  $old = Get-MpPreference -ErrorAction Stop
+  foreach ($kind in 'ExclusionPath', 'ExclusionProcess', 'ExclusionExtension') {
+    if ($old.$kind) { $set = @{ $kind = $old.$kind }; Remove-MpPreference @set -ErrorAction Stop }
+  }
+  # Cloud lookups on, as on a player's computer. Never submit samples.
+  Set-MpPreference -DisableRealtimeMonitoring $false -DisableBehaviorMonitoring $false -DisableIOAVProtection $false `
+    -DisableScriptScanning $false -DisableBlockAtFirstSeen $false -MAPSReporting Advanced -SubmitSamplesConsent NeverSend -ErrorAction Stop
+}
+$status = Retry {
+  $now = Get-MpComputerStatus -ErrorAction Stop
+  if (!$now.RealTimeProtectionEnabled -or !$now.BehaviorMonitorEnabled) { throw 'protection is still off' }
+  $now
 }
 $prefs = Get-MpPreference
 Say "$Name`: real-time $($status.RealTimeProtectionEnabled), behaviour $($status.BehaviorMonitorEnabled), engine $($status.AMEngineVersion), definitions $($status.AntivirusSignatureVersion), cloud $($prefs.MAPSReporting), exclusions '$($prefs.ExclusionPath -join ',')'"
@@ -46,7 +50,7 @@ for ($try = 1; $try -le 18 -and !$works; $try++) {
   Start-Sleep 9
   $works = !(Test-Path $test) -or [bool](Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Windows Defender/Operational'; Id = 1116 } -ErrorAction SilentlyContinue)
 }
-$status = Get-MpComputerStatus
+$status = Retry { Get-MpComputerStatus -ErrorAction Stop }
 Say "$Name`: test file stopped $works after $($try - 1) tries, mode $($status.AMRunningMode), on-access $($status.OnAccessProtectionEnabled)"
 if (!$works) {
   $status | Out-Host; Get-MpPreference | Out-Host; fltmc.exe filters | Out-Host
