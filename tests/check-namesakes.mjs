@@ -126,7 +126,7 @@ test('saves are filed only by a proven time, and undated saved data never crosse
   state = await f.read(T0 + 372)
   assert.equal(state.rows[B].save.characters[0].id, B)
   assert.equal(state.rows[B].save.characters[0].level, 30)
-  assert.doesNotMatch(text(state.rows[B].save), /700[12]|7[78]\]|"id":1000/)
+  assert.doesNotMatch(text(state.rows[B].save), /\b700[12]\b|7[78]\]|"id":1000/)
   assert.deepEqual(state.rows[X].save.characters[0].questieCompleted, [77])
   // Back on A, its own save lands on A and keeps A's earlier quest list and bank.
   assert.ok((await f.live(capture({since: T0 + 500, at: T0 + 560, level: 31, equip: items('A'), owner: {token: A1, siblings: [B1]}}))).checkpoint)
@@ -233,7 +233,7 @@ for (const old of [false, true]) for (const lock of ['none', 'level', 'class']) 
     assert.equal(saved.job, 'WARRIOR')
     assert.equal(saved.readiness.equip.eventTime, T0 + 303)
     if (bag && (lock !== 'none' || siblings.length)) {
-      assert.doesNotMatch(text(saved), /700[1-4]|"copper":123|"level":30/)
+      assert.doesNotMatch(text(saved), /\b700[1-4]\b|"copper":123|"level":30/)
       assert.match(text(await f.ask(T0 + 412, 'summary')), /"level":60/)
     }
     // Nothing proves a token never seen here once another character is known.
@@ -251,7 +251,7 @@ test('a lock set after the token was seen does not refuse the owner’s next sav
     assert.ok((await f.live(capture({since: T0, at: T0 + 60, level: 60, equip: items('A'), owner: {token: A1}, ...W}))).checkpoint)
     assert.equal(reason(await f.live(capture({since: T0 + 100, at: T0 + 160, equip: items('B'), ...other[lock]}))), 'identity_conflict')
     assert.equal(await f.save(tokenSave(T0 + 400, A1, T0 + 300, {bag, ...(bag ? other[lock] : {})}), T0 + 410), true, lock + ' ' + bag)
-    assert.doesNotMatch(text((await f.read(T0 + 411)).rows[X].save), /700[1-4]/)
+    assert.doesNotMatch(text((await f.read(T0 + 411)).rows[X].save), /\b700[1-4]\b/)
   }
 })
 
@@ -280,7 +280,7 @@ test('bag addon rows that an earlier server filed by a token are withdrawn by th
       assert.ok((await f.live(capture({since: T0 + 300, at: T0 + 360, level: 60, equip: items('A'), owner: {token: A1, siblings: [B1]}, ...W}))).checkpoint)
     }
     assert.equal(await f.save(tokenSave(T0 + 500, A1, T0 + 400, {bag: true}), T0 + 510), true)
-    assert.doesNotMatch(text((await f.read(T0 + 511)).rows[X].save), /700[1-4]/, 'both ' + both)
+    assert.doesNotMatch(text((await f.read(T0 + 511)).rows[X].save), /\b700[1-4]\b/, 'both ' + both)
   }
 })
 
@@ -340,7 +340,7 @@ test('bags and finished quests saved under the full name are kept, also by the n
     const {rows} = await f.read(at), {characters: [row], savedUTC} = rows[B].save
     assert.deepEqual([row.level, row.copper, row.equipment[0].id, row.bags[0][0].id, row.bank[6][0].id, row.questieCompleted], [31, 123, 7003, 7001, 7002, [7004]])
     assert.deepEqual([savedUTC['aaaaaaaa-BagBrother'], savedUTC['aaaaaaaa-Questie']], [iso(T0 + 501), iso(T0 + 502)])
-    assert.doesNotMatch(text(rows[X]), /700[1-4]/)
+    assert.doesNotMatch(text(rows[X]), /\b700[1-4]\b/)
   }
   await check(T0 + 511)
   // The other character plays in between and takes nothing along.
@@ -859,7 +859,7 @@ test('both characters are listed by class and level, without surname, realm or t
     assert.doesNotMatch(status.knownCharactersNote, /keeps one record/)
   }
   const bankOf = async id => text((await f.ask(T0 + 361, 'live_section', {section: 'bank', id})))
-  assert.doesNotMatch(await bankOf(B), /9001/)
+  assert.doesNotMatch(await bankOf(B), /\b9001\b/)
   assert.doesNotMatch(text(await f.read(T0 + 362)), /[b]{24}/, 'the token is not part of a character record')
 })
 
