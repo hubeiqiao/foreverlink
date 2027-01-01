@@ -7,12 +7,12 @@ out="$root/companion/icons"
 mkdir -p "$out"
 for source in "$masters"/*.png; do
     name=$(basename "$source" .png)
-    # At 200% the portrait needs 228 pixels and the largest navigation tile needs 124.
+    # The home page is shown up to 1.6 times larger on a big screen, and screens at 200% double that.
     case "$name" in
-        class-guide) size=112 ;;
-        class-*) size=256 ;;
-        character|gear|quests|professions|gold|combat) size=144 ;;
-        *) size=112 ;;
+        class-guide) size=176 ;;
+        class-*) size=360 ;;
+        character|gear|quests|professions|gold|combat) size=208 ;;
+        *) size=176 ;;
     esac
     magick "$source" -strip -filter Lanczos -resize "${size}x${size}" \
         -define webp:method=6 -quality 92 "$out/$name.webp"

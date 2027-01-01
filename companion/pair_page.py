@@ -54,7 +54,6 @@ from sync import UPLOAD_ERRORS, cloud_target, refresh
 HOST = '127.0.0.1'
 PORT = 47615
 PORT_BUSY = 2
-HOME_SIZE = '%d,%d' % home_page.WINDOW
 SHORTCUT = 'ForeverLink'
 COOKIE = 'ForeverLinkLocal'
 CONNECT_COOKIE = 'ForeverLinkConnect'
@@ -1419,9 +1418,10 @@ def edge():
     return None
 
 
-def open_window(url, size=HOME_SIZE):
+def open_window(url, size=None):
     """Show a local page in a window of its own on Windows, or in the browser."""
     if sys.platform == 'win32' and (program := edge()):
+        size = size or '%d,%d' % home_page.window_size(*processes.work_area())
         try:
             processes.launch_window([program, '--app=' + url, '--window-size=' + size], stdin=subprocess.DEVNULL)
             return True

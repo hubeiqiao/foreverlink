@@ -1804,7 +1804,7 @@ class AppWindowTests(Settings):
     """On Windows the local page gets a window of its own. Everything else stays with the default browser."""
     url = 'http://127.0.0.1:1/?ticket=synthetic'
 
-    def open_page(self, platform='win32', edge=True, error=None, **options):
+    def open_page(self, platform='win32', edge=True, error=None, area=(1280, 752), **options):
         program = self.root / 'msedge.exe'
         program.touch()
         registry = SimpleNamespace(HKEY_CURRENT_USER=1, HKEY_LOCAL_MACHINE=2)
@@ -1817,6 +1817,7 @@ class AppWindowTests(Settings):
         registry.QueryValue = query
         with patch.dict('sys.modules', winreg=registry), patch.object(pair_page.sys, 'platform', platform), \
                 patch.object(pair_page, 'launch_url', return_value=self.url), \
+                patch.object(pair_page.processes, 'work_area', return_value=area), \
                 patch.object(pair_page.subprocess, 'Popen', side_effect=error) as start, \
                 patch.object(pair_page.webbrowser, 'open', return_value=True) as browser:
             self.assertEqual(pair_page.open_page(self.settings, serve=False, **options), 0)
@@ -1824,8 +1825,13 @@ class AppWindowTests(Settings):
 
     def test_windows_shows_the_page_in_its_own_window(self):
         started, browser = self.open_page()
-        self.assertEqual(started, [[str(self.root / 'msedge.exe'), '--app=' + self.url, '--window-size=' + pair_page.HOME_SIZE]])
+        self.assertEqual(started, [[str(self.root / 'msedge.exe'), '--app=' + self.url, '--window-size=1176,752']])
         self.assertEqual(browser, [])
+
+    def test_a_larger_screen_gets_a_larger_window(self):
+        for area, size in {(1024, 728): '1024,728', (1366, 720): '1176,720', (1536, 824): '1179,802', (1920, 1032): '1472,989',
+                           (2560, 1392): '1872,1244', (3840, 2112): '1872,1244'}.items():
+            self.assertEqual(self.open_page(area=area)[0][0][-1], '--window-size=' + size, area)
 
     def test_the_browser_takes_over_without_edge(self):
         self.assertEqual(self.open_page(edge=False), ([], [self.url]))

@@ -23,6 +23,12 @@ static NSString *const Opened = @"local.foreverlink.home-opened";
 - (BOOL)local:(NSURL *)url {
     return [url.scheme isEqualToString:@"http"] && [url.host isEqualToString:@"127.0.0.1"];
 }
+// The home page shows itself larger in a larger window. companion/home_page.py does the same on Windows.
+- (NSSize)homeSize {
+    NSSize room = (self.window.screen ?: NSScreen.mainScreen).visibleFrame.size;
+    CGFloat scale = MAX(1, MIN(MIN(room.width * .85 / 1160, room.height * .9 / 740), 1.6));
+    return NSMakeSize(round(1160 * scale), round(740 * scale));
+}
 - (void)fit:(NSSize)size {
     NSRect screen = (self.window.screen ?: NSScreen.mainScreen).visibleFrame, frame = self.window.frame;
     size = NSMakeSize(MIN(size.width, screen.size.width - 40), MIN(size.height, screen.size.height - 20));
@@ -39,7 +45,7 @@ static NSString *const Opened = @"local.foreverlink.home-opened";
     settings.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
     [settings.userContentController addScriptMessageHandler:self name:@"foreverlink"];
     NSRect screen = NSScreen.mainScreen.visibleFrame;
-    NSSize size = [self home] ? NSMakeSize(1160, 740) : NSMakeSize(780, 780);
+    NSSize size = [self home] ? [self homeSize] : NSMakeSize(780, 780);
     size = NSMakeSize(MIN(size.width, screen.size.width - 40), MIN(size.height, screen.size.height - 20));
     self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, size.width, size.height)
         styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable |
@@ -83,7 +89,7 @@ static NSString *const Opened = @"local.foreverlink.home-opened";
         // A window opened for setup grows when it moves on to the home page.
         if (action.targetFrame.isMainFrame && ![url.port isEqual:self.start.port]) {
             self.start = url;
-            [self fit:NSMakeSize(1160, 740)];
+            [self fit:[self homeSize]];
             [self announce];
         }
         decide(WKNavigationActionPolicyAllow);

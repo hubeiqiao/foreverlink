@@ -880,7 +880,7 @@ def render(facts, zh, nonce, csrf, expires, error=False):
         'offline': t('Can’t reach ForeverLink Cloud', '暂时无法连接云端'),
         'stopped': t('Sync has stopped', '同步已停止'),
         'no_ai': t('Connect your AI and start asking', '连上 AI，就可以开始问了'),
-        'no_character': steps[step][0],
+        'no_character': t('Log in to read your character', '登录游戏，读取角色') if step == 'save' else steps[step][0],
         'helper_update': t('ForeverLink has a new version', 'ForeverLink 有新版本'),
         'addon_update': t('Your addon has an update', 'ForeverLink 插件有新版本'),
         'closed': t('Game closed', '游戏已关闭'),
@@ -902,8 +902,6 @@ def render(facts, zh, nonce, csrf, expires, error=False):
     elif code == 'unknown':
         action = f'<a class="red" href="/?refresh">{t("Refresh", "刷新")}</a>'
     # A new player has not seen yet what this app is for.
-    intro = '<p>' + t('ForeverLink passes your character’s data to ChatGPT, so its answers fit your gear, bags and quests.',
-                      'ForeverLink 把你的角色数据传给 ChatGPT，它就能按你的装备、背包和任务来回答。') + '</p>' if code in ('no_ai', 'no_character') else ''
     portraits, buttons = [], []
     for index, row in enumerate(characters):
         key = str(row.get('job') or '').upper().replace(' ', '')
@@ -1051,21 +1049,31 @@ placeholder="{t('What went wrong, or what would you like?', '遇到了什么问�
         window = OUTSIDE + f"""
 outside(url => fetch('/open', {{ method: 'POST', body: new URLSearchParams({{ csrf: '{csrf}', url }}) }}))
 // The setup window is narrower and moves on to this page.
-if (standalone && outerWidth < {WINDOW[0]} && !sessionStorage.sized) {{
-  const width = Math.min({WINDOW[0]}, screen.availWidth), height = Math.min(Math.max({WINDOW[1]}, outerHeight), screen.availHeight)
+const grow = Math.max(1, Math.min(screen.availWidth * .85 / {PAGE[0]}, screen.availHeight * .9 / {PAGE[1]}, 1.6))
+const width = Math.min(Math.round({PAGE[0]} * grow) + {FRAME[0]}, screen.availWidth)
+const height = Math.min(Math.round({PAGE[1]} * grow) + {FRAME[1]}, screen.availHeight)
+if (standalone && outerWidth < width - 40 && !sessionStorage.sized) {{
   moveTo(screen.availLeft + (screen.availWidth - width) / 2, screen.availTop + (screen.availHeight - height) / 2)
   resizeTo(width, height)
   sessionStorage.sized = 1
 }}"""
+    # One line says what to do next. The label only explains a sync state.
+    here = '' if code in ('no_ai', 'no_character') else f'<span class="from">{t("This computer", "这台电脑")}</span>'
     return f"""<!doctype html><html lang="{lang}"><head><meta name="google" content="notranslate">
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="img-src 'self' data:">
-<title>ForeverLink</title>{APP_ICON}<style nonce="{nonce}">{css}</style></head><body>
+<title>ForeverLink</title>{APP_ICON}<style nonce="{nonce}">{css}</style><script nonce="{nonce}">
+function fitPage() {{
+  const scale = Math.max(1, Math.min(innerWidth / {PAGE[0]}, innerHeight / {PAGE[1]}, 1.75))
+  document.documentElement.style.setProperty('--zoom', scale.toFixed(3))
+}}
+fitPage()
+</script></head><body>
 <main id="home" data-status="{code}">{error_html}<div class="f"><div class="plate">ForeverLink</div>
 <div class="{' '.join(stage)}">{''.join(portraits)}
 <div class="beam"><svg viewBox="0 0 500 160" preserveAspectRatio="none" aria-hidden="true">{beam}</svg>
 <span class="pc"><svg viewBox="0 0 156 132" aria-hidden="true"><defs><linearGradient id="bz" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#f3cf86"/><stop offset=".45" stop-color="#8a6230"/><stop offset=".6" stop-color="#4a3113"/><stop offset="1" stop-color="#c99a50"/></linearGradient><radialGradient id="sc"><stop stop-color="#17444a"/><stop offset="1" stop-color="#050d10"/></radialGradient></defs><path d="M62 100h32l6 20H56zM40 118h76l8 12H32z" fill="url(#bz)" stroke="#0a0603" stroke-width="2.500"/><rect x="3" y="3" width="150" height="98" rx="8" fill="url(#bz)" stroke="#0a0603" stroke-width="3"/><rect x="13" y="12" width="130" height="80" rx="4" fill="url(#sc)" stroke="#0a0603" stroke-width="2.500"/><path d="M8 3l5 5-5 5-5-5zM148 3l5 5-5 5-5-5z" fill="#48cfc4" stroke="#f3d08a"/></svg>{chain}</span></div>{gate}
-<div class="say"><span class="from">{t('This computer', '这台电脑')}</span><h1 role="status">{title}</h1>{'<p class="when"></p>' if code == 'closed' and characters else ''}{intro}{action}</div>
+<div class="say">{here}<h1 role="status">{title}</h1>{'<p class="when"></p>' if code == 'closed' and characters else ''}{action}</div>
 {roster}</div><div class="barx{'' if characters else ' off'}">{bar}</div></div>
 <nav class="tabs"><a class="on" href="/?refresh" aria-current="page" title="{refresh}">{t('Home', '主页')}</a>
 {opener('addons', t('Addons', '插件'), 'tab')}{opener('help', t('Help', '帮助'), 'tab')}{'' if facts.get('deleted') else language_menu(zh)}</nav>
@@ -1073,7 +1081,16 @@ if (standalone && outerWidth < {WINDOW[0]} && !sessionStorage.sized) {{
 <script nonce="{nonce}">{SCRIPT}{window}</script></body></html>"""
 
 
-WINDOW = 1176, 800  # Fits #home with its padding, plus the frame that Windows draws around it.
+PAGE = 1160, 740  # Fits #home with its padding. A larger window shows the same page larger.
+FRAME = 16, 60  # What Windows draws around it.
+
+
+def window_size(width, height):
+    """The window for a screen with this much free room. installer/window-macos.m and the script below do the same."""
+    scale = max(1, min(width * .85 / PAGE[0], height * .9 / PAGE[1], 1.6))
+    return tuple(min(round(page * scale) + frame, room) for page, frame, room in zip(PAGE, FRAME, (width, height)))
+
+
 
 # Edge shows the app's window on Windows, but the player is signed in to AI apps in the default browser.
 # A browser tab never matches, and if the app does not answer, the link opens as usual.
@@ -1124,6 +1141,7 @@ function drawLines() {
   const start = box.right - stage.left + 3, end = pc.left - stage.left - 5
   const mid = (start + end) / 2, y = pc.top - stage.top + pc.height * .36
   fan.replaceChildren()
+  fan.setAttribute('viewBox', '0 0 ' + stage.width + ' ' + stage.height)
   for (const button of roster.children) {
     const rect = button.getBoundingClientRect()
     const center = rect.top + rect.height / 2
@@ -1163,7 +1181,7 @@ if (roster) {
   })
   new ResizeObserver(drawLines).observe(roster)
 }
-addEventListener('resize', () => { positionBeams(); drawLines() })
+addEventListener('resize', () => { fitPage(); positionBeams(); drawLines() })
 choose(0)
 positionBeams()
 // Observe the frame because the image is hidden until it has decoded.
@@ -1254,13 +1272,13 @@ THEME = r"""
 :root{color-scheme:dark;--gold:#ffd24a;--ink:#f7ead0;--soft:#cdb98f;--teal:#5fe6d8;--kai:Kai,"Kaiti SC",STKaiti,KaiTi,"KaiTi_GB2312","Songti SC",SimSun;--h:Cinzel,var(--kai),serif;font:1.06rem/1.25 "Palatino Linotype",Palatino,"Book Antiqua",var(--kai),Georgia,serif;
 --stone:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='300'%3E%3Cfilter id='n' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.12 .16' numOctaves='4' seed='8' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .55 0 0 0 0 .45 0 0 0 0 .33 .3 .16 0 0 -.12'/%3E%3C/filter%3E%3Crect width='300' height='300' filter='url(%23n)'/%3E%3C/svg%3E");
 --frame:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cg fill='none'%3E%3Crect x='7' y='7' width='106' height='106' stroke='%23080502' stroke-width='14'/%3E%3Crect x='7' y='7' width='106' height='106' stroke='%235b3f1c' stroke-width='10'/%3E%3Crect x='5' y='5' width='110' height='110' stroke='%23c1924a' stroke-width='2.500'/%3E%3Crect x='8.500' y='8.500' width='103' height='103' stroke='%238a6230' stroke-width='2'/%3E%3Crect x='11.500' y='11.500' width='97' height='97' stroke='%23e8bf72' stroke-width='1.200'/%3E%3C/g%3E%3Cg id='c' stroke='%23080502' stroke-width='1.500'%3E%3Cpath d='M1 1h31l-6 9-9 3-4 4-3 9-9 6z' fill='%23a0733a'/%3E%3Cpath d='M119 1H88l6 9 9 3 4 4 3 9 9 6z' fill='%23a0733a'/%3E%3Cpath d='M1 119h31l-6-9-9-3-4-4-3-9-9-6z' fill='%2374502a'/%3E%3Cpath d='M119 119H88l6-9 9-3 4-4 3-9 9-6z' fill='%2374502a'/%3E%3C/g%3E%3Cg fill='%2348cfc4' stroke='%23f3d08a' stroke-width='1.500'%3E%3Cpath d='M10 4l6 6-6 6-6-6zM110 4l6 6-6 6-6-6zM10 104l6 6-6 6-6-6zM110 104l6 6-6 6-6-6z'/%3E%3C/g%3E%3C/svg%3E")}
-*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;min-height:100vh;color:var(--ink);background:radial-gradient(ellipse at 50% 30%,rgba(10,30,36,.3),#040303 78%),var(--stone),#120d08}
+*{box-sizing:border-box}[hidden]{display:none!important}body{zoom:var(--zoom,1);margin:0;min-height:calc(100vh/var(--zoom,1));color:var(--ink);background:radial-gradient(ellipse at 50% 30%,rgba(10,30,36,.3),#040303 78%),var(--stone),#120d08}
 button,textarea,select{font:inherit;color:inherit}button{cursor:pointer;border:0;background:none;padding:0}a{color:inherit;text-decoration:none}
 :focus-visible{outline:2px solid #fff3c4;outline-offset:3px}
 """
 CSS = THEME + r"""/* bronze window */
 .f{position:relative;border:18px solid transparent;border-image:var(--frame) 36/27px;background:var(--stone) padding-box,linear-gradient(#33261a,#1a120b) padding-box;filter:drop-shadow(0 22px 40px #000)}
-#home{max-width:69rem;min-height:100vh;margin:0 auto;padding:34px 16px 24px;display:flex;flex-direction:column;justify-content:center}
+#home{max-width:69rem;min-height:calc(100vh/var(--zoom,1));margin:0 auto;padding:34px 16px 24px;display:flex;flex-direction:column;justify-content:center}
 .plate{position:absolute;z-index:3;left:50%;top:-38px;transform:translateX(-50%);min-width:300px;height:46px;padding:0 44px;display:grid;place-items:center;font:700 1.3rem/1 var(--h);color:var(--gold);text-shadow:0 2px 2px #000;white-space:nowrap;background:linear-gradient(#6d4c22,#352210 55%,#4b3216);clip-path:polygon(22px 0,calc(100% - 22px) 0,100% 50%,calc(100% - 22px) 100%,22px 100%,0 50%)}
 .plate:before{content:"";position:absolute;inset:3px;z-index:-1;background:linear-gradient(#2c1d0f,#120b06);clip-path:inherit}
 /* portal stage */
@@ -1299,8 +1317,8 @@ CSS = THEME + r"""/* bronze window */
 .g{stroke:#37dccc;stroke-width:18;opacity:.32;filter:blur(7px)}
 .k{stroke:#7ff5ea;stroke-width:4}
 .r{stroke:#fff;stroke-width:6;stroke-dasharray:30 470;animation:r 2.6s linear infinite;filter:drop-shadow(0 0 5px #fff)}@keyframes r{from{stroke-dashoffset:500}to{stroke-dashoffset:0}}
-.say{position:absolute;z-index:2;left:34%;width:28%;top:232px;display:grid;justify-items:center;gap:4px;text-align:center}
-.say .red{margin-top:16px}
+.say{position:absolute;z-index:2;left:26%;width:44%;top:210px;display:grid;justify-items:center;gap:4px;text-align:center}
+.say .red{margin-top:12px}
 .say p{margin:4px 0 0;font-size:1rem;line-height:1.4;color:#e6dcc4;text-shadow:0 1px 3px #000,0 0 10px #000;text-wrap:balance}
 .say h1{margin:0;font:800 1.6rem/1.15 var(--h);color:#fff1c9;text-shadow:0 2px 3px #000,0 0 16px #000;text-wrap:balance}
 .pc{position:absolute;left:43.500%;top:50%;width:156px;margin:-66px -78px;filter:drop-shadow(0 10px 14px #000)}
@@ -1340,7 +1358,7 @@ CSS = THEME + r"""/* bronze window */
 .tabs .on{color:#fff;background:linear-gradient(#33230f,#6b4a20);height:47px}
 .tabs .lang{margin-left:auto}
 /* sheets */
-dialog{outline:0!important;color:var(--ink);width:min(47rem,calc(100vw - 20px));max-height:calc(100vh - 20px);padding:26px 22px 22px;margin:auto;overflow:visible}dialog::backdrop{background:rgba(0,0,0,.72)}dialog .body{max-height:calc(100vh - 130px);overflow:auto;padding:4px}
+dialog{outline:0!important;color:var(--ink);width:min(47rem,calc(calc(100vw/var(--zoom,1)) - 20px));max-height:calc(calc(100vh/var(--zoom,1)) - 20px);padding:26px 22px 22px;margin:auto;overflow:visible}dialog::backdrop{background:rgba(0,0,0,.72)}dialog .body{max-height:calc(calc(100vh/var(--zoom,1)) - 130px);overflow:auto;padding:4px}
 .x{position:absolute;z-index:4;right:-12px;top:-12px;width:42px;height:42px;padding:0;min-height:0;font:900 1.1rem/1 Georgia,serif}
 .gridx{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .row{display:flex;align-items:center;gap:14px;padding:11px 13px;text-align:left;background:linear-gradient(rgba(0,0,0,.52),rgba(0,0,0,.34));box-shadow:inset 0 0 0 1px rgba(210,165,90,.4),inset 0 2px 8px #000;border-radius:6px;min-height:78px}
@@ -1450,8 +1468,8 @@ h1,h2,b,small,.row,.acts,.links,.nm,.who>span,details{overflow-wrap:anywhere;min
 .row .red{flex:none}
 .row>.art{flex:none}
 .ais .row b{font-size:1rem}
-dialog.f{max-height:calc(100dvh - 52px);margin:auto;top:14px}
-dialog .body{max-height:calc(100dvh - 145px);overscroll-behavior:contain;padding:7px;overflow-wrap:anywhere}
+dialog.f{max-height:calc(calc(100dvh/var(--zoom,1)) - 52px);margin:auto;top:14px}
+dialog .body{max-height:calc(calc(100dvh/var(--zoom,1)) - 145px);overscroll-behavior:contain;padding:7px;overflow-wrap:anywhere}
 dialog .plate{max-width:calc(100% - 42px);min-width:min(280px,80%);height:auto;min-height:46px;white-space:normal;text-align:center;line-height:1.2;width:max-content;padding:7px 28px}
 dialog .x{min-height:0}
 dialog p:first-child{margin-top:0}
@@ -1482,7 +1500,7 @@ dialog form{margin:18px 6px 8px}
 .selection{color:var(--soft)}
 #expired+script{display:none}
 main:not(#home){padding:2rem}
-.over{min-height:100vh;display:grid;place-content:center}.over .f{width:min(30rem,90vw);min-height:170px;display:grid;place-content:center;justify-items:center;padding:26px}.over .plate{margin:0}.over p{margin:0;font-size:1.25rem;text-align:center}
+.over{min-height:calc(100vh/var(--zoom,1));display:grid;place-content:center}.over .f{width:min(30rem,90vw);min-height:170px;display:grid;place-content:center;justify-items:center;padding:26px}.over .plate{margin:0}.over p{margin:0;font-size:1.25rem;text-align:center}
 @media(min-width:821px) and (max-width:1080px){
  .roster{width:27%;left:1.7%}.roster button{gap:10px}.roster small{font-size:.82rem}
  .pc{width:130px;margin:-55px -65px}.pc i{top:42px;width:60px;height:60px;margin:-30px}

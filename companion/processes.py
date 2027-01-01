@@ -71,6 +71,18 @@ def package_family():
     return name.value if status == 0 and name.value else None
 
 
+def work_area():
+    """The main screen without the taskbar, in the units of a browser window, or a small screen when Windows does not say."""
+    try:
+        user, area = ctypes.windll.user32, wintypes.RECT()
+        scale = user.GetDpiForSystem() / 96  # 1 for a program that Windows scales itself. Its sizes are scaled already.
+        if user.SystemParametersInfoW(48, 0, ctypes.byref(area), 0) and scale > 0:  # SPI_GETWORKAREA
+            return round((area.right - area.left) / scale), round((area.bottom - area.top) / scale)
+    except (AttributeError, OSError):
+        pass
+    return 1280, 800
+
+
 def windows_sid():
     """The current account's SID from `whoami /user`, whatever the console code page or account name."""
     output = check_output([windows_utility('whoami'), '/user', '/fo', 'csv', '/nh'], stderr=subprocess.DEVNULL)
