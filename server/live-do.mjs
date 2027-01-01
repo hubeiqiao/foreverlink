@@ -1368,8 +1368,8 @@ export class LiveState extends DurableObject {
         const persist = heartbeat?.gameRunning === false || checkpoint || checkpointDue
         this.saveCapture(content, {heartbeat, updatedAt, uploadClock, generation}, persist)
         result = {checkpoint: persist, ...(history ? {history} : {}),
-          // The token names this login, also while the other character with this ID was never uploaded.
-          ...(routed?.claim ? {proven: true} : {})}
+          // The token names this login, also while a known namesake was never uploaded.
+          ...(routed?.claim && this.#family(baseId(routed.record.id))?.strict ? {proven: true} : {})}
       } else {
         this.replace('s', JSON.stringify(doc))
       }
