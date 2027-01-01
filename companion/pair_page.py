@@ -4,10 +4,11 @@ The companion serves it on 127.0.0.1 while it runs. The page only answers reques
 only accepts button presses from itself, so other websites cannot read codes or mint new ones.
 """
 from base64 import b64encode
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 import errno
+from functools import partial
 from html import escape
 import hashlib
 import json
@@ -1479,20 +1480,78 @@ def launcher_args(config, executable=None):
             '--config', str(config), '--pair-page']
 
 
+@contextmanager
+def shell_link():
+    """Windows' own shortcut object, as (link, file). Each is called by position in its documented interface."""
+    import ctypes
+    import uuid
+
+    ole = ctypes.OleDLL('ole32')
+
+    def guid(text):
+        return ctypes.create_string_buffer(uuid.UUID(text).bytes_le, 16)
+
+    def method(pointer, index, *types):
+        table = ctypes.cast(pointer, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+        function = ctypes.WINFUNCTYPE(ctypes.HRESULT, ctypes.c_void_p, *types)(table[index])
+        return lambda *args: function(pointer, *args)
+
+    def release(pointer):
+        table = ctypes.cast(pointer, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+        ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(table[2])(pointer)
+
+    try:
+        ole.CoInitializeEx(None, 2)  # COINIT_APARTMENTTHREADED, which the shell expects.
+        started = True
+    except OSError as error:
+        if error.winerror & 0xffffffff != 0x80010106:  # RPC_E_CHANGED_MODE: this thread already uses COM.
+            raise
+        started = False
+    link, file = ctypes.c_void_p(), ctypes.c_void_p()
+    try:
+        ole.CoCreateInstance(guid('00021401-0000-0000-C000-000000000046'), None, 1,  # CLSID_ShellLink, in this process
+                             guid('000214F9-0000-0000-C000-000000000046'), ctypes.byref(link))  # IShellLinkW
+        method(link, 0, ctypes.c_void_p, ctypes.c_void_p)(guid('0000010B-0000-0000-C000-000000000046'),  # IPersistFile
+                                                          ctypes.byref(file))
+        yield partial(method, link), partial(method, file)
+    finally:
+        for pointer in (file, link):
+            if pointer:
+                release(pointer)
+        if started:
+            ctypes.WinDLL('ole32').CoUninitialize()
+
+
 def windows_shortcut(path, args):
+    import ctypes
     import tempfile
 
-    # Use environment entries for literals. PowerShell only executes this fixed command.
-    command = ("$ErrorActionPreference='Stop'; $shell=New-Object -ComObject WScript.Shell; "
-               "$link=$shell.CreateShortcut($env:FLK_SHORTCUT_PATH); $link.TargetPath=$env:FLK_SHORTCUT_EXE; "
-               "$link.Arguments=$env:FLK_SHORTCUT_ARGS; $link.Save()")
-    powershell = processes.windows_utility(r'WindowsPowerShell\v1.0\powershell')
-    with tempfile.TemporaryDirectory(dir=path.parent) as staging:
+    with tempfile.TemporaryDirectory(dir=path.parent) as staging, shell_link() as (link, file):
         temp = Path(staging) / path.name
-        processes.run([powershell, '-NoProfile', '-NonInteractive', '-Command', command], check=True, timeout=15,
-                      env={**os.environ, 'FLK_SHORTCUT_PATH': str(temp), 'FLK_SHORTCUT_EXE': args[0],
-                           'FLK_SHORTCUT_ARGS': subprocess.list2cmdline(args[1:])})
+        link(20, ctypes.c_wchar_p)(args[0])  # SetPath
+        link(11, ctypes.c_wchar_p)(subprocess.list2cmdline(args[1:]))  # SetArguments
+        file(6, ctypes.c_wchar_p, ctypes.c_int)(str(temp), True)  # Save
         temp.replace(path)
+
+
+def read_windows_shortcut(path):
+    """The program and arguments of a shortcut, without looking for a program that moved."""
+    import ctypes
+
+    with shell_link() as (link, file):
+        file(5, ctypes.c_wchar_p, ctypes.c_uint32)(str(path), 0)  # Load, to read only
+        program, arguments = ctypes.create_unicode_buffer(32768), ctypes.create_unicode_buffer(32768)
+        link(3, ctypes.c_wchar_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32)(program, len(program), None, 4)  # GetPath, SLGP_RAWPATH
+        link(10, ctypes.c_wchar_p, ctypes.c_int)(arguments, len(arguments))  # GetArguments
+    return program.value, arguments.value
+
+
+def windows_shortcut_matches(path, args):
+    try:
+        program, arguments = read_windows_shortcut(path)
+    except OSError:
+        return False
+    return os.path.normcase(program) == os.path.normcase(args[0]) and arguments == subprocess.list2cmdline(args[1:])
 
 
 def create_shortcut(config, platform=sys.platform, folder=None, *, executable=None, previous_config=None):
@@ -1524,6 +1583,8 @@ def create_shortcut(config, platform=sys.platform, folder=None, *, executable=No
         if executable and previous and not target.exists() and not old.exists() and not old.is_symlink():
             # The player removed or renamed a receipted shortcut. Its target is still the stable exe.
             return True
+        if target.exists() and not old.exists() and windows_shortcut_matches(target, args):
+            return target
         windows_shortcut(target, args)
         digest = hashlib.sha256(target.read_bytes()).hexdigest()
     elif platform == 'darwin':

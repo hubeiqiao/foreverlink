@@ -314,10 +314,7 @@ def run(args):
             busy()
             return 0
         if sys.platform == 'win32' and getattr(sys, 'frozen', False) and not args.once:
-            from launch_agent import log_file, repair_windows_task
-
             threading.Thread(target=clear_old_bundles, args=(sys._MEIPASS,), daemon=True, name='old-bundles').start()
-            repair_windows_task(sys.executable, args.config, args.autostart_log or log_file('win32', Path.home()))
         register_stack_dump(stack)
         if config.cloud and not args.once:
             from pair_page import serve_in_background

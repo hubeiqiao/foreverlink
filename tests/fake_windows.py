@@ -15,7 +15,7 @@ def number(handle):
 class FakeWindows:
     def __init__(self, *, task=None):
         """task is None when it does not exist, else 'running' or 'stopped'."""
-        self.task, self.log = task, []
+        self.task, self.enabled, self.xml, self.log = task, True, None, []
         self.processes, self.handles, self.sessions = {}, {}, {}
         self.next, self.manager_status = 1000, 0
         self.on_run = self.on_end = None
@@ -79,6 +79,10 @@ class FakeWindows:
                 self.task = 'stopped'
                 if self.on_end:
                     self.on_end()
+        elif action == '/Change':
+            self.enabled = args == ('/ENABLE',)
+        elif action == '/Run' and not self.enabled:
+            status = 0x80041326
         elif action == '/Run' and self.task == 'stopped':
             self.task = 'running'
             if self.on_run:
@@ -86,10 +90,15 @@ class FakeWindows:
         elif action == '/Delete':
             self.task = None
         elif action == '/Create':
-            self.task = self.task or 'stopped'
+            self.task, self.enabled = self.task or 'stopped', True
+            self.xml = Path(args[args.index('/XML') + 1]).read_text(encoding='utf-16')
         if allowed is not None and status not in allowed:
             raise launch_agent.InstallError(f'schtasks {action} failed with exit status {status}')
-        return SimpleNamespace(returncode=status, stdout=b'<Task/>', stderr=b'')
+        xml = self.xml or '<Task/>'
+        if not self.enabled:  # Windows writes this setting into the saved task.
+            xml = xml.replace('<Task/>', '<Task><Settings/></Task>').replace('<Settings/>', '<Settings></Settings>')
+            xml = xml.replace('</Settings>', '<Enabled>false</Enabled></Settings>')
+        return SimpleNamespace(returncode=status, stdout=xml.encode('utf-16'), stderr=b'')
 
     # Restart Manager
     def RmStartSession(self, session, _flags, _key):

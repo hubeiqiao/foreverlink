@@ -7,7 +7,6 @@ import os
 from pathlib import Path
 import shutil
 import sqlite3
-import subprocess
 import tempfile
 import threading
 import time
@@ -19,7 +18,6 @@ from character_context import owner_instance_observations
 import companion
 from forever_config import Config
 from history_outbox import HistoryOutbox
-import launch_agent
 import live
 import state_files
 from wow_paths import UnsafeLink
@@ -276,56 +274,6 @@ class RestartTest(Fixture):
         stream = Mock(write=Mock(side_effect=OSError(28, 'full')), flush=Mock(side_effect=OSError(28, 'full')))
         print('synthetic', file=companion.Stamped(stream), flush=True)
         stream.write.assert_called()
-
-
-@unittest.skipUnless(shutil.which('node'), 'needs Node to run the launcher')
-class LauncherTest(unittest.TestCase):
-    """Run the real script with a stand-in for Windows Script Host."""
-
-    def launch(self, runs, passes):
-        host = '''
-const [runs, passes] = JSON.parse(process.argv[1]), calls = [], sleeps = []
-let now = 0, active = 0
-class Quit extends Error {}
-Date.prototype.getTime = () => now
-const WScript = {
-  Arguments: {length: 2, Item: i => ['C:\\\\Fixture Dir\\\\ForeverLink.exe', '--companion'][i]},
-  Sleep: ms => {
-    sleeps.push(ms / 60000); now += ms
-    if (sleeps.length === passes) { console.log(JSON.stringify({calls, sleeps})); throw new Quit() }
-  },
-  Quit: () => { throw new Error('gave up') },
-}
-function ActiveXObject() {
-  this.Run = (command, style, wait) => {
-    const [minutes, code] = runs[Math.min(calls.length, runs.length - 1)]
-    calls.push([command, style, wait]); now += minutes * 60000
-    if (code === null) throw new Error('The system cannot find the file specified.')
-    return code
-  }
-}
-try { new Function('WScript', 'ActiveXObject', process.argv[2])(WScript, ActiveXObject) }
-catch (error) { if (!(error instanceof Quit)) throw error }
-'''
-        out = subprocess.run([shutil.which('node'), '-e', host, json.dumps([runs, passes]), launch_agent.WINDOWS_LAUNCHER.decode()],
-                             check=True, capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
-        return json.loads(out.stdout)
-
-    def test_starts_the_helper_hidden_again_after_any_exit(self):
-        # Exit status 0 also means "another helper holds the lock", which can end later.
-        for status in (1, 0, -1073741510):
-            result = self.launch([[90, status]], passes=3)
-            self.assertEqual(result['calls'], [['"C:\\Fixture Dir\\ForeverLink.exe" "--companion"', 0, True]] * 3)
-            self.assertEqual(result['sleeps'], [1, 1, 1])
-
-    def test_waits_longer_after_each_quick_exit_and_never_gives_up(self):
-        for outcome in (1, 0, None):  # None: the program file is missing, for example after an antivirus removed it.
-            with self.subTest(outcome=outcome):
-                self.assertEqual(self.launch([[0, outcome]], passes=9)['sleeps'], [1, 2, 4, 8, 16, 30, 30, 30, 30])
-
-    def test_a_long_healthy_run_earns_new_attempts(self):
-        result = self.launch([[0, 1], [0, 1], [60, 1], [0, 1], [0, 0]], passes=5)
-        self.assertEqual(result['sleeps'], [1, 2, 1, 2, 4])
 
 
 class StartTest(Fixture):

@@ -150,8 +150,14 @@ class Page:
 
     def do_open(self, _):
         if not (url := self.api.home_url()):
-            raise self.api.SetupFailure('open_error')
+            raise self.api.SetupFailure('disappeared' if self.api.app_disappeared() else 'open_error')
         self.go = url
+
+    def watch(self):
+        """Never leave "ForeverLink is ready" on the screen after the program was removed."""
+        if self.screen == 'done' and not self.addon_only and self.error != 'disappeared' and self.api.app_disappeared():
+            self.failed('disappeared')
+            self.update()
 
     def do_delete(self, _):
         self.api.delete_account()
@@ -201,10 +207,11 @@ class Page:
             foot = button('addon_only', cls='ln', label=None if self.installed else t['addon_note']) + (
                 button('remove', 'ask_remove', 'ln') if self.installed and sys.platform == 'darwin' else '')
         elif self.screen == 'done':
-            title = 'addon_done' if self.addon_only else 'done'
-            keys = self.notes + ([] if self.addon_only else ['next'])
+            gone = self.error == 'disappeared'
+            title = 'gone' if gone else 'addon_done' if self.addon_only else 'done'
+            keys = [] if gone else self.notes + ([] if self.addon_only else ['next'])
             body = (paper(*map(line, keys)) if keys else '') + error + (
-                button('close', cls='red big') if self.addon_only else button('open', cls='red big'))
+                button('close', cls='red big') if self.addon_only or gone else button('open', cls='red big'))
         elif self.screen == 'remove':
             title = 'remove_title'
 
@@ -471,7 +478,7 @@ def show(setup, t, *, remove=False, opener=open_window):
                 server.until = max(server.until, time.monotonic() + LEFT)
                 continue
             except queue.Empty:
-                pass
+                page.watch()
             ended = isinstance(window, subprocess.Popen) and window.poll() is not None
             if ended or page.closed or page.go or time.monotonic() > server.until:
                 break

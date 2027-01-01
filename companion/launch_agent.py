@@ -94,44 +94,16 @@ def systemd_unit(args, log):
             '[Install]\nWantedBy=default.target\n')
 
 
-# Task Scheduler's Hidden setting only hides the task from its UI. Use a GUI host
-# and wait for the child so the scheduler still observes its lifetime and exit code.
-# Task Scheduler was seen leaving the helper stopped after a failure exit, so the launcher starts it
-# again after any exit: 1, 2, 4, 8 and 16 minutes later, then every 30 minutes. It never gives up, also
-# when the program file is missing, because a player who signs in cannot see that nothing runs.
-# Ending the task ends only this script. The helper keeps running: see stop_windows_helper.
-WINDOWS_LAUNCHER = b'''var shell = new ActiveXObject("WScript.Shell");
-var args = WScript.Arguments;
-var command = [];
-for (var i = 0; i < args.length; i++) {
-    command.push('"' + args.Item(i) + '"');
-}
-var failures = 0;
-while (true) {
-    var started = new Date().getTime();
-    try {
-        shell.Run(command.join(" "), 0, true);
-    } catch (missing) {}
-    if (new Date().getTime() - started > 600000) failures = 0;
-    WScript.Sleep(60000 * Math.min(30, Math.pow(2, failures++)));
-}
-'''
+# Windows starts the program itself. Releases 0.4.37 to 0.4.86 went through this script, which setup now removes.
+OLD_LAUNCHER = 'ForeverLink-start.js'
+
+# Task Scheduler was seen leaving the helper stopped after a failure exit, and a clean exit never counts as a failure.
+# So a second trigger looks every ten minutes for as long as the player is signed in, also after sleep and before the
+# next sign-in. IgnoreNew makes it do nothing while the helper runs. Disabling the task turns all of it off.
+TASK_CHECK, TASK_CHECK_FROM = 'PT10M', '2026-01-01T00:00:00'
 
 
-def windows_action(args, log, *, install=False):
-    command = [*args, '--autostart-log', str(log)]
-    if args[1:2] == ['--companion'] or PureWindowsPath(args[0]).name.lower() == 'python.exe':
-        # The generated arguments are flags and file paths (no embedded quotes or trailing separators).
-        config = args[args.index('--config') + 1]
-        path = PureWindowsPath(config) if PureWindowsPath(config).drive else Path(config)
-        script = path.with_name('ForeverLink-start.js')
-        if install:
-            replace_job_file(Path(script), WINDOWS_LAUNCHER)
-        command = [processes.windows_utility('wscript'), '//B', '//NoLogo', str(script), *command]
-    return command[0], subprocess.list2cmdline(command[1:])
-
-
-def windows_task(args, log, user=None, *, install=False, elevated=False):
+def windows_task(args, log, user=None, *, elevated=False):
     task = ET.Element('Task', {'version': '1.2', 'xmlns': 'http://schemas.microsoft.com/windows/2004/02/mit/task'})
     info = ET.SubElement(task, 'RegistrationInfo')
     ET.SubElement(info, 'Author').text = 'ForeverLink'
@@ -140,7 +112,11 @@ def windows_task(args, log, user=None, *, install=False, elevated=False):
         # Otherwise only an administrator could update or remove a task that setup made as administrator.
         ET.SubElement(info, 'SecurityDescriptor').text = \
             f'D:(A;;FA;;;BA)(A;;FA;;;SY)(A;;FA;;;{user})'
-    trigger = ET.SubElement(ET.SubElement(task, 'Triggers'), 'LogonTrigger')
+    triggers = ET.SubElement(task, 'Triggers')
+    trigger = ET.SubElement(triggers, 'LogonTrigger')
+    check = ET.SubElement(triggers, 'TimeTrigger')
+    ET.SubElement(check, 'StartBoundary').text = TASK_CHECK_FROM
+    ET.SubElement(ET.SubElement(check, 'Repetition'), 'Interval').text = TASK_CHECK  # Without an end.
     principal = ET.SubElement(ET.SubElement(task, 'Principals'), 'Principal', {'id': 'Player'})
     if user:
         ET.SubElement(trigger, 'UserId').text = user
@@ -148,16 +124,20 @@ def windows_task(args, log, user=None, *, install=False, elevated=False):
     ET.SubElement(principal, 'LogonType').text = 'InteractiveToken'
     settings = ET.SubElement(task, 'Settings')
     for key, value in {'MultipleInstancesPolicy': 'IgnoreNew', 'ExecutionTimeLimit': 'PT0S',
-                       'DisallowStartIfOnBatteries': 'false', 'StopIfGoingOnBatteries': 'false'}.items():
+                       'DisallowStartIfOnBatteries': 'false', 'StopIfGoingOnBatteries': 'false',
+                       'RunOnlyIfIdle': 'false', 'WakeToRun': 'false'}.items():
         ET.SubElement(settings, key).text = value
+    # The defaults wait for an idle computer, end a long run or depend on mains power. This runs while the player plays.
+    idle = ET.SubElement(settings, 'IdleSettings')
+    for key, value in (('StopOnIdleEnd', 'false'), ('RestartOnIdle', 'false')):
+        ET.SubElement(idle, key).text = value
     restart = ET.SubElement(settings, 'RestartOnFailure')
     ET.SubElement(restart, 'Interval').text = 'PT1M'
     ET.SubElement(restart, 'Count').text = '3'
     actions = ET.SubElement(task, 'Actions', {'Context': 'Player'})
     command = ET.SubElement(actions, 'Exec')
-    program, arguments = windows_action(args, log, install=install)
-    ET.SubElement(command, 'Command').text = program
-    ET.SubElement(command, 'Arguments').text = arguments
+    ET.SubElement(command, 'Command').text = str(args[0])
+    ET.SubElement(command, 'Arguments').text = subprocess.list2cmdline([*args[1:], '--autostart-log', str(log)])
     return ET.tostring(task, encoding='unicode')
 
 
@@ -314,6 +294,32 @@ def task_xml(raw):
     return xml, enabled
 
 
+TASK_DEFAULTS = {'Enabled': 'true', 'RunLevel': 'LeastPrivilege', 'StopAtDurationEnd': 'false',
+                 'MultipleInstancesPolicy': 'IgnoreNew', 'RunOnlyIfIdle': 'false', 'WakeToRun': 'false',
+                 'RestartOnIdle': 'false', 'Duration': 'PT10M', 'WaitTimeout': 'PT1H'}  # The last two: idle settings.
+
+
+def same_task(wanted, saved):
+    """Whether Windows already has this task, so that an update can leave it alone. Windows adds settings of its own,
+    orders them differently and may leave out a default."""
+    def shape(element):
+        children = [shape(child) for child in element]
+        name, text = element.tag.rpartition('}')[2], (element.text or '').strip()
+        return name, text, tuple(sorted(child for child in children if TASK_DEFAULTS.get(child[0]) != child[1]))
+
+    def sections(xml):
+        return {name: children for name, _, children in map(shape, ET.fromstring(xml))}
+
+    try:
+        wanted, saved = sections(wanted), sections(saved)
+    except ET.ParseError:
+        return False
+    return (all(wanted.get(name) and wanted[name] == saved.get(name) for name in ('Triggers', 'Principals', 'Actions'))
+            and set(wanted.get('Settings', ())) <= set(saved.get('Settings', ()))
+            # What is left of these differs from the default, such as a task that was switched off.
+            and not any(name in TASK_DEFAULTS for name, *_ in saved.get('Settings', ())))
+
+
 def windows_task_call(task, action, *args, allowed=(0,), run=processes.run):
     return scheduler(run, processes.windows_utility('schtasks'), action, '/TN', task, *args, allowed=allowed)
 
@@ -337,45 +343,6 @@ def start_helper(*, platform=sys.platform, run=processes.run):
     return False
 
 
-def repair_windows_task(executable, config, log):
-    """Update only our old direct Exec action. Never stop, start or recreate a missing task."""
-    try:
-        query = windows_task_call(WINDOWS_TASK, '/Query', '/XML', '/HRESULT', allowed=None)
-        if query.returncode:
-            return
-        xml, _ = task_xml(query.stdout)
-        task = ET.fromstring(xml)
-        actions = task.find('./{*}Actions')
-        principal = task.find('./{*}Principals/{*}Principal')
-        if (actions is None or len(actions) != 1 or principal is None or
-                principal.findtext('{*}LogonType') != 'InteractiveToken' or
-                principal.findtext('{*}RunLevel', 'LeastPrivilege') != 'LeastPrivilege'):
-            return
-        command = actions.find('./{*}Exec/{*}Command')
-        arguments = actions.find('./{*}Exec/{*}Arguments')
-        if (command is None or arguments is None or
-                PureWindowsPath(command.text or '') != PureWindowsPath(executable)):
-            return
-        sid = processes.windows_sid()
-        if principal.findtext('{*}UserId') != sid or task.find('./{*}Triggers/{*}LogonTrigger') is None:
-            return
-        args = [str(executable), '--companion', '--config', str(config)]
-        for local in ([], ['--local']):
-            if arguments.text == subprocess.list2cmdline([*args[1:], *local, '--autostart-log', str(log)]):
-                command.text, arguments.text = windows_action([*args, *local], log, install=True)
-                break
-        else:
-            return
-        # Retain the task's settings (including disabled state), triggers and interactive principal.
-        ET.register_namespace('', 'http://schemas.microsoft.com/windows/2004/02/mit/task')
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / 'task.xml'
-            ET.ElementTree(task).write(path, encoding='utf-16', xml_declaration=True)
-            windows_task_call(WINDOWS_TASK, '/Create', '/XML', str(path), '/F')
-    except (InstallError, OSError, ValueError, ET.ParseError, subprocess.SubprocessError) as error:
-        print(f'Could not update companion sign-in task ({type(error).__name__}).', file=sys.stderr)
-
-
 def windows_task_exists(call):
     status = call('/Query', '/HRESULT', allowed=None).returncode & 0xffffffff
     if status in TASK_MISSING:
@@ -386,7 +353,7 @@ def windows_task_exists(call):
 
 
 def end_windows_task(call):
-    """End the launcher. Return whether it may have been running."""
+    """End what the task started. Return whether it may have been running."""
     status = call('/End', '/HRESULT', allowed=None).returncode & 0xffffffff
     if status == TASK_NOT_RUNNING or status in TASK_MISSING:
         return False
@@ -395,7 +362,7 @@ def end_windows_task(call):
             return False
         raise InstallError(f'schtasks /End failed ({status})')
     # Windows also answers 0 for a task that has already ended, so this proves nothing. On a real system the
-    # launcher was gone within a second. The caller looks again whether the helper came back.
+    # old launcher script was gone within a second. The caller looks again whether the helper came back.
     time.sleep(1)
     return True
 
@@ -403,7 +370,8 @@ def end_windows_task(call):
 def stop_windows_helper(call, program):
     """Stop the installed helper, started by the task or by hand, and check that it stays stopped.
 
-    The launcher goes first, or it would start the helper again. Ending the task ends only the launcher.
+    The task goes first. An old one ran a launcher script that would start the helper again. Ending the task ends only
+    the process that it started: that script, or the outer process of the one-file program.
     """
     for attempt in range(5):
         try:
@@ -427,11 +395,40 @@ def remove_windows_task(task, program, *, call=None):
     stop_windows_helper(call, program)
     if windows_task_exists(call):
         call('/Delete', '/F')
+        # The task looks every ten minutes, so it could have started the helper once more just before.
+        try:
+            processes.end_program(program)
+        except processes.ProgramRunning as error:
+            raise HelperRunning from error
 
 
-def install_windows_task(task, rendered, program, *, run=processes.run):
+def remove_old_launcher(home):
+    """Only after the task no longer needs it. A file that stays is never run."""
+    with suppress(OSError):
+        (home / OLD_LAUNCHER).unlink(missing_ok=True)
+
+
+def pause_windows_task(call):
+    """Keep the ten-minute check from starting the helper in the middle of an update. True when it was on."""
+    with suppress(InstallError, UnicodeError, ET.ParseError):
+        query = call('/Query', '/XML', '/HRESULT', allowed=None)
+        if query.returncode == 0 and task_xml(query.stdout)[1]:
+            call('/Change', '/DISABLE')
+            return True
+    return False  # Also a task that only an administrator may change. Setup stops the helper again before it goes on.
+
+
+def resume_windows_task(call):
+    with suppress(InstallError):
+        call('/Change', '/ENABLE')
+
+
+def install_windows_task(task, rendered, program, *, paused=False, run=processes.run):
     def call(action, *args, allowed=(0,)):
         return windows_task_call(task, action, *args, allowed=allowed, run=run)
+
+    if paused:
+        resume_windows_task(call)  # The new program is in place, and the saved task below must be the player's own.
 
     query = call('/Query', '/XML', '/HRESULT', allowed=None)
     if query.returncode == 0:
@@ -450,6 +447,10 @@ def install_windows_task(task, rendered, program, *, run=processes.run):
             with suppress(InstallError):
                 call('/Run')
         raise
+
+    if previous is not None and same_task(rendered, previous):
+        call('/Run')
+        return
 
     with tempfile.TemporaryDirectory() as tmp:
         xml = Path(tmp) / 'task.xml'
@@ -528,7 +529,8 @@ def main():
         if options.uninstall:
             remove_windows_task(task, program)
         elif options.install:
-            install_windows_task(task, windows_task(args, log, processes.windows_sid(), install=True), program)
+            install_windows_task(task, windows_task(args, log, processes.windows_sid()), program)
+            remove_old_launcher(options.config.expanduser().resolve().parent)
         else:
             print(windows_task(args, log, getpass.getuser()))
     else:

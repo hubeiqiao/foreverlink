@@ -1,4 +1,4 @@
-from contextlib import nullcontext, redirect_stderr, redirect_stdout
+from contextlib import nullcontext, redirect_stderr, redirect_stdout, suppress
 from io import StringIO
 import json
 import ntpath
@@ -205,9 +205,8 @@ class InstallerTest(unittest.TestCase):
             args = launch_agent.companion_command(config)
         with patch.object(processes, 'windows_utility', system_utility):
             task = ET.fromstring(launch_agent.windows_task(args, log))
-        self.assertEqual(task.findtext('.//{*}Command'), system_utility('wscript'))
+        self.assertEqual(task.findtext('.//{*}Command'), str(home / 'ForeverLink.exe'))
         self.assertEqual(task.findtext('.//{*}Arguments'),
-                         f'//B //NoLogo "{home / "ForeverLink-start.js"}" "{home / "ForeverLink.exe"}" '
                          f'--companion --config "{config}" --autostart-log "{log}"')
 
     def test_dry_run_prints_steps_without_writing_to_game_or_localappdata(self):
@@ -410,6 +409,7 @@ class InstallerTest(unittest.TestCase):
         with patch.object(setup.sys, 'platform', platform), patch.object(setup, 'FROZEN', True), \
                 patch.object(setup, 'permanent_home', return_value=home), \
                 patch.object(setup, 'copy_program'), patch.object(setup, 'copy_payload'), \
+                patch.object(setup, 'app_disappeared', return_value=False), \
                 patch.object(setup, 'wow_running', return_value=False), patch.object(setup, 'install_addon'), \
                 patch.object(launch_agent, 'launchd_location', return_value=(plist, 'gui/501')) as location, \
                 patch.object(setup, 'task_call', return_value=query) as task, \
@@ -1439,6 +1439,73 @@ class InstallerTest(unittest.TestCase):
                 self.doCleanups()
                 self.setUp()
 
+    def test_update_replaces_the_old_launcher_and_keeps_a_correct_task(self):
+        windows, exe, game = self.windows_setup()
+        old = windows.add_helper(exe)
+        self.enterContext(patch.object(setup.sys, 'frozen', True, create=True))
+        self.enterContext(patch.object(setup, 'register_uninstall'))
+        launcher = exe.with_name('ForeverLink-start.js')
+        launcher.write_bytes(b'old launcher')
+        self.assertEqual(self.run_windows_setup(game), (0, ''))
+        self.assertEqual(windows.alive(*old), [])
+        self.assertFalse(launcher.exists())
+        self.assertEqual(ET.fromstring(windows.xml).findtext('.//{*}Command'), str(exe))
+        self.assertLess(windows.log.index('/Change'), windows.log.index('/End'))  # Paused before it is stopped.
+        self.assertEqual((windows.task, windows.enabled), ('running', True))
+        windows.log.clear()
+        exe.write_bytes(b'old program')
+        self.assertEqual(self.run_windows_setup(game), (0, ''))
+        self.assertEqual(exe.read_bytes(), b'new program')
+        self.assertNotIn('/Create', windows.log)
+        self.assertEqual((windows.task, windows.enabled), ('running', True))
+
+    def test_a_failed_update_switches_the_task_on_again(self):
+        for target in ('copy_payload', 'install_addon', 'prepare_config', 'install_task'):
+            for error in (PermissionError(13, 'fixture'), KeyboardInterrupt()):
+                with self.subTest(target=target, error=type(error).__name__):
+                    windows, exe, game = self.windows_setup()
+                    windows.add_helper(exe)
+
+                    def broken(*_args, **_options):
+                        self.assertFalse(windows.enabled)
+                        raise error
+                    with patch.object(setup, target, side_effect=broken), suppress(KeyboardInterrupt):
+                        self.assertEqual(self.run_windows_setup(game)[0], 1)
+                    self.assertEqual((windows.task, windows.enabled), ('running', True))
+                    self.assertEqual(exe.read_bytes(), b'old program')
+                    self.assertFalse(setup.task_paused)
+                    self.doCleanups()
+                    self.setUp()
+
+    def test_says_when_the_program_disappeared_after_setup(self):
+        windows, exe, game = self.windows_setup()
+        windows.add_helper(exe)
+
+        def removed(*_args, **_options):
+            for process in windows.processes.values():
+                process.alive = process.alive and process.path != str(exe)
+            exe.unlink()
+            return 1
+        with patch.object(setup, 'open_guide', side_effect=removed):
+            status, errors = self.run_windows_setup(game)
+        self.assertEqual(status, 1)
+        self.assertIn(setup.TEXT['en']['disappeared'], errors)
+        from installer import setup_page
+        page = setup_page.Page(setup, setup.TEXT['zh-CN'])
+        page.screen = 'done'
+        page.watch()
+        self.assertEqual((page.status, page.error), (1, 'disappeared'))
+        html = page.html()
+        self.assertIn('ForeverLink 被删除了', html)
+        self.assertNotIn('data-act="open"', html)
+        for words in (page.text['disappeared'], setup.TEXT['en']['disappeared']):
+            self.assertNotRegex(words, '(?i)restore|exclu|allow|还原|排除|允许|信任')
+        exe.write_bytes(b'new program')
+        page = setup_page.Page(setup, setup.TEXT['en'])
+        page.screen = 'done'
+        page.watch()
+        self.assertIsNone(page.error)
+
     def test_failed_job_restores_settings_rewritten_during_setup(self):
         windows, exe, game = self.windows_setup()
         windows.add_helper(exe)
@@ -1610,7 +1677,7 @@ class InstallerTest(unittest.TestCase):
                                                 call('/Query', '/HRESULT', allowed=None), call('/Delete', '/F'),
                                                 call('/End', '/HRESULT', allowed=None),
                                                 call('/Query', '/HRESULT', allowed=None)])
-        self.assertEqual(ended.call_count, 2)
+        self.assertEqual(ended.call_count, 3)  # Once more after the task is gone.
         self.assertFalse(target.exists())
         self.assertTrue(neighbor.is_file())
         self.assertTrue(config.is_file())
@@ -1673,9 +1740,9 @@ class ElevatedSetupTest(unittest.TestCase):
         fake = patch.object(processes, 'windows_utility', side_effect=str)
         fake.start()
         self.addCleanup(fake.stop)
-        task = ET.fromstring(launch_agent.windows_task(args, Path('companion.log'), sid, install=True, elevated=True))
+        task = ET.fromstring(launch_agent.windows_task(args, Path('companion.log'), sid, elevated=True))
         self.assertIn(f'(A;;FA;;;{sid})', task.findtext('./{*}RegistrationInfo/{*}SecurityDescriptor'))
-        plain = ET.fromstring(launch_agent.windows_task(args, Path('companion.log'), sid, install=True))
+        plain = ET.fromstring(launch_agent.windows_task(args, Path('companion.log'), sid))
         self.assertIsNone(plain.find('./{*}RegistrationInfo/{*}SecurityDescriptor'))
         self.assertEqual(plain.findtext('./{*}RegistrationInfo/{*}Author'), 'ForeverLink')
         self.assertIn('ForeverLink', plain.findtext('./{*}RegistrationInfo/{*}Description'))

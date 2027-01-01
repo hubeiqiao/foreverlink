@@ -7,10 +7,12 @@ import json
 import os
 from pathlib import Path
 import shutil
+import re
 import queue  # noqa: F401  Loaded before a test fakes the clock, or it would keep the fake one.
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from types import SimpleNamespace
 import unittest
@@ -18,12 +20,12 @@ from unittest.mock import MagicMock, Mock, patch
 from urllib.error import HTTPError, URLError
 import uuid
 import xml.etree.ElementTree as ET
-from xml.sax.saxutils import escape
 
 import cloud_client
 import companion
 import launch_agent
 import live
+import pair_page
 import processes
 import wow_paths
 from tests.fake_windows import FakeWindows
@@ -415,35 +417,6 @@ if __name__ == '__main__':
 class RealWindowsTest(unittest.TestCase):
     """Runs on the Windows CI runner against the real whoami and tasklist."""
 
-    def test_real_hidden_launcher_preserves_arguments_and_exit_status(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            home = Path(tmp) / "Test & O'Brien 测试"
-            home.mkdir()
-            probe, config, log = home / 'probe.py', home / 'config.json', home / 'output.json'
-            probe.write_text("""import ctypes, json, sys
-from pathlib import Path
-kernel = ctypes.windll.kernel32
-kernel.GetConsoleWindow.restype = ctypes.c_void_p
-window = kernel.GetConsoleWindow()
-visible = bool(window and ctypes.windll.user32.IsWindowVisible(ctypes.c_void_p(window)))
-Path(sys.argv[-1]).write_text(json.dumps([visible, sys.argv[1:]]))
-with Path(sys.argv[-1]).with_name('runs').open('a') as runs:
-    runs.write('.')
-sys.exit(7)
-""")
-            args = [sys.executable, str(probe), '--config', str(config)]
-            program, arguments = launch_agent.windows_action(args, log, install=True)
-            self.assertEqual(program, processes.windows_utility('wscript'))
-            # One quick restart, then an end that the real launcher never has.
-            script = home / 'ForeverLink-start.js'
-            script.write_text(script.read_text().replace('shell.Run(', 'var status = shell.Run(').replace(
-                'WScript.Sleep(60000', 'if (failures) WScript.Quit(status);\n    WScript.Sleep(10'))
-            # Starting python.exe took about 19 seconds on a real home PC.
-            result = processes.run(f'"{program}" {arguments}', timeout=120)
-            self.assertEqual(result.returncode, 7)
-            self.assertEqual((home / 'runs').read_text(), '..')
-            self.assertEqual(json.loads(log.read_text()), [False, [*args[2:], '--autostart-log', str(log)]])
-
     def make_probe(self):
         """A program that starts itself again as a child, both running until ended, like a one-file build."""
         scratch = tempfile.TemporaryDirectory()
@@ -488,42 +461,48 @@ time.sleep(600)
         replacement.replace(exe)
         self.assertEqual(exe.read_bytes(), b'new')
 
-    def test_real_helper_that_outlives_its_launcher_is_stopped(self):
+    def test_real_helper_that_outlives_its_outer_process_is_stopped(self):
         exe, args, log = self.make_probe()
         copy = exe.parent / 'copy'
         shutil.copytree(exe.parent, copy)
         neighbor = subprocess.Popen([str(copy / 'python.exe'), str(copy / 'probe.py'), 'child'])
         self.addCleanup(neighbor.wait)
         self.addCleanup(neighbor.kill)
-        program, arguments = launch_agent.windows_action(args, log, install=True)
-        launcher = subprocess.Popen(f'"{program}" {arguments}')
-        self.addCleanup(launcher.wait)
-        self.addCleanup(launcher.kill)
+        outer = subprocess.Popen(args)
+        self.addCleanup(outer.wait)
         pids = self.wait_for_probe(exe)
-        launcher.kill()
-        launcher.wait()
-        self.assertEqual(sorted(self.wait_for_probe(exe)), sorted(pids))
+        outer.kill()  # Ending the task does this. The inner process of a one-file program goes on.
+        outer.wait()
+        self.assertIn(outer.pid, pids)
+        self.assertTrue(processes.program_running(exe))
         self.check_stopped(exe, lambda *_args, **_options: SimpleNamespace(returncode=0x80070002))
         self.assertIsNone(neighbor.poll(), 'a copy in another folder was ended')
 
-    def test_real_task_ends_only_its_launcher(self):
+    @unittest.skipUnless(os.environ.get('CI'), 'registers a sign-in task, so only on a runner')
+    def test_real_task_starts_the_program_itself_and_is_left_alone_when_it_is_correct(self):
         exe, args, log = self.make_probe()
         task = f'ForeverLink test {uuid.uuid4().hex}'
         call = partial(launch_agent.windows_task_call, task)
-        xml = exe.with_name('task.xml')
-        xml.write_text(launch_agent.windows_task(args, log, processes.windows_sid(), install=True), encoding='utf-16')
+        xml = launch_agent.windows_task(args, log, processes.windows_sid())
         self.addCleanup(call, '/Delete', '/F', allowed=None)
         self.addCleanup(call, '/End', allowed=None)
         self.assertFalse(launch_agent.windows_task_exists(call))
         self.assertFalse(launch_agent.end_windows_task(call))
-        call('/Create', '/XML', str(xml), '/F')
-        call('/Run')
+        launch_agent.install_windows_task(task, xml, exe)
         pids = self.wait_for_probe(exe)
-        self.assertTrue(launch_agent.end_windows_task(call))
-        # The launcher is gone, or the program file could be started again. The helper it started is not.
-        processes_left = processes.check_output([processes.windows_utility('tasklist'), '/fo', 'csv', '/nh', '/fi', 'imagename eq wscript.exe'])
-        self.assertNotIn(b'wscript.exe', processes_left)
+        call('/Run')  # As the ten-minute check does: nothing, while it runs.
+        time.sleep(3)
         self.assertEqual(sorted(self.wait_for_probe(exe)), sorted(pids))
+
+        def saved():
+            return launch_agent.task_xml(call('/Query', '/XML').stdout)
+        self.assertTrue(launch_agent.same_task(xml, saved()[0]), saved()[0])
+        self.assertTrue(launch_agent.pause_windows_task(call))
+        self.assertFalse(saved()[1])
+        self.assertFalse(launch_agent.same_task(xml, saved()[0]))
+        launch_agent.resume_windows_task(call)
+        self.assertTrue(launch_agent.same_task(xml, saved()[0]), saved()[0])
+        self.assertTrue(launch_agent.end_windows_task(call))
         self.check_stopped(exe, call)
 
     def test_real_whoami_and_tasklist(self):
@@ -582,7 +561,7 @@ class TaskEncodingTest(unittest.TestCase):
             self.assertTrue(launch_agent.task_xml(saved.encode('gbk'))[1])  # Unreadable letters never stop an update.
         self.assertTrue(ET.fromstring(launch_agent.windows_task(['x'], Path('y'))).findtext('.//{*}Description').isascii())
 
-    @unittest.skipUnless(os.name == 'nt', 'needs Windows')
+    @unittest.skipUnless(os.name == 'nt' and os.environ.get('CI'), 'registers a sign-in task, so only on a Windows runner')
     def test_reads_back_a_real_task_with_a_letter_outside_ascii(self):
         name, program = f'ForeverLink test {uuid.uuid4()}', 'C:\\Fixture \u00e9\\ForeverLink.exe'
         with tempfile.TemporaryDirectory() as tmp:
@@ -611,58 +590,113 @@ class WindowsStartupTest(unittest.TestCase):
             fake.start()
             self.addCleanup(fake.stop)
 
-    def test_hidden_task_keeps_arguments_and_waits_for_exit(self):
-        xml = launch_agent.windows_task(self.args, self.log, SID, install=True)
+    def task(self, **options):
+        return launch_agent.windows_task(self.args, self.log, SID, **options)
+
+    def test_the_task_starts_the_program_itself_as_the_player(self):
+        xml = self.task()
         task = ET.fromstring(xml)
-        self.assertEqual(task.findtext('.//{*}Command'), inbox('wscript'))
-        script = self.home / 'ForeverLink-start.js'
-        self.assertEqual(task.findtext('.//{*}Arguments'), subprocess.list2cmdline(
-            ['//B', '//NoLogo', str(script), *self.args, '--autostart-log', str(self.log)]))
+        self.assertEqual(task.findtext('.//{*}Command'), str(self.exe))
+        self.assertEqual(task.findtext('.//{*}Arguments'), subprocess.list2cmdline([*self.args[1:], '--autostart-log', str(self.log)]))
+        for host in ('wscript', 'cscript', 'powershell', 'cmd.exe', 'start.js'):
+            self.assertNotIn(host, xml.lower())
+        self.assertEqual(list(self.home.iterdir()), [])
         self.assertEqual(task.findtext('.//{*}LogonType'), 'InteractiveToken')
+        self.assertIsNone(task.find('.//{*}RunLevel'))
         self.assertEqual(task.findtext('.//{*}Principal/{*}UserId'), SID)
         self.assertEqual(task.findtext('.//{*}LogonTrigger/{*}UserId'), SID)
-        self.assertEqual(task.findtext('.//{*}MultipleInstancesPolicy'), 'IgnoreNew')
-        self.assertIn(', 0, true)', script.read_text())
-        self.assertNotIn(str(self.home), script.read_text())
 
-    def test_repairs_only_our_visible_task_without_stopping_it(self):
-        args = subprocess.list2cmdline([*self.args[1:], '--autostart-log', str(self.log)])
-        xml = f'''<Task xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task" version="1.2">
-          <Triggers><LogonTrigger><UserId>{SID}</UserId></LogonTrigger></Triggers>
-          <Principals><Principal id="Player"><UserId>{SID}</UserId><LogonType>InteractiveToken</LogonType>
-          <RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
-          <Settings><ExecutionTimeLimit>PT0S</ExecutionTimeLimit><Enabled>false</Enabled></Settings>
-          <Actions Context="Player"><Exec><Command>{escape(str(self.exe))}</Command>
-          <Arguments>{escape(args)}</Arguments></Exec></Actions></Task>'''
-        registered = []
+    def test_the_task_looks_again_after_any_exit_and_never_ends_a_long_run(self):
+        task = ET.fromstring(self.task())
+        check = task.find('.//{*}TimeTrigger')
+        self.assertEqual(check.findtext('{*}Repetition/{*}Interval'), 'PT10M')
+        # With an end, or a start in the future, the helper could stay stopped until the next sign-in.
+        self.assertIsNone(check.find('{*}EndBoundary'))
+        self.assertIsNone(check.find('{*}Repetition/{*}Duration'))
+        self.assertLess(check.findtext('{*}StartBoundary'), time.strftime('%Y-%m-%dT%H:%M:%S'))
+        settings = {child.tag.rpartition('}')[2]: child.text for child in task.find('{*}Settings')}
+        self.assertEqual({key: value for key, value in settings.items() if value}, {
+            'MultipleInstancesPolicy': 'IgnoreNew', 'ExecutionTimeLimit': 'PT0S', 'DisallowStartIfOnBatteries': 'false',
+            'StopIfGoingOnBatteries': 'false', 'RunOnlyIfIdle': 'false', 'WakeToRun': 'false'})
+        self.assertEqual(task.findtext('.//{*}IdleSettings/{*}StopOnIdleEnd'), 'false')
 
-        def call(name, action, *options, **kwargs):
-            self.assertEqual(name, 'Forever MCP Companion')
-            if action == '/Query':
-                self.assertIn('/XML', options)
-                return SimpleNamespace(returncode=0, stdout=current.encode('utf-16'))
-            self.assertEqual(action, '/Create')
-            self.assertIn('/F', options)
-            registered.append(Path(options[options.index('/XML') + 1]).read_text(encoding='utf-16'))
+    def test_recognizes_its_own_task_after_windows_saved_it(self):
+        xml = self.task()
+        saved = (xml.replace('<WakeToRun>false</WakeToRun>', '').replace('<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>', '')
+                 .replace('<Settings>', '<Settings><Enabled>true</Enabled><UseUnifiedSchedulingEngine>true</UseUnifiedSchedulingEngine>')
+                 .replace('<LogonType>', '<RunLevel>LeastPrivilege</RunLevel><LogonType>'))
+        self.assertTrue(launch_agent.same_task(xml, saved))
+        self.assertTrue(launch_agent.same_task(self.task(elevated=True), saved))
+        for old, new in (('<Enabled>true', '<Enabled>false'), ('LeastPrivilege', 'HighestAvailable'), ('PT10M', 'PT20M'),
+                         ('PT0S', 'P3D'), ('ForeverLink.exe</', 'Other.exe</'), (SID, SID + '1'), ('--local', '--once'),
+                         ('<DisallowStartIfOnBatteries>false', '<DisallowStartIfOnBatteries>true')):
+            with self.subTest(change=new):
+                self.assertIn(old, saved)
+                self.assertFalse(launch_agent.same_task(xml, saved.replace(old, new)))
+        for other in ('<bad', '<Task/>', re.sub('<TimeTrigger>.*</TimeTrigger>', '', saved)):
+            self.assertFalse(launch_agent.same_task(xml, other))
 
-        with patch.object(launch_agent, 'windows_task_call', side_effect=call), redirect_stderr(StringIO()):
-            for current in [xml.replace(SID, SID + '1'), xml.replace('LeastPrivilege', 'HighestAvailable'),
-                            xml.replace('ForeverLink.exe', 'Other.exe'), xml.replace('--local', '--once'),
-                            xml.replace('InteractiveToken', 'Password'), '<bad']:
-                launch_agent.repair_windows_task(self.exe, self.config, self.log)
-            self.assertFalse(registered)
-            current = xml
-            launch_agent.repair_windows_task(self.exe, self.config, self.log)
-            current, = registered
-            launch_agent.repair_windows_task(self.exe, self.config, self.log)
-        self.assertEqual(len(registered), 1)
-        repaired = ET.fromstring(current)
-        self.assertEqual(repaired.findtext('.//{*}Enabled'), 'false')
-        self.assertEqual(repaired.findtext('.//{*}Command'), inbox('wscript'))
-        self.assertTrue(repaired.findtext('.//{*}Arguments').endswith(args))
-        self.assertTrue((self.home / 'ForeverLink-start.js').is_file())
+    def install(self, windows, xml, **options):
+        with patch.object(launch_agent, 'windows_task_call',
+                          side_effect=lambda _task, action, *args, run=None, **rest: windows.schtasks(action, *args, **rest)):
+            launch_agent.install_windows_task('fixture', xml, self.exe, **options)
 
-    def test_frozen_start_checks_task_before_waiting_for_player_and_leaves_missing_task_alone(self):
+    def old_task(self):
+        """The task of releases 0.4.37 to 0.4.86."""
+        task = ET.fromstring(self.task())
+        triggers = task.find('{*}Triggers')
+        triggers.remove(triggers.find('{*}TimeTrigger'))
+        command, arguments = task.find('.//{*}Command'), task.find('.//{*}Arguments')
+        arguments.text = subprocess.list2cmdline(['//B', '//NoLogo', str(self.home / 'ForeverLink-start.js'), command.text]) + ' ' + arguments.text
+        command.text = inbox('wscript')
+        return ET.tostring(task, encoding='unicode')
+
+    def test_replaces_every_older_task_and_leaves_a_correct_one_alone(self):
+        self.exe.write_bytes(b'program')
+        direct = re.sub('<ns0:TimeTrigger>.*</ns0:TimeTrigger>|<TimeTrigger>.*</TimeTrigger>', '', self.task())
+        for name, before in (('script', self.old_task()), ('direct', direct), ('current', self.task())):
+            with self.subTest(name):
+                windows = FakeWindows(task='running').install(self)
+                windows.xml = before
+                windows.add_helper(self.exe)
+                self.install(windows, self.task())
+                self.assertEqual('/Create' in windows.log, name != 'current')
+                self.assertTrue(launch_agent.same_task(self.task(), windows.xml))
+                self.assertEqual((windows.task, windows.enabled), ('running', True))
+
+    def test_switches_a_paused_task_on_again_without_writing_it(self):
+        self.exe.write_bytes(b'program')
+        windows = FakeWindows(task='running').install(self)
+        windows.xml = self.task()
+        self.assertTrue(launch_agent.pause_windows_task(windows.schtasks))
+        self.assertFalse(windows.enabled)
+        self.install(windows, self.task(), paused=True)
+        self.assertNotIn('/Create', windows.log)
+        self.assertEqual((windows.task, windows.enabled), ('running', True))
+
+    def test_a_task_that_the_player_switched_off_is_not_taken_for_a_pause(self):
+        windows = FakeWindows(task='stopped').install(self)
+        windows.enabled = False
+        self.assertFalse(launch_agent.pause_windows_task(windows.schtasks))
+        self.assertNotIn('/Change', windows.log)
+        windows.task = None
+        self.assertFalse(launch_agent.pause_windows_task(windows.schtasks))
+
+    def test_removal_ends_a_helper_that_the_check_started_just_before(self):
+        self.exe.write_bytes(b'program')
+        windows = FakeWindows(task='running').install(self)
+        windows.add_helper(self.exe)
+        scheduler = windows.schtasks
+
+        def call(action, *args, **options):
+            if action == '/Delete':
+                windows.add_helper(self.exe)
+            return scheduler(action, *args, **options)
+        launch_agent.remove_windows_task('fixture', self.exe, call=call)
+        self.assertIsNone(windows.task)
+        self.assertEqual([p for p in windows.processes.values() if p.alive and p.path == str(self.exe)], [])
+
+    def test_frozen_start_never_touches_the_sign_in_task(self):
         config = SimpleNamespace(state_dir=self.home, cloud=False)
         args = SimpleNamespace(config=self.config, autostart_log=self.log, once=False, local=False)
         with patch.object(sys, 'platform', 'win32'), patch.object(sys, 'frozen', True, create=True), \
@@ -675,9 +709,47 @@ class WindowsStartupTest(unittest.TestCase):
             companion.run(args)
         # The real one starts a thread that would go on in later tests.
         obey.assert_called_once_with(self.home)
-        call.assert_called_once_with('Forever MCP Companion', '/Query', '/XML', '/HRESULT', allowed=None)
+        call.assert_not_called()
         player.assert_called_once_with(config)
-        self.assertFalse((self.home / 'ForeverLink-start.js').exists())
+
+
+@unittest.skipUnless(os.name == 'nt', 'needs Windows')
+class RealShortcutTest(unittest.TestCase):
+    def test_makes_and_reads_a_shortcut_without_starting_a_program(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "Test & O'Brien 测试"
+            home.mkdir()
+            exe = home / 'ForeverLink.exe'
+            exe.write_bytes(b'program')
+            link, args = home / 'ForeverLink.lnk', [str(exe), '--companion', '--config', str(home / 'forever.config.json'), '--pair-page']
+            with patch.object(subprocess, 'Popen', side_effect=AssertionError('started a program')):
+                for _ in range(3):
+                    pair_page.windows_shortcut(link, args)
+                self.assertEqual(pair_page.read_windows_shortcut(link), (str(exe), subprocess.list2cmdline(args[1:])))
+                self.assertTrue(pair_page.windows_shortcut_matches(link, args))
+                self.assertFalse(pair_page.windows_shortcut_matches(link, args[:-1]))
+                self.assertFalse(pair_page.windows_shortcut_matches(link, [str(home / 'Other.exe'), *args[1:]]))
+                self.assertFalse(pair_page.windows_shortcut_matches(home / 'missing.lnk', args))
+                exe.unlink()
+                self.assertTrue(pair_page.windows_shortcut_matches(link, args))  # Never searches for a moved program.
+                thread = threading.Thread(target=pair_page.windows_shortcut, args=(home / 'Second.lnk', args))
+                thread.start()
+                thread.join(30)
+            self.assertTrue((home / 'Second.lnk').is_file())
+            self.assertEqual(sorted(path.name for path in home.iterdir()), ['ForeverLink.lnk', 'Second.lnk'])
+
+    def test_an_update_keeps_a_correct_shortcut(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            desktop, config = Path(tmp) / 'Desktop', Path(tmp) / 'forever.config.json'
+            desktop.mkdir()
+            exe = Path(tmp) / 'ForeverLink.exe'
+            exe.touch()
+            link = pair_page.create_shortcut(config, 'win32', desktop, executable=exe)
+            with patch.object(pair_page, 'windows_shortcut', side_effect=AssertionError('written again')):
+                self.assertEqual(pair_page.create_shortcut(config, 'win32', desktop, executable=exe), link)
+            moved = Path(tmp) / 'Moved.exe'
+            pair_page.create_shortcut(config, 'win32', desktop, executable=moved)
+            self.assertEqual(pair_page.read_windows_shortcut(link)[0], str(moved))
 
 
 class HiddenConsoleTest(unittest.TestCase):
