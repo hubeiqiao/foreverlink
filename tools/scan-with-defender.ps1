@@ -23,7 +23,17 @@ if ((Get-Service WinDefend).Status -ne 'Running') {
 }
 
 # Cloud lookups on, as on a player's computer. Never submit samples. The runner is thrown away afterwards.
-Set-MpPreference -MAPSReporting Advanced -SubmitSamplesConsent NeverSend -DisableArchiveScanning $false
+# A service that has just started can refuse this for a while (0x800106ba).
+for ($try = 1; ; $try++) {
+  try {
+    Set-MpPreference -MAPSReporting Advanced -SubmitSamplesConsent NeverSend -DisableArchiveScanning $false
+    break
+  } catch {
+    if ($try -ge 6) { throw }
+    Write-Output "Defender is not ready yet: $_"
+    Start-Sleep -Seconds 10
+  }
+}
 foreach ($source in @(), @('-MMPC')) {
   & $scanner -SignatureUpdate @source | Out-Host
   $status = Get-MpComputerStatus
