@@ -35,6 +35,13 @@ public static class Packaged {
     if (result != 0) Marshal.ThrowExceptionForHR(result);
     return pid;
   }
+  [DllImport("kernel32", CharSet = CharSet.Unicode)] static extern int GetApplicationRestartSettings(IntPtr process, StringBuilder line, ref uint size, out uint flags);
+  public static string Restart(uint pid) {
+    IntPtr handle = OpenProcess(0x410, false, pid); if (handle == IntPtr.Zero) return "unreadable";
+    try { uint size = 1024, flags; var line = new StringBuilder(1024); int result = GetApplicationRestartSettings(handle, line, ref size, out flags);
+      return String.Format("result 0x{0:x8}, command line '{1}', flags {2}", result, line, flags); }
+    finally { CloseHandle(handle); }
+  }
   public static string Identity(uint pid) {
     IntPtr handle = OpenProcess(0x1000, false, pid); if (handle == IntPtr.Zero) return "unreadable";
     try { uint size = 512; var name = new StringBuilder(512); return GetPackageFullName(handle, ref size, name) == 0 ? name.ToString() : "none"; }
@@ -114,6 +121,10 @@ if (Test-Path "$work\probe.json") {
   $seen = Get-Content -Raw "$work\probe.json" | ConvertFrom-Json
   Say "Inside the package: family $($seen.family), startup state $($seen.startup_state), child $($seen.child | ConvertTo-Json -Compress), sees $($seen.sees | ConvertTo-Json -Compress)"
   $outside = Get-ChildItem $probe | ForEach-Object { "$($_.Name)=$(Get-Content -Raw $_.FullName)" }
+  $fresh = "$env:LOCALAPPDATA\ForeverLinkProbeNew"
+  $windows = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+  Say "Windows: $($windows.ProductName) $($windows.CurrentBuild).$($windows.UBR), elevated $(([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole('Administrators'))"
+  Say "Outside, a folder that the package created: exists $(Test-Path $fresh), file exists $(Test-Path "$fresh\new.txt")"
   Say "Outside, the same folder: $($outside -join ', '); HKCU value visible: $(Test-Path HKCU:\Software\ForeverLinkProbe)"
   $private = Get-ChildItem -Recurse -File "$env:LOCALAPPDATA\Packages\$($app.PackageFamilyName)\LocalCache" -ErrorAction SilentlyContinue | ForEach-Object Name
   Say "Private copies: $($private -join ', ')"
@@ -168,6 +179,8 @@ Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAct
 
 # 9. An update closes the running app. The watcher has run for more than the 60 seconds that Windows asks for.
 Start-Sleep 30
+$watcher = Get-New | Where-Object { $_.CommandLine -notmatch '--config|multiprocessing' } | Select-Object -First 1
+Say "Before the update the watcher ran for $([int]((Get-Date) - $watcher.CreationDate).TotalSeconds) s. Restart registration: $([Packaged]::Restart($watcher.ProcessId))"
 Add-AppxPackage dist\ForeverLink-next.msix -ForceApplicationShutdown
 Say "Updated to $((Get-AppxPackage PLACEHOLDER.ForeverLink).Version). Settings kept: $(Test-Path "$data\forever.config.json")"
 Say "The app came back by itself after the update: $(Wait-For 90 { Ping })"

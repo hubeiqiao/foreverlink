@@ -33,6 +33,9 @@ found = {'family': family(), 'startup_state': store_app.startup_state(), 'reads_
 write_json(folder / 'replaced.json', 'inside')
 (folder / 'new.txt').write_text('inside')
 (folder / 'deleted.txt').unlink()
+fresh = folder.with_name('ForeverLinkProbeNew')  # A folder that nobody made before the package did.
+fresh.mkdir()
+(fresh / 'new.txt').write_text('inside')
 with winreg.CreateKey(winreg.HKEY_CURRENT_USER, KEY) as key:
     winreg.SetValueEx(key, 'value', 0, winreg.REG_SZ, 'inside')
 found['sees'] = {path.name: path.read_text() for path in sorted(folder.iterdir())}
