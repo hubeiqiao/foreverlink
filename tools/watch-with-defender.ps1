@@ -75,7 +75,7 @@ function Watch([string]$setup, [string]$what) {
   $end = (Get-Date).AddSeconds($Seconds)
   do {
     Start-Sleep 5
-    $found = @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Windows Defender/Operational'; Id = 1116, 1117; StartTime = $since } -ErrorAction SilentlyContinue)
+    $found = @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Windows Defender/Operational'; Id = 1116, 1117; StartTime = $since } -ErrorAction SilentlyContinue | Where-Object Message -NotMatch 'EICAR')
   } while (!$found -and (Get-Date) -lt $end)
   Start-Sleep 20
   $exe = Test-Path (Join-Path $app 'ForeverLink.exe')
@@ -83,6 +83,7 @@ function Watch([string]$setup, [string]$what) {
   $task = $LASTEXITCODE -eq 0
   $running = @(Get-Process ForeverLink -ErrorAction SilentlyContinue).Count
   Get-ChildItem $app -ErrorAction SilentlyContinue | Format-Table Name, Length | Out-Host
+  Say "$what`: watched $([int]((Get-Date) - $since).TotalSeconds) seconds, SHA-256 $((Get-FileHash $setup -ErrorAction SilentlyContinue).Hash)"
   Say "$what`: program $exe, task $task, processes $running, detections $($found.Count)"
   foreach ($event in $found) { Write-Host $event.Message; if ($event.Message -match '(?m)^\s*Name:\s*(.+)$') { Say "  $($event.Id) $($Matches[1].Trim())" } }
   # Without the task and a running program nothing was tested.
