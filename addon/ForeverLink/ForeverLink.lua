@@ -5562,8 +5562,9 @@ end
 
 -- The player's own boss fights, from the game's damage meter. It is asked for the player alone: the calls that list
 -- every source are never made, and a source of damage is named only when the game says it is a creature. The numbers
--- are hidden in combat, so they are read after it, before the next combat replaces them. The meter is never switched on.
-do
+-- are hidden in combat, so they are read after it. The meter is never switched on.
+-- A function, not a block: the file is at Lua's limit of 200 locals.
+;(function()
   local TOP, KEEP, TRIES, HIDDEN = 12, 10, 6, {}
   local function seen(value)
     if issecretvalue and issecretvalue(value) then error(HIDDEN) end
@@ -5580,10 +5581,12 @@ do
   end
 
   -- The player's total, with the top spells when extra adds their third and fourth value. Nil without a row of the player.
-  local function meter(kind, extra)
+  -- The running or last combat, or an earlier one by its number.
+  local function meter(kind, extra, session)
     local guid = seen(UnitGUID("player"))
     if type(guid) ~= "string" then return end
-    local source = seen(C_DamageMeter.GetCombatSessionSourceFromType(Enum.DamageMeterSessionType.Current, Enum.DamageMeterType[kind], guid))
+    local source = seen(session and C_DamageMeter.GetCombatSessionSourceFromID(session, Enum.DamageMeterType[kind], guid)
+      or not session and C_DamageMeter.GetCombatSessionSourceFromType(Enum.DamageMeterSessionType.Current, Enum.DamageMeterType[kind], guid))
     if type(source) ~= "table" then return end
     local owner = seen(source.sourceGUID)
     if owner ~= nil and owner ~= guid or seen(source.isLocalPlayer) == false then return end
@@ -5606,13 +5609,49 @@ do
       type(from) == "table" and seen(from.isMob) == true and boundedText(seen(from.unitName), 40) or nil
   end
 
-  local function readMeter()
-    local data = { done = meter("DamageDone", overkill), heal = meter("HealingDone", overkill), taken = meter("DamageTaken", avoidable),
-      interrupts = meter("Interrupts"), dispels = meter("Dispels") }
-    data.meterSecs = whole(C_DamageMeter.GetSessionDurationSeconds(Enum.DamageMeterSessionType.Current))
-    -- A meter that measured nothing also answers 0 for everything. Only a measured fight makes a zero a fact.
-    local measured = (data.meterSecs or 0) > 0 and (data.done or data.heal or data.taken)
+  -- The combats that the meter still holds: number, name and length. The list names fights, never a player.
+  local function sessions()
+    local out = {}
+    for _, row in ipairs(frame.open(api(C_DamageMeter and C_DamageMeter.GetAvailableCombatSessions)) or {}) do
+      local id = itemNumber(row.sessionID, -1, 2^53)
+      if id then out[#out + 1] = { id = id, name = isPlainString(row.name) and row.name or "", secs = itemNumber(row.durationSeconds, -1, 2^31) } end
+    end
+    return out
+  end
+
+  -- "Current" is the newest combat. After a boss it can be what his guards or the next pull began, with nothing of the
+  -- boss in it. Then the fight is the combat that was not over at the pull and has his name, or else nearly his length.
+  local function sessionOf(fight)
+    local best, far
+    for _, row in ipairs(sessions()) do
+      local before = fight.known[row.id]
+      if not fight.taken[row.id] and (before == nil or before == false or row.secs and row.secs > before) then
+        local off = row.secs and math.abs(row.secs - fight.secs) or math.huge
+        if fight.name and row.name:find(fight.name, 1, true) then off = off - 2^32
+        elseif not row.secs or row.secs < fight.secs / 2 or row.secs > fight.secs * 2 + 10 then off = nil end
+        if off and (not far or off < far) then best, far = row, off end
+      end
+    end
+    return best
+  end
+
+  local used = {}
+  local function readMeter(fight)
+    local secs, session = whole(C_DamageMeter.GetSessionDurationSeconds(Enum.DamageMeterSessionType.Current)), nil
+    local short = (secs or 0) < fight.secs / 2
+    if fight.later or short then
+      session = sessionOf(fight)
+      if fight.later and not session then return nil, "next combat" end
+      if session then secs, short = session.secs and whole(session.secs), false end
+    end
+    local id = session and session.id
+    local data = { done = meter("DamageDone", overkill, id), heal = meter("HealingDone", overkill, id), taken = meter("DamageTaken", avoidable, id),
+      interrupts = meter("Interrupts", nil, id), dispels = meter("Dispels", nil, id), meterSecs = secs }
+    -- A meter that measured nothing also answers 0 for everything. Only a fight that was measured for most of its length
+    -- makes a zero a fact.
+    local measured = not short and (secs or 0) > 0 and (data.done or data.heal or data.taken)
     for _, key in ipairs({ "done", "heal", "taken" }) do measured = measured or data[key] and data[key].total > 0 end
+    if measured and id then used[id] = true end
     return measured and data or nil
   end
 
@@ -5640,8 +5679,10 @@ do
     frame.sendFights()
   end
 
+  local waiting = {} -- fights that are over and not read yet, oldest first
   local function finish(fight, data, reason)
-    frame.fight = nil
+    for i = #waiting, 1, -1 do if waiting[i] == fight then table.remove(waiting, i) end end
+    fight.finished = true
     local row, casts = data or { status = "unavailable", reason = reason }, {}
     for id, count in pairs(fight.casts or {}) do casts[#casts + 1] = { id, count } end
     row.id, row.name, row.diff, row.ok, row.start, row.secs = fight.id, fight.name, fight.diff, fight.ok, fight.start, fight.secs
@@ -5652,20 +5693,29 @@ do
     frame.sendFights()
   end
 
-  local function poll(fight)
-    if frame.fight ~= fight then return end
+  -- The numbers are hidden in combat. turn ends the timers of an earlier pause.
+  local function poll(fight, turn)
+    if fight.finished or fight.turn ~= turn then return end
     local usable, why = api(C_DamageMeter and C_DamageMeter.IsDamageMeterAvailable)
     if usable ~= true then return finish(fight, nil, boundedText(why, 80) or "no damage meter") end
-    local ok, data = pcall(readMeter)
-    if ok then return finish(fight, data, "no data") end
+    local ok, data, reason = pcall(readMeter, fight)
+    if ok then return finish(fight, data, reason or "no data") end
     fight.tries = fight.tries + 1
     if fight.tries >= TRIES then return finish(fight, nil, data == HIDDEN and "hidden" or "unreadable") end
-    C_Timer.After(1.5, function() poll(fight) end)
+    C_Timer.After(1.5, function() poll(fight, turn) end)
   end
   local function calm(fight)
     if fight.calm then return end
-    fight.calm = true
-    C_Timer.After(1, function() poll(fight) end)
+    fight.calm, fight.tries, fight.turn = true, 0, (fight.turn or 0) + 1
+    local turn = fight.turn
+    C_Timer.After(1, function() poll(fight, turn) end)
+  end
+  -- The next combat hides the numbers again. With the list of combats they can still be read after it.
+  local function interrupted(fight)
+    if not (C_DamageMeter and C_DamageMeter.GetAvailableCombatSessions and C_DamageMeter.GetCombatSessionSourceFromID) then
+      return finish(fight, nil, "next combat")
+    end
+    fight.calm, fight.later, fight.turn = nil, true, (fight.turn or 0) + 1
   end
 
   -- Every other fight, so that two ways to level can be compared. It holds the same numbers of the player alone, the
@@ -5743,25 +5793,35 @@ do
     pcall(frame.mobEvent, event, id)
     local fight = frame.fight
     if event == "ENCOUNTER_START" then
-      if fight and fight.secs then finish(fight, nil, "next combat") end
+      for i = #waiting, 1, -1 do if not waiting[i].later then interrupted(waiting[i]) end end
       id, difficulty = itemNumber(id, 0, 2^31), itemNumber(difficulty, -1, 1000)
-      frame.fight = id and { id = id, name = boundedText(name, 80), diff = difficulty, start = time(), casts = {}, deaths = 0, tries = 0 } or nil
-    elseif not fight then return
+      local known = {}
+      for _, row in ipairs(sessions()) do known[row.id] = row.secs or false end
+      frame.fight = id and { id = id, name = boundedText(name, 80), diff = difficulty, start = time(), casts = {}, deaths = 0, tries = 0,
+        known = known, taken = used } or nil
     elseif event == "PLAYER_LOGOUT" then
-      if fight.secs then finish(fight, nil, "logout") end
-    elseif not fight.secs then
-      if event == "ENCOUNTER_END" and id == fight.id then
-        fight.ok, fight.secs = success == 1, time() - fight.start
-        if not api(InCombatLockdown) then calm(fight) end -- the player died before the end
-      elseif event == "PLAYER_DEAD" then fight.deaths = fight.deaths + 1
-      elseif event == "UNIT_SPELLCAST_SUCCEEDED" and fight.casts then
-        -- One hidden cast would make the counts look complete.
-        if itemNumber(id, 0, 2^31) then fight.casts[id] = (fight.casts[id] or 0) + 1 else fight.casts = nil end
+      while waiting[1] do
+        local ok, data = pcall(readMeter, waiting[1])
+        finish(waiting[1], ok and data or nil, "logout")
       end
-    elseif event == "PLAYER_REGEN_ENABLED" then calm(fight)
-    elseif event == "PLAYER_REGEN_DISABLED" and fight.calm then finish(fight, nil, "next combat") end
+    elseif event == "PLAYER_REGEN_ENABLED" then
+      for _, over in ipairs(waiting) do calm(over) end
+    elseif event == "PLAYER_REGEN_DISABLED" then
+      for i = #waiting, 1, -1 do if waiting[i].calm then interrupted(waiting[i]) end end
+    elseif not fight then return
+    elseif event == "ENCOUNTER_END" then
+      if id ~= fight.id then return end
+      fight.ok, fight.secs, frame.fight = success == 1, time() - fight.start, nil
+      waiting[#waiting + 1] = fight
+      if #waiting > 5 then finish(waiting[1], nil, "next combat") end
+      if not api(InCombatLockdown) then calm(fight) end -- the player died before the end
+    elseif event == "PLAYER_DEAD" then fight.deaths = fight.deaths + 1
+    elseif event == "UNIT_SPELLCAST_SUCCEEDED" and fight.casts then
+      -- One hidden cast would make the counts look complete.
+      if itemNumber(id, 0, 2^31) then fight.casts[id] = (fight.casts[id] or 0) + 1 else fight.casts = nil end
+    end
   end
-end
+end)()
 
 -- Time ledger: online time, experience and gold per hour, zone and level, from the 15-second ticker. The tick only adds up
 -- numbers. Text is built outside combat, at most every ten minutes. What the client does not tell stays nil, never 0.

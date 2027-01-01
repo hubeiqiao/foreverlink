@@ -2930,6 +2930,76 @@ if scenario == "pet-hidden" then
   end
   return
 end
+if scenario == "fight-sessions" then
+  -- The meter's list of combats. The newest one is not always the boss.
+  local secret, combat, list, current, fromList = {}, false, {}, nil, 0
+  function issecretvalue(v) return v == secret end
+  function InCombatLockdown() return combat end
+  function UnitGUID(unit) return unit == "player" and "Player-1-00000001" or nil end
+  function IsInInstance() return true, "party" end
+  function GetInstanceInfo() return "黑石塔", "party", 1, "5", 5, 0, false, 229 end
+  Enum = Enum or {}
+  Enum.DamageMeterSessionType = { Overall = 0, Current = 1, Expired = 2 }
+  Enum.DamageMeterType = { DamageDone = 0, HealingDone = 2, Interrupts = 5, Dispels = 6, DamageTaken = 7 }
+  local function everyone() error("this call lists every player") end
+  local function source(row, kind, guid)
+    assert(guid == "Player-1-00000001", "asked for someone else")
+    if combat then return { totalAmount = secret, combatSpells = secret } end
+    return { totalAmount = kind == 0 and row and row.done or 0, combatSpells = {} }
+  end
+  C_DamageMeter = { GetCombatSessionFromType = everyone, GetCombatSessionFromID = everyone, ResetAllCombatSessions = everyone,
+    IsDamageMeterAvailable = function() return true, "" end,
+    GetAvailableCombatSessions = function()
+      local out = {}
+      for i, row in ipairs(list) do out[i] = { sessionID = row.id, name = row.name, durationSeconds = row.secs } end
+      return out
+    end,
+    GetSessionDurationSeconds = function() return list[#list] and list[#list].secs end,
+    GetCombatSessionSourceFromType = function(_, kind, guid) return source(list[#list], kind, guid) end,
+    GetCombatSessionSourceFromID = function(id, kind, guid)
+      fromList = fromList + 1
+      for _, row in ipairs(list) do if row.id == id then return source(row, kind, guid) end end
+      error("no such session")
+    end }
+  local s = ledgerSession("ownfights")
+  ForeverLinkDB, ForeverLinkCharDB = {}, {}
+  s.login()
+  local boss, nextID = "维姆萨拉克", 1
+  local function session(name, secs, done) list[#list + 1] = { id = nextID, name = name, secs = secs, done = done }; nextID = nextID + 1 end
+  local function rows() return ForeverLinkCharDB.ownfights and ForeverLinkCharDB.ownfights.rows or {} end
+  local function last() return rows()[#rows()] end
+  local function start(id) combat = true; fire("PLAYER_REGEN_DISABLED"); fire("ENCOUNTER_START", id, boss, 1, 5); now = now + 60 end
+  local function stop(id) fire("ENCOUNTER_END", id, boss, 1, 5, 1) end
+  local function calm() combat = false; fire("PLAYER_REGEN_ENABLED") end
+  session("Trash", 20, 50)
+  -- The ordinary case still reads the newest combat.
+  start(1); session(boss, 59, 1000); stop(1); calm(); drain()
+  assert(last().done.total == 1000 and last().meterSecs == 59 and fromList == 0)
+  -- His guards outlive him, and the meter starts a new combat for them.
+  start(2); session(boss, 58, 2000); stop(2); session("Guard", 4, 0); drain(); calm(); drain()
+  assert(last().id == 2 and last().done and last().done.total == 2000 and last().meterSecs == 58, last().reason or last().done.total)
+  -- Without his name the length decides, and a combat that was over before the pull never counts.
+  start(3); session("?", 61, 3000); stop(3); session("?", 5, 7); calm(); drain()
+  assert(last().id == 3 and last().done.total == 3000)
+  -- The next pull begins before the numbers show. They are read after it.
+  start(4); session(boss, 60, 4000); stop(4); calm(); combat = true; fire("PLAYER_REGEN_DISABLED"); drain()
+  assert(last().id == 3, "saved before it could be read")
+  session("Trash", 30, 9); calm(); drain()
+  assert(last().id == 4 and last().done.total == 4000 and last().name == boss)
+  -- Two bosses without a pause keep their own numbers.
+  start(5); session(boss, 60, 5000); stop(5); fire("ENCOUNTER_START", 6, "Second", 1, 5); now = now + 40
+  session("Second", 40, 6000); fire("ENCOUNTER_END", 6, "Second", 1, 5, 1); calm(); drain()
+  assert(rows()[#rows() - 1].id == 5 and rows()[#rows() - 1].done.total == 5000 and last().id == 6 and last().done.total == 6000)
+  -- No trace of the fight: a tail of nothing is not a fight without damage, and another combat is not his.
+  start(7); stop(7); session("Guard", 4, 0); calm(); drain()
+  assert(last().id == 7 and last().status == "unavailable" and last().reason == "no data" and not last().done)
+  start(8); stop(8); calm(); combat = true; fire("PLAYER_REGEN_DISABLED"); drain(); session("Trash", 20, 9); calm(); drain()
+  assert(last().id == 8 and last().reason == "next combat" and not last().done)
+  -- Logging out before the pause reads what it can.
+  start(9); session(boss, 60, 9000); stop(9); calm(); fire("PLAYER_LOGOUT")
+  assert(last().id == 9 and last().done.total == 9000)
+  return
+end
 if scenario == "own-fights" then
   -- arg[4] is the region. The meter must never be asked for anyone else.
   function GetCurrentRegion() return arg[4] == "cn" and 5 or 1 end

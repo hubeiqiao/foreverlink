@@ -605,6 +605,13 @@ At logout the addon saves the unfinished listings in `ForeverLinkCharDB.gearRead
 the client has loaded. 20 seconds after the next login it reads the saved listings again, without any auction query, and sends the whole
 record with the same `at`. The game itself tells a `/reload` from a login. A client that crashes saves nothing, so the last state stays `reading`.
 
+## Which combat of the meter is the boss
+
+The meter's "Current" is its newest combat. Guards that outlive a boss, or a quick next pull, start another one. The addon
+then looks the fight up in `C_DamageMeter.GetAvailableCombatSessions`: by the boss's name, or else by a similar length, and
+never a combat that was over before the pull. It asks that combat for the player alone. A combat shorter than half the fight
+never makes a zero a fact. The fields of `!FLK2:ownfights` are the same.
+
 ## State of the damage meter
 
 `!FLK2:ownfights` also has `meter`: `available` (1 or 0, from `C_DamageMeter.IsDamageMeterAvailable`), `reason` (the game's own text) and

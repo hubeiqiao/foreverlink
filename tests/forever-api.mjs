@@ -33,6 +33,8 @@ export default {
   'C_CurrencyInfo.GetCurrencyInfo': 'info',
   'C_CurrencyInfo.GetCurrencyListInfo': 'info',
   'C_CurrencyInfo.GetCurrencyListSize': 'currencyListSize',
+  'C_DamageMeter.GetAvailableCombatSessions': 'availableSessions',
+  'C_DamageMeter.GetCombatSessionSourceFromID': 'sessionSource',
   'C_DamageMeter.GetCombatSessionSourceFromType': 'sessionSource',
   'C_DamageMeter.GetSessionDurationSeconds': 'durationSeconds',
   'C_DamageMeter.IsDamageMeterAvailable': 'isAvailable failureReason',
