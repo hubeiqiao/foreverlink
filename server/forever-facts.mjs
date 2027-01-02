@@ -15,6 +15,7 @@ export function factRequest(name, args, out) {
   if (name === 'quest_chain' && !['not_in_forever', 'not_open_in_forever', 'replaced_in_forever'].includes(out.status)) {
     add('quest', out.target?.quest ?? Number(args.quest))
     for (const row of out.next ?? []) add('quest', row.quest)
+    for (const row of out.activeQuests ?? []) add('quest', row.quest)
   }
   if (name === 'reputation_plan') {
     for (const group of out.factions ?? []) for (const row of group.quests ?? []) {

@@ -418,7 +418,7 @@
       "rows": [
         {
           "id": "connection", "name": ["Connection", "连接状态"],
-          "what": ["Helper and addon versions, game build and running state, heartbeat times, log activity and gaps, logging settings and available game functions.", "客户端和插件版本、游戏版本与运行状态、心跳时间、日志活动和中断、日志设置及可用的游戏功能。"],
+          "what": ["Helper and addon versions, game build and running state, heartbeat times, log activity and gaps, logging settings, available game functions, and when each kind of data was last compared with the game.", "客户端和插件版本、游戏版本与运行状态、心跳时间、日志活动和中断、日志设置、可用的游戏功能，以及每类数据上次和游戏核对的时间。"],
           "sections": ["heartbeat", "beat", "client", "sources"], "sent": "always", "how": null, "addon": null
         },
         {

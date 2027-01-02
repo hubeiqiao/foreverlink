@@ -740,14 +740,17 @@ class InstallerTest(unittest.TestCase):
     def test_setup_knows_an_update_from_a_repair_and_from_a_first_install(self):
         home, config = self.root / 'kind', {'cloud_token': 'synthetic'}
         (home / 'data').mkdir(parents=True)
+        login = home / 'login.plist'
+        login.touch()
 
-        def kind(platform='win32', *, program=False, version=None, settings=None, store=None):
+        def kind(platform='win32', *, program=False, version=None, settings=None, store=None, starts=False):
             (home / 'data/helper-release.json').unlink(missing_ok=True)
             if version:
                 (home / 'data/helper-release.json').write_text(json.dumps({'version': version}))
             with patch.object(setup, 'permanent_home', return_value=home), patch.object(setup.sys, 'platform', platform), \
                     patch.object(setup, 'already_installed', return_value=program), \
                     patch.object(setup.processes, 'package_family', return_value=store), \
+                    patch.object(setup.launch_agent, 'launchd_file', return_value=login if starts else home / 'missing'), \
                     patch.object(setup, 'read_owned_config', side_effect=settings if isinstance(settings, Exception) else None,
                                  return_value=settings):
                 return setup.setup_kind()
@@ -759,6 +762,9 @@ class InstallerTest(unittest.TestCase):
         self.assertEqual(kind(version='0.4.1', settings=config), 'repair')
         self.assertEqual(kind(settings=config), 'again', 'the player removed it and kept the settings')
         self.assertEqual(kind('darwin', version=own, settings=config), 'again')
+        self.assertEqual(kind('darwin', program=True, version='0.4.1', settings=config), 'update')
+        self.assertEqual(kind('darwin', program=True, settings=FileNotFoundError()), 'install', 'only dragged into Applications')
+        self.assertEqual(kind('darwin', program=True, version='0.4.1', settings={}, starts=True), 'update', 'set up before')
         for settings in ({}, {'cloud_token': ''}, FileNotFoundError(), PermissionError(), ValueError()):
             self.assertEqual(kind(version=own, settings=settings), 'install', 'nobody agreed yet')
 

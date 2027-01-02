@@ -2,6 +2,13 @@
 
 You update the addon and the helper yourself. From helper 0.4.84, click **Update** on its home page. ForeverLink Cloud updates by itself, so what is listed under Cloud needs nothing from you.
 
+## Cloud, January 2, 2027
+
+- Without Questie, a quest answer no longer calls a quest ready to pick up or its chain one step long. It says the prerequisites are unknown, lists the quests you already have for that place with their levels, and tells you how to add Questie.
+- 没装 Questie 时，任务回答不再说任务可以接，也不再说任务链只有一步。会说明前置任务未知，列出你在那个地方已接的任务和等级，并告诉你怎么装 Questie。
+- The privacy page now names one more thing addon 0.4.87 sends: when it last compared your data with the game. The terms now give the steps to delete your account in the app.
+- 隐私政策补上了插件 0.4.87 会发送的一项：上次和游戏核对数据的时间。服务条款写明了怎么在客户端里删除账号。
+
 ## 0.4.87
 
 - The home page opens larger on a large screen and grows with its window. Its text is shorter, and the red button is no longer cut off.

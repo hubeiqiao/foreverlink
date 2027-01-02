@@ -913,14 +913,18 @@ def setup_kind():
 
     Only the first needs consent: an account in the settings proves that the player agreed before."""
     home = permanent_home()
-    if already_installed():
+    agreed = False
+    with suppress(OSError, ValueError, AttributeError):
+        agreed = bool(read_owned_config(home / CONFIG).get('cloud_token'))
+    # On a Mac, an app that was only dragged into place looks installed although nobody saw the disclosure.
+    dragged = sys.platform == 'darwin' and not agreed and not launch_agent.launchd_file().is_file()
+    if already_installed() and not dragged:
         if processes.package_family():
             return 'repair'  # Windows updates that app itself.
         return 'repair' if helper_version(home) == helper_version(PAYLOAD) else 'update'
-    with suppress(OSError, ValueError, AttributeError):
-        if read_owned_config(home / CONFIG).get('cloud_token'):
-            # Removal takes our data folder along. Security software takes only the program.
-            return 'repair' if sys.platform == 'win32' and helper_version(home) else 'again'
+    if agreed:
+        # Removal takes our data folder along. Security software takes only the program.
+        return 'repair' if sys.platform == 'win32' and helper_version(home) else 'again'
     return 'install'
 
 

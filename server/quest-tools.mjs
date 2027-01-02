@@ -188,6 +188,9 @@ export function questChain(db, snapshot, live, args, now = Date.now() / 1000, de
   const term = String(args.quest || '').trim().toLowerCase()
   const numeric = /^\d+$/.test(term) ? Number(term) : null
   const client = db?.foreverQuests ?? {}
+  // Client facts hold a name and levels, never prerequisites. Only the quest database proves a chain.
+  const catalogue = db?.quests ?? {}
+  const hasQuestDb = Object.keys(catalogue).length > 0
   if (Object.keys(client).length) {
     const quests = {...db.quests}
     for (const [id, fact] of Object.entries(client)) {
@@ -197,24 +200,25 @@ export function questChain(db, snapshot, live, args, now = Date.now() / 1000, de
     }
     db = {...db, quests}
   }
-  const hasQuestDb = Object.keys(db?.quests ?? {}).length > 0
   // A place instead of a quest: its quests, done and left. A quest with exactly that name wins.
   const placeAsked = hasQuestDb && !numeric && !inLogTitle(inLog, term) && !primeQuestIndex(db, false).exactNames.has(term) && checklistPlaces(db, args.quest, ALIASES.some(a => a.words.some(w => term.includes(w))))
   if (placeAsked) return questChecklist(db, placeAsked, {snapshot, char: snapChar, live: liveChar, id, lang: args.lang})
   const active = [...inLog.values()].filter(q => !blockedQuest(q.id, q.title) && !blockedInstance(q.zone))
   const exact = numeric ? inLog.get(numeric) : active.find(q => q.title?.toLowerCase() === term)
   const partial = !hasQuestDb && !numeric && term && !exact ? active.filter(q => q.title?.toLowerCase().includes(term)) : []
+  const there = !hasQuestDb && !numeric && !partial.length ? active.filter(q => q.zone && term.includes(q.zone.toLowerCase())) : []
   const logged = exact ?? (partial.length === 1 ? partial[0] : null)
-  if (!logged && !hasQuestDb) {
+  if (!logged && !hasQuestDb && !client[numeric]) {
     const reason = (partial.length > 1
       ? 'Several quests in the live log match. Pick an exact title or quest ID.'
       : 'Use an exact title or quest ID from the live log. For the full log, call journal with view quests.')
     return {character: id, status: 'unknown', reason,
       ...(logSec ? {sources: {questLog: {from: 'ForeverLink live quest log', eventTime: logSec.eventTime
-        ? new Date(logSec.eventTime * 1000).toISOString() : null}}, activeQuests: (partial.length ? partial : active).slice(0, 5)
-        .map(q => ({quest: q.id, name: q.title, state: logState(q), ...logProgress(q)}))} : {})}
+        ? new Date(logSec.eventTime * 1000).toISOString() : null}}, activeQuests: [partial, there, active].find(rows => rows.length)?.slice(0, 5)
+        .map(q => ({quest: q.id, name: q.title, level: q.level, ...(client[q.id]?.minLevel ? {minLevel: client[q.id].minLevel, clientSource: client[q.id].source} : {}),
+          ...(q.zone ? {zone: q.zone} : {}), state: logState(q), ...logProgress(q)})) ?? []} : {})}
   }
-  const index = hasQuestDb ? primeQuestIndex(db, false) : null
+  const index = Object.keys(db?.quests ?? {}).length ? primeQuestIndex(db, false) : null
   const {quests, followers: next, exactNames} = index ?? {quests: {}, followers: new Map(), exactNames: new Map()}
   const logOnly = logged && !quests[logged.id]
   const Q = logOnly ? {...quests, [logged.id]: {n: logged.title, l: logged.level, z: logged.zone}} : quests
@@ -353,12 +357,16 @@ export function questChain(db, snapshot, live, args, now = Date.now() / 1000, de
     else if (!prereqOk(q)) state = 'locked'
     else if (me.level !== null && d.rl && me.level < d.rl) state = 'needs_level'
     else state = 'available'
+    // Without the quest's row in the database its prerequisites are unknown, not absent.
+    const unlisted = state === 'available' && !catalogue[q]
+    if (unlisted) state = 'unknown'
     let note = PREREQ_FIXES[q]?.[L.zh ? 'zh' : 'en'] || null
     if (['available', 'locked', 'needs_level', 'unknown'].includes(state)) {
       const seen = offerCheck(q, d)
       if (seen?.offered) { state = 'available'; note = offerNote(seen, d) }
       else if (seen && state === 'available') { if (seen.current) state = 'not_offered'; note = offerNote(seen, d) }
     }
+    if (unlisted && state === 'unknown' && !note) note = L.zh ? '任务数据里没有这个任务的前置，不知道现在能不能接。' : 'Its prerequisites are not in the quest data, so it is unknown whether you can pick it up now.'
     const set = rotationOf(q)
     if (set && !['in_log', 'ready_to_turn_in', 'locked', 'needs_level', 'skipped_other_branch'].includes(state)) {
       const w = weekly(set)
@@ -370,7 +378,7 @@ export function questChain(db, snapshot, live, args, now = Date.now() / 1000, de
     const zone = L.zone(d.z) ?? locations.turnInTo?.[0]?.zone ?? locations.pickUpFrom?.[0]?.zone ?? null
     const log = inLog.get(q)
     const name = (log?.title && (useZh === /[\u3400-\u9fff]/.test(log.title)) && log.title) || L.name(d) || log?.title
-    return {...(logOnly && q === target ? {origin: 'live-game'} : questOrigin(db, proven.has(q))), quest: q, name, level: log?.level ?? d.l,
+    return {...(logOnly && q === target ? {origin: 'live-game'} : catalogue[q] || proven.has(q) ? questOrigin(db, proven.has(q)) : {forever_verified: false}), quest: q, name, level: log?.level ?? d.l,
       minLevel: d.rl, zone: L.zone(log?.zone) ?? zone, state, ...locations,
       ...(client[q] ? {clientSource: client[q].source,
         ...(client[q].requirements && !log?.objectives?.length ? {requirements: client[q].requirements} : {})} : {}),
@@ -378,7 +386,7 @@ export function questChain(db, snapshot, live, args, now = Date.now() / 1000, de
       ...(inferred.has(q) ? {inferredFrom: 'later step in quest log'} : {}),
       ...(note ? {note} : {})}
   })
-  const focus = steps.filter(s => ['ready_to_turn_in', 'in_log', 'available', 'needs_level'].includes(s.state)).slice(0, 3).map(s => {
+  const focus = steps.filter(s => ['ready_to_turn_in', 'in_log', 'available', 'needs_level'].includes(s.state) || (s.quest === target && !catalogue[target])).slice(0, 3).map(s => {
     const d = Q[s.quest]
     const log = inLog.get(s.quest)
     return {...s, objective: log?.objectiveSummary || (log?.objectives?.length ? undefined : L.objective(d)),
@@ -400,9 +408,9 @@ export function questChain(db, snapshot, live, args, now = Date.now() / 1000, de
     character: id, level: me.level, target: {quest: target, name: steps.find(s => s.quest === target)?.name ?? L.name(Q[target])},
     ...(candidates.length > 1 ? {otherMatches: candidates.slice(1, 6).map(q => ({quest: q, name: L.name(Q[q]), level: Q[q].l}))} : {}),
     // A step nobody observed is not an unfinished step, and one logged quest is not the length of its chain.
-    doneCount: (logOnly && !hasQuestDb) || (!completionObserved && steps.some(s => ['unknown', 'offer_unknown'].includes(s.state))) ? null
+    doneCount: !catalogue[target] || (!completionObserved && steps.some(s => ['unknown', 'offer_unknown'].includes(s.state))) ? null
       : steps.filter(s => s.state === 'done').length,
-    stepCount: logOnly && !hasQuestDb ? null : steps.length,
+    stepCount: !catalogue[target] ? null : steps.length,
     ...(weeklyRotation ? {weeklyRotation} : {}),
     next: focus, steps,
     sources: {
@@ -411,9 +419,10 @@ export function questChain(db, snapshot, live, args, now = Date.now() / 1000, de
         : {from: 'Questie completed-quest history', savedAt: questieSaved, note: 'Updates at /reload, logout or exit; quests turned in since then show as not done.'},
       questLog: logSec ? {from: 'ForeverLink live quest log', eventTime: logSec.eventTime ? new Date(logSec.eventTime * 1000).toISOString() : null}
         : {status: 'unknown', why: 'No live quest log yet, so in-log quests show as available or locked.' + readAgain(liveChar)},
-      chain: logOnly ? {from: 'ForeverLink live quest log', note: hasQuestDb
+      chain: !catalogue[target] ? {from: logged ? 'ForeverLink live quest log' : client[target]?.source?.name ?? null, note: hasQuestDb
         ? 'QuestieDB has no entry for this quest. Prerequisites, follow-ups and coordinates are unavailable.'
-        : 'QuestieDB chain data is unavailable. This is progress for the active quest.'}
+        : logged ? 'QuestieDB chain data is unavailable. This is progress for the active quest.'
+        : 'QuestieDB chain data is unavailable. Only the name, levels and objective of this quest are known.'}
         : {from: db.source, build: db.build, note: 'Coordinates are map percentages (x, y); null inside dungeons. distance is in the same map units, straight line, ignoring height and terrain; check access for NPCs above or below the spot.'},
       offers: offerSec ? {from: 'ForeverLink: quests NPCs offered when you opened their dialog', npcs: offers.size, eventTime: when(offerSec.eventTime),
         note: 'not_offered means the quest giver did not list it at your current level; quest data may miss a prerequisite. For rotating weeklies, not_offered_this_week and offer_unknown mean the quest cannot be suggested this week.'}

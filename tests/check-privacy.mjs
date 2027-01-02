@@ -29,6 +29,7 @@ test('slots, scanned gear and failed reads are named too', () => {
     [/whether that meter is on/, /伤害统计是否开启/], [/how far reading that gear got/, /装备读取到哪一步/],
     [/each of your full scans are kept for seven days/, /每次完整扫描里各物品的最低价和件数保存七天/],
     [/recent logins with a character began and ended/, /最近几次登录某个角色的开始和结束时间/], [/wow\.zamimg\.com/, /wow\.zamimg\.com/],
+    [/last compared each kind of data with the game/, /上次把每类数据和游戏核对的时间/],
     [/one small daily record per character/, /每个角色保存一份很小的每日记录/]]) {
     assert.match(en, english)
     assert.match(zh, chinese)

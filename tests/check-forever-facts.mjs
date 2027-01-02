@@ -72,3 +72,25 @@ test('quest lookup uses client requirements while live objectives and state win 
   const current = await run('quest_chain',args)
   assert.deepEqual([current.next[0].name,current.next[0].state,current.next[0].objective],['Live title','in_log','Observed objective'])
 })
+test('a quest known only by its client facts has unknown prerequisites, never a finished chain', async () => {
+  const {run,input} = fixture()
+  for (const quests of [{}, {5:{n:'Another quest',l:10}}]) {
+    input.db.quests = quests
+    const out = await run('quest_chain',{quest:'801',lang:'en'})
+    assert.deepEqual([out.doneCount,out.stepCount,out.steps[0].state],[null,null,'unknown'])
+    assert.match(out.steps[0].note,/prerequisites are not in the quest data/)
+    assert.deepEqual([out.next[0].minLevel,out.next[0].objective,out.next[0].origin],[22,'Client objective',undefined])
+  }
+})
+test('without a quest database a place question lists the quests of that place from the log with their levels', async () => {
+  const {run,input} = fixture()
+  input.db.quests = {}
+  input.live.characters.owner.sections.quests = capture({quests:[{id:5,title:'Far away',level:12,zone:'Westfall'},
+    {id:801,title:'Live title',level:30,zone:'Scarlet Monastery'}]})
+  const out = await run('quest_chain',{quest:'Scarlet Monastery quests',lang:'en'})
+  assert.equal(out.status,'unknown')
+  assert.match(out.reason,/Questie/)
+  assert.deepEqual(out.activeQuests.map(q => [q.quest,q.level,q.minLevel,q.zone]),[[801,30,22,'Scarlet Monastery']])
+  const all = await run('quest_chain',{quest:'Nothing like it',lang:'en'})
+  assert.deepEqual(all.activeQuests.map(q => q.quest),[5,801])
+})
