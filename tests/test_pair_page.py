@@ -212,6 +212,96 @@ class PairingPageTests(Settings):
         self.assertEqual(self.call('GET', '/', same_site)[0].status, 403)
         self.assertEqual(self.call('GET', '/', {'Sec-Fetch-Site': 'same-origin'})[0].status, 200)
 
+    def restart(self):
+        """The helper ends and another one, perhaps of a newer version, takes its port. The browser keeps its cookies."""
+        response, _ = self.call('POST', '/alive', {'Origin': f'http://127.0.0.1:{self.port}'})
+        self.assertEqual(response.status, 200)
+        note = response.getheader('Set-Cookie')
+        self.assertIn('HttpOnly', note)
+        self.assertIn('SameSite=Strict', note)
+        self.cookie = self.cookie.split(';')[0] + '; ' + note.split(';', 1)[0]
+        self.stop_helper()
+        self.server = pair_page.PairingServer(self.settings, self.port)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+
+    def stop_helper(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+    def alive(self, **headers):
+        response, body = self.call('POST', '/alive', {'Origin': f'http://127.0.0.1:{self.port}', **headers})
+        return json.loads(body) if response.status == 200 else response.status
+
+    def test_an_open_page_goes_on_after_an_update_or_a_restart(self):
+        summary = self.home_fixture()
+        self.authorize()
+        with patch('cloud_client.cloud_request', return_value=summary):
+            old = self.call('GET', '/')[1]
+            limit = list(self.server.sessions.values())[0]['limit']
+            self.assertFalse(self.alive()['resumed'])
+            for version in ('9.9.8', '9.9.9'):  # An update, then a restart of the same version.
+                with patch.object(pair_page.home_page, 'COMPANION_VERSION', version):
+                    self.restart()
+                    self.assertEqual(self.alive(Origin='http://evil.example'), 403)
+                    self.assertEqual(self.alive(**{'Sec-Fetch-Site': 'cross-site'}), 403)
+                    self.assertEqual(self.call('GET', '/', {'Sec-Fetch-Site': 'cross-site'})[0].status, 403)
+                    self.assertEqual(self.server.sessions, {}, 'another site started nothing')
+                    answer = self.alive()
+                    self.assertTrue(answer['resumed'])  # The page reads itself again.
+                    self.assertLessEqual(answer['left'], pair_page.SESSION_TTL)
+                    session, = self.server.sessions.values()
+                    self.assertLess(abs(session['limit'] - limit), 5, 'a restart gives no more time')
+                    self.assertNotIn(session['csrf'], old)
+                    page = self.call('GET', '/')[1]
+                    self.assertIn('FixtureMage', page)
+                    self.assertIn(version, page)
+                    self.assertFalse(self.alive()['resumed'])
+
+    def test_a_restart_opens_nothing_that_had_ended(self):
+        self.home_fixture()
+        self.authorize()
+        self.restart()
+        good = self.cookie
+        key, note = good.split('; ')
+        for cookie in (key, note, key[:-1] + 'x; ' + note, key + '; ' + note[:-1] + ('0' if note[-1] != '0' else '1'),
+                       key + '; ForeverLinkResume=' + key.split('=')[1] + '.x.1.1.zz', 'ForeverLinkLocal=x; ForeverLinkResume=é'):
+            self.cookie = cookie
+            self.assertEqual(self.alive(), 403, cookie)
+        self.cookie = good
+        with patch.object(pair_page.time, 'time', return_value=time.time() + pair_page.SESSION_TTL + 5):
+            self.assertEqual(self.alive(), 403, 'the page would have ended by now')
+        settings = self.settings.read_text()
+        self.settings.write_text(json.dumps({**json.loads(settings), 'cloud_token': TOKEN[:-1] + 'y'}))
+        self.assertEqual(self.alive(), 403, 'another account')
+        self.settings.write_text(settings)
+        self.assertEqual(self.alive()['left'] > 0, True)
+        session, = self.server.sessions.values()
+        self.cookie = good.split('; ')[0] + '; ' + self.call('POST', '/alive', {'Origin': f'http://127.0.0.1:{self.port}'})[0].getheader(
+            'Set-Cookie').split(';')[0]
+        session['until'] = 0
+        self.assertEqual(self.alive(), 403, 'this helper ended the page itself')
+        self.server.sessions.clear()
+        self.assertEqual(self.alive(), 403)
+
+    def test_a_page_without_its_program_says_why_and_has_a_button(self):
+        self.home_fixture()
+        self.authorize()
+        collect = pair_page.home_page.collect
+        for language, texts in (('en', ('ForeverLink is not running.', 'install it again if the icon is gone', 'This page has expired.', '"Close"', '"Try again"')),
+                                ('zh', ('ForeverLink 没有运行。', '找不到图标就重新安装', '页面已过期。', '"关闭"', '"重试"'))):
+            self.call('GET', '/?lang=' + language)
+            with patch.object(pair_page.home_page, 'collect', lambda path: {**collect(path), 'os': 'Windows'}), \
+                    patch('cloud_client.cloud_request', return_value={}):
+                self.call('GET', '/?refresh')
+                page = self.call('GET', '/')[1]
+            for text in texts:
+                self.assertIn(text, page)
+        self.stop_helper()
+        with self.assertRaises(OSError):
+            self.alive()
+
     def test_open_home_page_keeps_its_session_up_to_a_limit(self):
         self.home_fixture()
         self.authorize()
@@ -343,7 +433,7 @@ class PairingPageTests(Settings):
         for zh, when in ((False, 'Uploaded · 3 h'), (True, '已上传 · 3 ')):
             page = pair_page.home_page.render(facts, zh, 'n', 'c', 60)
             self.assertEqual(re.search(r'data-status="(\w+)"', page)[1], 'closed')
-            self.assertTrue('<p class="when"></p>' in page)
+            self.assertIn('<h1 role="status"></h1></div>', page)  # The script puts that time there. Nothing else is said.
             self.assertTrue(re.search(r'class="who" data-when="([^"]*)"', page)[1].startswith(when))
 
     def test_a_dungeon_is_asked_for_only_where_it_would_help(self):
@@ -482,7 +572,7 @@ class PairingPageTests(Settings):
 
     def home_fixture(self):
         pair_page.home_page.LAST.clear()
-        pair_page.home_page.WAITING.clear()
+        pair_page.home_page.FAILING.clear()
         game = self.prepare_approval()
         self.install_addon(game)
         (game / 'Interface/AddOns/FixtureBag').mkdir()
@@ -744,18 +834,16 @@ class PairingPageTests(Settings):
             self.assertIn('Data and sync · FixtureMage', page)
             self.assertNotIn('Last synced 2 minutes ago.', page)
 
-    def test_a_mark_says_which_records_are_missing(self):
-        rows = [{'id': key, 'name': [name, name], 'what': ['', ''], 'sections': [key], 'sent': 'always', 'addon': None, 'how': ['Do it.', '去做。']}
-                for key, name in (('bank', 'Bank "1"'), ('mail', 'Inbox'), ('bags', 'Bags'))]
-        catalog = {'groups': [{'id': 'x', 'name': ['x', 'x'], 'rows': rows}], 'addons': []}
-        facts = {'summary': {'characters': [{'name': 'Fixture'}], 'received': {'bags': time.time() * 1000}}, 'reads': {}, 'installed': {}, 'catalog': catalog}
-        with patch.dict(pair_page.home_page.ROW_GROUP, bank='character', mail='character', bags='character'):
-            for zh, why in ((False, 'Not recorded yet: Bank &quot;1&quot;, Inbox'), (True, '还没记录：Bank &quot;1&quot;、Inbox')):
-                bar, sheets = pair_page.home_page.catalog_panels(facts, zh, ['Fixture'])
-                self.assertEqual(bar.count(f'title="{why}"'), 1)
-                self.assertRegex(sheets, r'<p class="first unread">' + re.escape(why) + '</p>')
-            facts['summary']['received'].update(bank=1, mail=1)
-            self.assertNotIn('unread', ''.join(pair_page.home_page.catalog_panels(facts, False, ['Fixture'])))
+    def test_data_that_nobody_recorded_yet_is_no_news(self):
+        home_page = pair_page.home_page
+        facts = {'summary': {'characters': [{'name': 'Fixture'}]}, 'reads': {}, 'installed': {}, 'catalog': home_page.load_catalog()}
+        for zh in (False, True):
+            bar, sheets = home_page.catalog_panels(facts, zh, ['Fixture'])
+            self.assertEqual(re.sub(r'<[^>]*>', '', bar).count('!'), 0)
+            self.assertNotRegex(bar, 'title=|bang|need')
+            self.assertNotIn('need"', sheets)
+            self.assertIn('打开个人银行。' if zh else 'Open your bank.', sheets)
+        self.assertNotRegex(home_page.CSS, r'\.bang|\.need')
 
     def test_nobody_who_logged_in_is_told_to_log_in(self):
         home_page, now = pair_page.home_page, time.time() * 1000
@@ -791,8 +879,8 @@ class PairingPageTests(Settings):
         facts = {'summary': {'characters': [{'name': 'Oak'}]}, 'reads': {'bank': time.time() * 1000}, 'installed': {}, 'data_owner': 'Oak',
                  'data_surname': 'Elm', 'catalog': {'groups': [{'id': 'x', 'name': ['x', 'x'], 'rows': rows}], 'addons': []}}
         for surname, found in (('Elm', True), ('Ash', False)):
-            bar, sheets = pair_page.home_page.catalog_panels(facts, False, [f'Oak {surname}', 'Oak Fir'], surname=surname)
-            self.assertEqual(('bang' in bar, 'Last read' in sheets), (not found, found))
+            _, sheets = pair_page.home_page.catalog_panels(facts, False, [f'Oak {surname}', 'Oak Fir'], surname=surname)
+            self.assertEqual('Last read' in sheets, found)
 
     def test_the_status_keeps_clear_of_the_character_list(self):
         # The list ends at 304 of 1116 pixels and the gate begins at 828. The wide column needs the room of the list.
@@ -825,13 +913,12 @@ class PairingPageTests(Settings):
         def draw(job, zh=True):
             return pair_page.home_page.catalog_panels({'summary': {'characters': [{'name': 'Fixture'}]}, 'reads': {}, 'installed': {},
                                              'catalog': catalog}, zh, ['Fixture'], job=job)
-        bar, sheets = draw('MAGE')
-        self.assertNotIn('bang', bar)
+        sheets = draw('MAGE')[1]
         self.assertEqual(sheets.count('仅限猎人。'), 2)
         self.assertIn('仅限猎人、术士。', sheets)
         self.assertIn('Hunter and Warlock only.', draw('MAGE', False)[1])
         for job in ('HUNTER', 'WARLOCK', ''):
-            self.assertIn('bang', draw(job)[0], job)
+            self.assertIn('去做。', draw(job)[1].split('data-row="stable"')[0], job)
         self.assertNotIn('仅限', draw('HUNTER')[1] + draw('')[1])
 
     def test_home_stays_synced_while_the_connection_is_open(self):
@@ -1101,14 +1188,67 @@ class PairingPageTests(Settings):
             with self.subTest(facts=facts):
                 self.assertEqual(status(facts), expected)
 
-    def test_home_waits_before_it_says_that_no_data_came(self):
+    def test_a_quiet_connection_is_no_news(self):
         summary = self.home_fixture()
         summary['characters'][0]['synced_at'] = (time.time() - 7200) * 1000
         with patch('cloud_client.cloud_request', return_value=summary):
-            self.assertIn('Waiting for new data…', self.call('GET', '/')[1])
-            pair_page.home_page.WAITING = {key: at - 1000 for key, at in pair_page.home_page.WAITING.items()}
+            page = self.call('GET', '/')[1]
+        self.assertIn('data-status="unknown"', page)
+        self.assertIn('<h1 role="status"></h1></div>', page)
+
+    def test_a_short_network_loss_is_no_news_even_right_after_the_start(self):
+        self.home_fixture()
+        self.authorize()
+        home_page = pair_page.home_page
+        with patch('cloud_client.cloud_request', side_effect=TimeoutError()):
+            self.assertNotIn('data-status="offline"', self.call('GET', '/')[1])
+            home_page.FAILING = {key: at - 1000 for key, at in home_page.FAILING.items()}
             self.authorize()
-            self.assertIn('No recent sync seen', self.call('GET', '/')[1])
+            page = self.call('GET', '/')[1]
+            self.assertIn('data-status="offline"', page)
+            self.assertIn('waiting = true', page)  # It looks again every minute, so the message goes away by itself.
+
+    def test_settings_that_cannot_be_read_and_a_refused_link_are_faults(self):
+        home_page = pair_page.home_page
+        self.home_fixture()
+        for code in (401, 410):
+            with patch('cloud_client.cloud_request', side_effect=HTTPError('https://fixture', code, 'fixture', {}, io.BytesIO())):
+                facts = home_page.collect(self.settings)
+            self.assertEqual((home_page.status(facts), home_page.problem(facts)), ('stopped', 'unlinked'))
+        self.settings.write_text('{')
+        facts = home_page.collect(self.settings)
+        self.assertEqual((home_page.status(facts), home_page.problem(facts)), ('stopped', 'unreadable'))
+
+    def test_every_real_fault_says_what_is_wrong_and_what_to_do(self):
+        home_page, now = pair_page.home_page, time.time()
+        base = {**home_page.collect(self.settings), 'os': 'Windows', 'installed': {}, 'local': [],
+                'summary': {'apps': [{'name': 'ChatGPT'}], 'characters': [{'name': 'Oak', 'synced_at': (now - 7200) * 1000}]}}
+        for key in ('stopped', 'unlinked', 'unreadable', 'offline', 'step'):
+            base.pop(key, None)
+        later = now + 3600
+        for facts, fault, step in [
+                ({'offline': True}, 'offline', 'wowforeverlink.com'),
+                ({'failing': {'live': now - 2000}}, 'blocked', 'wowforeverlink.com'),
+                ({'failing': {'live': now - 2000}, 'refused': True}, 'refused', '/reload'),
+                ({'summary': {**base['summary'], 'sync_stopped': True}}, 'refused', '/reload'),
+                ({'stopped': True, 'resumes': later}, 'paused', datetime.fromtimestamp(later).strftime('%H:%M')),
+                ({'stopped': True, 'unlinked': True}, 'unlinked', None), ({'stopped': True, 'unreadable': True}, 'unreadable', None)]:
+            for zh in (False, True):
+                with self.subTest(fault=fault, zh=zh):
+                    page = home_page.render({**base, **facts}, zh, 'n', 'c', 60)
+                    title, steps = home_page.faults({**base, **facts}, zh)[fault]
+                    self.assertIn(f'<h1 role="status">{title}</h1>', page)
+                    self.assertIn('data-open="trouble"', page.split('class="say"')[1].split('class="barx')[0])
+                    sheet = page.split('id="trouble"')[1].split('</dialog>')[0]
+                    self.assertEqual(sheet.count('<li>'), len(steps))
+                    self.assertIn(step or title, sheet)
+                    self.assertRegex(sheet, 'data-open="feedback"')
+                    self.assertIn(title, page.split('id="diagnostics"')[1].split('</textarea>')[0])  # The email names it.
+                    self.assertNotRegex(' '.join([title, *steps]), '(?i)terminal|command|antivirus|defender|终端|命令|杀毒')
+                    self.assertIn('/download/windows' if fault == 'unreadable' else 'data-open', sheet)
+        for step in ('game', 'addon'):
+            page = home_page.render({**base, 'step': step}, True, 'n', 'c', 60)
+            self.assertIn('/download/windows', page.split('id="instructions"')[1].split('</dialog>')[0])
 
     def test_home_reads_again_with_a_renewed_key(self):
         summary = self.home_fixture()

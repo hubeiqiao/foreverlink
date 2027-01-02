@@ -32,7 +32,7 @@ VERSION = re.compile(r'[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}')
 GRACE = 15 * 60
 CARRIER = re.compile(r'!FLK[12]:([A-Za-z]+)')
 LAST = {}  # The last answer of Cloud for each account, for a request that fails now and then.
-WAITING = {}  # Since when an account has shown no new data.
+FAILING = {}  # Since when Cloud has not answered for an account that has no earlier answer.
 APPS = ('ChatGPT', 'Claude', 'Gemini', 'Grok', 'Perplexity', 'Le Chat', 'Cursor', 'Copilot', 'Windsurf',
         'VS Code', 'Meta AI', 'Glama', 'Antigravity', 'WorkBuddy', 'CodeBuddy')
 JOBS = dict(WARRIOR='战士', PALADIN='圣骑士', HUNTER='猎人', ROGUE='潜行者', PRIEST='牧师',
@@ -55,17 +55,21 @@ def language_menu(zh):
             f'<select data-act="language" aria-label="Language / 语言">{options}</select></label>')
 
 
-def expiry_notice(message, nonce, expires, reopen=('', ''), keep=False, moment='', waiting=False, move="'assign'"):
-    """The page ends with its session. An open home page keeps its session, notices when the helper is gone, and looks
-    again when the game starts or ends, or when the player returns to it."""
+def expiry_notice(message, nonce, expires, buttons=None, keep=False, moment='', waiting=False, move="'assign'", down=''):
+    """The page ends with its session. An open home page keeps its session, notices when the helper is gone, goes on by
+    itself once it is back, and looks again when the game starts or ends, or when the player returns to it.
+
+    message and down are (reason, what to do). The Mac app's own button does it, so there the reason is enough. buttons are (open, opening, close, try again)."""
     alive = f"""
 const moment = {json.dumps(moment)}, waiting = {json.dumps(waiting)}, move = {move}""" + """
-let failed = 0, seen = moment
+let failed = 0, seen = moment, renewed = false
 async function answers() {
+  refused = false
   try {
     const answer = await fetch('/alive', { method: 'POST', signal: AbortSignal.timeout(5000) })
-    const { left = 0, now } = answer.ok ? await answer.json() : {}
-    if (left > 0) { failed = 0; seen = now ?? seen; end = Date.now() + left * 1000; return true }
+    const { left = 0, now, resumed } = answer.ok ? await answer.json() : {}
+    if (left > 0) { failed = 0; seen = now ?? seen; renewed = resumed; end = Date.now() + left * 1000; return true }
+    refused = true
   } catch {}
   return false
 }
@@ -87,29 +91,35 @@ const opened = Date.now()
 // A page that waits for the first sync looks for it every minute. Any other page in view looks every five minutes, so
 // "Just now" and a fault are never old. A page that was scrolled is being read: it changes with the game or on return.
 function look(after) {
+  if (replaced) return
   const typing = [...document.querySelectorAll('textarea')].some(field => field.value !== field.defaultValue)
   const idle = waiting ? 60000 : scrollY < 40 ? 300000 : Infinity
-  const old = seen !== moment || Date.now() - opened > (after ?? (document.hidden ? Infinity : idle))
+  // After a restart the helper needs its own page, and a page that had ended goes on.
+  const old = renewed || document.querySelector('.over') || seen !== moment || Date.now() - opened > (after ?? (document.hidden ? Infinity : idle))
   if (old && Date.now() < end && !document.querySelector('dialog[open]') && !typing) location.replace('/?refresh')
 }
 addEventListener('focus', () => look(20000))""" if keep else ''
-    return f"""<template id="expired"><main class="over"><div class="f"><h1 class="plate">ForeverLink</h1><p role="alert">{escape(message)}</p>
-<button type="button" class="red" id="reopen" data-busy="{escape(reopen[1])}" hidden>{escape(reopen[0])}</button></div></main></template>
+    return f"""<template id="expired"><main class="over"><div class="f"><h1 class="plate">ForeverLink</h1><p role="alert"></p>
+<button type="button" class="red" id="reopen" hidden></button></div></main></template>
 <script nonce="{nonce}">
+const ended = {json.dumps([message, down or message], ensure_ascii=False)}, labels = {json.dumps(buttons, ensure_ascii=False)}
+let refused = true, replaced = false
 let end = Date.now() + {max(0, int(expires * 1000))}
 function expire() {{
-  if (end === Infinity) return
+  const app = window.webkit?.messageHandlers?.foreverlink, own = ({move}) === 'replace'
+  const [reason, next] = ended[refused ? 0 : 1], shown = document.querySelector('.over')
   end = Infinity
-  document.body.replaceChildren(document.getElementById('expired').content.cloneNode(true))
+  if (!shown) document.body.replaceChildren(document.getElementById('expired').content.cloneNode(true))
   // The Mac app's own window can open the app again by itself.
-  const app = window.webkit?.messageHandlers?.foreverlink, button = document.getElementById('reopen')
-  if (!app || !button.textContent) return
+  const button = document.getElementById('reopen')
+  if (!replaced) button.previousElementSibling.textContent = app && labels ? reason : reason + ' ' + next
+  if (shown || !labels || !app && !own && !{json.dumps(keep)}) return
+  const label = button.textContent = labels[app ? 0 : own ? 2 : 3]
   button.hidden = false
-  button.previousElementSibling.hidden = true
   button.onclick = () => {{
-    const label = button.textContent
+    if (!app) return own ? close() : alive()
     button.disabled = true
-    button.textContent = button.dataset.busy
+    button.textContent = labels[1]
     app.postMessage({{ reopen: true }})
     setTimeout(() => {{ button.disabled = false; button.textContent = label }}, 30000)
   }}
@@ -227,9 +237,14 @@ def local_facts(config, facts):
     failures = {kind: UploadFailure(pause, kind) for kind in ('live', 'snapshot')}
     # At a login the save still holds the character that logged out last, so Cloud keeps its own record until the next
     # save. Cloud knows the reason for such a refusal and reports the ones that stop the sync.
-    facts['stopped'] = paused_for(pause) > GRACE
+    wait = paused_for(pause)
+    if wait > GRACE:
+        facts.update(stopped=True, resumes=time.time() + wait)
     facts['failing'] = {kind: failure.since for kind, failure in failures.items()
                         if failure.lasts(GRACE) and not (kind == 'snapshot' and failure.error == 'outdated_upload')}
+    facts['refused'] = any(failures[kind].rejected for kind in facts['failing'])
+    if any(failures[kind].error == 'invalid_upload_token' for kind in facts['failing']):
+        facts.update(stopped=True, unlinked=True)
     # Keep the account and character filters used by discovery. Bag-only records can belong to other players.
     saves = sorted(_character_candidates(config, foreverlink_only=True), key=lambda item: item[:2], reverse=True)
     if not saves:
@@ -332,7 +347,9 @@ def collect(path):
         config = load_config(path)
     except GameNotFound:
         return {**facts, 'step': 'game'}
-    except (OSError, ValueError, TypeError, AttributeError, RuntimeError):
+    except (FileNotFoundError, ValueError, TypeError, AttributeError):
+        return {**facts, 'stopped': True, 'unreadable': True}
+    except (OSError, RuntimeError):
         return facts
     try:
         local_facts(config, facts)
@@ -373,7 +390,7 @@ def collect(path):
     except HTTPError as error:
         error.close()
         if error.code in (401, 410):
-            facts['stopped'] = True
+            facts.update(stopped=True, unlinked=True)
         elif error.code not in (404, 405):
             facts['offline'] = True
     except (*UPLOAD_ERRORS, OSError):
@@ -381,12 +398,14 @@ def collect(path):
     except (TypeError, ValueError):
         pass
     at, summary, origin = LAST.get(facts.get('target'), (0, None, None))
-    if facts.get('offline') and summary and time.monotonic() - at < GRACE:
-        facts.update(offline=False, retrying=True, summary=summary, summary_origin=origin)
-    if status(facts) == 'unknown':
-        facts['waited'] = time.monotonic() - WAITING.setdefault(facts.get('target'), time.monotonic())
+    if facts.get('offline'):
+        since = at if summary else FAILING.setdefault(facts.get('target'), time.monotonic())
+        if time.monotonic() - since < GRACE:
+            facts.update(offline=False, retrying=True)
+            if summary:
+                facts.update(summary=summary, summary_origin=origin)
     else:
-        WAITING.pop(facts.get('target'), None)
+        FAILING.pop(facts.get('target'), None)
     return facts
 
 
@@ -423,6 +442,49 @@ def status(facts):
     return 'unknown'
 
 
+def problem(facts):
+    """Why the sync stopped, as a key of faults()."""
+    for key, name in (('unreadable', 'unreadable'), ('unlinked', 'unlinked'), ('resumes', 'paused')):
+        if facts.get(key):
+            return name
+    # Cloud notes a refusal of its own, which this computer may not know.
+    refused = facts.get('refused') or not facts.get('failing') and facts.get('summary', {}).get('sync_stopped')
+    return 'refused' if refused else 'blocked'
+
+
+def faults(facts, zh):
+    """Each real fault in plain words, and what to do, one step after the other."""
+    def t(en, cn):
+        return cn if zh else en
+    until = datetime.fromtimestamp(facts.get('resumes', 0))
+    when = until.strftime('%H:%M' if until.date() == datetime.now().date() else t('%H:%M on %Y-%m-%d', '%Y-%m-%d %H:%M'))
+    site = t('Open wowforeverlink.com in your browser. If it does not open either, check your internet connection. If you use a VPN or '
+             'proxy, turn it off or choose another server.',
+             '用浏览器打开 wowforeverlink.com。如果也打不开，先检查网络。开着加速器或 VPN 的话，关掉或换个节点。')
+    wait = t('Wait 15 minutes. ForeverLink tries again by itself, and this message goes away once it works.',
+             '等 15 分钟。ForeverLink 会自己重试，恢复后这条提示就会消失。')
+    reload = t('In WoW, log in to your character. Press Enter, type /reload and press Enter again.',
+               '进入游戏，登录角色。按回车，输入 /reload，再按一次回车。')
+    write = t('If it is still here, write to us. The details we need are filled in already.', '如果还没好，就写信给我们。需要的信息已经填好了。')
+    return {
+        'offline': (t('Can’t reach ForeverLink Cloud', '连不上 ForeverLink 云端'), [site, wait, write]),
+        'blocked': (t('Your data can’t get to Cloud', '数据传不到云端'),
+                    [site, t('Restart your computer, then open ForeverLink again.', '重启电脑，再打开 ForeverLink。'), wait, write]),
+        'refused': (t('Cloud can’t accept your data', '云端没能收下数据'), [
+            t('Click Help → Update. If there is a new version, install it.', '点「帮助」→「更新」，有新版本就先装上。'), reload, wait, write]),
+        'paused': (t('Cloud has paused your sync', '云端暂停了同步'), [
+            t(f'You don’t need to do anything. Syncing starts again by itself at {when}.', f'不用做什么，{when} 会自动恢复同步。'), write]),
+        'unlinked': (t('No longer linked to Cloud', '和云端的连接已失效'), [
+            t('Click “Write to us”. The details we need are filled in already, so just send the email.',
+              '点「写信给我们」。需要的信息已经填好了，直接发送就行。'),
+            t('We help you link it again by email. Your game saves stay on this computer.', '我们会回信，帮你重新连上。游戏存档一直在这台电脑上。')]),
+        'unreadable': (t('ForeverLink’s settings can’t be read', '读不到 ForeverLink 的设置'), [
+            t(*store_words.AGAIN) if processes.package_family() else
+            t('Download ForeverLink Setup below, open it and follow its steps.', '点下面的按钮下载 ForeverLink 安装程序，打开后按提示操作。'), write]),
+        '': (t('No data or connection', '没有数据或连不上'), [reload, site, wait, write]),
+    }
+
+
 def age(at, zh):
     seconds = int(time.time() - stamp(at) / 1000)
     if not stamp(at) or seconds < -60:
@@ -449,9 +511,9 @@ def feedback(facts, zh, code, synced):
     labels = (['客户端', '插件', '操作系统', '状态', '上次读取', '上次同步', '未安装的插件'] if zh else
               ['Desktop app', 'Addon', 'OS', 'Status', 'Last read', 'Last sync', 'Missing addons'])
     if zh:
-        code = {'healthy': '已同步', 'closed': '游戏已关闭', 'offline': '云端暂时无法连接', 'stopped': '同步已停止',
+        code = {'healthy': '已同步', 'closed': '游戏已关闭',
                 'no_ai': '等待连接 AI', 'no_character': '等待保存角色', 'helper_update': '客户端可更新',
-                'addon_update': '插件可更新', 'unknown': '未知'}[code]
+                'addon_update': '插件可更新', 'unknown': '未知'}.get(code, code)
     values = [facts['helper'], facts.get('addon') or unknown, facts['os'], code, local, age(synced, zh), absent]
     return '\n'.join(f'{key}  {value}' for key, value in zip(labels, values))
 
@@ -629,9 +691,8 @@ def links(page):
     return {unescape(url) for url in re.findall(r'<a\b[^>]*? href="(https://[^"]+)"', page)}
 
 
-def opener(key, text, cls='row', why=''):
-    why = f' title="{why}" data-why="{why}"' if why else ''
-    return f'<button class="{cls}"{why} data-open="{key}" aria-haspopup="dialog">{text}</button>'
+def opener(key, text, cls='row'):
+    return f'<button class="{cls}" data-open="{key}" aria-haspopup="dialog">{text}</button>'
 
 
 def panel(key, title, body, zh):
@@ -669,7 +730,6 @@ def catalog_panels(facts, zh, names, shared=False, job='', surname=None):
                  names[0] in (owner, f'{owner} {surname}' if surname and surname == facts.get('data_surname') else owner))
     known = bool(specific and (summary.get('received') or summary.get('observed')) or local and facts['reads'])
     addons = {a['id']: addon_name(a, zh) for a in facts['catalog']['addons']}
-    needs = {}
     for group in facts['catalog']['groups']:
         for row in group['rows']:
             key = row['id']
@@ -686,7 +746,7 @@ def catalog_panels(facts, zh, names, shared=False, job='', surname=None):
             cloud = latest(summary.get('received', {})) if specific else 0
             observed = latest(summary.get('observed', {})) if specific else 0
             read = latest(facts['reads']) if local else 0
-            detail, tone = '', ' t need'
+            detail, tone = '', ''
             if slot == 'private':
                 image = 'privacy'
             else:
@@ -713,20 +773,18 @@ def catalog_panels(facts, zh, names, shared=False, job='', surname=None):
                                  '仅限' + '、'.join(class_name(c, zh) for c in CLASS_ROWS[key]) + '。')
                     elif row.get('how'):
                         note = escape(row['how'][zh])
-                        if specific and not facts.get('incomplete') and key != 'guildbank':
-                            needs.setdefault(slot, []).append(name)
                     elif row.get('addon'):
                         addon = escape(addons.get(row['addon'], row['addon']))
                         note = t(f'Log in with {addon} enabled, then type /reload.', f'启用 {addon} 后登录游戏，再输入 /reload。')
                     elif key == 'goals':
-                        note, tone = t('No goal set', '没有设置目标'), ''
+                        note = t('No goal set', '没有设置目标')
                     elif known and key == 'errors':
                         note, tone = t('Nothing missing', '没有缺失'), ' t'
                     elif slot == 'combat' and not (known and key == 'deaths'):
                         note = t('Finish a fight.', '完成一次战斗。')
                     elif known:
                         # The player did log in. There was nothing of this kind to record.
-                        note, tone = t('Nothing recorded yet', '还没有记录'), ''
+                        note = t('Nothing recorded yet', '还没有记录')
                     else:
                         note = t('Log in with ForeverLink enabled.', '启用 ForeverLink 后登录角色。')
                     detail = f'<small class="first{tone}">{note}</small>'
@@ -742,12 +800,8 @@ def catalog_panels(facts, zh, names, shared=False, job='', surname=None):
             head = ''
         else:
             title = GROUPS[key][zh]
-            bang, why, head = '', '', ''
-            if key in needs:
-                why = t('Not recorded yet: ', '还没记录：') + t(', ', '、').join(needs[key])
-                bang, head = '<i class="bang first" aria-hidden="true">!</i>', f'<p class="first unread">{why}</p>'
-            bar.append(opener(key, f'<span class="slot">{icon(key, key)}{bang}</span>{title}', 'sl', why))
-            head += '<p class="selection"></p>' if names else ''
+            bar.append(opener(key, f'<span class="slot">{icon(key, key)}</span>{title}', 'sl'))
+            head = '<p class="selection"></p>' if names else ''
         sheets.append(panel(key, title, head + ('<div class="gridx">' + ''.join(rows) + '</div>' if rows else unavailable), zh))
     return ''.join(bar), ''.join(sheets)
 
@@ -848,10 +902,14 @@ def render(facts, zh, nonce, csrf, expires, error=False):
         return cn if zh else en
     lang = t('en', 'zh-CN')
     packaged = processes.package_family()
-    expired = t(*store_words.OPEN) if packaged else t('Open ForeverLink from your desktop again.', '请从桌面重新打开 ForeverLink。')
-    end = expiry_notice(expired, nonce, expires, (t('Open ForeverLink', '打开 ForeverLink'), t('Opening…', '正在打开…')), keep=not facts.get('deleted'),
+    expired = (t('This page has expired.', '页面已过期。'),
+               t(*store_words.OPEN) if packaged else t('Open ForeverLink from your desktop again.', '请从桌面重新打开 ForeverLink。'))
+    down = (t('ForeverLink is not running.', 'ForeverLink 没有运行。'), t(*store_words.NOT_RUNNING) if packaged else
+            t('Open it from your desktop, or install it again if the icon is gone.', '请从桌面打开；找不到图标就重新安装。'))
+    buttons = (t('Open ForeverLink', '打开 ForeverLink'), t('Opening…', '正在打开…'), t('Close', '关闭'), t('Try again', '重试'))
+    end = expiry_notice(expired, nonce, expires, buttons, down=down, keep=not facts.get('deleted'),
                         move=MOVE if facts.get('os') == 'Windows' else "'assign'",
-                        moment=facts.get('moment', ''), waiting=facts.get('retrying') or status(facts) in ('no_character', 'no_ai', 'offline') or
+                        moment=facts.get('moment', ''), waiting=facts.get('retrying') or status(facts) in ('no_character', 'no_ai', 'offline', 'stopped') or
                         status(facts) == 'unknown' and facts.get('running') is True)
     if facts.get('deleted'):
         return (f'<!doctype html><html lang="{lang}"><meta charset="utf-8"><meta name="google" content="notranslate"><title>ForeverLink</title>'
@@ -911,18 +969,17 @@ def render(facts, zh, nonce, csrf, expires, error=False):
         '' if notices else external(site + '/data#updates', t('How to update', '如何更新'))) + '</div>')
     step = facts.get('step', 'save')
     steps = STEPS['zh' if zh else 'en']
+    fault = code if code == 'offline' else problem(facts) if code == 'stopped' else ''
+    known = faults(facts, zh)
+    # A closed game or a quiet connection is no news. Then the line says only how old the data is.
     title = {
-        'offline': t('Can’t reach ForeverLink Cloud', '暂时无法连接云端'),
-        'stopped': t('Sync has stopped', '同步已停止'),
+        'offline': known[fault][0], 'stopped': known[fault][0],
         'no_ai': t('Connect your AI and start asking', '连上 AI，就可以开始问了'),
         'no_character': t('Log in to read your character', '登录游戏，读取角色') if step == 'save' else steps[step][0],
         'helper_update': t('ForeverLink has a new version', 'ForeverLink 有新版本'),
         'addon_update': t('Your addon has an update', 'ForeverLink 插件有新版本'),
-        'closed': t('Game closed', '游戏已关闭'),
-        'healthy': '', 'unknown': t('No recent sync seen', '最近没有收到同步') if facts.get('waited', 0) >= GRACE else t('Waiting for new data…', '正在等待新数据…'),
+        'healthy': '', 'closed': '', 'unknown': '' if characters else t('Waiting for new data…', '正在等待新数据…'),
     }[code]
-    if code == 'closed' and synced and (summary.get('apps') or summary.get('readers')):
-        title = t('Game closed. You can still ask your AI', '游戏没开，仍可以问 AI')
     action = ''
     if code == 'no_ai':
         action = external(site + '/guide#app-chatgpt', t('Connect ChatGPT', '连接 ChatGPT'), 'red')
@@ -934,8 +991,6 @@ def render(facts, zh, nonce, csrf, expires, error=False):
         action = opener('updates', t('Update', '更新'), 'red')
     elif code in ('stopped', 'offline'):
         action = opener('trouble', t('What to do', '怎么办'), 'red')
-    elif code == 'unknown':
-        action = f'<a class="red" href="/?refresh">{t("Refresh", "刷新")}</a>'
     # A new player has not seen yet what this app is for.
     portraits, buttons = [], []
     for index, row in enumerate(characters):
@@ -980,13 +1035,13 @@ def render(facts, zh, nonce, csrf, expires, error=False):
         stage.extend(['dead', 'half'])
     if facts.get('running') is False:
         stage.extend(['dim', 'asleep'])
-    stage.append({'offline': 'cut', 'stopped': 'cut', 'no_ai': 'half', 'no_character': 'nog', 'unknown': 'nog'}.get(code, ''))
+    stage.append({'offline': 'cut', 'stopped': 'cut', 'no_ai': 'half', 'no_character': 'nog', 'unknown': '' if characters else 'nog'}.get(code, ''))
     beam = ''.join(f'<path class="{k} {k}{n}" data-curve="{n}" pathLength="500" d="{d}"/>'
                    for n, d in enumerate(('M0 82C45 112 95 112 140 84', 'M296 72C360 34 435 40 500 84'), 1)
                    for k in ('g', 'k', 'r'))
     chain = '<i class="ha"></i><i class="hb"></i>' if 'cut' in stage else '<i class="full"></i>'
     refresh = t('Refresh', '刷新')
-    draft = escape(feedback(facts, zh, code, synced))
+    draft = escape(feedback(facts, zh, known[fault][0] if fault else code, synced))
     startup = {
         'Windows': t('Windows starts ForeverLink.exe at sign-in with the “Forever MCP Companion” task.',
                      '登录 Windows 时，「Forever MCP Companion」任务会启动 ForeverLink.exe。'),
@@ -1056,11 +1111,13 @@ placeholder="{t('What went wrong, or what would you like?', '遇到了什么问�
 <div class="acts"><a class="red" id="mail" href="mailto:support@wowforeverlink.com">{t('Open my email app', '打开邮件应用')}</a>
 <button class="red grey" id="copy">{t('Copy', '复制')}</button><span>support@wowforeverlink.com</span></div>
 <p id="result" role="status"></p>"""
-    trouble = (t('Check your internet connection and refresh this page. If sync stays stopped, email feedback below.',
-                 '检查网络连接后刷新本页。如果仍未同步，请在下方发邮件反馈。')
-               + '<p>' + steps[step][1] + '</p><div class="links">'
-               + f'<a href="/?refresh">{refresh}</a>' + external(site + '/guide#guide-trouble', t('Guide', '使用指南'))
-               + opener('feedback', t('Email feedback', '发邮件反馈'), 'link') + '</div>')
+    again = f'<a class="red" href="/?refresh">{t("Check again", "再检查一次")}</a>'
+    setup = '' if packaged or os not in ('Windows', 'macOS') else external(
+        download_url(os, zh), t('Download ForeverLink Setup', '下载 ForeverLink 安装程序'), 'red')
+    write = opener('feedback', t('Write to us', '写信给我们'), 'red' if fault == 'unlinked' else 'red grey')
+    trouble = ('<ol>' + ''.join(f'<li>{text}</li>' for text in known[fault][1]) + '</ol><div class="acts">'
+               + {'unlinked': '', 'unreadable': setup}.get(fault, again) + write + '</div>')
+    missing = step in ('game', 'addon') and setup
     for key, label, body in [
         ('addons', t('More addons, better answers', '装上插件，AI 知道得更多'), '<div class="gridx">' + (addon_rows(facts, zh) or unknown) + '</div>'),
         ('help', t('Need help?', '需要帮忙吗？'), help_body),
@@ -1068,8 +1125,8 @@ placeholder="{t('What went wrong, or what would you like?', '遇到了什么问�
         ('updates', t('Updates', '更新'), ''.join(notices)),
         ('privacy', t('Privacy', '隐私'), privacy),
         ('delete', t('Delete cloud account', '删除云端账号'), delete),
-        ('instructions', t('Save a character', '保存角色'), steps[step][1] + f'<div class="acts"><a class="red" href="/?refresh">{refresh}</a></div>'),
-        ('trouble', t('No data or connection', '没有数据或连不上'), trouble),
+        ('instructions', steps[step][0], f'{steps[step][1]} {steps["auto"]}<div class="acts">{missing or again}</div>'),
+        ('trouble', known[fault][0], trouble),
         ('feedback', t('Write to us', '写信给我们'), mail),
     ]:
         sheets += panel(key, label, body, zh)
@@ -1103,7 +1160,7 @@ fitPage()
 <div class="{' '.join(stage)}">{''.join(portraits)}
 <div class="beam"><svg viewBox="0 0 500 160" preserveAspectRatio="none" aria-hidden="true">{beam}</svg>
 <span class="pc"><svg viewBox="0 0 156 132" aria-hidden="true"><defs><linearGradient id="bz" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#f3cf86"/><stop offset=".45" stop-color="#8a6230"/><stop offset=".6" stop-color="#4a3113"/><stop offset="1" stop-color="#c99a50"/></linearGradient><radialGradient id="sc"><stop stop-color="#17444a"/><stop offset="1" stop-color="#050d10"/></radialGradient></defs><path d="M62 100h32l6 20H56zM40 118h76l8 12H32z" fill="url(#bz)" stroke="#0a0603" stroke-width="2.500"/><rect x="3" y="3" width="150" height="98" rx="8" fill="url(#bz)" stroke="#0a0603" stroke-width="3"/><rect x="13" y="12" width="130" height="80" rx="4" fill="url(#sc)" stroke="#0a0603" stroke-width="2.500"/><path d="M8 3l5 5-5 5-5-5zM148 3l5 5-5 5-5-5z" fill="#48cfc4" stroke="#f3d08a"/></svg>{chain}</span></div>{gate}
-<div class="say">{here}<h1 role="status">{title}</h1>{'<p class="when"></p>' if code == 'closed' and characters else ''}{action}</div>
+<div class="say">{here}<h1 role="status">{title}</h1>{action}</div>
 {roster}</div><div class="barx{'' if characters else ' off'}">{bar}</div></div>
 <nav class="tabs"><a class="on" href="/?refresh" aria-current="page" title="{refresh}">{t('Home', '主页')}</a>
 {opener('addons', t('Addons', '插件'), 'tab')}{opener('help', t('Help', '帮助'), 'tab')}{'' if facts.get('deleted') else language_menu(zh)}</nav>
@@ -1165,8 +1222,10 @@ if (matchMedia('(display-mode: standalone)').matches) {
     window.close()
     // The browser keeps a window that went through several pages.
     setTimeout(() => {
+      replaced = true
       expire()
       document.querySelector('.over p').textContent = MESSAGE
+      document.getElementById('reopen').hidden = true
     }, 1000)
   }
   others.postMessage(opened)
@@ -1182,7 +1241,7 @@ SCRIPT = r"""
 const $ = selector => document.querySelector(selector)
 const all = selector => document.querySelectorAll(selector)
 const zh = document.documentElement.lang === 'zh-CN'
-const roster = $('.roster'), fan = $('.fan'), statusLine = $('.say h1'), when = $('.say .when')
+const roster = $('.roster'), fan = $('.fan'), statusLine = $('.say h1')
 const common = statusLine.textContent
 const tablet = matchMedia('(min-width:521px) and (max-width:820px)')
 function positionBeams() {
@@ -1235,11 +1294,9 @@ function choose(index) {
     button.setAttribute('aria-pressed', String(i === index))
   })
   document.body.classList.toggle('alternate', index !== 0)
-  for (const button of all('[data-why]')) button.title = index ? '' : button.dataset.why
   const portrait = $('.who:not([hidden])')
   if (portrait.dataset.context) {
     statusLine.textContent = common || portrait.dataset.when
-    if (when) when.textContent = portrait.dataset.when
     for (const line of all('.selection')) {
       line.textContent = portrait.dataset.context + (index ? ' · ' + portrait.dataset.when : '')
     }
@@ -1419,7 +1476,6 @@ CSS = THEME + r"""/* bronze window */
 .sl:hover .ic:after,.row:is(a,button):hover .ic:after{background:rgba(255,240,170,.22);box-shadow:inset 0 0 10px #ffe9a0}
 .sl:hover{color:#fff}
 .off .ic img{filter:grayscale(1) brightness(.5)}
-.bang{position:absolute;z-index:2;right:-9px;top:-15px;font:900 2.200rem/1 'Arial Black',Arial,sans-serif;font-style:normal;color:#ffd90f;-webkit-text-stroke:1.500px #5a3300;text-shadow:0 0 9px #ffb400,0 2px 2px #000}
 /* tabs hang under the window */
 .tabs{position:relative;z-index:1;display:flex;gap:6px;padding:0 34px;margin-top:-3px}
 .tabs :is(button,a){min-width:112px;height:42px;padding:0 20px;font:700 1rem/1 var(--h);color:var(--gold);text-shadow:0 1px 2px #000;background:linear-gradient(#1d140b,#3b2913);border-radius:0 0 12px 12px;box-shadow:inset 0 0 0 2px #8a6230,inset 0 0 0 3px #0a0603,0 5px 10px #000}
@@ -1441,7 +1497,6 @@ dialog{outline:0!important;color:var(--ink);width:min(47rem,calc(calc(100vw/var(
 .row b{display:block;font:700 1.12rem/1.2 var(--h);color:var(--gold)}
 .row small{display:block;font-size:1.02rem;line-height:1.2;color:var(--ink);opacity:.86}
 .row .t{color:#48f04c;opacity:1}
-.row .t.need{color:#ffd90f}
 .row .t.stay{color:#ff9b52}
 .row:is(a,button):hover{background:rgba(120,82,30,.45)}
 .row .ok{flex:none;font:900 1.5rem/1 system-ui;color:#48f04c}
@@ -1453,6 +1508,7 @@ dialog{outline:0!important;color:var(--ink);width:min(47rem,calc(calc(100vw/var(
 .letter textarea:focus-visible{outline-color:#7a4c17}
 .letter textarea::placeholder{color:#6b4a24;opacity:1}
 .letter p{margin:12px 0 0;font-size:.95rem}
+ol{margin:0;padding-left:1.5em;display:grid;gap:9px}
 .acts{display:flex;flex-wrap:wrap;gap:16px;align-items:center;margin:20px 6px 4px}
 .acts span{color:var(--soft);font-size:.95rem}
 .roster{position:absolute;z-index:3;left:22px;top:24px;width:282px;max-height:414px;overflow:auto;scrollbar-width:thin;scrollbar-color:#8a6230 transparent;padding:6px;border-radius:8px;background:linear-gradient(90deg,rgba(6,9,11,.86),rgba(6,12,15,.62));box-shadow:inset 0 0 0 1px #5e431f,0 0 0 2px rgba(0,0,0,.75),0 10px 26px rgba(0,0,0,.55)}
@@ -1571,7 +1627,7 @@ dialog form{margin:18px 6px 8px}
 #diagnostics{font-size:.95rem}
 .letter :focus-visible{outline-color:#643d15}
 .acts .red{flex-shrink:1}
-.selection{color:var(--soft)}.unread{color:#ffd90f}
+.selection{color:var(--soft)}
 #expired+script{display:none}
 main:not(#home){padding:2rem}
 .over{min-height:calc(100vh/var(--zoom,1));display:grid;place-content:center}.over .f{width:min(30rem,90vw);min-height:170px;display:grid;place-content:center;justify-items:center;padding:26px}.over .plate{margin:0}.over p{margin:0;font-size:1.25rem;text-align:center}

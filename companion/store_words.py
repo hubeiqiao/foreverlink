@@ -2,6 +2,8 @@
 the Start menu instead of a setup file and a desktop shortcut. (English, Chinese) for each key."""
 import processes
 
+AGAIN = ('Open ForeverLink from the Start menu and follow its steps.', '从「开始」菜单打开 ForeverLink，按提示操作。')
+NOT_RUNNING = ('Open it from the Start menu, or install it again if it is gone.', '请从「开始」菜单打开；找不到就重新安装。')
 OPEN = ('Open ForeverLink from the Start menu again.', '请从「开始」菜单重新打开 ForeverLink。')
 WORDS = {
     'window': {

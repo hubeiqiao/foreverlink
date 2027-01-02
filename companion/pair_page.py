@@ -56,6 +56,7 @@ PORT = 47615
 PORT_BUSY = 2
 SHORTCUT = 'ForeverLink'
 COOKIE = 'ForeverLinkLocal'
+RESUME_COOKIE = 'ForeverLinkResume'
 CONNECT_COOKIE = 'ForeverLinkConnect'
 # Each open connect page keeps its own cookie, so a second page does not disable the first.
 CONNECT_COOKIES = [CONNECT_COOKIE + suffix for suffix in ('', *'1234567')]
@@ -659,7 +660,7 @@ document.getElementById('copy').addEventListener('click', async event => {{
         refresh = '<meta http-equiv="refresh" content="60">'
     else:
         refresh = ''
-    expiry = home_page.expiry_notice(t['public'], nonce, expires) if authorized else ''
+    expiry = home_page.expiry_notice((t['public'], ''), nonce, expires) if authorized else ''
     if authorized and sys.platform == 'win32':
         expiry += f'<script nonce="{nonce}">{home_page.one_window(t["lang"] == "zh-CN")}</script>'
     return f"""<!doctype html>
@@ -759,6 +760,35 @@ class PairingServer(LocalServer):
             self.sessions[session] = {'until': now + SESSION_TTL, 'limit': now + SESSION_LIMIT, 'flash': None, 'csrf': secrets.token_urlsafe(24)}
             return session
 
+    def target(self):
+        """The account of these settings. An open page belongs to it."""
+        with suppress(OSError, ValueError, AttributeError, TypeError):
+            config = load_config(self.config)
+            if config.cloud and config.write_token:
+                return cloud_target(config.origin, config.write_token)
+        return ''
+
+    def resume_note(self, key, session):
+        """Signed times of a session, for the helper that runs after an update or a restart. It opens nothing new: only
+        the browser with this session has it, it ends when the session would, and a session that ended stays ended."""
+        now = time.monotonic()
+        note = '.'.join([key, self.instance, *(str(int(time.time() + session[end] - now)) for end in ('until', 'limit'))])
+        return note + '.' + proof(self.secret, 'resume', self.target(), note)
+
+    def resume(self, value):
+        note, _, digest = value.rpartition('.')
+        if (not note.isascii() or not digest.isascii() or
+                not hmac.compare_digest(digest, proof(self.secret, 'resume', self.target(), note))):
+            return None
+        key, instance, until, limit = note.split('.')
+        wall, now = time.time(), time.monotonic()
+        until, limit = min(int(until) - wall, SESSION_TTL), min(int(limit) - wall, SESSION_LIMIT)
+        if instance == self.instance or until <= 0 or limit <= 0:
+            return None
+        with self.private_lock:
+            return self.sessions.setdefault(key, {'until': now + until, 'limit': now + limit, 'flash': None,
+                                                  'csrf': secrets.token_urlsafe(24), 'resumed': True})
+
     def begin_connect(self):
         with self.private_lock:
             now = time.monotonic()
@@ -815,7 +845,14 @@ class Handler(BaseHTTPRequestHandler):
         return [session for session in found if session and session['until'] > time.monotonic()]
 
     def session(self):
-        return next(iter(self.live_sessions([COOKIE], self.server.sessions)), None)
+        found = next(iter(self.live_sessions([COOKIE], self.server.sessions)), None)
+        if found:
+            return found
+        with suppress(CookieError, KeyError):
+            cookie = SimpleCookie(self.headers.get('Cookie', ''))
+            key, note = cookie[COOKIE].value, cookie[RESUME_COOKIE].value
+            if note.startswith(key + '.') and key not in self.server.sessions:
+                return self.server.resume(note)
 
     def connect_sessions(self):
         return self.live_sessions(CONNECT_COOKIES, self.server.connect_sessions)
@@ -866,6 +903,7 @@ class Handler(BaseHTTPRequestHandler):
         nonce = secrets.token_urlsafe(16)
         page = home_page.render(facts, self.choose_language(session) == 'zh', nonce, session['csrf'],
                                 remaining, session.pop('home_error', False))
+        session.pop('resumed', None)  # This page has the keys of the helper that runs now.
         session['links'] = home_page.links(page) if facts.get('os') == 'Windows' else set()
         self.send(200, page.encode(), {'Content-Type': 'text/html; charset=utf-8',
             'Content-Security-Policy': f"default-src 'none'; style-src 'nonce-{nonce}'; script-src 'nonce-{nonce}'; "
@@ -1074,7 +1112,14 @@ class Handler(BaseHTTPRequestHandler):
                 if session['until'] > now:  # Never bring an ended session back.
                     session['until'] = max(session['until'], min(now + SESSION_TTL, session['limit']))
                 left = max(0, int(session['until'] - now))
-            return self.send(200, json.dumps({'left': left, 'now': home_page.moment(self.server.config)}).encode(), {'Content-Type': 'application/json'})
+                key = next((key for key, value in self.server.sessions.items() if value is session), None)
+            headers = {'Content-Type': 'application/json'}
+            # A page of another account must not come back after a restart either.
+            if key and session.get('home', {}).get('target', '') in ('', None, self.server.target()):
+                note = self.server.resume_note(key, session)
+                headers['Set-Cookie'] = f'{RESUME_COOKIE}={note}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_TTL}'
+            return self.send(200, json.dumps({'left': left, 'now': home_page.moment(self.server.config),
+                                              'resumed': session.get('resumed', False)}).encode(), headers)
         if self.path not in ('/code', '/new', '/link', '/approve', '/disconnect', '/remove-reader', '/delete-account', '/update',
                              '/uninstall', '/open'):
             return self.send(404)
