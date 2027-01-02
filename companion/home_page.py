@@ -113,9 +113,10 @@ function expire() {{
   // The Mac app's own window can open the app again by itself.
   const button = document.getElementById('reopen')
   if (!replaced) button.previousElementSibling.textContent = app && labels ? reason : reason + ' ' + next
-  if (shown || !labels || !app && !own && !{json.dumps(keep)}) return
+  // A browser tab cannot close itself, and trying again helps only while the program is away.
+  button.hidden = !labels || replaced || !app && !own && (refused || !{json.dumps(keep)})
+  if (shown || !labels) return
   const label = button.textContent = labels[app ? 0 : own ? 2 : 3]
-  button.hidden = false
   button.onclick = () => {{
     if (!app) return own ? close() : alive()
     button.disabled = true
@@ -1225,7 +1226,6 @@ if (matchMedia('(display-mode: standalone)').matches) {
       replaced = true
       expire()
       document.querySelector('.over p').textContent = MESSAGE
-      document.getElementById('reopen').hidden = true
     }, 1000)
   }
   others.postMessage(opened)
@@ -1508,6 +1508,7 @@ dialog{outline:0!important;color:var(--ink);width:min(47rem,calc(calc(100vw/var(
 .letter textarea:focus-visible{outline-color:#7a4c17}
 .letter textarea::placeholder{color:#6b4a24;opacity:1}
 .letter p{margin:12px 0 0;font-size:.95rem}
+.over p[role=alert]+.red{margin-top:18px}
 ol{margin:0;padding-left:1.5em;display:grid;gap:9px}
 .acts{display:flex;flex-wrap:wrap;gap:16px;align-items:center;margin:20px 6px 4px}
 .acts span{color:var(--soft);font-size:.95rem}
