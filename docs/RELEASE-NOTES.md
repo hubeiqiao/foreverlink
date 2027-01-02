@@ -12,8 +12,10 @@ You update the addon and the helper yourself. From helper 0.4.84, click **Update
 - Windows 版 ForeverLink 会在自己的窗口里打开，网站链接仍在浏览器里打开。
 - If ForeverLink is not running, its desktop icon starts it again, even when you turned off its start at sign-in.
 - ForeverLink 没在运行时，双击桌面图标就能重新启动。关掉开机启动后也一样。
-- Opening ForeverLink again keeps one window on Windows, and setup shows what an update changes.
-- 在 Windows 上重复打开 ForeverLink，也只留一个窗口。更新时会写明这次改了什么。
+- Setup shows what an update changes.
+- 更新时，安装窗口会写明这次改了什么。
+- On Windows, opening ForeverLink again keeps one window.
+- 在 Windows 上重复打开 ForeverLink，也只留一个窗口。
 - If security software removes ForeverLink right after setup or an update, the setup window says so and tells you where to look.
 - 刚安装或更新完，如果安全软件删掉了 ForeverLink，安装窗口会告诉你，并说明去哪里查看。
 - The home page has new icons of its own and no longer loads pictures from another website.

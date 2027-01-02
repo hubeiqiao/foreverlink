@@ -932,7 +932,8 @@ def release_notes(zh, count=3):
         section = text.split(f'## {own_version()}\n', 1)[1].split('\n## ', 1)[0]
         lines = [line[2:].replace('`', '').replace('**', '') for line in section.splitlines() if line.startswith('- ')]
         pairs = zip(lines[::2], lines[1::2])
-        return [pair[zh] for pair in pairs if not pair[0].startswith(('Addon:', 'Cloud:'))][:count]
+        other = 'On Windows,' if sys.platform == 'darwin' else 'On a Mac,'
+        return [pair[zh] for pair in pairs if not pair[0].startswith(('Addon:', 'Cloud:', other))][:count]
     return []
 
 

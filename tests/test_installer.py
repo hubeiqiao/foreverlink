@@ -773,6 +773,10 @@ class InstallerTest(unittest.TestCase):
         with patch.object(setup, 'PAYLOAD', folder):
             self.assertEqual(setup.release_notes(False), ['One x', 'Two', 'Three'])
             self.assertEqual(setup.release_notes(True), ['一 x', '二', '三'])
+            notes.write_text(f'## {setup.own_version()}\n\n- On Windows, w\n- 窗\n- On a Mac, m\n- 苹\n- Both\n- 都\n', encoding='utf-8')
+            for system, shown in (('darwin', ['苹', '都']), ('win32', ['窗', '都'])):
+                with patch.object(setup.sys, 'platform', system):
+                    self.assertEqual(setup.release_notes(True), shown)
             notes.unlink()
             self.assertEqual(setup.release_notes(True), [])
         for zh in (False, True):  # The notes of this version, as the program brings them.

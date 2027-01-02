@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { handle } from '../site/router.mjs';
-import { numeric, newer } from '../site/appcast.mjs';
+import { appcast, numeric, newer, updateFiles } from '../site/appcast.mjs';
 import { complete, releaseNotes } from '../site/changes.mjs';
 import { releaseManifest } from '../tools/helper-release.mjs';
 
@@ -42,4 +42,10 @@ for (const [path, lang] of [['/changes', 'en'], ['/zh/changes', 'zh']]) {
   assert.ok((await page(path, `## ${addon}\n\n- A <b> & c.\n- 一 <b> & 二。\n`)).includes(lang === 'en' ? 'A &lt;b&gt; &amp; c.' : '一 &lt;b&gt; &amp; 二。'));
 }
 assert.match(read('.github/workflows/helper.yml'), /--notes-file notes\.md/);
+// Each update window leaves out the notes of the other system, the same ones in both languages.
+const feed = platform => appcast({ tag: 'v9.9.9', assets: { [updateFiles[platform]]: { size: 1, edSignature: 'x' } },
+  updates: { helper: '9.9.9', notes: { en: ['On Windows, W1', 'On a Mac, M1', 'B1'], zh: ['W2', 'M2', 'B2'] } } }, platform);
+for (const [platform, has, not] of [['mac', 'M', 'W'], ['windows', 'W', 'M']]) for (const n of [1, 2]) {
+  assert.ok(feed(platform).includes(has + n) && feed(platform).includes('B' + n) && !feed(platform).includes(not + n), platform);
+}
 console.log('release notes OK');

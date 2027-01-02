@@ -13,7 +13,9 @@ const list = (lang, items) => `<ul lang="${lang}">${items.map(text => `<li>${xml
 const look = '<style>body{font:14px/1.5 "Segoe UI","Microsoft YaHei",sans-serif;margin:12px}ul{margin:0 0 14px;padding-left:20px}li{margin-bottom:6px}</style>'
 function description(notes, platform) {
   if (typeof notes === 'string') return `<description>${notes}</description>`
-  const en = list('en', notes.en), zh = list('zh-CN', notes.zh)
+  // A note that starts with the other system's name is not for this player. Both languages keep the same notes.
+  const own = notes.en.map(text => !text.startsWith(platform === 'mac' ? 'On Windows,' : 'On a Mac,'))
+  const [en, zh] = [['en', notes.en], ['zh-CN', notes.zh]].map(([lang, items]) => list(lang, own.includes(true) ? items.filter((_, i) => own[i] ?? true) : items))
   return platform === 'mac'
     ? `<description xml:lang="en">${xml(en)}</description><description xml:lang="zh-Hans">${xml(zh)}</description>`
     : `<description>${xml(look + en + zh)}</description>`
