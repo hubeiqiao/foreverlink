@@ -4,16 +4,20 @@ You update the addon and the helper yourself. From helper 0.4.84, click **Update
 
 ## 0.4.87
 
+- The home page opens larger on a large screen and grows with its window. Its text is shorter, and the red button is no longer cut off.
+- 屏幕大，主页打开时就更大，也会跟着窗口放大。文字更短，红色按钮不再被切掉。
+- The yellow "!" is gone. Only a real sync problem is shown, with the steps that fix it.
+- 去掉了黄色的「!」。真的同步不上才会提示，并告诉你怎么解决。
 - On Windows, ForeverLink opens in its own window. Links to websites still open in your browser.
 - Windows 版 ForeverLink 会在自己的窗口里打开，网站链接仍在浏览器里打开。
 - If ForeverLink is not running, its desktop icon starts it again, even when you turned off its start at sign-in.
 - ForeverLink 没在运行时，双击桌面图标就能重新启动。关掉开机启动后也一样。
+- Opening ForeverLink again keeps one window on Windows, and setup shows what an update changes.
+- 在 Windows 上重复打开 ForeverLink，也只留一个窗口。更新时会写明这次改了什么。
 - If security software removes ForeverLink right after setup or an update, the setup window says so and tells you where to look.
 - 刚安装或更新完，如果安全软件删掉了 ForeverLink，安装窗口会告诉你，并说明去哪里查看。
 - The home page has new icons of its own and no longer loads pictures from another website.
 - 主页换上了自己的新图标，不再从其他网站加载图片。
-- The home page opens larger on a large screen and grows with its window. Its text is shorter, and the red button is no longer cut off.
-- 屏幕大，主页打开时就更大，也会跟着窗口放大。文字更短，红色按钮不再被切掉。
 - Addon: fewer chat reminders. They name the boss, item or profession, and stay quiet in combat and when you enter a dungeon or raid.
 - 插件：聊天提醒更少，会写明首领、装备或专业。战斗中和刚进副本时不提醒。
 - Addon: a boss fight keeps its numbers when adds outlive the boss or the next pull starts at once. One hidden value no longer loses the whole pet.
