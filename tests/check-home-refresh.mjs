@@ -4,11 +4,11 @@ import {readFileSync} from 'node:fs'
 import {test} from 'node:test'
 
 const rule = readFileSync('companion/home_page.py', 'utf8').match(/const opened = Date\.now\(\)[\s\S]*?\n}\n/)[0]
-function reads(age, {waiting = false, hidden = false, scrolled = 0, dialog = null, seen = 'same', after} = {}) {
+function reads(age, {waiting = false, hidden = false, scrolled = 0, dialog = null, seen = 'same', after, renewed = false, ended = null, replaced = false} = {}) {
   let now = 0, count = 0
-  const look = new Function('Date', 'document', 'scrollY', 'waiting', 'seen', 'moment', 'end', 'location', rule + 'return look')(
-    {now: () => now}, {hidden, querySelectorAll: () => [], querySelector: () => dialog}, scrolled, waiting, seen, 'same', Infinity,
-    {replace() { count++ }})
+  const look = new Function('Date', 'document', 'scrollY', 'waiting', 'seen', 'moment', 'end', 'location', 'renewed', 'replaced', rule + 'return look')(
+    {now: () => now}, {hidden, querySelectorAll: () => [], querySelector: selector => selector === '.over' ? ended : dialog}, scrolled, waiting, seen, 'same', Infinity,
+    {replace() { count++ }}, renewed, replaced)
   now = age
   look(after)
   return count
@@ -26,4 +26,11 @@ test('the game and a return to the page count at any time', () => {
   assert.equal(reads(1000, {seen: 'changed', hidden: true}), 1)
   assert.equal(reads(21_000, {after: 20_000}), 1)
   assert.equal(reads(5000, {after: 20_000}), 0)
+})
+test('a page goes on as soon as the program is back, unless a newer window took over', () => {
+  for (const state of [{renewed: true}, {ended: {}}]) {
+    assert.equal(reads(1000, {...state, hidden: true}), 1)
+    assert.equal(reads(1000, {...state, dialog: {}}), 0)
+    assert.equal(reads(3_600_000, {...state, replaced: true}), 0)
+  }
 })
