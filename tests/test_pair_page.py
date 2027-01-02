@@ -744,6 +744,79 @@ class PairingPageTests(Settings):
             self.assertIn('Data and sync · FixtureMage', page)
             self.assertNotIn('Last synced 2 minutes ago.', page)
 
+    def test_a_mark_says_which_records_are_missing(self):
+        rows = [{'id': key, 'name': [name, name], 'what': ['', ''], 'sections': [key], 'sent': 'always', 'addon': None, 'how': ['Do it.', '去做。']}
+                for key, name in (('bank', 'Bank "1"'), ('mail', 'Inbox'), ('bags', 'Bags'))]
+        catalog = {'groups': [{'id': 'x', 'name': ['x', 'x'], 'rows': rows}], 'addons': []}
+        facts = {'summary': {'characters': [{'name': 'Fixture'}], 'received': {'bags': time.time() * 1000}}, 'reads': {}, 'installed': {}, 'catalog': catalog}
+        with patch.dict(pair_page.home_page.ROW_GROUP, bank='character', mail='character', bags='character'):
+            for zh, why in ((False, 'Not recorded yet: Bank &quot;1&quot;, Inbox'), (True, '还没记录：Bank &quot;1&quot;、Inbox')):
+                bar, sheets = pair_page.home_page.catalog_panels(facts, zh, ['Fixture'])
+                self.assertEqual(bar.count(f'title="{why}"'), 1)
+                self.assertRegex(sheets, r'<p class="first unread">' + re.escape(why) + '</p>')
+            facts['summary']['received'].update(bank=1, mail=1)
+            self.assertNotIn('unread', ''.join(pair_page.home_page.catalog_panels(facts, False, ['Fixture'])))
+
+    def test_nobody_who_logged_in_is_told_to_log_in(self):
+        home_page, now = pair_page.home_page, time.time() * 1000
+        facts = {'reads': {}, 'installed': {'Bagnon': True}, 'catalog': home_page.load_catalog(),
+                 'summary': {'characters': [{'name': 'Fixture'}], 'received': {'snapshot': now, 'equipment': now}}}
+        for zh, login in ((False, 'Log in with ForeverLink enabled'), (True, '启用 ForeverLink 后登录角色')):
+            sheets = home_page.catalog_panels(facts, zh, ['Fixture'])[1]
+            self.assertNotIn(login, sheets)
+            row = lambda key: re.search(rf'data-row="{key}".*?</small>', sheets, re.S)[0]
+            self.assertIn('已上传' if zh else 'Uploaded', row('saves'))
+            self.assertIn('没有缺失' if zh else 'Nothing missing', row('errors'))
+            self.assertIn('没有设置目标' if zh else 'No goal set', row('goals'))
+            self.assertIn('还没有记录' if zh else 'Nothing recorded yet', row('suggestions'))
+            self.assertIn(login, home_page.catalog_panels({**facts, 'summary': {'characters': [{'name': 'Fixture'}]}}, zh, ['Fixture'])[1])
+
+    def test_records_on_this_computer_count_before_cloud_has_them(self):
+        summary = self.home_fixture()
+        config = load_config(self.settings)
+        path = config.state_dir / 'live-state.json'
+        live = json.loads(path.read_text())
+        row = live['characters'][live['currentCharacter']]
+        now = int(time.time())
+        carrier = lambda key, text: {('!FLK2:' + key).ljust(121, '_'): {'observedAt': now, 'data': {'recipes': [{'name': text}]}}}
+        row['recipes'] = carrier('vendors', '{}') | carrier('stable', 'false')
+        path.write_text(json.dumps(live))
+        reads = pair_page.home_page.collect(self.settings)['reads']
+        self.assertIn('vendors', reads)
+        self.assertNotIn('stable', reads, 'the addon could not read it')
+        self.assertNotIn('recipes:*', reads, 'nobody opened a profession')
+
+    def test_records_on_this_computer_count_for_a_character_with_a_namesake(self):
+        rows = [{'id': 'bank', 'name': ['Bank', 'Bank'], 'what': ['', ''], 'sections': ['bank'], 'sent': 'always', 'addon': None, 'how': ['Visit.', '去。']}]
+        facts = {'summary': {'characters': [{'name': 'Oak'}]}, 'reads': {'bank': time.time() * 1000}, 'installed': {}, 'data_owner': 'Oak',
+                 'data_surname': 'Elm', 'catalog': {'groups': [{'id': 'x', 'name': ['x', 'x'], 'rows': rows}], 'addons': []}}
+        for surname, found in (('Elm', True), ('Ash', False)):
+            bar, sheets = pair_page.home_page.catalog_panels(facts, False, [f'Oak {surname}', 'Oak Fir'], surname=surname)
+            self.assertEqual(('bang' in bar, 'Last read' in sheets), (not found, found))
+
+    def test_the_status_keeps_clear_of_the_character_list(self):
+        # The list ends at 304 of 1116 pixels and the gate begins at 828. The wide column needs the room of the list.
+        css = pair_page.home_page.CSS
+        left, width = map(float, re.search(r'\n\.many \.say\{left:([\d.]+)%;width:([\d.]+)%\}', css).groups())
+        self.assertGreater(left * 11.16, 304)
+        self.assertLess((left + width) * 11.16, 828)
+        self.assertIn('.say,.many .say{left:8px;right:8px;width:auto', css)  # A phone has the list below.
+
+    def test_windows_keeps_one_app_window_and_no_browser_tab_closes(self):
+        self.home_fixture()
+        self.authorize()
+        collect = pair_page.home_page.collect
+        for os, windows in (('Windows', True), ('macOS', False)):
+            with patch.object(pair_page.home_page, 'collect', lambda path: {**collect(path), 'os': os}), \
+                    patch('cloud_client.cloud_request', return_value={}):
+                self.call('GET', '/?refresh')
+                page = self.call('GET', '/')[1]
+            self.assertEqual(page.count('BroadcastChannel'), windows)
+            self.assertEqual(page.count('window.close()'), windows)
+            if windows:
+                script = page[page.index("if (matchMedia('(display-mode: standalone)').matches) {"):]
+                self.assertLess(script.index('BroadcastChannel'), script.index('\n}'))
+
     def test_a_class_is_not_asked_for_what_it_cannot_do(self):
         rows = [{'id': key, 'name': [key, key], 'what': ['', ''], 'sections': [key], 'sent': 'always', 'addon': None,
                  'how': ['Do it.', '去做。']} for key in ('pet', 'stable', 'training', 'guildbank')]
@@ -1923,6 +1996,28 @@ class ShortcutTests(Settings):
             if pair_page.os.name != 'nt':
                 self.assertEqual(key.stat().st_mode & 0o777, 0o600)
             self.assertIsNone(pair_page.create_shortcut(self.settings, 'darwin', self.root / 'missing'))
+
+    def test_an_icon_that_went_with_its_program_comes_back(self):
+        exe, target = self.root / 'ForeverLink.exe', self.root / 'ForeverLink.lnk'
+        make = lambda **options: pair_page.create_shortcut(self.settings, 'win32', self.root, executable=exe, **options)
+        with patch('pair_page.windows_shortcut', side_effect=lambda target, args: target.write_text(str(args))):
+            self.assertEqual(make(), target)
+            target.unlink()
+            self.assertIs(make(), True)
+            self.assertFalse(target.exists(), 'the player deleted only the icon')
+            self.assertEqual(make(repair=True), target)
+            self.assertTrue(target.exists())
+
+    @unittest.skipIf(pair_page.os.name == 'nt', 'Mac app link')
+    def test_a_missing_mac_icon_comes_back_with_every_setup(self):
+        app = self.root / 'Applications/ForeverLink.app'
+        app.mkdir(parents=True)
+        desktop = self.root / 'Desktop'
+        desktop.mkdir()
+        for _ in range(2):
+            link = pair_page.create_shortcut(self.settings, 'darwin', desktop, executable=app)
+            self.assertEqual(link.resolve(), app.resolve())
+            link.unlink()
 
 
 if __name__ == '__main__':

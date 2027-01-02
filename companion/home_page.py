@@ -30,6 +30,7 @@ CATALOG = Path(__file__).resolve().parents[1] / 'data' / 'data-catalog.json'
 VERSION = re.compile(r'[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}')
 # The helper repeats a failed upload or request by itself. Only what lasts this long, or needs the player, is shown.
 GRACE = 15 * 60
+CARRIER = re.compile(r'!FLK[12]:([A-Za-z]+)')
 LAST = {}  # The last answer of Cloud for each account, for a request that fails now and then.
 WAITING = {}  # Since when an account has shown no new data.
 APPS = ('ChatGPT', 'Claude', 'Gemini', 'Grok', 'Perplexity', 'Le Chat', 'Cursor', 'Copilot', 'Windsurf',
@@ -54,11 +55,11 @@ def language_menu(zh):
             f'<select data-act="language" aria-label="Language / 语言">{options}</select></label>')
 
 
-def expiry_notice(message, nonce, expires, reopen=('', ''), keep=False, moment='', waiting=False):
+def expiry_notice(message, nonce, expires, reopen=('', ''), keep=False, moment='', waiting=False, move="'assign'"):
     """The page ends with its session. An open home page keeps its session, notices when the helper is gone, and looks
     again when the game starts or ends, or when the player returns to it."""
     alive = f"""
-const moment = {json.dumps(moment)}, waiting = {json.dumps(waiting)}""" + """
+const moment = {json.dumps(moment)}, waiting = {json.dumps(waiting)}, move = {move}""" + """
 let failed = 0, seen = moment
 async function answers() {
   try {
@@ -69,7 +70,7 @@ async function answers() {
   return false
 }
 // In the app's own window, a page that cannot load would show nothing at all.
-async function go(url) { if (await answers()) location.assign(url); else expire() }
+async function go(url) { if (await answers()) location[move](url); else expire() }
 document.addEventListener('click', event => {
   const link = event.target.closest('a[href^="/"]')
   if (link && !link.target) { event.preventDefault(); go(link.getAttribute('href')) }
@@ -249,8 +250,10 @@ def local_facts(config, facts):
         return
     row = live['characters'][owner]
     facts['data_owner'] = row.get('sections', {}).get('player', {}).get('data', {}).get('name')
-    if not facts['data_owner']:
-        facts['data_owner'] = next((p.name for _, _, p in saves if owner == p.id), None)
+    own = next((p for _, _, p in saves if owner == p.id), None)
+    if not facts['data_owner'] and own:
+        facts['data_owner'] = own.name
+    facts['data_surname'] = own.realm if own and own.realm != own.bucket else None
     reads = facts['reads']
 
     def record(key, section):
@@ -259,8 +262,13 @@ def local_facts(config, facts):
             reads[key] = max(reads.get(key, 0), at * 1000)
     for key, section in row.get('sections', {}).items():
         record(key, section)
-    for recipe in row.get('recipes', {}).values():
-        record('recipes:*', recipe)
+    for name, recipe in row.get('recipes', {}).items():
+        # The addon sends many kinds of data under a made-up profession. "false" means that it could not read them.
+        if carrier := CARRIER.match(name):
+            parts = (recipe.get('data') or {}).get('recipes') or []
+            if [part.get('name') for part in parts] == ['false']:
+                continue
+        record(carrier[1] if carrier else 'recipes:*', recipe)
     for event in row.get('events', []):
         record('events', event)
     if row.get('client'):
@@ -621,8 +629,9 @@ def links(page):
     return {unescape(url) for url in re.findall(r'<a\b[^>]*? href="(https://[^"]+)"', page)}
 
 
-def opener(key, text, cls='row'):
-    return f'<button class="{cls}" data-open="{key}" aria-haspopup="dialog">{text}</button>'
+def opener(key, text, cls='row', why=''):
+    why = f' title="{why}" data-why="{why}"' if why else ''
+    return f'<button class="{cls}"{why} data-open="{key}" aria-haspopup="dialog">{text}</button>'
 
 
 def panel(key, title, body, zh):
@@ -641,7 +650,12 @@ def action_form(path, csrf, label, reader=None):
 CLASS_ROWS = {'pet': ('HUNTER', 'WARLOCK'), 'stable': ('HUNTER',), 'training': ('HUNTER',)}
 
 
-def catalog_panels(facts, zh, names, shared=False, job=''):
+# Every upload of the game's saved files carries these. Cloud dates that upload as a whole.
+WITH_SAVE = {'savedUTC', 'staticSources', 'knowledge', 'names', 'gear', 'itemSets', 'factions', 'factions_en', 'rep_npcs',
+             'rep_quests', 'quest_rewards', 'npcs', 'objects', 'items', 'zonesZh'}
+
+
+def catalog_panels(facts, zh, names, shared=False, job='', surname=None):
     def t(en, cn):
         return cn if zh else en
     summary = facts.get('summary') or {}
@@ -649,9 +663,13 @@ def catalog_panels(facts, zh, names, shared=False, job=''):
     # Only the first character has section evidence. Do not copy a receipt to a namesake.
     specific = bool(summary.get('characters') and names and names[0] and names.count(names[0]) == 1
                     and not facts.get('different_owner'))
-    local = bool(names and names[0] and names[0] == facts.get('data_owner') and names.count(names[0]) == 1)
+    # A name that another character shares is shown with its surname.
+    owner = facts.get('data_owner')
+    local = bool(owner and names and names.count(names[0]) == 1 and
+                 names[0] in (owner, f'{owner} {surname}' if surname and surname == facts.get('data_surname') else owner))
+    known = bool(specific and (summary.get('received') or summary.get('observed')) or local and facts['reads'])
     addons = {a['id']: addon_name(a, zh) for a in facts['catalog']['addons']}
-    needs = set()
+    needs = {}
     for group in facts['catalog']['groups']:
         for row in group['rows']:
             key = row['id']
@@ -659,12 +677,16 @@ def catalog_panels(facts, zh, names, shared=False, job=''):
             name = escape(row['name'][zh])
             description = escape(row['what'][zh])
             keys = [k.removeprefix('snapshot:').removeprefix('snapshot.').removeprefix('context.') for k in row['sections']]
+            if WITH_SAVE.intersection(keys) and (not row.get('addon') or facts['installed'].get(row['addon'])):
+                keys.append('snapshot')
+            if 'characters' in keys:
+                keys.append('equipment')  # Only the bags addon saves this under this name.
             def latest(source):
                 return max((stamp(source.get(k)) for k in keys), default=0)
             cloud = latest(summary.get('received', {})) if specific else 0
             observed = latest(summary.get('observed', {})) if specific else 0
             read = latest(facts['reads']) if local else 0
-            detail = ''
+            detail, tone = '', ' t need'
             if slot == 'private':
                 image = 'privacy'
             else:
@@ -673,6 +695,7 @@ def catalog_panels(facts, zh, names, shared=False, job=''):
                     detail = '<small class="t stay">' + t('Not sent', '不发送') + '</small>'
                 else:
                     if cloud:
+                        tone = ' t'
                         note = t('Uploaded · ', '已上传 · ') + age(cloud, zh)
                     elif observed:
                         note = t('Time unknown · Record from ', '接收时间未知 · 数据来自 ') + age(observed, zh)
@@ -691,15 +714,22 @@ def catalog_panels(facts, zh, names, shared=False, job=''):
                     elif row.get('how'):
                         note = escape(row['how'][zh])
                         if specific and not facts.get('incomplete') and key != 'guildbank':
-                            needs.add(slot)
+                            needs.setdefault(slot, []).append(name)
                     elif row.get('addon'):
                         addon = escape(addons.get(row['addon'], row['addon']))
-                        note = t(f'Log in with {addon} enabled.', f'启用 {addon} 后登录游戏。')
-                    elif slot == 'combat':
+                        note = t(f'Log in with {addon} enabled, then type /reload.', f'启用 {addon} 后登录游戏，再输入 /reload。')
+                    elif key == 'goals':
+                        note, tone = t('No goal set', '没有设置目标'), ''
+                    elif known and key == 'errors':
+                        note, tone = t('Nothing missing', '没有缺失'), ' t'
+                    elif slot == 'combat' and not (known and key == 'deaths'):
                         note = t('Finish a fight.', '完成一次战斗。')
+                    elif known:
+                        # The player did log in. There was nothing of this kind to record.
+                        note, tone = t('Nothing recorded yet', '还没有记录'), ''
                     else:
                         note = t('Log in with ForeverLink enabled.', '启用 ForeverLink 后登录角色。')
-                    detail = f'<small class="first t{"" if cloud else " need"}">{note}</small>'
+                    detail = f'<small class="first{tone}">{note}</small>'
             group_label = escape(group['name'][zh])
             grouped[slot].append(f'<details class="record" data-row="{escape(key)}" title="{group_label}">'
                                  f'<summary class="row">{icon(image, slot)}<span><b>{name}</b>{detail}</span></summary>'
@@ -712,9 +742,12 @@ def catalog_panels(facts, zh, names, shared=False, job=''):
             head = ''
         else:
             title = GROUPS[key][zh]
-            bang = '<i class="bang first" aria-hidden="true">!</i>' if key in needs else ''
-            bar.append(opener(key, f'<span class="slot">{icon(key, key)}{bang}</span>{title}', 'sl'))
-            head = '<p class="selection"></p>' if names else ''
+            bang, why, head = '', '', ''
+            if key in needs:
+                why = t('Not recorded yet: ', '还没记录：') + t(', ', '、').join(needs[key])
+                bang, head = '<i class="bang first" aria-hidden="true">!</i>', f'<p class="first unread">{why}</p>'
+            bar.append(opener(key, f'<span class="slot">{icon(key, key)}{bang}</span>{title}', 'sl', why))
+            head += '<p class="selection"></p>' if names else ''
         sheets.append(panel(key, title, head + ('<div class="gridx">' + ''.join(rows) + '</div>' if rows else unavailable), zh))
     return ''.join(bar), ''.join(sheets)
 
@@ -817,6 +850,7 @@ def render(facts, zh, nonce, csrf, expires, error=False):
     packaged = processes.package_family()
     expired = t(*store_words.OPEN) if packaged else t('Open ForeverLink from your desktop again.', '请从桌面重新打开 ForeverLink。')
     end = expiry_notice(expired, nonce, expires, (t('Open ForeverLink', '打开 ForeverLink'), t('Opening…', '正在打开…')), keep=not facts.get('deleted'),
+                        move=MOVE if facts.get('os') == 'Windows' else "'assign'",
                         moment=facts.get('moment', ''), waiting=facts.get('retrying') or status(facts) in ('no_character', 'no_ai', 'offline') or
                         status(facts) == 'unknown' and facts.get('running') is True)
     if facts.get('deleted'):
@@ -937,7 +971,8 @@ def render(facts, zh, nonce, csrf, expires, error=False):
     gate, ai = ai_panel(facts, zh, csrf, site)
     first = [row.get('name') for row in characters]
     bar, sheets = catalog_panels(facts, zh, names, shared=bool(first) and first.count(first[0]) > 1,
-                                 job=job_key(characters[0]) if characters else '')
+                                 job=job_key(characters[0]) if characters else '',
+                                 surname=characters[0].get('surname') if characters else None)
     stage = ['stage']
     if roster:
         stage.append('many')
@@ -1049,15 +1084,9 @@ placeholder="{t('What went wrong, or what would you like?', '遇到了什么问�
     if os == 'Windows':
         window = OUTSIDE + f"""
 outside(url => fetch('/open', {{ method: 'POST', body: new URLSearchParams({{ csrf: '{csrf}', url }}) }}))
-// The setup window is narrower and moves on to this page.
 const grow = Math.max(1, Math.min(screen.availWidth * .85 / {PAGE[0]}, screen.availHeight * .9 / {PAGE[1]}, 1.6))
-const width = Math.min(Math.round({PAGE[0]} * grow) + {FRAME[0]}, screen.availWidth)
-const height = Math.min(Math.round({PAGE[1]} * grow) + {FRAME[1]}, screen.availHeight)
-if (standalone && outerWidth < width - 40 && !sessionStorage.sized) {{
-  moveTo(screen.availLeft + (screen.availWidth - width) / 2, screen.availTop + (screen.availHeight - height) / 2)
-  resizeTo(width, height)
-  sessionStorage.sized = 1
-}}"""
+size(Math.round({PAGE[0]} * grow) + {FRAME[0]}, Math.round({PAGE[1]} * grow) + {FRAME[1]})
+""" + one_window(zh)
     # One line says what to do next. The label only explains a sync state.
     here = '' if code in ('no_ai', 'no_character') else f'<span class="from">{t("This computer", "这台电脑")}</span>'
     return f"""<!doctype html><html lang="{lang}"><head><meta name="google" content="notranslate">
@@ -1097,6 +1126,16 @@ def window_size(width, height):
 # A browser tab never matches, and if the app does not answer, the link opens as usual.
 OUTSIDE = r"""
 const standalone = matchMedia('(display-mode: standalone)').matches
+// Edge gives an app window the size of the last one, whatever it was asked for. The player can change it afterwards.
+function size(width, height) {
+  width = Math.min(width, screen.availWidth)
+  height = Math.min(height, screen.availHeight)
+  if (!standalone || sessionStorage.sized) return
+  sessionStorage.sized = 1
+  if (Math.max(Math.abs(outerWidth - width), Math.abs(outerHeight - height)) < 40) return
+  moveTo(screen.availLeft + (screen.availWidth - width) / 2, screen.availTop + (screen.availHeight - height) / 2)
+  resizeTo(width, height)
+}
 function outside(send) {
   if (standalone) document.addEventListener('click', async event => {
     const url = event.target.closest('a[href^="https:"]')?.getAttribute('href')
@@ -1106,6 +1145,38 @@ function outside(send) {
     window.open(url, '_blank', 'noopener,noreferrer')
   })
 }"""
+
+# The player's newest app window stays and an older one closes, as in installer/window-macos.m. The pages tell each other
+# inside the browser. Every window keeps the time it opened, so of two that open together exactly one closes. A browser
+# tab takes no part, and neither does the setup window, which has another address. A browser closes a window for its page
+# only while that window has no earlier page, so an app window replaces its page instead of adding one.
+MOVE = "matchMedia('(display-mode: standalone)').matches ? 'replace' : 'assign'"
+ONE_WINDOW = r"""
+if (matchMedia('(display-mode: standalone)').matches) {
+  document.addEventListener('click', event => {
+    const link = event.target.closest('a[href^="/"]')
+    if (link && !event.defaultPrevented) { event.preventDefault(); location.replace(link.getAttribute('href')) }
+  })
+  const opened = Number(sessionStorage.opened ||= Date.now() + Math.random())
+  const others = new BroadcastChannel('window')
+  others.onmessage = ({data}) => {
+    if (data < opened) others.postMessage(opened)
+    if (!(data > opened) || [...document.querySelectorAll('textarea')].some(field => field.value !== field.defaultValue)) return
+    window.close()
+    // The browser keeps a window that went through several pages.
+    setTimeout(() => {
+      expire()
+      document.querySelector('.over p').textContent = MESSAGE
+    }, 1000)
+  }
+  others.postMessage(opened)
+}"""
+
+
+def one_window(zh):
+    message = '请使用新打开的 ForeverLink 窗口，这个可以关掉。' if zh else 'Use the newer ForeverLink window. You can close this one.'
+    return ONE_WINDOW.replace('MESSAGE', json.dumps(message, ensure_ascii=False))
+
 
 SCRIPT = r"""
 const $ = selector => document.querySelector(selector)
@@ -1164,6 +1235,7 @@ function choose(index) {
     button.setAttribute('aria-pressed', String(i === index))
   })
   document.body.classList.toggle('alternate', index !== 0)
+  for (const button of all('[data-why]')) button.title = index ? '' : button.dataset.why
   const portrait = $('.who:not([hidden])')
   if (portrait.dataset.context) {
     statusLine.textContent = common || portrait.dataset.when
@@ -1319,6 +1391,7 @@ CSS = THEME + r"""/* bronze window */
 .k{stroke:#7ff5ea;stroke-width:4}
 .r{stroke:#fff;stroke-width:6;stroke-dasharray:30 470;animation:r 2.6s linear infinite;filter:drop-shadow(0 0 5px #fff)}@keyframes r{from{stroke-dashoffset:500}to{stroke-dashoffset:0}}
 .say{position:absolute;z-index:2;left:26%;width:44%;top:210px;display:grid;justify-items:center;gap:4px;text-align:center}
+.many .say{left:29.5%;width:37%}
 .say .red{margin-top:12px}
 .say p{margin:4px 0 0;font-size:1rem;line-height:1.4;color:#e6dcc4;text-shadow:0 1px 3px #000,0 0 10px #000;text-wrap:balance}
 .say h1{margin:0;font:800 1.6rem/1.15 var(--h);color:#fff1c9;text-shadow:0 2px 3px #000,0 0 16px #000;text-wrap:balance}
@@ -1412,7 +1485,7 @@ dialog{outline:0!important;color:var(--ink);width:min(47rem,calc(calc(100vw/var(
 .beam{left:36%;width:32%;top:60px;height:100px}
 .pc{left:50%;width:78px;margin:-33px -39px}
 .pc i{top:26px;width:40px;height:40px;margin:-20px}
-.say{left:8px;right:8px;width:auto;top:226px}
+.say,.many .say{left:8px;right:8px;width:auto;top:226px}
 .many .who{display:grid}
 .many .beam .k1{display:inline}
 .many .beam .g1,.many .beam .r1{display:inline}
@@ -1498,14 +1571,14 @@ dialog form{margin:18px 6px 8px}
 #diagnostics{font-size:.95rem}
 .letter :focus-visible{outline-color:#643d15}
 .acts .red{flex-shrink:1}
-.selection{color:var(--soft)}
+.selection{color:var(--soft)}.unread{color:#ffd90f}
 #expired+script{display:none}
 main:not(#home){padding:2rem}
 .over{min-height:calc(100vh/var(--zoom,1));display:grid;place-content:center}.over .f{width:min(30rem,90vw);min-height:170px;display:grid;place-content:center;justify-items:center;padding:26px}.over .plate{margin:0}.over p{margin:0;font-size:1.25rem;text-align:center}
 @media(min-width:821px) and (max-width:1080px){
  .roster{width:27%;left:1.7%}.roster button{gap:10px}.roster small{font-size:.82rem}
  .pc{width:130px;margin:-55px -65px}.pc i{top:42px;width:60px;height:60px;margin:-30px}
- .barx{gap:2.5%}.gate{width:160px}.say{width:33%;left:31.5%}
+ .barx{gap:2.5%}.gate{width:160px}.say,.many .say{width:33%;left:31.5%}
  .say h1{font-size:1.28rem}.stage{background-size:100% 100%}
  .who{left:3%;width:24%}
 }

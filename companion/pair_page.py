@@ -660,6 +660,8 @@ document.getElementById('copy').addEventListener('click', async event => {{
     else:
         refresh = ''
     expiry = home_page.expiry_notice(t['public'], nonce, expires) if authorized else ''
+    if authorized and sys.platform == 'win32':
+        expiry += f'<script nonce="{nonce}">{home_page.one_window(t["lang"] == "zh-CN")}</script>'
     return f"""<!doctype html>
 <html lang="{t['lang']}">
 <meta charset="utf-8">
@@ -1595,7 +1597,8 @@ def windows_shortcut_matches(path, args):
     return same and arguments == subprocess.list2cmdline(args[1:])
 
 
-def create_shortcut(config, platform=sys.platform, folder=None, *, executable=None, previous_config=None):
+def create_shortcut(config, platform=sys.platform, folder=None, *, executable=None, previous_config=None, repair=False):
+    """repair: the program was missing before this setup, so whatever took it can have taken its icon too."""
     folder = Path(folder) if folder else desktop_folder(platform)
     if not folder.is_dir():
         return None
@@ -1621,8 +1624,8 @@ def create_shortcut(config, platform=sys.platform, folder=None, *, executable=No
     if platform == 'win32':
         if (target.exists() or target.is_symlink()) and not owned(target):
             return None
-        if executable and previous and not target.exists() and not old.exists() and not old.is_symlink():
-            # The player removed or renamed a receipted shortcut. Its target is still the stable exe.
+        if executable and previous and not repair and not target.exists() and not old.exists() and not old.is_symlink():
+            # The player removed or renamed a receipted shortcut, and its program stayed.
             return True
         if target.exists() and not old.exists() and windows_shortcut_matches(target, args):
             return target
