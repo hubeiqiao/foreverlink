@@ -184,6 +184,7 @@ const en = {
     setup: 'Click <strong>Agree and install</strong>. If you already have ForeverLink, click <strong>Update</strong>. Wait until it says <strong>ForeverLink is ready</strong>.',
     smartScreen: 'If Windows shows “Windows protected your PC,” choose <strong>More info</strong> → <strong>Run anyway</strong>.',
     signing: `The Windows installer is not digitally signed, so Windows may show a warning. Microsoft Defender removes the app on some computers. We have asked Microsoft to review it. If ForeverLink disappears or your data stops updating, open <strong>Windows Security → Virus &amp; threat protection → Protection history</strong> and send the name shown there to <a href="mailto:support@wowforeverlink.com">support@wowforeverlink.com</a>. Keep your protection on. GitHub builds the installer from the <a href="${REPO}">public source code</a>. <a href="${REPO}/blob/main/docs/WINDOWS.md#verify-the-download-optional">How to check your download</a>`,
+    addonOnly: `<strong>You can also ask without the desktop app.</strong> Install the addon from <a href="${ADDON.curseforge}">CurseForge</a> and log in to your character. Press <strong>Enter</strong>, type <code>/flk copy</code> and press <strong>Enter</strong> again. Press <strong>Ctrl+C</strong>, then paste the text into ChatGPT with your question.`,
     smartScreenAlt: 'Windows SmartScreen shows the More info and Run anyway controls.',
     restart: 'If WoW was open during setup, quit it completely and reopen it. Log in to your character, then click <strong>App installed: read my character</strong> in the ForeverLink guide. No guide? Press <strong>Enter</strong>, type <code>/reload</code> and press <strong>Enter</strong> again.',
     next: 'The game reloads for a few seconds. Then click <strong>Open ForeverLink</strong> and connect ChatGPT.',
@@ -325,6 +326,7 @@ const zh = {
     setup: '点<strong>「同意并安装」</strong>，以前装过就点<strong>「更新」</strong>。等到显示<strong>「装好了」</strong>。',
     smartScreen: '如果出现蓝色的「Windows 已保护你的电脑」提示，点<strong>「更多信息」</strong> → <strong>「仍要运行」</strong>。',
     signing: `Windows 安装程序没有数字签名，所以 Windows 可能会弹出提醒。微软的 Defender 在部分电脑上会删除客户端，我们已经请微软复查。如果 ForeverLink 不见了，或者数据不再更新，请打开 <strong>Windows 安全中心 → 病毒和威胁防护 → 保护历史记录</strong>，把里面显示的名称发到 <a href="mailto:support@wowforeverlink.com">support@wowforeverlink.com</a>。请保持杀毒防护开启。安装程序由 GitHub 用<a href="${REPO}">公开的源代码</a>自动生成。<a href="${REPO}/blob/main/docs/WINDOWS.md#verify-the-download-optional">怎么核对下载的文件</a>`,
+    addonOnly: `<strong>不装客户端也能问。</strong>在 <a href="${ADDON.curseforge}">CurseForge</a> 安装插件，登录角色。按<strong>回车</strong>，输入 <code>/flk copy</code>，再按<strong>回车</strong>。按 <strong>Ctrl+C</strong> 复制，粘贴到 ChatGPT，再写上你的问题。`,
     smartScreenAlt: 'Windows 安全提示中的「更多信息」和「仍要运行」按钮。',
     restart: '如果安装时游戏开着，先完全退出再重开。登录你的角色，在弹出的 ForeverLink 教程里点<strong>「客户端已装好，读取我的角色」</strong>。没弹出教程？按<strong>回车</strong>，输入 <code>/reload</code>，再按<strong>回车</strong>。',
     next: '游戏界面会重新加载几秒。然后点<strong>「打开 ForeverLink」</strong>，连接 ChatGPT。',
@@ -659,7 +661,8 @@ function downloadPage(t, os, tag) {
       <p class="block-note">${download.expiry}</p>
     </div>` : ''}
     <div class="download-more">
-      ${windows ? `<p>${download.signing}</p>` : ''}
+      ${windows ? `<p>${download.signing}</p>
+      <p>${download.addonOnly}</p>` : ''}
       <p>${download.hosting(t.path + '#hosting')}</p>
       <p class="download-data"><a href="${dataPath}">${dataTitle[Number(zh)]} →</a></p>
     <a class="release-line" href="${dataPath}#updates">${versions(zh)} · ${zh ? '如何更新' : 'How to update'} →</a>

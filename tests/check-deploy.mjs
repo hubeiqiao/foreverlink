@@ -147,3 +147,18 @@ const previous = '00000000-0000-4000-8000-000000000001'
 assert.deepEqual(previousVersions([{versions: [{version_id: previous, percentage: 100}]},
   {versions: [{version_id: version, percentage: 80}, {version_id: previous, percentage: 20}]}]),
   [{id: version, percentage: 80}, {id: previous, percentage: 20}])
+
+// Cloudflare refused one variable with three releases (code 10054). Each release has its own, and the Worker joins them.
+{
+  const {releaseVars} = await import('../server/deploy.mjs')
+  const largest = n => { const doc = {tag: `v1.2.${n}`, notes: ''}; doc.notes = 'x'.repeat(4096 - JSON.stringify(doc).length); return doc }
+  const docs = [3, 2, 1].map(largest)
+  const vars = releaseVars(docs)
+  assert.equal(vars.length, 3)
+  const env = Object.fromEntries(vars.map(text => { const at = text.indexOf(':'); return [text.slice(0, at), text.slice(at + 1)] }))
+  for (const value of Object.values(env)) assert(Buffer.byteLength(value) <= 5000)
+  const source = await readFile(new URL('../site/worker.mjs', import.meta.url), 'utf8')
+  const join = new Function('return ' + /export const bundledReleases = (.*)/.exec(source)[1])()
+  assert.deepEqual(JSON.parse(join(env)), docs)
+  assert.deepEqual(JSON.parse(join({})), [])
+}

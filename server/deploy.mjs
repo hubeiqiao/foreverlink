@@ -82,6 +82,9 @@ export function renderDemoConfig(accountId, env = process.env) {
   }, null, 2) + '\n'
 }
 
+// One variable per release: Cloudflare refuses a text variable above 5.1 kB, and a manifest has at most 4,096 bytes.
+export const releaseVars = manifests => manifests.map((doc, n) => `VERIFIED_RELEASE_${n}:` + JSON.stringify(doc))
+
 export function renderCloudConfig(accountId, env = process.env, staging = false) {
   if (!['0', '1'].includes(env.CLOUD_ENABLED)) throw new DeployError('Set CLOUD_ENABLED explicitly to 0 or 1.')
   const name = staging ? cloudName + '-staging' : cloudName
@@ -207,7 +210,9 @@ function wrangler(args, {config = wranglerFile, accountId, entrypoint, allowMiss
       throw new DeployError('Enable a workers.dev subdomain in the Cloudflare dashboard under Workers & Pages, then rerun npm run deploy.')
     }
     const command = args[0] === 'kv' ? args.slice(0, 3).join(' ') : args[0]
-    throw new DeployError(`Wrangler failed at ${command}. Check your account, configuration and network.`)
+    // Cloudflare's numeric code names the cause without forwarding any output.
+    const code = /\[code: (\d+)\]/.exec(stripVTControlCharacters(result.stderr ?? ''))?.[1]
+    throw new DeployError(`Wrangler failed at ${command}${code ? ` with Cloudflare code ${code}` : ''}. Check your account, configuration and network.`)
   }
   return result.stdout ?? ''
 }
@@ -477,9 +482,9 @@ async function main(args) {
   if (options.demo) return deployDemo(dryRun, accountId)
   if (options.site) {
     // The site falls back to these verified releases when GitHub refuses its anonymous request.
-    const verified = dryRun ? null : await verifySiteDownloads() && JSON.stringify(await manifestsFor(fetch))
+    const verified = dryRun ? null : await verifySiteDownloads() && releaseVars(await manifestsFor(fetch))
     const config = join(root, 'site', 'wrangler.site.toml')
-    const args = dryRun ? ['--dry-run', '--outdir', join(wranglerDir, 'site-dry-run')] : ['--var', 'VERIFIED_RELEASES:' + verified]
+    const args = dryRun ? ['--dry-run', '--outdir', join(wranglerDir, 'site-dry-run')] : ['--var', ...verified]
     const output = wrangler(['deploy', ...args], {config, accountId})
     if (!dryRun && !/^Current Version ID: /m.test(stripVTControlCharacters(output))) throw new DeployError('Wrangler did not confirm the site version.')
     console.log(dryRun ? 'Site dry run passed.' : 'Site Worker version confirmed.')
