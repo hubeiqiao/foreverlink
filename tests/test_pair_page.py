@@ -890,6 +890,16 @@ class PairingPageTests(Settings):
         self.assertLess((left + width) * 11.16, 828)
         self.assertIn('.say,.many .say{left:8px;right:8px;width:auto', css)  # A phone has the list below.
 
+    def test_small_and_resized_windows_keep_the_page_in_view(self):
+        css = pair_page.home_page.CSS
+        # .f makes its box relative, which ties an open dialog to the top of the scrolled page.
+        self.assertRegex(css, r'\ndialog\.f\{[^}]*position:fixed')
+        # WebKit counts the words inside the invisible language list as page width.
+        self.assertRegex(css, r'\n\.lang\{[^}]*overflow:hidden')
+        # WebKit updates the media query after the resize event.
+        self.assertIn("tablet.addEventListener('change', positionBeams)",
+                      (Path(pair_page.home_page.__file__)).read_text('utf-8'))
+
     def test_windows_keeps_one_app_window_and_no_browser_tab_closes(self):
         self.home_fixture()
         self.authorize()

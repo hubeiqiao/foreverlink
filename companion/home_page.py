@@ -1312,6 +1312,8 @@ if (roster) {
   new ResizeObserver(drawLines).observe(roster)
 }
 addEventListener('resize', () => { fitPage(); positionBeams(); drawLines() })
+// Safari’s engine answers the width question only after the resize event.
+tablet.addEventListener('change', positionBeams)
 choose(0)
 positionBeams()
 // Observe the frame because the image is hidden until it has decoded.
@@ -1480,7 +1482,7 @@ CSS = THEME + r"""/* bronze window */
 .tabs{position:relative;z-index:1;display:flex;gap:6px;padding:0 34px;margin-top:-3px}
 .tabs :is(button,a){min-width:112px;height:42px;padding:0 20px;font:700 1rem/1 var(--h);color:var(--gold);text-shadow:0 1px 2px #000;background:linear-gradient(#1d140b,#3b2913);border-radius:0 0 12px 12px;box-shadow:inset 0 0 0 2px #8a6230,inset 0 0 0 3px #0a0603,0 5px 10px #000}
 .tabs :is(button,a):hover{filter:brightness(1.35)}
-.lang{position:relative;display:grid;place-items:center;width:52px;height:42px;color:var(--gold);cursor:pointer}
+.lang{position:relative;overflow:hidden;display:grid;place-items:center;width:52px;height:42px;color:var(--gold);cursor:pointer}
 .lang svg{width:24px;fill:none;stroke:currentColor;stroke-width:1.7;filter:drop-shadow(0 1px 1px #000)}
 .lang select{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;font-size:1rem}.lang option{color:#f3e3c0;background:#1d140b}
 .lang:hover{color:#fff}.lang:focus-within{outline:2px solid #fff3c4;outline-offset:3px}
@@ -1599,7 +1601,7 @@ h1,h2,b,small,.row,.acts,.links,.nm,.who>span,details{overflow-wrap:anywhere;min
 .row .red{flex:none}
 .row>.art{flex:none}
 .ais .row b{font-size:1rem}
-dialog.f{max-height:calc(calc(100dvh/var(--zoom,1)) - 52px);margin:auto;top:14px}
+dialog.f{position:fixed;max-height:calc(calc(100dvh/var(--zoom,1)) - 52px);margin:auto;top:14px}
 dialog .body{max-height:calc(calc(100dvh/var(--zoom,1)) - 145px);overscroll-behavior:contain;padding:7px;overflow-wrap:anywhere}
 dialog .plate{max-width:calc(100% - 42px);min-width:min(280px,80%);height:auto;min-height:46px;white-space:normal;text-align:center;line-height:1.2;width:max-content;padding:7px 28px}
 dialog .x{min-height:0}
