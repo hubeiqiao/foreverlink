@@ -20,13 +20,14 @@ import home_page
 import pair_page
 from forever_config import save_language, saved_language
 from installer import setup_window
-from installer.setup_window import public_link, words
+from installer.setup_window import KINDS, public_link, words
 
 HOST = '127.0.0.1'
 WINDOWS = sys.platform == 'win32'
 FILES = {'hero.jpg': ('site/assets/hero.jpg', 'image/jpeg'), 'cinzel.woff2': ('site/assets/cinzel.woff2', 'font/woff2'),
          'kai.ttf': ('site/assets/gkai00mp.ttf', 'font/ttf'), 'icon.png': ('public/icon.png', 'image/png'),
          'app.png': ('installer/icons/page.png', 'image/png')}
+SIZE = 820, 890  # On Windows. A Mac window hugs the page instead.
 FIRST, GONE, LEFT = 25, 600, 4  # Seconds to appear, to stay silent (a sleeping tab), and to return after leaving.
 
 
@@ -49,7 +50,7 @@ class Page:
         self.config = setup.permanent_home() / setup.CONFIG
         self.zh = t['title'] == setup.TEXT['zh-CN']['title']
         self.status = 2 if remove else 0  # The Windows removal launcher deletes the executable only on success.
-        self.installed = setup.already_installed()
+        self.installed, self.kind = setup.already_installed(), KINDS.get(setup.setup_kind())
         self.game = setup.configured_game()
         if not self.game and not remove:
             self.game = next(iter(setup.discover_game()), None)
@@ -169,7 +170,7 @@ class Page:
 
     @property
     def text(self):
-        return words(self.zh)
+        return words(self.zh, self.api.own_version())
 
     def html(self):
         t, zh = self.text, self.zh
@@ -184,7 +185,7 @@ class Page:
             return '<div class="letter">' + ''.join(parts) + '</div>'
 
         def line(key):
-            kind = ' class="why"' if key in ('why', 'update_what', 'where') else ''
+            kind = ' class="why"' if key in ('why', 'update_what', 'mend_what', 'again_what', 'where') else ''
             return f'<p{kind}>{escape(t[key])}</p>'
 
         error = f'<p class="err" role="alert">{escape(t[self.error])}</p>' if self.error else ''
@@ -197,13 +198,16 @@ class Page:
             title = 'find'
             body = paper(line('where')) + error + button('pick', 'change', 'red big')
         elif self.screen == 'main':
-            title = 'update_title' if self.installed else title
-            facts = ''.join(f'<li>{escape(t[key])}</li>' for key in ('disclosure', 'readers', 'startup'))
-            body = (paper(line('update_what' if self.installed else 'why'), f'<ul>{facts}</ul>',
-                          '<p class="lks">', link('data', 'data'), link('privacy', 'privacy'), '</p>')
+            title = f'{self.kind}_title' if self.kind else title
+            # Who agreed before reads what is new, not the whole disclosure again.
+            facts = self.api.release_notes(zh)[:3 if self.kind == 'update' else 2] if self.kind else [t[key] for key in ('disclosure', 'readers', 'startup')]
+            facts = f'<ul>{"".join(f"<li>{escape(fact)}</li>" for fact in facts)}</ul>' if facts else ''
+            body = (paper(line(f'{self.kind}_what' if self.kind else 'why'), facts,
+                          '<p class="lks">', link('changes', 'changes') if self.kind else '',
+                          link('data', 'data'), link('privacy', 'privacy'), '</p>')
                     + f'<div class="dir"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M3 8h10l3 4h13v15H3z"/></svg>'
                       f'<bdi title="{escape(t["game_folder"])}">{escape(str(self.game))}</bdi>{button("change", cls="ln")}</div>'
-                    + error + button('update' if self.installed else 'install', 'install', 'red big'))
+                    + error + button(self.kind or 'install', 'install', 'red big'))
             foot = button('addon_only', cls='ln', label=None if self.installed else t['addon_note']) + (
                 button('remove', 'ask_remove', 'ln') if self.installed and sys.platform == 'darwin' else '')
         elif self.screen == 'done':
@@ -340,7 +344,8 @@ addEventListener('pagehide', () => over || navigator.sendBeacon('left'))
 
 OUTSIDE = """
 outside(value => fetch('open', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'open', value }) }))
-"""
+size(%d, %d)
+""" % SIZE
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -447,7 +452,7 @@ def app_window(url):
 
 
 def open_window(url):
-    return app_window(url) or pair_page.open_window(url, '820,890')
+    return app_window(url) or pair_page.open_window(url, '%d,%d' % SIZE)
 
 
 def show(setup, t, *, remove=False, opener=open_window):

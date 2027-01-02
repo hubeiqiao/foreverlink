@@ -33,6 +33,17 @@ if sys.platform == 'win32' and not store and os.environ.get('FOREVERLINK_UPDATE_
     for name in ('public.key', 'WinSparkle.dll', 'COPYING', 'COPYING.expat'):
         payload.append((str(native / name), 'native-update'))
 
+# The setup window shows what this version changed. The notes of the other versions stay on the website.
+own_version = json.loads((root / 'data' / 'helper-release.json').read_text(encoding='utf-8'))['version']
+notes = re.search(rf'^## {re.escape(own_version)}\n.*?(?=^## |\Z)', (root / 'docs/RELEASE-NOTES.md').read_text(encoding='utf-8'), re.M | re.S)
+if notes:
+    section = Path(workpath) / 'RELEASE-NOTES.md'
+    section.parent.mkdir(parents=True, exist_ok=True)
+    section.write_text(notes[0], encoding='utf-8')
+    payload.append((str(section), 'docs'))
+elif os.environ.get('FOREVERLINK_RELEASE') == '1':
+    raise SystemExit(f'docs/RELEASE-NOTES.md needs "## {own_version}"')
+
 catalog = root / 'data' / 'data-catalog.json'
 if catalog.is_file():
     payload.append((str(catalog), 'data'))

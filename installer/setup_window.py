@@ -41,9 +41,15 @@ COPY = {
     'task': ('Setting up sign-in startup…', '正在设置登录时自动启动…'),
     'start': ('Starting ForeverLink…', '正在启动 ForeverLink…'),
     'opening': ('Opening ForeverLink…', '正在打开 ForeverLink…'),
-    'update_title': ('Update ForeverLink', '更新 ForeverLink'),
-    'update_what': ('This updates the addon and the desktop app. Your account, AI connections, settings and history stay.',
-                    '将更新游戏插件和客户端。账号、AI 连接、设置和历史都会保留。'),
+    'update_title': ('Update to ForeverLink {version}', '更新到 ForeverLink {version}'),
+    'update_what': ('Your account, AI connections, settings and history stay.', '账号、AI 连接、设置和历史都会保留。'),
+    'mend': ('Repair', '修复'), 'mend_title': ('Repair ForeverLink', '修复 ForeverLink'),
+    'mend_what': ('This installs ForeverLink {version}. Your account, AI connections, settings and history stay.',
+                  '将安装 ForeverLink {version}。账号、AI 连接、设置和历史都会保留。'),
+    'again': ('Install', '安装'), 'again_title': ('Install ForeverLink again', '重新安装 ForeverLink'),
+    'again_what': ('This installs ForeverLink {version}. Your account, AI connections and settings are still here, and syncing starts again.',
+                   '将安装 ForeverLink {version}。账号、AI 连接和设置都还在，装好后会继续同步。'),
+    'changes': ('What changed', '更新内容'),
     'gone': ('ForeverLink was removed', 'ForeverLink 被删除了'),
     'done': ('ForeverLink is ready', '装好了'), 'addon_done': ('Addon ready', '插件已就绪'),
     'restart': ('Quit WoW completely and reopen it to load the addon.', '请完全退出游戏后重新打开，以加载插件。'),
@@ -80,11 +86,18 @@ COPY = {
 }
 
 
-def words(zh):
+# What the button and the text are called for each answer of setup_kind in foreverlink_setup.py.
+KINDS = {'update': 'update', 'repair': 'mend', 'again': 'again'}
+
+
+def words(zh, version=''):
     language = 'zh' if zh else 'en'
     text = store_words.adapt({key: {k: pair[i] for k, pair in COPY.items()} for i, key in enumerate(('en', 'zh'))}, 'window')[language]
     if sys.platform == 'darwin':
         text['where'] = text['where_mac']
+    if version:
+        for key in ('update_title', 'mend_what', 'again_what'):
+            text[key] = text[key].format(version=version)
     return text
 
 
@@ -134,7 +147,7 @@ class Window:
         self.remove, self.deleted, self.busy = remove, False, False
         self.status = 2 if remove else 0  # The Windows removal launcher deletes the executable only on success.
         self.game = setup.configured_game()
-        self.installed = setup.already_installed()
+        self.installed, self.kind = setup.already_installed(), KINDS.get(setup.setup_kind())
         if not self.game and not remove:
             self.game = next(iter(setup.discover_game()), None)
         self.root.title('ForeverLink')
@@ -222,7 +235,7 @@ class Window:
         return frame
 
     def button(self, row, key, action, side='left'):
-        primary = key in ('install', 'update', 'open') or (key == 'remove' and self.remove)
+        primary = key in ('install', *KINDS.values(), 'open') or (key == 'remove' and self.remove)
         button = self.ttk.Button(row, text=self.text[key], command=action,
                                  style='Primary.TButton' if primary else 'TButton')
         button.pack(side=side, padx=4, expand=side == 'top')
@@ -231,13 +244,13 @@ class Window:
     def render(self):
         import tkinter as tk
         self.clear()
-        self.text = words(self.zh)
+        self.text = words(self.zh, self.api.own_version())
         face, size = self.faces[self.zh], 14 if sys.platform == 'darwin' else 11
         self.style.configure('.', font=(face, size))
         self.style.configure('Primary.TButton', font=(face, size + 1, 'bold'))
         self.style.configure('Heading.TLabel', font=(face, size + 6, 'bold'))
         self.brand()
-        self.label('remove_title' if self.remove else 'title', heading=True)
+        self.label('remove_title' if self.remove else f'{self.kind}_title' if self.kind else 'title', heading=True)
         if self.remove:
             self.label('remove_what')
             if not hasattr(self, 'addon'):
@@ -254,13 +267,18 @@ class Window:
             self.button(actions, 'remove', self.uninstall, 'right')
             self.button(actions, 'cancel', self.close, 'right')
             return
-        self.label('why')
-        self.label('disclosure')
-        self.label('readers')
-        self.label('startup')
+        if self.kind:
+            self.label(f'{self.kind}_what')
+            for note in self.api.release_notes(self.zh):
+                self.ttk.Label(self.body, text='•  ' + note, wraplength=self.width).pack(anchor='w', pady=(0, 6))
+        else:
+            for key in ('why', 'disclosure', 'readers', 'startup'):
+                self.label(key)
         if self.installed:
             self.label('keep')
         links = self.row()
+        if self.kind:
+            self.button(links, 'changes', lambda: webbrowser.open(public_link(self.zh, 'changes')))
         self.button(links, 'data', lambda: webbrowser.open(public_link(self.zh, 'data')))
         self.button(links, 'privacy', lambda: webbrowser.open(public_link(self.zh, 'privacy')))
         self.label('game_folder')
@@ -270,7 +288,7 @@ class Window:
         self.button(folder, 'change', self.change, 'right')
         self.ttk.Label(folder, text=str(self.game) if self.game else self.text['choose'],
                        wraplength=self.width - 105).pack(side='left', fill='x', expand=True)
-        primary = self.button(self.row(), 'update' if self.installed else 'install', lambda: self.install(False), 'top')
+        primary = self.button(self.row(), self.kind or 'install', lambda: self.install(False), 'top')
         actions = self.row()
         if self.installed and sys.platform == 'darwin':
             self.button(actions, 'remove', self.confirm_removal)

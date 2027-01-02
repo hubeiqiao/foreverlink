@@ -907,6 +907,39 @@ def already_installed():
         launch_agent.launchd_file().is_file() or installed_app().is_dir() and installed_app() != current_app())
 
 
+def setup_kind():
+    """What this setup does for the player: 'install', 'update', 'repair' after the program vanished or to install the
+    same version again, or 'again' after the player removed ForeverLink and kept the settings.
+
+    Only the first needs consent: an account in the settings proves that the player agreed before."""
+    home = permanent_home()
+    if already_installed():
+        if processes.package_family():
+            return 'repair'  # Windows updates that app itself.
+        return 'repair' if helper_version(home) == helper_version(PAYLOAD) else 'update'
+    with suppress(OSError, ValueError, AttributeError):
+        if read_owned_config(home / CONFIG).get('cloud_token'):
+            # Removal takes our data folder along. Security software takes only the program.
+            return 'repair' if sys.platform == 'win32' and helper_version(home) else 'again'
+    return 'install'
+
+
+def release_notes(zh, count=3):
+    """The first notes about the app itself from docs/RELEASE-NOTES.md, which has a Chinese line below each English one.
+    The program brings only the section of its own version."""
+    with suppress(OSError, UnicodeError, TypeError):
+        text = (PAYLOAD / 'docs/RELEASE-NOTES.md').read_text(encoding='utf-8')
+        section = text.split(f'## {own_version()}\n', 1)[1].split('\n## ', 1)[0]
+        lines = [line[2:].replace('`', '').replace('**', '') for line in section.splitlines() if line.startswith('- ')]
+        pairs = zip(lines[::2], lines[1::2])
+        return [pair[zh] for pair in pairs if not pair[0].startswith(('Addon:', 'Cloud:'))][:count]
+    return []
+
+
+def own_version():
+    return '.'.join(map(str, helper_version(PAYLOAD) or ()))
+
+
 def current_app():
     binary = Path(sys.executable)
     if (sys.platform == 'darwin' and binary.parent.name == 'MacOS' and binary.parent.parent.name == 'Contents'
@@ -1242,7 +1275,7 @@ def run_setup(game_option, dry_run, uninstall, t, *, choose=False, addon_only=Fa
                 unlink_startup()
                 print(t['removed'], flush=True)
                 return 0
-            upgrading = already_installed()
+            upgrading, missing = already_installed(), not installed_program().is_file()
             if upgrading and (helper_version(home) or ()) > (helper_version(PAYLOAD) or ()):
                 return fail(t['setup_again'])
             app = install_app(current_app(), recovery, cleanup) if current_app() else None
@@ -1285,7 +1318,7 @@ def run_setup(game_option, dry_run, uninstall, t, *, choose=False, addon_only=Fa
             recovery.pop_all()
             try:
                 shortcut = pair_page.create_shortcut(config, sys.platform, executable=app or installed_program(),
-                                                     previous_config=previous)
+                                                     previous_config=previous, repair=missing)
             except (OSError, subprocess.SubprocessError):
                 shortcut = None
             if app:

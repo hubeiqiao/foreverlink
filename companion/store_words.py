@@ -10,9 +10,7 @@ WORDS = {
         **dict.fromkeys(('running', 'repair'), (
             'In Windows Settings → Apps, uninstall the older ForeverLink but keep its local data. Then try again.',
             '请在 Windows「设置」→「应用」中卸载旧版 ForeverLink，不要勾选删除本地数据，然后重试。')),
-        'update': ('Repair', '修复'),
-        'update_title': ('Repair ForeverLink', '修复 ForeverLink'),
-        'update_what': ('This installs the addon again and restarts the desktop app. Your account, AI connections, settings and history stay.',
+        'mend_what': ('This installs the addon again and restarts the desktop app. Your account, AI connections, settings and history stay.',
                         '将重新安装游戏插件并重启客户端。账号、AI 连接、设置和历史都会保留。'),
     },
     'page': {

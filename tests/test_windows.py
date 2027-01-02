@@ -836,6 +836,11 @@ class RealShortcutTest(unittest.TestCase):
             moved = Path(tmp).resolve() / 'Moved.exe'
             pair_page.create_shortcut(config, 'win32', desktop, executable=moved)
             self.assertEqual(pair_page.read_windows_shortcut(link)[0], str(moved))
+            link.unlink()  # By the player, or together with the program.
+            self.assertIs(pair_page.create_shortcut(config, 'win32', desktop, executable=moved), True)
+            self.assertFalse(link.exists())
+            self.assertEqual(pair_page.create_shortcut(config, 'win32', desktop, executable=moved, repair=True), link)
+            self.assertEqual(pair_page.read_windows_shortcut(link)[0], str(moved))
 
 
 class HiddenConsoleTest(unittest.TestCase):

@@ -690,6 +690,7 @@ class InstallerTest(unittest.TestCase):
             TEXT=setup.TEXT, PAYLOAD=setup.PAYLOAD, SetupFailure=setup.SetupFailure, game_folder=setup.game_folder,
             permanent_home=lambda: home, CONFIG=setup.CONFIG,
             configured_game=lambda: game, discover_game=lambda: [], already_installed=lambda: installed,
+            setup_kind=lambda: 'update' if installed else 'install', own_version=setup.own_version, release_notes=setup.release_notes,
             run_setup=Mock(return_value=0), remove_install=Mock(), delete_account=Mock(), home_url=Mock(return_value='http://127.0.0.1:1/?ticket=x'))
         calls.__dict__.update(api)
         page = setup_page.Page(calls, setup.TEXT['zh-CN'], remove=remove)
@@ -712,6 +713,71 @@ class InstallerTest(unittest.TestCase):
         content = answer.read()
         connection.close()
         return answer, content
+
+    def test_only_a_first_install_shows_the_disclosure_and_asks_for_consent(self):
+        from installer import setup_page
+        from installer.setup_window import words
+        version = setup.own_version()
+        _, _, calls = self.setup_page(release_notes=lambda zh: ['说明 <一>' if zh else 'Note <one>'])
+        for kind, shown in (('install', 'install'), ('update', 'update'), ('repair', 'mend'), ('again', 'again')):
+            calls.setup_kind = lambda: kind
+            page = setup_page.Page(calls, setup.TEXT['en'], remove=False)
+            for zh in (False, True):
+                page.zh = zh
+                html, text = page.html(), words(zh, version)
+                with self.subTest(kind=kind, zh=zh):
+                    self.assertIn(f'>{text[shown]}</button>', html)
+                    for key in ('data', 'privacy'):
+                        self.assertIn(text[key], html)
+                    for key in ('disclosure', 'readers', 'startup'):
+                        (self.assertIn if kind == 'install' else self.assertNotIn)(text[key], html)
+                    new = (text[f'{shown}_title'], text[f'{shown}_what'], version, '说明 &lt;一&gt;' if zh else 'Note &lt;one&gt;',
+                           'https://wowforeverlink.com' + ('/zh/changes' if zh else '/changes')) if kind != 'install' else ()
+                    for part in new:
+                        self.assertIn(part, html)
+                    self.assertNotIn('{version}', html)
+
+    def test_setup_knows_an_update_from_a_repair_and_from_a_first_install(self):
+        home, config = self.root / 'kind', {'cloud_token': 'synthetic'}
+        (home / 'data').mkdir(parents=True)
+
+        def kind(platform='win32', *, program=False, version=None, settings=None, store=None):
+            (home / 'data/helper-release.json').unlink(missing_ok=True)
+            if version:
+                (home / 'data/helper-release.json').write_text(json.dumps({'version': version}))
+            with patch.object(setup, 'permanent_home', return_value=home), patch.object(setup.sys, 'platform', platform), \
+                    patch.object(setup, 'already_installed', return_value=program), \
+                    patch.object(setup.processes, 'package_family', return_value=store), \
+                    patch.object(setup, 'read_owned_config', side_effect=settings if isinstance(settings, Exception) else None,
+                                 return_value=settings):
+                return setup.setup_kind()
+        own = setup.own_version()
+        self.assertEqual(kind(program=True, version='0.4.1', settings=config), 'update')
+        self.assertEqual(kind(program=True, version=own, settings=config), 'repair')
+        self.assertEqual(kind(program=True, version='0.4.1', store='family'), 'repair')
+        self.assertEqual(kind(version=own, settings=config), 'repair', 'security software removed the program')
+        self.assertEqual(kind(version='0.4.1', settings=config), 'repair')
+        self.assertEqual(kind(settings=config), 'again', 'the player removed it and kept the settings')
+        self.assertEqual(kind('darwin', version=own, settings=config), 'again')
+        for settings in ({}, {'cloud_token': ''}, FileNotFoundError(), PermissionError(), ValueError()):
+            self.assertEqual(kind(version=own, settings=settings), 'install', 'nobody agreed yet')
+
+    def test_the_update_window_shows_the_first_notes_about_the_app(self):
+        folder = self.root / 'notes'
+        for name in ('data', 'docs'):
+            (folder / name).mkdir(parents=True)
+        (folder / 'data/helper-release.json').write_text('{"version": "1.2.3"}')
+        notes = folder / 'docs/RELEASE-NOTES.md'
+        notes.write_text('# Notes\n\n## 1.2.4\n\n- Later\n- 以后\n\n## 1.2.3\n\n- Addon: a\n- 插件：a\n- One `x`\n- 一 `x`\n- **Two**\n- **二**\n'
+                         '- Cloud: c\n- 云端：c\n- Three\n- 三\n- Four\n- 四\n\n## 1.2.2\n\n- Old\n- 旧\n', encoding='utf-8')
+        with patch.object(setup, 'PAYLOAD', folder):
+            self.assertEqual(setup.release_notes(False), ['One x', 'Two', 'Three'])
+            self.assertEqual(setup.release_notes(True), ['一 x', '二', '三'])
+            notes.unlink()
+            self.assertEqual(setup.release_notes(True), [])
+        for zh in (False, True):  # The notes of this version, as the program brings them.
+            own = setup.release_notes(zh)
+            self.assertTrue(all(any('\u4e00' <= c <= '\u9fff' for c in note) is zh for note in own), own)
 
     def test_installer_page_answers_only_its_own_window(self):
         page, server, calls = self.setup_page()
@@ -1591,6 +1657,16 @@ class InstallerTest(unittest.TestCase):
                 self.assertEqual((len(running), windows.task), (2, 'running'))
                 self.doCleanups()
                 self.setUp()
+
+    def test_setup_brings_the_icon_back_with_a_program_that_had_vanished(self):
+        windows, exe, game = self.windows_setup(task=None)
+        self.assertEqual(self.run_windows_setup(game), (0, ''))
+        self.assertFalse(setup.pair_page.create_shortcut.call_args.kwargs['repair'])
+        for process in windows.processes.values():
+            process.alive = False
+        exe.unlink()  # As security software does, together with the icon.
+        self.assertEqual(self.run_windows_setup(game), (0, ''))
+        self.assertTrue(setup.pair_page.create_shortcut.call_args.kwargs['repair'])
 
     def test_running_the_same_version_again_leaves_one_helper(self):
         windows, exe, game = self.windows_setup(upgrade=False)
