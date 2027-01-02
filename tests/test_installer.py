@@ -1659,14 +1659,15 @@ class InstallerTest(unittest.TestCase):
                 self.setUp()
 
     def test_setup_brings_the_icon_back_with_a_program_that_had_vanished(self):
-        windows, exe, game = self.windows_setup(task=None)
-        self.assertEqual(self.run_windows_setup(game), (0, ''))
-        self.assertFalse(setup.pair_page.create_shortcut.call_args.kwargs['repair'])
-        for process in windows.processes.values():
-            process.alive = False
+        _, exe, game = self.windows_setup(task=None)
         exe.unlink()  # As security software does, together with the icon.
         self.assertEqual(self.run_windows_setup(game), (0, ''))
         self.assertTrue(setup.pair_page.create_shortcut.call_args.kwargs['repair'])
+
+    def test_setup_leaves_a_deleted_icon_alone_while_the_program_is_there(self):
+        _, _, game = self.windows_setup(task=None)
+        self.assertEqual(self.run_windows_setup(game), (0, ''))
+        self.assertFalse(setup.pair_page.create_shortcut.call_args.kwargs['repair'])
 
     def test_running_the_same_version_again_leaves_one_helper(self):
         windows, exe, game = self.windows_setup(upgrade=False)
